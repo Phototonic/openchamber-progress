@@ -5,25 +5,27 @@ import { HOSTILE_TITLE, hostPlan, hostTodo, knowledgeWorld, SESSION, type Book }
 const w = await knowledgeWorld('Project knowledge rendered QA');
 const { hook, wait, js } = w;
 const view = hook('project-plans'), heading = hook('project-plans-heading'), entry = hook('board-project-plans'), menu = `${hook('plans-trigger')}`;
-const state = hook('project-plans-state'), done = hook('project-todos-done'), back = `${hook('project-plans-back')} button`;
+const state = hook('project-plans-state'), done = hook('project-fold-todos'), back = `${hook('project-plans-back')} button`, plansDone = hook('project-fold-plans');
+const visible = hook('project-knowledge-entry'), alone = hook('project-knowledge-entry-alone');
+const reported = (title: string) => `[...d.querySelectorAll('[data-testid="board-project"] [role=option]')].find(n=>n.textContent.includes(${js(title)}))`;
 const group = (name: string) => `${hook(`project-plans-${name}`)}>li`;
 const chain = 'p-release';
 const alpha: Book = {
   plans: [
-    hostPlan('p-done', 'Finished plan', { progress: { done: 2, total: 2 } }), hostPlan('p-none', 'Plan without steps'),
-    hostPlan(chain, HOSTILE_TITLE, { progress: { done: 2, total: 4 }, sessionId: SESSION.alpha }), hostPlan('shared:roadmap.md', 'Shared roadmap', { source: 'shared', progress: { done: 0, total: 3 } }),
+    hostPlan('p-done', 'Move the site to the new host', { progress: { done: 2, total: 2 } }), hostPlan('p-none', 'Ideas for the gallery'),
+    hostPlan(chain, 'Launch the new website', { progress: { done: 2, total: 4 }, sessionId: SESSION.alpha }), hostPlan('shared:roadmap.md', 'Spring roadmap', { source: 'shared', progress: { done: 0, total: 3 } }),
   ],
   todos: [
     // A chain (design is done), a join, an ID nobody knows and a loose note.
-    hostTodo('build', 'Build', { planId: chain, dependsOn: ['design'] }), hostTodo('verify', 'Verify', { planId: chain, dependsOn: ['build'] }),
-    hostTodo('docs', 'Write the docs', { planId: chain }), hostTodo('ship', 'Ship it', { planId: chain, dependsOn: ['design', 'verify', 'docs'] }),
-    hostTodo('orphan', 'Tidy <i>up</i>', { dependsOn: ['removed-long-ago'] }),
-    hostTodo('design', 'Design', { completed: true, planId: chain }),
+    hostTodo('build', 'Build the booking page', { planId: chain, dependsOn: ['design'] }), hostTodo('verify', 'Test the booking page on a phone', { planId: chain, dependsOn: ['build'] }),
+    hostTodo('docs', 'Write the launch post', { planId: chain }), hostTodo('ship', 'Publish the site', { planId: chain, dependsOn: ['design', 'verify', 'docs'] }),
+    hostTodo('orphan', 'Tidy up the image folder', { dependsOn: ['removed-long-ago'] }),
+    hostTodo('design', 'Agree on the design', { completed: true, planId: chain }),
   ],
 };
 const books: Record<string, Book> = {
   path_alpha: alpha, path_alpha_two: alpha,
-  path_beta: { plans: [hostPlan('shared:roadmap.md', 'Beta roadmap', { source: 'shared', sessionId: SESSION.beta })], todos: [hostTodo('b1', 'Beta to-do')] },
+  path_beta: { plans: [hostPlan('shared:roadmap.md', 'Booking roadmap', { source: 'shared', sessionId: SESSION.beta })], todos: [hostTodo('b1', 'Ask for a test account')] },
   path_empty: { plans: [], todos: [] },
 };
 const openView = async () => { await w.click(menu); await w.click(entry); await wait(`!!${w.by(view)}`); };
@@ -41,7 +43,20 @@ await w.run(async () => {
   assert.equal(await w.text(view), null);
   assert.deepEqual(await w.evaluate('qa.knowledgeLists'), [], 'the default page only follows the selected plan’s project');
   const rowsBefore = await w.texts('[data-testid="board-project"] [role=option]');
+  await wait(`!!${w.by(visible)}`);
+  assert.deepEqual(await w.texts(visible), ['Plans & to-dos'], 'one quiet entry, beside the project on screen');
+  assert.ok((await w.accessible()).some(n => n.role === 'button' && n.name === 'Plans & to-dos in Studio website'));
+  assert.equal(await w.guest(`return ${w.by(alone)}.checkVisibility()`), false);
   await w.shot('page-default');
+  await w.guest(`${reported('Collect the planting notes')}.click()`);
+  await wait(`${w.by(hook('surface-header'))}?.textContent.includes('Collect the planting notes')`); await w.settle();
+  assert.equal(await w.text(visible), null, 'no entry for a project without plans and to-dos');
+  await w.guest(`${reported('Refresh the studio website')}.click()`);
+  await w.focus(visible); await w.press('Enter');
+  await wait(`!!${w.by(group('ready'))}`);
+  assert.equal(await w.focused(), 'project-plans-heading');
+  await w.focus(back); await w.press('Enter'); await wait(`!${w.by(view)}`);
+  w.checks.push('one visible entry beside the project, only when that project has something');
 
   w.phase('open by keyboard');
   await w.focus(menu); await w.press('Enter'); await wait(`!!${w.by(entry)}`);
@@ -50,31 +65,42 @@ await w.run(async () => {
   assert.equal(await w.focused(), 'project-plans-heading');
   assert.deepEqual(await w.texts('[data-testid="board-project"] [role=option]'), rowsBefore, 'the reported plans stay beside it');
   assert.equal(await w.guest(`return d.querySelectorAll('[data-testid="board-project"] [role=option][aria-selected=true]').length`), 0);
-  assert.deepEqual(await w.texts(hook('project-plan')), ['Finished plan', 'Plan without steps', HOSTILE_TITLE, 'Shared roadmap']);
-  assert.deepEqual(await w.texts(`${hook('project-plans-plans')}>li`), ['Finished plan2 of 2 steps ticked in the plan', 'Plan without steps', `${HOSTILE_TITLE}2 of 4 steps ticked in the plan`, 'Shared roadmap0 of 3 steps ticked in the plan · In the repository']);
-  assert.deepEqual(await w.texts(`${group('ready')} .ap-knowledge-text`), ['Build', 'Write the docs', 'Tidy <i>up</i>']);
-  assert.deepEqual(await w.texts(`${group('blocked')} .ap-knowledge-text`), ['Verify', 'Ship it']);
-  assert.deepEqual(await w.texts(hook('project-todo-waits')), ['Waits for: Build', 'Waits for: Verify, Write the docs']);
+  assert.deepEqual(await w.texts(hook('project-plan')), ['Ideas for the gallery', 'Launch the new website', 'Spring roadmap']);
+  assert.deepEqual(await w.texts(`${hook('project-plans-plans')}>li`), ['Ideas for the gallery', 'Launch the new website2/42 of 4 steps ticked in the plan', 'Spring roadmapIn the repository0/30 of 3 steps ticked in the plan']);
+  assert.deepEqual(await w.guest(`return [...d.querySelectorAll(${js(hook('project-plan-steps'))})].map(n=>n.title)`), ['2 of 4 steps ticked in the plan', '0 of 3 steps ticked in the plan']);
+  assert.equal(await w.guest(`return d.querySelectorAll(${js(`${view} .ap-mini-bar`)}).length`), 2, 'no checkboxes, no bar');
+  assert.deepEqual(await w.guest(`return ['ready','blocked'].map(g=>[...new Set([...d.querySelectorAll('[data-testid="project-plans-'+g+'"] .ap-mark')].map(n=>n.dataset.status))].join())`), ['ready', 'blocked']);
+  assert.deepEqual(await w.texts(hook('project-todo-plan')), ['Launch the new website', 'Launch the new website'], 'a plan is named once per group');
+  assert.ok(await w.guest(`const [a,b]=[...d.querySelectorAll('.ap-knowledge-parts>*')].map(n=>n.getBoundingClientRect());return a.right<=b.left&&Math.abs(a.top-b.top)<2`), 'to-dos stand beside the plans on a wide page');
+  assert.deepEqual(await w.texts(`${group('ready')} .ap-knowledge-text`), ['Tidy up the image folder', 'Build the booking page', 'Write the launch post']);
+  assert.deepEqual(await w.texts(`${group('blocked')} .ap-knowledge-text`), ['Test the booking page on a phone', 'Publish the site']);
+  assert.deepEqual(await w.texts(hook('project-todo-waits')), ['Waits for: Build the booking page', 'Waits for: Test the booking page on a phone, Write the launch post']);
   assert.equal(await w.text(state), null, 'a complete list says nothing about itself');
-  assert.equal(await w.guest(`return !!${w.by(view)}.querySelector('i,b')`), false, 'titles stay text');
   const tree = await w.accessible();
   for (const [role, name] of [['region', 'Project knowledge'], ['heading', 'Plans · 4'], ['heading', 'To-dos · 6'], ['heading', 'Ready · 3'], ['heading', 'Blocked · 2'], ['list', 'Ready'], ['list', 'Blocked'], ['button', 'Back to plans']]) assert.ok(tree.some(n => n.role === role && n.name === name), `${role} ${name}`);
-  assert.equal(tree.find(n => n.role === 'button' && n.name === 'Done · 1')?.state.expanded, false);
+  assert.equal(tree.filter(n => n.role === 'button' && n.name === 'Done · 1' && n.state.expanded === false).length, 2);
   await w.shot('page-knowledge', { full: true });
   await w.focus(done); await w.press(' ');
   await wait(`d.querySelectorAll(${js(group('done'))}).length===1`);
-  assert.deepEqual(await w.texts(`${group('done')} .ap-knowledge-text`), ['Design']);
-  assert.equal(await w.focused(), 'project-todos-done');
+  assert.deepEqual(await w.texts(`${group('done')} .ap-knowledge-text`), ['Agree on the design']);
+  assert.equal(await w.focused(), 'project-fold-todos');
+  await w.focus(plansDone); await w.press('Enter');
+  await wait(`d.querySelectorAll(${js(group('finished'))}).length===1`);
+  assert.ok((await w.text(group('finished')))!.startsWith('Move the site to the new host'));
+  assert.equal(await w.focused(), 'project-fold-plans');
   await w.focus(`${hook('project-plan')}[data-focus-key="${chain}"]`); await w.press('Enter');
   await wait('qa.planOpens.length===1');
   assert.deepEqual(await w.evaluate('qa.planOpens[0]'), { surface: 'page', projectId: 'path_alpha', planId: chain, code: null });
   w.checks.push('opened by keyboard beside the unchanged list: Ready and Blocked for a chain, a join, an unknown ID and a finished blocker; the plans’ own counts; Done folded; a plan opens');
 
   w.phase('a change arrives');
-  await w.evaluate(`books.path_alpha.todos.find(t=>t.id==='build').completed=true;qa.pushKnowledge('path_alpha');true`);
-  await wait(`[...d.querySelectorAll(${js(`${group('ready')} .ap-knowledge-text`)})].some(n=>n.textContent==='Verify')`);
-  assert.deepEqual(await w.texts(hook('project-todo-waits')), ['Waits for: Verify, Write the docs']);
+  await w.evaluate(`books.path_alpha.todos.find(t=>t.id==='build').completed=true;books.path_alpha.plans.find(p=>p.id===${js(chain)}).title=${js(HOSTILE_TITLE)};books.path_alpha.todos.find(t=>t.id==='orphan').text='Tidy <i>up</i>';qa.pushKnowledge('path_alpha');true`);
+  await wait(`[...d.querySelectorAll(${js(`${group('ready')} .ap-knowledge-text`)})].some(n=>n.textContent==='Test the booking page on a phone')`);
+  assert.deepEqual(await w.texts(hook('project-todo-waits')), ['Waits for: Test the booking page on a phone, Write the launch post']);
   assert.equal(await w.focused(), 'project-plan');
+  assert.ok((await w.texts(hook('project-plan'))).includes(HOSTILE_TITLE));
+  assert.ok((await w.texts(`${group('ready')} .ap-knowledge-text`)).includes('Tidy <i>up</i>'));
+  assert.equal(await w.guest(`return [...d.querySelectorAll(${js(`${view} :is(.ap-knowledge-text,.ap-knowledge-title,${hook('project-todo-plan')})`)})].some(n=>n.children.length)`), false, 'titles stay text');
   w.checks.push('a finished blocker moves its to-do to Ready while focus stays');
 
   w.phase('leaving');
@@ -82,32 +108,32 @@ await w.run(async () => {
   await wait(`!${w.by(view)}&&!!${w.by(hook('surface-header'))}`);
   assert.equal(await w.focused(), 'plans-trigger');
   await openView();
-  await w.guest(`[...d.querySelectorAll('[data-testid="board-project"] [role=option]')].find(n=>n.textContent.includes('Beta implementation')).click()`);
-  await wait(`!${w.by(view)}&&${w.by(hook('surface-header'))}?.textContent.includes('Beta implementation')`);
+  await w.guest(`[...d.querySelectorAll('[data-testid="board-project"] [role=option]')].find(n=>n.textContent.includes('Add a calendar export')).click()`);
+  await wait(`!${w.by(view)}&&${w.by(hook('surface-header'))}?.textContent.includes('Add a calendar export')`);
   w.checks.push('Back returns to the menu, and choosing a reported plan shows it');
 
   w.phase('a late reply after a project switch');
   await w.open({ surface: 'page', width: 1280, books, before: `qa.holds.push({tag:'late',kind:'knowledge',key:'path_alpha'})` });
   await openView(); await stateIs('Loading…');
   await wait(`qa.held.filter(h=>h.tag==='late').length>1`);
-  await choose('Beta'); await w.settle();
-  assert.ok(!(await w.text(view))!.includes('Finished plan'));
+  await choose('Booking app'); await w.settle();
+  assert.ok(!(await w.text(view))!.includes('Move the site to the new host'));
   await w.evaluate(`qa.release('late');qa.pushKnowledge('path_alpha');true`);
-  await wait(`${w.by(hook('project-plan'))}?.textContent==='Beta roadmap'`);
+  await wait(`${w.by(hook('project-plan'))}?.textContent==='Booking roadmap'`);
   await w.evaluate(`qa.pushKnowledge('path_alpha');true`); await w.settle();
-  assert.deepEqual(await w.texts(hook('project-plan')), ['Beta roadmap']);
-  assert.deepEqual(await w.texts(`${group('ready')} .ap-knowledge-text`), ['Beta to-do']);
+  assert.deepEqual(await w.texts(hook('project-plan')), ['Booking roadmap']);
+  assert.deepEqual(await w.texts(`${group('ready')} .ap-knowledge-text`), ['Ask for a test account']);
   assert.deepEqual(await w.evaluate('qa.knowledgeSubs.map(x=>x.projectId)'), ['path_beta']);
   w.checks.push('replies and changes of the project left behind are never shown');
 
   w.phase('a second checkout');
-  await choose('Alpha second checkout');
-  await wait(`d.querySelectorAll(${js(hook('project-plan'))}).length===4`);
-  assert.equal(new Set(await w.texts(hook('project-plan'))).size, 4, 'one checkout at a time: nothing twice');
+  await choose('Studio website, review copy');
+  await wait(`d.querySelectorAll(${js(hook('project-plan'))}).length===3`);
+  assert.equal(new Set(await w.texts(hook('project-plan'))).size, 3, 'one checkout at a time: nothing twice');
   w.checks.push('two checkouts of one repository never show an entry twice');
 
   w.phase('an empty project');
-  await choose('Gamma'); await stateIs('No plans or to-dos in this project.');
+  await choose('Garden notes'); await stateIs('No plans or to-dos in this project.');
   assert.equal(await w.guest(`return d.querySelectorAll(${js(`${view} :is(h3,h4,ul)`)}).length`), 0);
   await w.shot('page-empty');
   await w.evaluate(`books.path_empty.complete=false;qa.pushKnowledge('path_empty');true`); await stateIs('Nothing to show, but the list may be incomplete.');
@@ -134,7 +160,7 @@ await w.run(async () => {
   w.phase('an empty board');
   await w.open({ surface: 'page', width: 1280, books, mode: 'empty' });
   await wait(`!!${w.by(hook('empty-state'))}`);
-  await openView(); await wait(`d.querySelectorAll(${js(hook('project-plan'))}).length===4`);
+  await w.click(alone); await wait(`d.querySelectorAll(${js(hook('project-plan'))}).length===3`);
   await w.focus(back); await w.press('Enter'); await wait(`!!${w.by(hook('empty-state'))}`);
   w.checks.push('a board without reported plans offers it too');
 
@@ -146,13 +172,15 @@ await w.run(async () => {
   w.checks.push('an older host has no entry');
 
   for (const [locale, width, phone, dark, title, ready, waits, empty] of [
-    ['en', 390, true, true, 'Project knowledge', 'Ready · 3', 'Waits for: Build', 'No plans or to-dos in this project.'],
-    ['ru', 390, true, false, 'Project knowledge', 'Можно начинать · 3', 'Ждёт: Build', 'В этом проекте нет планов и дел.'],
-    ['zh-CN', 280, false, true, '项目知识', '可以开始 · 3', '等待：Build', '此项目没有计划或待办。'],
+    ['en', 390, true, true, 'Project knowledge', 'Ready · 3', 'Waits for: Build the booking page', 'No plans or to-dos in this project.'],
+    ['ru', 390, true, false, 'Project knowledge', 'Можно начинать · 3', 'Ждёт: Build the booking page', 'В этом проекте нет планов и дел.'],
+    ['zh-CN', 280, false, true, '项目知识', '可以开始 · 3', '等待：Build the booking page', '此项目没有计划或待办。'],
   ] as const) {
     w.phase(`${locale} ${width}`);
     await w.open({ surface: 'page', width, phone, dark, locale, books });
-    await openView(); await wait(`!!${w.by(group('blocked'))}`);
+    await wait(`!!${w.by(alone)}&&${w.by(alone)}.checkVisibility()`); await w.fits('.ap-knowledge-entry');
+    await w.shot(`page-${width}-${locale}-default`);
+    await w.click(alone); await wait(`!!${w.by(group('blocked'))}`);
     assert.equal(await w.text(heading), title);
     assert.equal(await w.text(`${view} h4`), ready);
     assert.equal(await w.text(hook('project-todo-waits')), waits);
@@ -160,7 +188,7 @@ await w.run(async () => {
     const top = await w.guest<number>(`return ${w.by(heading)}.getBoundingClientRect().top`);
     assert.ok(top >= 0 && top < 850, `${locale}: the view is on screen after opening (${top})`);
     await w.shot(`page-${width}-${locale}`, { full: true });
-    await choose('Gamma'); await stateIs(empty);
+    await choose('Garden notes'); await stateIs(empty);
     await w.click(back); await wait(`!${w.by(view)}&&!!${w.by(hook('surface-header'))}`);
   }
   await w.open({ surface: 'page', width: 1280, dark: true, books });

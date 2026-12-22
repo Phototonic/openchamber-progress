@@ -3,7 +3,7 @@ import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
 import { sessionPlanLink } from '../shared/session-plan-link.ts';
-import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansOffered, projectPlansProject, projectPlansView, showingProjectPlans } from './project-plans.ts';
+import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansLink, projectPlansOffered, projectPlansProject, projectPlansView, showingProjectPlans } from './project-plans.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';
@@ -352,7 +352,7 @@ startView<Ui>({
     const own = p && trusted(p, vc.env) ? planProject(p.ownerSessionId, p.directory, live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(vc.read.plans, live, vc.directory, vc.env.boundSource)])];
   },
-  wantKnowledge: vc => showingProjectPlans(vc) ? projectPlansProject() : planOrigin(vc, selectedPlan(vc)),
+  wantKnowledge: knowledgeProject,
   wantDetails: (vc) => {
     if (isSearching(vc)) { const request = search.selectedPlan(); return request && request.key === vc.ui.selected ? [request] : []; }
     // The selected plan's header/legend uses complete detail in all four views, including when
@@ -473,6 +473,7 @@ startView<Ui>({
       const head = libraryHead(vc); if (head) root.append(head);
       root.append(cleanupNotice(vc));
       root.append(emptyBlock('empty-state', ui.archived ? t.noArchived : t.noPlans, ui.archived ? t.archivedHelp : t.plansHelp));
+      const entry = projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id), true); if (entry) root.append(entry);
       footer(root, vc, null);
       return;
     }
@@ -495,7 +496,11 @@ startView<Ui>({
     const chooser = plan ? boardChooser(vc, plan, visible) : null;
     // Without a chooser the narrow board hides its rows only here: Back leads to them.
     if (chooser || knowledge) board.classList.add('ap-has-chooser');
-    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading));
+    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading),
+      project => !selection.mode && project === `p:${knowledgeProject(vc)}` ? projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id)) : null);
+    // The narrow board hides the project rows, so the entry stands under the chooser there.
+    const entry = knowledge || selection.mode ? null : projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id), true);
+    if (entry) list.querySelector('.ap-plan-list-head')?.after(entry);
     board.append(list);
     const detail = testid(el('section', 'ap-detail'), 'plan-detail');
     detail.setAttribute('aria-label', t.detail);
@@ -805,12 +810,8 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
     const active = showingProjectPlans(vc), entry = projectPlansEntry(vc.env.locale);
     add('project-plans', entry.label, () => {
       if (active) { closeProjectPlans(); vc.setUi({}); return; }
-      const plan = selectedPlan(vc), project = derivedBoard(vc).filters.project;
-      leaveInsights(vc);
-      if (openspec?.checked) openspec.close();
-      openProjectPlans(vc, [project.startsWith('p:') ? project.slice(2) : null, planOrigin(vc, plan), projectFor(vc.directory ?? '', vc.live)?.id]);
-      vc.handoff({ to: 'project-plans-heading' });
-      vc.setUi({});
+      const project = derivedBoard(vc).filters.project;
+      openKnowledge(vc, project.startsWith('p:') ? project.slice(2) : null);
     }, { testId: 'board-project-plans', checked: active, description: entry.description });
   }
   // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
@@ -1108,6 +1109,22 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
   const name = [plan.title, vc.ui.archived ? '' : activeCount(listed, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
   picker.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${name}${zh ? '。' : '. '}${t.chooseOther}`);
   return picker;
+}
+
+/** The one project whose OpenChamber plans the board follows: the one its view shows, else the selected plan's, else on an empty board the host's. */
+function knowledgeProject(vc: ViewContext<Ui>): string | null {
+  if (showingProjectPlans(vc)) return projectPlansProject();
+  const plan = selectedPlan(vc);
+  if (plan) return planOrigin(vc, plan);
+  return vc.read && !vc.ui.search && emptyBoard(vc) ? projectFor(vc.directory ?? '', vc.live)?.id ?? null : null;
+}
+function openKnowledge(vc: ViewContext<Ui>, project: string | null) {
+  const own = knowledgeProject(vc);
+  leaveInsights(vc);
+  if (vc.openspec?.checked) vc.openspec.close();
+  openProjectPlans(vc, [project, own, projectFor(vc.directory ?? '', vc.live)?.id]);
+  vc.handoff({ to: 'project-plans-heading' });
+  vc.setUi({});
 }
 
 /** The project of the selected plan's main session, while that session is known to be this OpenCode's own. */

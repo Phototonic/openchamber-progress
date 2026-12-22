@@ -6,7 +6,7 @@ import { baseName, formatCount } from '../shared/format.ts';
 import { provenEmpty, type KnowledgeData, type KnowledgePlan, type KnowledgeTodo } from '../shared/host-reads.ts';
 import type { InterfaceLanguage } from '../shared/i18n.ts';
 import { mountLiveSelect } from '../shared/live-select.ts';
-import { icon } from '../shared/primitives.ts';
+import { icon, segmentedBar, statusMark } from '../shared/primitives.ts';
 import { groupTodos } from '../shared/project-knowledge.ts';
 import { info } from '../shared/reading-ui.ts';
 import { openPlan, openPlanHint, planName } from '../shared/session-plan-link.ts';
@@ -14,7 +14,7 @@ import { ownerOf, type Ui } from './board-state.ts';
 
 const PROJECT_PLANS_COPY = {
   en: {
-    title: 'Project knowledge', hint: 'OpenChamber’s own plans and to-dos', project: 'Project', back: 'Back to plans', about: 'About project knowledge',
+    title: 'Project knowledge', hint: 'OpenChamber’s own plans and to-dos', entry: 'Plans & to-dos', entryIn: (project: string) => `Plans & to-dos in ${project}`, project: 'Project', back: 'Back to plans', about: 'About project knowledge',
     help: 'Plans and to-dos kept in OpenChamber, shown read-only. They don’t change the progress agents report. A plan edited as a file can show up late.',
     plans: 'Plans', todos: 'To-dos', ready: 'Ready', blocked: 'Blocked', done: 'Done', shared: 'In the repository',
     steps: (done: string, total: string) => `${done} of ${total} steps ticked in the plan`,
@@ -25,7 +25,7 @@ const PROJECT_PLANS_COPY = {
     loading: 'Loading…', failed: 'Project knowledge couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
   },
   ru: {
-    title: 'Project knowledge', hint: 'Собственные планы и дела OpenChamber', project: 'Проект', back: 'Назад к планам', about: 'О Project knowledge',
+    title: 'Project knowledge', hint: 'Собственные планы и дела OpenChamber', entry: 'Планы и дела', entryIn: (project: string) => `Планы и дела: ${project}`, project: 'Проект', back: 'Назад к планам', about: 'О Project knowledge',
     help: 'Планы и дела из OpenChamber, только для чтения. Они не меняют прогресс, о котором сообщают агенты. Правка плана прямо в файле может появиться с задержкой.',
     plans: 'Планы', todos: 'Дела', ready: 'Можно начинать', blocked: 'Ждут', done: 'Готово', shared: 'В репозитории',
     steps: (done: string, total: string) => `Отмечено в самом плане: ${done} из ${total} шагов`,
@@ -36,7 +36,7 @@ const PROJECT_PLANS_COPY = {
     loading: 'Загрузка…', failed: 'Не удалось загрузить Project knowledge.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
   },
   'zh-CN': {
-    title: '项目知识', hint: 'OpenChamber 自己的计划和待办', project: '项目', back: '返回计划', about: '关于项目知识',
+    title: '项目知识', hint: 'OpenChamber 自己的计划和待办', entry: '计划和待办', entryIn: (project: string) => `计划和待办：${project}`, project: '项目', back: '返回计划', about: '关于项目知识',
     help: '保存在 OpenChamber 中的计划和待办，此处只读。它们不会改变智能体报告的进度。直接编辑计划文件时，更新可能延迟显示。',
     plans: '计划', todos: '待办', ready: '可以开始', blocked: '受阻', done: '已完成', shared: '在仓库中',
     steps: (done: string, total: string) => `计划自身已勾选 ${done}/${total} 步`,
@@ -53,9 +53,10 @@ export const projectPlansEntry = (locale: InterfaceLanguage) => ({ label: PROJEC
 
 /** Entries of one group shown at first, and names in one "Waits for". */
 const SHOWN = 20, NAMED = 3, NAME_MAX = 80;
-type Group = 'plans' | 'ready' | 'blocked' | 'done';
+type Group = 'plans' | 'finished' | 'ready' | 'blocked' | 'done';
+type Fold = 'plans' | 'todos';
 /** `owner`: the account and store the view was opened under. A project ID stays in this object. */
-interface Open { owner: string; project: { id: string; name: string }; all: Set<Group>; done: boolean }
+interface Open { owner: string; project: { id: string; name: string }; all: Set<Group>; open: Set<Fold> }
 let open: Open | null = null;
 
 const projects = (vc: ViewContext<Ui>) => vc.live.projects;
@@ -72,10 +73,28 @@ export function openProjectPlans(vc: ViewContext<Ui>, preferred: (string | null 
   if (project) show(vc, project);
 }
 function show(vc: ViewContext<Ui>, project: { id: string; name: string }) {
-  open = { owner: ownerOf(vc), project: { id: project.id, name: project.name }, all: new Set(), done: false };
+  open = { owner: ownerOf(vc), project: { id: project.id, name: project.name }, all: new Set(), open: new Set() };
   // Follow it at once, then ask: a plan file edited as a file is noticed only when someone asks.
   vc.knowledge?.follow(project.id, vc.live);
   vc.knowledge?.refresh();
+}
+
+/**
+ * The visible way in: beside the followed project's name in the plan list, or on a line of its own where the rows are
+ * hidden (`alone`). Only when that project has something; other projects are not read to find out.
+ */
+export function projectPlansLink(vc: ViewContext<Ui>, projectId: string | null, choose: (id: string) => void, alone = false): HTMLElement | null {
+  const project = projects(vc).find(p => p.id === projectId), data = projectId === null ? null : vc.knowledge?.of(projectId).data;
+  if (!project || !data || !data.plans.length && !data.todos.length) return null;
+  const t: Copy = PROJECT_PLANS_COPY[vc.env.locale];
+  const link = testid(el('button', 'ap-link', alone ? t.entryIn(project.name) : t.entry), alone ? 'project-knowledge-entry-alone' : 'project-knowledge-entry');
+  link.type = 'button'; link.title = t.hint;
+  if (!alone) link.setAttribute('aria-label', t.entryIn(project.name));
+  if (showingProjectPlans(vc)) link.setAttribute('aria-current', 'true');
+  link.addEventListener('click', () => choose(project.id));
+  if (!alone) return link;
+  const line = el('div', 'ap-knowledge-entry'); line.append(link);
+  return line;
 }
 const repaint = (vc: ViewContext<Ui>) => vc.setUi({});
 
@@ -86,9 +105,9 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
   heading.id = 'ap-project-plans-h'; heading.tabIndex = -1;
   section.setAttribute('aria-labelledby', heading.id);
   const head = el('div', 'ap-row ap-knowledge-head');
-  head.append(heading, info('project-plans', t.about, t.help));
+  head.append(heading, info('project-plans', t.about, t.help), chooser(vc, state, t));
   button(head, 'project-plans-back', t.back, leave, 'ghost');
-  section.append(head, chooser(vc, state, t));
+  section.append(head);
 
   const reading = vc.knowledge!.of(state.project.id), data = reading.data;
   const line = (text: string, retry = false) => {
@@ -105,8 +124,11 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
   const number = (n: number) => formatCount(n, locale);
   if (!data.plans.length && !data.todos.length && data.coverage === 'unproven') { line(t.nothing); return section; }
   if (data.coverage !== 'complete') line(data.coverage === 'partial' ? t.partial(number(data.plans.length), number(data.plansTotal), number(data.todos.length), number(data.todosTotal)) : t.unproven);
-  if (data.plans.length) section.append(plansPart(vc, state, data, t));
-  if (data.todos.length) section.append(todosPart(vc, state, data, t));
+  // What comes next first; both beside each other where there is room.
+  const parts = el('div', 'ap-knowledge-parts');
+  if (data.todos.length) parts.append(todosPart(vc, state, data, t));
+  if (data.plans.length) parts.append(plansPart(vc, state, data, t));
+  section.append(parts);
   return section;
 }
 
@@ -117,44 +139,77 @@ function chooser(vc: ViewContext<Ui>, state: Open, t: Copy) {
   const options = [...(listed.some(p => p.id === state.project.id) ? [] : [{ id: state.project.id, label: state.project.name }]),
     ...listed.map(p => ({ id: p.id, label: p.name, ...(twice(p.name) ? { hint: baseName(p.directory) } : {}) }))];
   const holder = testid(el('div', 'ap-knowledge-project'), 'project-plans-project');
-  mountLiveSelect(holder, { label: t.project, value: state.project.id, options, searchable: options.length > 8, onChange: id => {
+  mountLiveSelect(holder, { value: state.project.id, options, searchable: options.length > 8, onChange: id => {
     const project = projects(vc).find(p => p.id === id);
     if (project && open === state && id !== state.project.id) { show(vc, project); repaint(vc); }
   } }, () => open === state);
+  holder.querySelector('.oc-sdk-trigger')?.setAttribute('aria-label', `${t.project}: ${state.project.name}`);
   return holder;
 }
 
-/** The first entries of a group, and one control that shows the others in place. */
-function rows<T>(vc: ViewContext<Ui>, state: Open, group: Group, label: string, entries: readonly T[], t: Copy, row: (entry: T) => HTMLElement): HTMLElement[] {
-  const list = testid(el('ul', 'ap-knowledge-list'), `project-plans-${group}`);
-  list.setAttribute('aria-label', label);
-  const whole = state.all.has(group) || entries.length <= SHOWN;
-  list.append(...(whole ? entries : entries.slice(0, SHOWN)).map(row));
-  if (whole) return [list];
-  const rest = el('div');
-  button(rest, `project-plans-all-${group}`, t.all(formatCount(entries.length, vc.env.locale), label), () => {
+/** One control that shows the entries of a group after the first ones, in place. */
+function rest(vc: ViewContext<Ui>, state: Open, group: Group, label: string, count: number, t: Copy) {
+  const box = el('div');
+  button(box, `project-plans-all-${group}`, t.all(formatCount(count, vc.env.locale), label), () => {
     state.all.add(group);
     // The control is gone: the reader goes on at the first entry it added.
-    vc.handoff({ heading: root => { const next = root.querySelector<HTMLElement>(`[data-testid="project-plans-${group}"]>li:nth-child(${SHOWN + 1})`); if (next) next.tabIndex = -1; return next; }, quiet: true });
+    vc.handoff({ heading: root => { const next = root.querySelectorAll<HTMLElement>(`[data-testid="project-plans-${group}"] .ap-knowledge-item`)[SHOWN]; if (next) next.tabIndex = -1; return next ?? null; }, quiet: true });
     repaint(vc);
   }, 'ghost');
-  return [list, rest];
+  return box;
+}
+const shown = <T>(state: Open, group: Group, entries: readonly T[]) => state.all.has(group) ? entries : entries.slice(0, SHOWN);
+function list(group: Group, label: string) {
+  const box = testid(el('ul', 'ap-knowledge-list'), `project-plans-${group}`);
+  box.setAttribute('aria-label', label);
+  return box;
+}
+/** Finished entries behind their count, closed at first. */
+function fold(vc: ViewContext<Ui>, state: Open, what: Fold, label: string, content: () => HTMLElement[]) {
+  const isOpen = state.open.has(what), title = el('h4', 'ap-knowledge-group'), body = el('div');
+  body.id = `ap-project-${what}-done`; body.hidden = !isOpen;
+  const toggle = testid(el('button', 'ap-fold-toggle'), `project-fold-${what}`);
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(isOpen));
+  toggle.setAttribute('aria-controls', body.id);
+  toggle.append(icon('chevron-down'), el('span', '', label));
+  toggle.addEventListener('click', () => { if (isOpen) state.open.delete(what); else state.open.add(what); repaint(vc); });
+  title.append(toggle);
+  if (isOpen) body.append(...content());
+  return [title, body];
 }
 
 function plansPart(vc: ViewContext<Ui>, state: Open, data: KnowledgeData, t: Copy) {
-  const locale = vc.env.locale, part = el('section', 'ap-section');
-  part.append(el('h3', 'ap-h', `${t.plans} · ${formatCount(data.plansTotal, locale)}`));
-  part.append(...rows(vc, state, 'plans', t.plans, data.plans, t, (plan: KnowledgePlan) => {
-    const item = el('li'), title = planName(plan, locale);
-    const link = testid(el('button', 'ap-link ap-knowledge-title', title), 'project-plan');
-    link.type = 'button'; link.dataset.focusKey = plan.id; link.title = openPlanHint(title, locale);
-    link.addEventListener('click', () => openPlan(vc, state.project.id, plan.id));
-    item.append(link);
-    // The plan file's own ticks, said as such; a plan without checkboxes has no count at all.
-    const facts = [plan.progress && t.steps(formatCount(plan.progress.done, locale), formatCount(plan.progress.total, locale)), plan.source === 'shared' && t.shared].filter(Boolean);
-    if (facts.length) item.append(testid(el('span', 'ap-note', facts.join(' · ')), 'project-plan-facts'));
-    return item;
-  }));
+  const locale = vc.env.locale, part = el('section', 'ap-section'), number = (n: number) => formatCount(n, locale);
+  const finished = (p: KnowledgePlan) => !!p.progress?.total && p.progress.done === p.progress.total;
+  const rows = (group: Group, label: string, plans: KnowledgePlan[]) => {
+    const box = list(group, label);
+    for (const plan of shown(state, group, plans)) {
+      const item = el('li', 'ap-knowledge-item ap-knowledge-plan'), title = planName(plan, locale), main = el('div', 'ap-knowledge-main');
+      const link = testid(el('button', 'ap-link ap-knowledge-title', title), 'project-plan');
+      link.type = 'button'; link.dataset.focusKey = plan.id; link.title = openPlanHint(title, locale);
+      link.addEventListener('click', () => openPlan(vc, state.project.id, plan.id));
+      main.append(link);
+      if (plan.source === 'shared') main.append(el('span', 'ap-note', t.shared));
+      item.append(main);
+      // The plan file's own ticks, named as such; a plan without checkboxes has no count at all.
+      if (plan.progress) {
+        const own = t.steps(number(plan.progress.done), number(plan.progress.total));
+        const count = testid(el('span', 'ap-knowledge-count'), 'project-plan-steps'), digits = el('span', '', `${number(plan.progress.done)}/${number(plan.progress.total)}`);
+        digits.setAttribute('aria-hidden', 'true');
+        count.title = own; count.append(digits, el('span', 'ap-sr', own));
+        item.append(count);
+        const bar = segmentedBar({ done: plan.progress.done, total: plan.progress.total, working: 0, blocked: 0 }, '');
+        if (bar) { delete bar.dataset.testid; bar.removeAttribute('role'); bar.removeAttribute('aria-label'); bar.setAttribute('aria-hidden', 'true'); bar.classList.add('ap-mini-bar'); main.append(bar); }
+      }
+      box.append(item);
+    }
+    return shown(state, group, plans).length < plans.length ? [box, rest(vc, state, group, label, plans.length, t)] : [box];
+  };
+  const active = data.plans.filter(p => !finished(p)), done = data.plans.filter(finished);
+  part.append(el('h3', 'ap-h', `${t.plans} · ${number(data.plansTotal)}`));
+  if (active.length) part.append(...rows('plans', t.plans, active));
+  if (done.length) part.append(...fold(vc, state, 'plans', `${t.done} · ${number(done.length)}`, () => rows('finished', t.done, done)));
   return part;
 }
 
@@ -162,39 +217,44 @@ function todosPart(vc: ViewContext<Ui>, state: Open, data: KnowledgeData, t: Cop
   const locale = vc.env.locale, part = el('section', 'ap-section');
   const groups = groupTodos(data.todos), number = (n: number) => formatCount(n, locale);
   const planTitles = new Map(data.plans.map(p => [p.id, planName(p, locale)]));
-  part.append(el('h3', 'ap-h', `${t.todos} · ${number(data.todosTotal)}`));
   const text = (todo: KnowledgeTodo) => todo.text.trim() || t.untitled;
-  const item = (todo: KnowledgeTodo, waits: KnowledgeTodo[] = []) => {
-    const row = el('li');
-    row.append(el('span', 'ap-knowledge-text', text(todo)));
-    if (waits.length) {
-      const names = waits.slice(0, NAMED).map(w => { const name = text(w); return name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name; });
-      if (waits.length > NAMED) names.push(t.more(number(waits.length - NAMED)));
-      row.append(testid(el('span', 'ap-note', t.waits(names.join(locale === 'zh-CN' ? '、' : ', '))), 'project-todo-waits'));
+  type Entry = { todo: KnowledgeTodo; waits?: KnowledgeTodo[] };
+  const rows = (group: 'ready' | 'blocked' | 'done', label: string, entries: Entry[]) => {
+    // Loose to-dos first, then each plan's together under its name, said once.
+    const byPlan = new Map<string | null, Entry[]>([[null, []]]);
+    for (const entry of entries) { const plan = entry.todo.planId !== null && planTitles.has(entry.todo.planId) ? entry.todo.planId : null; byPlan.set(plan, [...byPlan.get(plan) ?? [], entry]); }
+    const visible = new Set(shown(state, group, [...byPlan.values()].flat())), box = list(group, label);
+    for (const [plan, own] of byPlan) {
+      const items = own.filter(entry => visible.has(entry)).map(({ todo, waits }) => {
+        const item = el('li', 'ap-knowledge-item'), main = el('div', 'ap-knowledge-main');
+        main.append(el('span', 'ap-knowledge-text', text(todo)));
+        if (waits?.length) {
+          const names = waits.slice(0, NAMED).map(w => { const name = text(w); return name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name; });
+          if (waits.length > NAMED) names.push(t.more(number(waits.length - NAMED)));
+          main.append(testid(el('span', 'ap-note', t.waits(names.join(locale === 'zh-CN' ? '、' : ', '))), 'project-todo-waits'));
+        }
+        // The group's heading says the state in words.
+        item.append(statusMark(group, { decorative: true }), main);
+        return item;
+      });
+      if (!items.length) continue;
+      if (plan === null) { box.append(...items); continue; }
+      const cluster = el('li', 'ap-knowledge-cluster'), inner = el('ul', 'ap-knowledge-list');
+      inner.append(...items);
+      cluster.append(testid(el('span', 'ap-note', planTitles.get(plan)), 'project-todo-plan'), inner);
+      box.append(cluster);
     }
-    const plan = todo.planId === null ? undefined : planTitles.get(todo.planId);
-    if (plan) row.append(testid(el('span', 'ap-note', plan), 'project-todo-plan'));
-    return row;
+    return visible.size < entries.length ? [box, rest(vc, state, group, label, entries.length, t)] : [box];
   };
+  part.append(el('h3', 'ap-h', `${t.todos} · ${number(data.todosTotal)}`));
   if (groups.ready.length) {
     part.append(el('h4', 'ap-knowledge-group', `${t.ready} · ${number(groups.ready.length)}`));
     // OpenChamber takes an ID it does not know as met. With entries missing here, it may know more.
     const known = new Set(data.todos.map(x => x.id));
     if (data.coverage === 'partial' && groups.ready.some(x => x.dependsOn.some(id => !known.has(id)))) part.append(testid(el('p', 'ap-note', t.unknown), 'project-todos-unknown'));
-    part.append(...rows(vc, state, 'ready', t.ready, groups.ready, t, todo => item(todo)));
+    part.append(...rows('ready', t.ready, groups.ready.map(todo => ({ todo }))));
   }
-  if (groups.blocked.length) part.append(el('h4', 'ap-knowledge-group', `${t.blocked} · ${number(groups.blocked.length)}`), ...rows(vc, state, 'blocked', t.blocked, groups.blocked, t, b => item(b.todo, b.waits)));
-  if (groups.done.length) {
-    const title = el('h4', 'ap-knowledge-group'), fold = el('div'); fold.id = 'ap-project-todos-done'; fold.hidden = !state.done;
-    const toggle = testid(el('button', 'ap-fold-toggle'), 'project-todos-done');
-    toggle.type = 'button';
-    toggle.setAttribute('aria-expanded', String(state.done));
-    toggle.setAttribute('aria-controls', fold.id);
-    toggle.append(icon('chevron-down'), el('span', '', `${t.done} · ${number(groups.done.length)}`));
-    toggle.addEventListener('click', () => { state.done = !state.done; repaint(vc); });
-    title.append(toggle);
-    if (state.done) fold.append(...rows(vc, state, 'done', t.done, groups.done, t, todo => item(todo)));
-    part.append(title, fold);
-  }
+  if (groups.blocked.length) part.append(el('h4', 'ap-knowledge-group', `${t.blocked} · ${number(groups.blocked.length)}`), ...rows('blocked', t.blocked, groups.blocked));
+  if (groups.done.length) part.append(...fold(vc, state, 'todos', `${t.done} · ${number(groups.done.length)}`, () => rows('done', t.done, groups.done.map(todo => ({ todo })))));
   return part;
 }

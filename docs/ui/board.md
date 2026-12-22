@@ -27,11 +27,14 @@
 
 ## Project knowledge
 
-**Project knowledge** in the Plans menu shows one project's OpenChamber plans and to-dos in place of the plan detail, beside the reported plans. It is read-only: nothing can be created, ticked or synced. Nothing from it appears on the page until it is opened, except [From plan](plan-header.md#from-plan). The entry is absent without a listed project, during a search and when the host does not offer the reading.
+**Project knowledge** shows one project's OpenChamber plans and to-dos in place of the plan detail, beside the reported plans. It is read-only: nothing can be created, ticked or synced.
+
+- **Plans & to-dos** beside a project's name in the plan list opens it. It appears only for the project of the selected plan (on an empty board, of the host's folder) and only when that project has entries: other projects are not read to find out. Below 820 px, where the rows are hidden, the same entry stands under the chooser. **Project knowledge** in the Plans menu opens it for any project. Both are absent without a listed project, during a search and when the host does not offer the reading.
 
 - It opens on the project of the project filter, else of the selected plan, else of the host's folder, else the first one. **Project** switches; only the project shown is followed. Entries are never joined across projects: two checkouts of one repository return the same entries, and unrelated projects can reuse a `shared:` ID.
-- **Ready, Blocked, Done** follow OpenChamber: a to-do is blocked while any to-do in `dependsOn` is open, and an unknown ID counts as met. **Waits for** names the open ones. Done is folded at first.
-- A plan's steps are the plan file's own ticks and are worded that way. They never join a reported count. A plan without checkboxes has no count.
+- **Ready, Blocked, Done** follow OpenChamber: a to-do is blocked while any to-do in `dependsOn` is open, and an unknown ID counts as met. **Waits for** names the open ones. They use the task marks. A plan's to-dos stand together under its name.
+- To-dos come first; from 640 px of width the plans stand beside them. Done to-dos, and plans with every step ticked, are folded at first.
+- A plan's thin bar and count are the plan file's own ticks. The tooltip and the spoken text say so. They never join a reported count. A plan without checkboxes has neither.
 - An empty project is one line, and only when the host vouches for it. An incomplete list says so, with its numbers when they are known. Each group shows 20 entries, then **Show all**.
 - Opening it, or switching project, asks the host once, because it notices a plan edited as a file only when asked. Later edits of that kind can arrive late.
 - **Back to plans**, a chosen plan, a filter, search, Insights or OpenSpec closes it. Opening moves focus to its heading, Back to the Plans menu. Below 820 px it takes the place of the rows. The project and the open groups are kept only while it is open.
