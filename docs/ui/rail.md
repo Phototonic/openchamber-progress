@@ -22,7 +22,7 @@
 
 ## Rail footer bar
 
-Every plan view ends with one bar (`rail-footer`) with up to two entries: sub-agents, then Needs you. An entry follows its own presence rule; with neither, there is no bar. Temporary panels have no bar.
+Every plan view ends with one bar (`rail-footer`) with up to three entries: sub-agents, [workflows](workflow-runs.md), then Needs you. An entry follows its own presence rule; with none, there is no bar. Temporary panels have no bar.
 
 - **Entries** show counts with a plus for a lower bound. Without running work the words are **Nothing running now** or **None seen running**, never **0+**. Accessible names keep the parts apart.
 - **Sheets.** An entry opens a sheet above the bar. Opening one closes the other. The sheet scrolls inside itself and stays below the top of the rail and above the keyboard and bar. Before the bar is measured it is assumed to take half the free space, so the heading and Close stay on screen.

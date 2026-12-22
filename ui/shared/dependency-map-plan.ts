@@ -9,7 +9,12 @@ import { COPY, EN, mapCount, mapNumber } from './dependency-map-copy.ts';
 import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, mark, markOf, PAD, SVG } from './dependency-map-drawing.ts';
 import { planInspector } from './dependency-map-inspector.ts';
 import { readPlanMap, type DependencyMapViewInput } from './dependency-map-reading.ts';
+import { recovers } from './focus-handoff.ts';
 import type { ItemView } from './model.ts';
+import { partRecovery } from './notices.ts';
+
+/** Only a current map is a recovery: while it updates, or once it is unavailable, there is nothing to announce. */
+const MAP_RECOVERY = { ...partRecovery, heading: (root: HTMLElement) => root.querySelector('[data-testid="map-region"][data-current="true"]') ? partRecovery.heading!(root) : null };
 
 /** One frame's plan drawing on its canvas. */
 export function createPlanPaint(canvas: MapCanvas) {
@@ -45,7 +50,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     if (v.coarse) region.dataset.pointer = 'coarse';
 
     const listButton = (parent: Element) => button(parent, 'map-list', c.viewList, () => v.onList(v.selected), 'outline');
-    const retryButton = (parent: Element) => button(parent, 'map-retry', c.retry, v.onRetry, 'outline');
+    const retryButton = (parent: Element) => recovers(button(parent, 'map-retry', c.retry, v.onRetry, 'outline'), MAP_RECOVERY);
 
     // ── No diagram: loading, unavailable, not found, failed. View as list always stays reachable.
     if (!p) {

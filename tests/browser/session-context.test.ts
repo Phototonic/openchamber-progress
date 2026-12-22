@@ -11,7 +11,7 @@ import { countSupportLines, supportSummary, unknownFacts } from '../../ui/shared
 import { EMPTY_LIVE, LiveWorkspace, hostWorkContext, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { contextListScope, contextScope, pageListScope, NO_FILTERS, placeOf } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
 import { HEALTH, SRC, OTHER_SRC, plansPage, planPage, summary, setupRead, envelope, docRef } from './fixtures.ts';
 

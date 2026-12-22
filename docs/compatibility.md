@@ -18,7 +18,7 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 
 | Part | Version |
 | --- | --- |
-| OpenChamber | 2.10.2 or later. The installer enforces it. |
+| OpenChamber | 2.10.2 or later. An older one refuses the package and keeps the installed version; 2.8.2 does so with an [unclear message](setup.md#approve-new-permissions-after-an-update). |
 | OpenCode | 2.2.4 or later |
 | Build SDK | exactly `@openchamber/sdk` 2.10.2 |
 | Companion build | exactly `@opencode/plugin` 2.5.1 |
@@ -36,8 +36,8 @@ contributors are in [CONTRIBUTING.md](../CONTRIBUTING.md#local-development).
 
 ### Build SDK and host floor
 
-Both are 2.10.2, the first version whose project knowledge and workflow runs were tested here. When the
-SDK moves ahead of the floor again, compare its messages with the floor's schema and do not call a newer
+Both are 2.10.2, the first OpenChamber version that knows both the project knowledge and the workflow run
+permission. When the SDK moves ahead of the floor again, compare its messages with the floor's schema and do not call a newer
 feature without a fallback.
 
 ### Companion build newer than the oldest OpenCode
@@ -50,9 +50,9 @@ OpenChamber 2.10.2 itself is built with OpenCode 2.5.1 and also starts 2.2.4.
 ### Host release rehearsal
 
 [`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64 on
-2026-12-22 against `dev` source for 1.12.2, updating from 1.12.0, with official release builds and
-without a network, browser or model. **OpenChamber 2.8.2 with OpenCode 2.2.4** (the oldest pair) and
-**OpenChamber 2.9.0 with OpenCode 2.4.5** each passed all 17 checks: folder, ZIP and Git installers,
+2026-12-22 against a test build of the 1.13 source, numbered 1.13.0 and updating from 1.12.2, with official
+release builds and without a network, browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
+**OpenChamber 2.11.1 with OpenCode 2.6.6** each passed all 17 checks: folder, ZIP and Git installers,
 first install, update and uninstall on a running host, the native-only backend tests, and refusal of
 three damaged packages. The browser interface, desktop builds, Windows and macOS are not covered.
 
@@ -86,9 +86,15 @@ Both need OpenChamber 2.10.2 and one new approval; see
 [Approve new permissions after an update](setup.md#approve-new-permissions-after-an-update) and
 [Host permissions](contracts.md#host-permissions). Seen on isolated 2.10.2 web:
 
-- Approval is all or nothing. Until everything is approved, the host starts no part of the extension.
+- Approval is all or nothing. After the update the whole extension is off until the user approves it again:
+  no icon, board, service, companion or marks. The only sign is **Needs approval** on its card. To approve,
+  open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**.
 - Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
   they are not supported.
+- A run opens in the Workflows panel from the sidebar and beside the full page, which stays open. OpenChamber
+  refuses a run of another project than the open chat's, and any run while the full page covers a Workflows
+  panel docked at the bottom. **Open session** leads out of both.
+- After a restart of OpenChamber or OpenCode, a run can stay on Running with nothing working on it.
 - Changing one frame's project, session or server can end its subscriptions without a message.
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.
@@ -219,8 +225,16 @@ makes one scripted send. The bindings are fixture setup, not proof of discovery 
 
 To check refusal on a host below the floor, run
 `scripts/verify-host-package.ts <candidate-folder> --expect-refusal` with `AGENT_PROGRESS_HOST_MODULE`
-set to the older host's unmodified `install.js`. The folder and the ZIP must both get `host-too-old` with
-the declared floor, and nothing may be registered.
+set to the older host's unmodified `install.js`. The folder and the ZIP must both get exactly the refusal
+that version gives, and nothing may be registered:
+
+| Host | Refusal |
+| --- | --- |
+| 2.8.2 | `invalid-manifest` with its own list of permissions; it does not name a version |
+| 2.9.0 to 2.10.1 | `host-too-old` with `2.10.2` |
+
+The real 2.8.2 and 2.9.0 installers were run; the others were checked with their published SDK's manifest
+reader. [`host-refusal.ts`](../scripts/host-refusal.ts) holds these answers and rejects any other.
 
 ### Current native sub-agent regression
 
@@ -550,12 +564,15 @@ without a report. Restricted tools and unproved ancestry or source still get no 
 ### Session action
 
 The session action uses the open-mode panel item and needs no extra permission. It pins the clicked
-session after checking its source and location. The SDK gives no ID per click, so repeating the same
-action while the rail is open may not pin again until the host clears the item. OpenChamber 2.10.2 clears
-it when the rail closes. **Show current session** resets the scope without a host write or saved state.
+session after checking its source and location. OpenChamber clears the item when the rail
+closes, so opening the panel normally follows the current chat. While the rail stays open, **Show current
+session** is the way back. It resets the scope without a host write or saved state. The SDK gives no ID per
+click, so after that reset the same session's action looks like a repeat and does not pin again until the
+rail closes or another session's action is used. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
-resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK gives no supported destination.
+resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
+SDK can open one known run but not the Workflows list. A session's runs are opened from
+[Workflow runs](ui/workflow-runs.md).
 
 ### Labelled delegation rollback
 

@@ -3,7 +3,7 @@
 import type { HealthView, PlanDetail, PlanView, StoreRead } from './model.ts';
 import { checkedRelations, readDetail, readPlanHead, type DetailResult, type DetailSnapshot, type ReadFailure, type RelationFreshness, type ServiceHost } from './source.ts';
 import { delegationVersion } from './adapter.ts';
-import type { Surface, Loadable } from './app.ts';
+import type { Surface, Loadable } from './view-context.ts';
 
 type DelegationToken = PlanView['delegationToken'];
 /** Plans whose details and confirmed tokens stay cached after the reader leaves them. */

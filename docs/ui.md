@@ -7,9 +7,9 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | You are changing | Read |
 | --- | --- |
 | Refresh, polling, caches, repaint, focus restoration, storage, source trust, failure states, menus, overlays, test hooks | [Shared rules](ui/shared.md) |
-| Title line, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
+| Title line, **From plan**, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
 | Rail scope, plan choice, More menu, footer bar and sheets | [Right rail](ui/rail.md) |
-| Plan list, projects, Filters, Plans menu, Insights | [Board](ui/board.md) |
+| Plan list, projects, Filters, Plans menu, Insights, Plans & to-dos | [Board](ui/board.md) |
 | Search form, scope, results and freshness | [Board search](ui/search.md) |
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |
@@ -17,6 +17,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Document, Find, capture comparison, History, digests, Since you last looked | [Document and History](ui/document-history.md) |
 | Inbox membership and counts, Hide, blockers, device records | [Needs you and Blocked](ui/needs-you.md) |
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
+| OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
 | Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
@@ -42,7 +43,8 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 
 | Module in `ui/shared` | Role |
 | --- | --- |
-| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh, when to paint, and the `ViewSpec`/`ViewContext` contract |
+| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh and when to paint |
+| `view-context.ts` | The types between a surface and the frame: `ViewSpec`, `ViewContext` and the parts they name |
 | `plan-details.ts`, `plan-documents.ts`, `plan-activity.ts`, `plan-cleanup.ts`, `summary-preview.ts`, `setup-status.ts` | One job of the frame each: its state, limits and disposal |
 | `paint-hold.ts`, `reading-continuity.ts`, `focus-handoff.ts`, `focus-targets.ts` | What a repaint must not disturb |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |
@@ -55,6 +57,8 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `plan-card.ts` | Which plan a report card in the chat opens |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
+| `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
+| `workflow-runs*.ts` | The runs of the session on screen: state, then rail sheet and board line |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
@@ -86,3 +90,12 @@ Plans recorded in the project's main folder are not affected.
 - `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list.
 - A project ID encodes the project's folder path. Never put one in a handoff, an export, a log, a URL or
   stored state, and never show the host's own error message.
+
+`project-knowledge.ts` holds the frame's one knowledge watch (`vc.knowledge`; Work Status has none). After each
+paint the frame asks the view's `wantKnowledge` for the project on screen.
+
+- The subscription carries only the first 200 plans and to-dos. A longer project is read page by page before
+  anything is shown, and again after a change, at most once per ordinary refresh. If that read fails, the
+  last full one stays as not current, or the first page as incomplete.
+- `projectOf` places a session. After a restart it keeps the same session's project until the host's list is back.
+- Open a plan with `openPlan` only. It says once why OpenChamber did not open it.

@@ -82,7 +82,7 @@ button{font:inherit}
 .ap-fraction span{color:var(--oc-muted)}
 /* The kit progress look (SDK mountProgress): a 6px pill groove 6% of the text colour, pill fills.
    Ours keeps three static segments with 2px gaps; done is the kit's finished green. */
-.ap-seg{display:flex;height:6px;border-radius:9999px;overflow:hidden;background:color-mix(in srgb,var(--oc-fg) 6%,transparent)}
+.ap-seg{display:flex;height:6px;border-radius:9999px;overflow:hidden;background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 6%,transparent))}
 .ap-seg>i{display:block;height:100%;min-width:3px;border-radius:9999px}
 .ap-seg>i+i{margin-left:2px}
 .ap-seg [data-k="done"]{background:var(--oc-success)}
@@ -397,7 +397,7 @@ html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scrol
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
 .ap-sub-line>summary::-webkit-details-marker{display:none}
-.ap-sub-line>summary::before{content:'›';flex:none;width:10px;color:var(--oc-muted);font-size:15px;line-height:1}
+.ap-sub-line>summary::before{content:'›';flex:none;width:10px;color:var(--oc-muted);font-size:15px;line-height:1;text-align:center;transform-origin:50% 58%}
 .ap-sub-line[open]>summary::before{transform:rotate(90deg)}
 .ap-sub-line>summary:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px;border-radius:4px}
 .ap-sub-line-title{flex:none}
@@ -507,8 +507,12 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-return button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 /* Work Status keeps the card short: no leading icon, update ranges or per-change note (the rail shows them). */
 .ap[data-surface="status"] :is(.ap-return-line>.ap-icon:first-child,.ap-return-range,.ap-return-per-change){display:none}
-.ap[data-surface="status"] .ap-return-line{padding:4px 6px}
+.ap[data-surface="status"] .ap-return{margin-bottom:4px;border-radius:8px;background:color-mix(in srgb,var(--oc-fg) 5%,transparent)}
+.ap[data-surface="status"] .ap-return-line{padding:5px 6px;font-size:calc(12rem/14);line-height:calc(16rem/14)}
+.ap[data-surface="status"] .ap-return-text{font-weight:400}
 .ap[data-surface="status"] .ap-return-details{gap:6px;padding:6px}
+.ap[data-surface="status"] :is(.ap-return-plan-title,.ap-return-plan-counts){font-size:calc(12rem/14);line-height:calc(16rem/14)}
+.ap[data-surface="status"] .ap-return-plan-title{font-weight:400}
 .ap[data-surface="status"] .ap-return-plan-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-return-line,.ap-return-actions button){min-height:44px}html:not([data-device-pointer="fine"]) .ap-return-line{align-items:center}html:not([data-device-pointer="fine"]) .ap-return-line>.ap-icon{margin-top:0}}
 @media(forced-colors:active){.ap-return{border:1px solid CanvasText}.ap-return-line>.ap-icon{color:CanvasText}.ap-return-details{border-top-color:CanvasText}}
@@ -787,65 +791,60 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-census-calm .ap-sub-summary{flex:1 1 auto}
 .ap-warn-list{display:flex;flex-direction:column;gap:3px;padding:0}
 .ap-warn-list>li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
-/* Rail and board: the muted "Partial" cue, last in the counts' row; it expands the routine coverage
-   notes inline below the header. Neutral now; a later tone can key off a data attribute. */
-.ap-sub-cue{position:relative;display:inline-flex;align-items:center;gap:2px;flex:none;max-width:100%;min-height:20px;padding:0 3px 0 7px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-muted-surface,transparent);color:var(--oc-muted);font:inherit;font-size:11px;font-weight:500;line-height:18px;cursor:pointer}
-.ap-sub-cue:hover{background:var(--oc-hover);color:var(--oc-fg)}
-.ap-sub-cue[aria-expanded="true"]{background:var(--oc-selection,var(--oc-hover));color:var(--oc-selection-fg,var(--oc-fg))}
-.ap-sub-cue>.ap-icon{width:12px;height:12px}
-.ap-sub-cue[aria-expanded="true"]>.ap-icon[data-icon="chevron-down"]{transform:rotate(180deg)}
-/* A recording gap that needs attention: the warning tone and a triangle; muted otherwise. */
-.ap-sub-cue[data-tone="warning"]{padding-left:5px;border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
-.ap-sub-cue[data-tone="warning"]:hover,.ap-sub-cue[data-tone="warning"][aria-expanded="true"]{background:color-mix(in srgb,var(--oc-warning) 24%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
-.ap-census .ap-sub-cue:focus-visible{border-radius:999px}
-@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible{outline:2px solid Highlight;outline-offset:1px}}
 
 /* Status section */
 /* Work Status is auto-height inside the sidebar: the host owns gutters and scrolling. */
 html[data-oc-surface="status"]{scrollbar-gutter:auto}
 /* The section sits on a surface the host paints (a card in newer versions), so it adds no background of its own. */
 html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:transparent}
-.ap[data-surface="status"]{padding:4px 0 10px;gap:8px}
-/* Work Status base primitives. The surface-scoped five-row rules below put the
-   position picker beside the title and the fraction beside the bar. */
-.ap-status-plan{display:flex;flex-direction:column;gap:6px;min-width:0}
-/* A short title shares its line with the picker and badge; a long title takes the full width,
-   with the remaining controls wrapping below rather than reserving a column. */
-.ap-status-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;min-width:0}
-.ap-status-title{font-weight:600;line-height:1.35;min-width:0;overflow-wrap:anywhere}
+/* Sizes follow the host's own Work Status rows. The frame's rem is the host's 14px text step, so
+   N px in the host is Nrem/14 here and follows the reader's interface size. */
+.ap[data-surface="status"]{--ap-row:calc(26rem/14);--ap-line:calc(18rem/14);--ap-text:calc(13rem/14);--ap-note:calc(11rem/14);--ap-note-line:calc(16rem/14);padding:0;gap:0;font-size:var(--ap-text);line-height:var(--ap-line)}
+.ap-status-plan{display:flex;flex-direction:column;min-width:0}
+/* The title takes two lines at most beside the position picker. */
+.ap-status-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.ap-status-title{flex:1;min-width:0;margin:calc((var(--ap-row,26px) - var(--ap-line,18px))/2) 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.ap-status-pick{flex:none}
 /* A 24 x 24 px target (WCAG 2.2 target size). */
-.ap-status-pick .oc-sdk-trigger{height:24px;min-width:24px;padding:0 4px}
+.ap-status-pick .oc-sdk-trigger{height:var(--ap-row,26px);min-width:24px;padding:0 4px;font-size:inherit}
 /* A wrapped title can put the trigger midway down a short auto-height frame. Keep the
    fixed popup inside that frame even when neither side of the trigger has enough room. */
 .ap-status-pick .oc-sdk-popup{top:8px!important;max-height:calc(100vh - 16px)}
-.ap-status-head>span:not(.ap-status-title){align-self:start}
-.ap-status-progress{gap:6px}
-.ap-status-counts{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;min-width:0;font-size:12px}
-.ap-status-fraction{font-variant-numeric:tabular-nums}
-.ap-child-progress{min-width:0;overflow-wrap:anywhere;color:var(--oc-muted);font-size:11.5px;font-variant-numeric:tabular-nums}
-.ap-status-fraction strong{font-size:13px;font-weight:600}
-.ap-status-fraction .ap-done-mark{width:12px;height:12px;margin-right:4px;vertical-align:-2px}
-/* Informational chips here: mark, count and word inline, no pill (nothing to press) */
-.ap-status-counts .ap-state-chip{min-height:0;padding:0;border:0;gap:4px;font-size:12px}
-.ap-status-counts .ap-state-chip .ap-mark{width:12px;height:12px}
-.ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
-.ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
-/* Work Status has no side padding (the host owns its gutters): roster lines keep inside the frame */
-
-/* Five-row Work Status only; rail and board keep their existing layout. */
-.ap[data-surface="status"] .ap-status-head{flex-wrap:nowrap;align-items:start}
-.ap[data-surface="status"] .ap-status-title{flex:1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.ap[data-surface="status"] .ap-status-pick{flex:none}
-.ap[data-surface="status"] .ap-status-progress{flex-direction:row;align-items:center;gap:8px}
+.ap[data-surface="status"] .oc-sdk-option-label{font-size:var(--ap-text)}
+.ap[data-surface="status"] .oc-sdk-option-hint{font-size:var(--ap-note)}
 /* The state word and fraction lead the row; the bar keeps a visible minimum and a long
    translated word wraps inside the row instead of adding one. */
-.ap[data-surface="status"] .ap-status-progress>.ap-seg{flex:1;min-width:28px}
-.ap[data-surface="status"] .ap-status-counts{flex:0 1 auto;gap:0 6px}
-.ap-status-word{font-weight:500;color:var(--oc-fg);line-height:1.35;min-width:0;overflow-wrap:anywhere}
-.ap[data-surface="status"] .ap-status-fraction:not([data-total="0"]){white-space:nowrap}
-.ap[data-surface="status"] .ap-status-activity{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-.ap[data-surface="status"] .ap-status-activity button{font:inherit;min-height:24px}
-.ap[data-surface="status"] .ap-note{margin:0}
+.ap-status-progress{flex-direction:row;align-items:center;gap:8px;min-height:var(--ap-row)}
+.ap-status-counts{display:flex;flex:0 1 auto;flex-wrap:wrap;align-items:center;gap:0 8px;min-width:0}
+.ap-status-word{min-width:0;color:var(--oc-muted);overflow-wrap:anywhere}
+.ap-status-fraction{font-variant-numeric:tabular-nums}
+.ap-status-fraction strong{font-weight:inherit}
+.ap-status-fraction:not([data-total="0"]){white-space:nowrap}
+.ap-status-fraction:not([data-total="0"],[data-all-done]) .ap-muted{color:inherit}
+.ap-status-fraction .ap-done-mark{width:12px;height:12px;margin-right:4px;vertical-align:-2px}
+.ap-child-progress{min-width:0;overflow-wrap:anywhere;color:var(--oc-muted);font-size:var(--ap-note);line-height:var(--ap-note-line);font-variant-numeric:tabular-nums}
+/* The host's meter: a 4px groove, a step of the text colour. */
+.ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 8%,transparent)}
+[data-oc-theme="dark"] .ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 14%,transparent)}
+.ap-status-progress>.ap-seg{flex:1;min-width:28px;height:4px}
+.ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
+.ap-status-activity{padding:calc((var(--ap-row) - var(--ap-line))/2) 0;color:var(--oc-muted);overflow-wrap:anywhere}
+.ap-status-activity .ap-link{margin:-3px 0;padding:3px 0;font:inherit;text-decoration-style:solid}
+.ap[data-surface="status"] :is(.ap-note,[data-testid="status-stale-time"]){margin:0 0 4px;color:var(--oc-muted);font-size:var(--ap-note);line-height:var(--ap-note-line)}
+/* The host's row action: a quiet 18px pill. The clear border above and below makes it a 24px target. */
+.ap[data-surface="status"] .oc-sdk-btn[data-size]{height:auto;min-height:24px;padding:1px 6px;border:0 solid transparent;border-width:3px 0;border-radius:9999px;background:var(--oc-hover) padding-box;box-shadow:none;color:var(--oc-muted);font-size:var(--ap-note);line-height:var(--ap-note-line);white-space:normal;text-align:start}
+.ap[data-surface="status"] .oc-sdk-btn[data-size]:hover{color:var(--oc-fg)}
+.ap[data-surface="status"] [data-testid="stale-banner"]{display:flex;flex-wrap:wrap;align-items:center;gap:0 6px}
+@media(pointer:coarse){.ap[data-surface="status"] .oc-sdk-btn[data-size]{min-height:36px;border-width:6px 0}.ap[data-surface="status"] .ap-return-actions .oc-sdk-btn[data-size]{min-height:44px;border-width:10px 0}}
+@media(forced-colors:active){.ap-status-progress>.ap-seg{height:6px}.ap[data-surface="status"] :is(.oc-sdk-btn,.ap-return-actions .oc-sdk-btn)[data-size]{border-width:1px}}
+/* No plan, no session or setup: a title row, its note and its action. */
+.ap[data-surface="status"] .ap-section{gap:0}
+.ap[data-surface="status"] .ap-section>p:first-child{margin:calc((var(--ap-row) - var(--ap-line))/2) 0}
+/* A notice with its action, like the host's callout. */
+.ap[data-surface="status"] .oc-sdk-banner{gap:4px 8px;margin-bottom:4px;padding:6px 8px;border:0}
+.ap[data-surface="status"] .oc-sdk-banner-title{font-size:var(--ap-text);line-height:var(--ap-line)}
+.ap[data-surface="status"] .oc-sdk-banner-body{font-size:var(--ap-note);line-height:var(--ap-note-line)}
 /* Page */
 /* Each plan view fills the same detail column. */
 .ap[data-surface="page"]{padding:18px 22px 22px;gap:18px;max-width:2400px;margin:0 auto}

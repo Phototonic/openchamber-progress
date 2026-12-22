@@ -1,7 +1,10 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
-import { startView, type ViewContext } from '../shared/app.ts';
+import { startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
+import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansLink, projectPlansOffered, projectPlansProject, projectPlansView, showingProjectPlans } from './project-plans.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';
@@ -13,9 +16,10 @@ import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
-import { planProject } from '../shared/live.ts';
+import { planProject, projectFor } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentLine } from '../shared/census-view.ts';
+import { runName, workflowLine } from '../shared/workflow-runs-view.ts';
 import type { PlanView, SearchHitView } from '../shared/model.ts';
 import { resolveLanguage } from '../shared/i18n.ts';
 import { ALL, coverageGap, NO_FILTERS, pageListScope, placeOf, projectsFor, searchFilterOptions, type Filters, type Option } from '../shared/scope.ts';
@@ -157,7 +161,7 @@ function searchPlan(vc: ViewContext<Ui>, v: SearchViewState): PlanView | null {
   return heldPlan && heldPlan.run === v.run && heldPlan.key === request.key ? heldPlan.plan : null;
 }
 function selectedPlan(vc: ViewContext<Ui>) {
-  if (showingInsights(vc)) return null;
+  if (showingInsights(vc) || showingProjectPlans(vc)) return null;
   const v = searching(vc);
   return v ? searchPlan(vc, v) : vc.read ? boardPlan(vc) : null;
 }
@@ -239,7 +243,7 @@ startView<Ui>({
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
   prepareUi: (vc) => {
-    if (showingInsights(vc)) return null;
+    if (showingInsights(vc) || showingProjectPlans(vc)) return null;
     const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
     const settling = plan ? viewChoice.identify(viewReadingKey(vc, readingScope(vc), plan)).pending : false;
     let decision = resolveDefaultView(viewChoice, vc, readingScope(vc), plan);
@@ -248,6 +252,11 @@ startView<Ui>({
     return vc.ui.tab === tab ? null : { tab };
   },
   scope: (_ctx, ui) => ({ ...pageListScope(ui.filters), archived: ui.archived ? 'only' : 'exclude' }),
+  // The session that coordinates the plan on screen. Another installation's session IDs mean nothing here.
+  workflowSession: vc => {
+    const plan = vc.read && !vc.openspec?.checked && !showingInsights(vc) ? selectedPlan(vc) : null;
+    return plan && trusted(plan, vc.env) ? plan.ownerSessionId || null : null;
+  },
   actionPlan: selectedPlan,
   cancelCandidate: vc => {
     const plan = selectedPlan(vc);
@@ -335,6 +344,9 @@ startView<Ui>({
     // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
     if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
     if (previous.archived !== next.archived) resetBoard();
+    // Any use of the list or its controls goes back to the reported plans.
+    const library = (u: Ui) => JSON.stringify([u.archived, u.filters, u.search?.key ?? null, u.insightsPage ?? null, u.selected, u.reveal]);
+    if (library(previous) !== library(next)) closeProjectPlans();
     if (linked && next.selected !== linked.key) linked = null;
     const scope = (u: Ui) => JSON.stringify([u.selected,u.tab,u.archived,u.filters,u.search?.key ?? null]);
     if (scope(previous) !== scope(next)) { captures.retire(); reporting.retire(); }
@@ -347,6 +359,7 @@ startView<Ui>({
     const own = p && trusted(p, vc.env) ? planProject(p.ownerSessionId, p.directory, live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(vc.read.plans, live, vc.directory, vc.env.boundSource)])];
   },
+  wantKnowledge: knowledgeProject,
   wantDetails: (vc) => {
     if (isSearching(vc)) { const request = search.selectedPlan(); return request && request.key === vc.ui.selected ? [request] : []; }
     // The selected plan's header/legend uses complete detail in all four views, including when
@@ -394,6 +407,8 @@ startView<Ui>({
     // While the stage board or a change is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
     // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
     const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
+    if (openspecShown) closeProjectPlans();
+    const knowledge = showingProjectPlans(vc);
     shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
     boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
@@ -461,10 +476,11 @@ startView<Ui>({
     if (openspec) { openSpecBoard(root, vc, openspec); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
     if (insights) { root.append(insightsPage(vc, heading => libraryHead(vc, heading), p => openHistory(vc, p))); footer(root, vc, null); return; }
-    if (empty) {
+    if (empty && !knowledge) {
       const head = libraryHead(vc); if (head) root.append(head);
       root.append(cleanupNotice(vc));
       root.append(emptyBlock('empty-state', ui.archived ? t.noArchived : t.noPlans, ui.archived ? t.archivedHelp : t.plansHelp));
+      const entry = projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id), true); if (entry) root.append(entry);
       footer(root, vc, null);
       return;
     }
@@ -475,7 +491,7 @@ startView<Ui>({
     }
 
     const visible = derivedBoard(vc).plans;
-    const plan = boardPlan(vc);
+    const plan = knowledge ? null : boardPlan(vc);
     const b = boardFor(vc);
     // An explicit selection of a plan inside a closed Finished fold opens that fold once (never on polls).
     if (ui.reveal && ui.reveal !== b.reveal) {
@@ -485,12 +501,19 @@ startView<Ui>({
     const board = el('div', `ap-board${selection.mode ? ' ap-selecting' : ''}`);
     board.dataset.retainKey = 'board';
     const chooser = plan ? boardChooser(vc, plan, visible) : null;
-    if (chooser) board.classList.add('ap-has-chooser');
-    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading));
+    // Without a chooser the narrow board hides its rows only here: Back leads to them.
+    if (chooser || knowledge) board.classList.add('ap-has-chooser');
+    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading),
+      project => !selection.mode && project.startsWith('p:') ? projectPlansLink(vc, project.slice(2), id => openKnowledge(vc, id)) : null,
+      knowledge ? `p:${projectPlansProject()}` : null);
+    // The narrow board hides the project rows, so the entry stands under the chooser there.
+    const entry = knowledge || selection.mode ? null : projectPlansLink(vc, knowledgeProject(vc), id => openKnowledge(vc, id), true);
+    if (entry) list.querySelector('.ap-plan-list-head')?.after(entry);
     board.append(list);
     const detail = testid(el('section', 'ap-detail'), 'plan-detail');
     detail.setAttribute('aria-label', t.detail);
-    if (plan) detailPane(detail, vc, plan, filters.session);
+    if (knowledge) detail.append(projectPlansView(vc, () => { closeProjectPlans(); vc.handoff({ to: 'plans-trigger' }); vc.setUi({}); }));
+    else if (plan) detailPane(detail, vc, plan, filters.session);
     else detail.append(derivedBoard(vc).quietExcluded ? quietEmpty(vc) : emptyBlock('filtered-empty', t.noMatch, t.chooseLocation));
     board.append(detail);
     root.append(board);
@@ -742,6 +765,7 @@ function preserveQuietSwitch(previous: HTMLElement, next: HTMLElement) {
 
 /** Insights paints neither the plan rows nor the cleanup panel, so actions that need them return to the list first. */
 function leaveInsights(vc: ViewContext<Ui>) {
+  closeProjectPlans();
   if (showingInsights(vc)) vc.setUi({ insightsPage: null });
 }
 
@@ -773,6 +797,7 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const cleanup = vc.health?.planCleanup === 1 && !!vc.read;
   const insights = !!vc.read && vc.health?.planInsights === 1 && !vc.ui.search;
   const items: MoreMenuItem[] = [], runs = new Map<string, () => void>();
+  const openspec = vc.openspec?.available ? vc.openspec : null;
   const epoch = boardEpoch, busy = vc.cleanup.pending || !!vc.failure;
   // Select plans and Tidy act on the list and its panel, which the Insights page does not paint: they leave it first.
   const add = (id: string, label: string, run: () => void, extra: Partial<MoreMenuItem> = {}) => {
@@ -789,8 +814,15 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
     const active = showingInsights(vc);
     add('insights', insightLabels[vc.env.locale].title, () => vc.setUi({ insightsPage: active ? null : 0 }), { testId: 'board-insights', checked: active });
   }
+  if (projectPlansOffered(vc)) {
+    const active = showingProjectPlans(vc), entry = projectPlansEntry(vc.env.locale);
+    add('project-plans', entry.label, () => {
+      if (active) { closeProjectPlans(); vc.setUi({}); return; }
+      const project = derivedBoard(vc).filters.project;
+      openKnowledge(vc, project.startsWith('p:') ? project.slice(2) : null);
+    }, { testId: 'board-project-plans', checked: active, description: entry.description });
+  }
   // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
-  const openspec = vc.openspec?.available ? vc.openspec : null;
   if (openspec) {
     const text = openspec.entryText(vc.env.locale);
     add('openspec', text.entry, () => { if (openspec.checked) openspec.close(); else openspec.show(openspec.defaultDirectory(vc.directory)); }, { testId: 'board-openspec', checked: openspec.checked, description: text.hint });
@@ -951,6 +983,14 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
   vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: nextReveal() });
 }
 
+/** Opens one of the lines under the plan and goes there: a sub-agent's workflow run, or a run's sub-agents. */
+function unfold(line: 'workflow-line' | 'subagent-line') {
+  const details = document.querySelector<HTMLDetailsElement>(`details[data-testid="${line}"]`);
+  if (!details) return;
+  details.open = true;
+  details.querySelector('summary')!.focus();
+}
+
 /** One selected plan's views (board browsing and search alike). */
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
@@ -960,6 +1000,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
   const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
+  const { workflows } = vc;
   planPane(detail, vc, plan, {
     view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),
     pending: viewChoice.current.pending, shell, map: boardMap, mapShown: ui.tab === 'map', switchable: true, scope: readingScope(vc), compareSession,
@@ -987,7 +1028,12 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     roster: () => census && vc.read ? subagentLine({
       surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
       runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
+      workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => unfold('workflow-line') } : undefined,
     }) : null,
+    workflows: roster => workflows && workflowLine(workflows, env, {
+      subagents: new Set([...roster?.querySelectorAll<HTMLElement>('[data-session]') ?? []].map(card => card.dataset.session!)), showSubagents: () => unfold('subagent-line'),
+      announce: text => vc.announce(text, vc.currentContext), offerSession: true,
+    }),
   });
 }
 
@@ -1087,10 +1133,32 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
   return picker;
 }
 
+/** The one project whose OpenChamber plans the board follows: the one its view shows, else the selected plan's, else on an empty board the host's. */
+function knowledgeProject(vc: ViewContext<Ui>): string | null {
+  if (showingProjectPlans(vc)) return projectPlansProject();
+  const plan = selectedPlan(vc);
+  if (plan) return planOrigin(vc, plan);
+  return vc.read && !vc.ui.search && emptyBoard(vc) ? projectFor(vc.directory ?? '', vc.live)?.id ?? null : null;
+}
+function openKnowledge(vc: ViewContext<Ui>, project: string | null) {
+  const own = knowledgeProject(vc);
+  leaveInsights(vc);
+  if (vc.openspec?.checked) vc.openspec.close();
+  openProjectPlans(vc, [project, own, projectFor(vc.directory ?? '', vc.live)?.id]);
+  vc.handoff({ to: 'project-plans-heading' });
+  vc.setUi({});
+}
+
+/** The project of the selected plan's main session, while that session is known to be this OpenCode's own. */
+function planOrigin(vc: ViewContext<Ui>, plan: PlanView | null) {
+  return plan && vc.read && trusted(plan, vc.env) ? vc.knowledge?.projectOf(plan.ownerSessionId, plan.directory, vc.live) ?? null : null;
+}
+
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
   const t = copy(vc.env.locale);
   return shell.paint(root, vc, plan, {
     board: true, scope: readingScope(vc), picker: null, archived: vc.ui.archived,
+    origin: plan ? sessionPlanLink(vc, plan.ownerSessionId, planOrigin(vc, plan)) : null,
     // While searching, the list is not re-read: only the selection's freshness row is current.
     ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },

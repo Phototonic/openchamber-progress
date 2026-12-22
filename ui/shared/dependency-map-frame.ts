@@ -1,7 +1,7 @@
 // The production frame of a plan's map on the board and the rail: reads the picture, owns the layout, the
 // controller and the view, and measures the attached canvas.
 import type { RunRequest } from '../../shared/subagent-runs.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { assignmentStates } from './assignment-state.ts';
 import type { Census } from './census.ts';
 import { el, recordedLabel, testid } from './components.ts';

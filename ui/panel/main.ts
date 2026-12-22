@@ -1,8 +1,9 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { button, el, narrowSurface, testid } from '../shared/components.ts';
-import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
+import { button, el, narrowSurface, testid, trustedSource } from '../shared/components.ts';
+import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
 import { planPane } from '../shared/plan-pane.ts';
 import { planPicker } from '../shared/plan-header.ts';
@@ -10,6 +11,7 @@ import { peopleBlock } from '../shared/plan-links.ts';
 import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
@@ -20,6 +22,7 @@ import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
+import { railWorkflows, runName, WORKFLOW_ENTRY, WORKFLOW_SHEET } from '../shared/workflow-runs-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { warningLine } from '../shared/primitives.ts';
@@ -28,6 +31,7 @@ import { CARD_COPY, cardProblem } from '../shared/plan-card.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
@@ -86,8 +90,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
   vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
+  // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
+  if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
-    railActions: chooser,
+    railActions: chooser, origin: plan ? origin : null,
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
@@ -214,6 +221,11 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
   return (control, reason, request) => {
     const key = control.closest<HTMLElement>('[data-testid]')!.dataset.testid!;
     seen.add(key);
+    const landing = {
+      current, heading: (root: HTMLElement) => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
+      notice: key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc),
+    };
+    recovers(control, landing);
     const last = visit.attempts.get(key);
     if (last) last.reason = reason.textContent ?? '';
     if (last?.state === 'busy') {
@@ -227,12 +239,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
       if (!current() || visit.attempts.get(key)?.state === 'busy') return;
       const attempt: RetryAttempt = { state: 'busy', reason: reason.textContent ?? '' };
       visit.attempts.set(key, attempt);
-      const notice = key === 'needs-you-device-retry' ? deviceRecoveredNotice(vc) : recoveredNotice(vc);
-      if (document.activeElement === control) vc.handoff({
-        current: () => current() && attempt.state !== 'failed',
-        heading: root => root.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(root),
-        notice, quiet: true,
-      });
+      if (document.activeElement === control) vc.handoff({ ...landing, current: () => current() && attempt.state !== 'failed', quiet: true });
       vc.setUi({});
       const settle = (ok: boolean | null) => {
         if (!current() || visit.attempts.get(key) !== attempt) return;
@@ -240,8 +247,7 @@ function footerRetry(vc: ViewContext<Ui>, visit: NonNullable<typeof footerVisit>
         if (ok === null) visit.attempts.delete(key);
         else vc.announce(locale => {
           if (!ok) return `${RETRY_COPY[locale].failed} ${attempt.reason}`;
-          const target = document.querySelector<HTMLElement>(`[data-testid="${entry}"]`) ?? recoveredHeading(document.body);
-          return notice(target ?? document.body, locale);
+          return landing.notice(landing.heading(document.body) ?? document.body, locale);
         }, current);
         vc.setUi({});
       };
@@ -271,6 +277,12 @@ startView<Ui>({
     const presentation = decision.view;
     return vc.ui.presentation === presentation ? null : { presentation };
   },
+  // Under a plan that another session or setup leads, the selected session's runs would look like that plan's: they stay away.
+  workflowSession: vc => {
+    if (vc.mentionReading || vc.progressContext || !vc.session) return null;
+    const plan = current(vc);
+    return !plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env) ? vc.session.id : null;
+  },
   actionPlan: current,
   forgetPlans: (keys, ui, vc) => {
     selectionGeneration++;
@@ -298,6 +310,7 @@ startView<Ui>({
     const own = session ? planProject(session.id, directory ?? '', live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(read.plans, live, directory)])];
   },
+  wantKnowledge: originProject,
   wantDetails: (vc) => { const p = current(vc); return p ? [p] : []; },
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
@@ -373,7 +386,7 @@ startView<Ui>({
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
         if (problem) root.append(resetAction(vc, language, el('div', 'ap-row')));
-        else button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
+        else recovers(button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc)), readRecovery);
       }
       leaveFooter(vc);
       return;
@@ -455,13 +468,20 @@ startView<Ui>({
     const parts: FooterPart[] = [];
     const visit = footerVisit ??= { reading: vc.overlay.reading, attempts: new Map() };
     const retries = new Set<string>();
+    const { workflows } = vc;
+    let subagents: ReadonlySet<string> = new Set();
     if (shown && session && verified) {
       const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
+        workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => { vc.overlay.open({ id: WORKFLOW_SHEET, kind: 'sheet', opener: 'subagent-entry' }); } } : undefined,
       }, vc.overlay, footerRetry(vc, visit, 'subagent-entry', retries));
-      if (sub) parts.push(sub);
+      if (sub) { parts.push(sub); subagents = sub.sessions; }
     }
+    if (workflows) parts.push(railWorkflows(workflows, env, vc.overlay, {
+      subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); },
+      announce: text => vc.announce(text, vc.currentContext), offerSession: !!vc.progressAction,
+    }));
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
     // session or account starts it again and retires replies still in flight.
     const inbox = vc.inbox && railInbox(vc.inbox, env, {
@@ -514,6 +534,21 @@ function choosePlan(vc: ViewContext<Ui>, key: string) {
   selectionGeneration++;
   vc.setUi({ selected: key });
   if (vc.session) { recentSelection.set(vc.session.id, key); void vc.storage.set(storeKey(vc.session.id), key).catch(() => {}); }
+}
+
+/**
+ * The session **From plan** speaks for: the shown plan's main session, which need not be the selected one, else the selected
+ * one. None while a plan is read by its own address, for a clicked session still being checked, or for another setup's plan.
+ */
+function originSession(vc: ViewContext<Ui>) {
+  if (!vc.read || !vc.session || vc.mentionReading || vc.progressContext) return null;
+  const plan = current(vc);
+  if (!plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env)) return { id: vc.session.id, directory: vc.directory ?? '' };
+  return trustedSource(plan, vc.env) ? { id: plan.ownerSessionId, directory: plan.directory } : null;
+}
+function originProject(vc: ViewContext<Ui>) {
+  const from = originSession(vc);
+  return from && vc.knowledge ? vc.knowledge.projectOf(from.id, from.directory, vc.live) : null;
 }
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
