@@ -153,6 +153,8 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
   return hint === 'coarse' || hint === 'fine' ? hint : null;
 };
 /** Smallest rail canvas kept when the room above the footer bar is smaller still. */
+/** Controls on the canvas: a press on one is never a background press. */
+const MAP_CONTROL = 'button,a,select,input,textarea,summary';
 const RAIL_MAP_FLOOR = 96;
 const MAP_FRAME_PADDING = 32;
 const railRoom = (occupied: string, footerFallback = '-100dvh') =>
@@ -913,17 +915,27 @@ export function createDependencyMapView(): DependencyMapView {
     }
     const b = binding(); if (b && gestureOf(e.pointerId)) b.dispatch({ type: 'pointer-end', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, cancelled: e.type !== 'pointerup' });
   };
+  /** Empty canvas: not a card or another control on it. */
+  const onBackground = (target: EventTarget | null) => !!viewportNode?.contains(target as Node) && !(target as Element).closest(MAP_CONTROL);
+  const onPress = () => { binding()?.dispatch({ type: 'press' }); };
+  // The canvas's own listener takes a background tap's click. One that lands anywhere else activates nothing.
+  const onClick = (e: MouseEvent) => {
+    if (!e.detail || onBackground(e.target)) return;
+    if (binding()?.dispatch({ type: 'click', pointerId: (e as PointerEvent).pointerId, background: false })) { e.preventDefault(); e.stopImmediatePropagation(); }
+  };
   const onFocusIn = (e: FocusEvent) => { const t = e.target as Element | null; if (t?.closest) { binding()?.focusOwner(!!t.closest('[data-testid="map-region"],[data-map-focus-owner]')); binding()?.dispatch({ type: 'canvas-focus', id: t.closest<HTMLElement>('[data-testid="map-viewport"] button[data-task]')?.dataset.task ?? null }); } };
   const onBlur = () => binding()?.focusOwner(false);
   function listen(doc: Document) {
     if (listening === doc) return;
     unlisten(); listening = doc;
     doc.addEventListener('pointermove', onMove); doc.addEventListener('pointerup', onEnd); doc.addEventListener('pointercancel', onEnd);
+    doc.addEventListener('pointerdown', onPress, true); doc.addEventListener('click', onClick, true);
     doc.addEventListener('focusin', onFocusIn); doc.defaultView?.addEventListener('blur', onBlur);
   }
   function unlisten() {
     const doc = listening; if (!doc) return; listening = null;
     doc.removeEventListener('pointermove', onMove); doc.removeEventListener('pointerup', onEnd); doc.removeEventListener('pointercancel', onEnd);
+    doc.removeEventListener('pointerdown', onPress, true); doc.removeEventListener('click', onClick, true);
     doc.removeEventListener('focusin', onFocusIn); doc.defaultView?.removeEventListener('blur', onBlur);
   }
 
@@ -1010,7 +1022,7 @@ export function createDependencyMapView(): DependencyMapView {
     // Other controls inside the canvas (Show all tasks) keep their own touch behaviour.
     viewport.addEventListener('pointerdown', e => {
       const bb = binding(); if (!bb) return;
-      const control = (e.target as Element).closest('button,a,select,input,textarea,summary');
+      const control = (e.target as Element).closest(MAP_CONTROL);
       const touch = e.pointerType === 'touch';
       if (touch) {
         if (control && !control.classList.contains('ap-map-card')) return;
@@ -1024,6 +1036,7 @@ export function createDependencyMapView(): DependencyMapView {
       suppressTap = false;
       bb.dispatch({ type: 'pointer-down', pointerId: e.pointerId, point: { x: e.clientX, y: e.clientY }, background: !control, primary: e.isPrimary && e.button === 0 && !e.ctrlKey && !e.metaKey });
     });
+    viewport.addEventListener('click', e => { if (e.detail && onBackground(e.target)) binding()?.dispatch({ type: 'click', background: true }); });
     viewport.addEventListener('lostpointercapture', e => {
       // Root replacement detaches this node: that loss is rebound, not a gesture end. Only the
       // canvas's own capture counts: a card losing a finger's implicit capture to the canvas bubbles here.

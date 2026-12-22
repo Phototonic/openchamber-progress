@@ -64,6 +64,8 @@ let contextSession: string | null | undefined;
 let contextAuthority = '';
 let contextAction = false;
 let selectionGeneration = 0;
+/** A stored choice that arrived while the plan picker was open: applied once the picker closes, unless retired. */
+let restoredChoice: { key: string; generation: number } | null = null;
 /** The rail hosts the full map itself (the host can't open the board from here). View as list stays in this frame. */
 const viewChoice = new DefaultViewChoice();
 const chooseView = (vc: ViewContext<Ui>, mode: DetailView) => { const plan = current(vc); if (plan && vc.session) viewChoice.choose(viewReadingKey(vc, `rail:${vc.session.id}`, plan), mode); vc.setUi({ presentation: mode }); };
@@ -260,6 +262,8 @@ startView<Ui>({
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
   prepareUi: (vc) => {
+    const restored = restoredChoice; restoredChoice = null;
+    if (restored) queueMicrotask(() => { if (restored.generation === selectionGeneration) vc.setUi({ selected: restored.key }); });
     const plan = current(vc), scope = `rail:${vc.session?.id ?? ''}`;
     const settling = plan ? viewChoice.identify(viewReadingKey(vc, scope, plan)).pending : false;
     let decision = resolveDefaultView(viewChoice, vc, scope, plan);
@@ -326,6 +330,9 @@ startView<Ui>({
     void vc.storage.get(storeKey(id)).then((v) => {
       if (typeof v !== 'string' || generation !== selectionGeneration) return;
       recentSelection.set(id, v);
+      // Repainting for it would close a picker the reader just opened and lose their place in it. A
+      // background change waits for an open picker (startView), and `prepareUi` then applies the choice.
+      if (document.querySelector('[data-testid="plan-selector"] [aria-expanded="true"]')) { restoredChoice = { key: v, generation }; vc.invalidate(); return; }
       // The context snapshot may predate the reset above. The generation, not that snapshot,
       // tells us whether this restore can still apply.
       vc.setUi({ selected: v });

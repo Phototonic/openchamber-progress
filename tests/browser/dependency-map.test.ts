@@ -152,13 +152,13 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     records.push('two-inflight-transports-single-latest-candidate');
     // Execute the existing rail's real scope/preference owner, with only SDK/DOM mounts stubbed.
     // No map UI or alternate preference owner is introduced for this test.
-    let railSpec: any, choosePlan: (key: string) => void = () => {}, preferenceReads = 0;
+    let railSpec: any, choosePlan: (key: string) => void = () => {}, preferenceReads = 0, pickerOpen = false, invalidated = 0;
     const preferences: ((value: string) => void)[] = [];
     const node = () => ({ dataset: {}, append() {}, prepend() {}, after() {} });
     const components = new Proxy({}, { get: (_target, name) => name === 'ProgressShell' ? class { paint() { return false; } reconcile() {} reset() {} settingsButton() { return node(); } switchView() { return node(); } } : name === 'planPicker' ? (options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; return node(); } : name === 'testid' ? (n: unknown) => n : name === 'failureFacts' ? () => [] : () => node() });
     runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText, { exports: {}, require: (name: string) => {
+    }).outputText, { exports: {}, queueMicrotask, document: { querySelector: () => pickerOpen ? {} : null, addEventListener() {} }, require: (name: string) => {
       if (name === '@openchamber/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
       if (name.endsWith('/app.ts')) return { startView: (spec: unknown) => { railSpec = spec; } };
       if (name.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
@@ -190,6 +190,7 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
       env: { boundSource: null, now: Date.now() }, quiet: { hide: true },
       planActivity: () => null, returnSummary: () => null,
       storage: { get: () => { preferenceReads++; return new Promise<string>(resolve => preferences.push(resolve)); }, set: async () => {} },
+      invalidate: () => { invalidated++; }, detailResult: () => null, health: null, ctx: {},
       setUi: (patch: unknown) => { vc.ui = { ...vc.ui, ...patch as object }; }, detail: () => null, summary: () => null, document: () => null,
       overlay: { reading: null, current: () => null, close: () => false } };
     railSpec.onContext(vc); railSpec.paint(node(), vc); choosePlan(otherPlan.key);
@@ -210,6 +211,16 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     assert.equal(preferenceReads, beforeOrdinary + 1, 'ordinary opening of the same session restores normal preferences');
     preferences.shift()!('foreign/same-plan'); await tick();
     assert.equal(railSpec.actionPlan(vc).key, c.plan.key, 'stale or foreign saved keys cannot select an absent source');
+    // A stored choice that arrives while the picker is open waits for it to close; a manual choice retires it.
+    for (const manual of [false, true]) {
+      vc.session = { id: manual ? 'open-2' : 'open-1' }; railSpec.onContext(vc); railSpec.paint(node(), vc);
+      const before = vc.ui.selected, count = invalidated; pickerOpen = true;
+      preferences.shift()!(otherPlan.key); await tick();
+      assert.equal(vc.ui.selected, before, 'nothing repaints under the open picker'); assert.equal(invalidated, count + 1);
+      if (manual) choosePlan(c.plan.key);
+      pickerOpen = false; railSpec.prepareUi(vc); await tick();
+      assert.equal(vc.ui.selected, manual ? c.plan.key : otherPlan.key);
+    }
     records.push('actual-rail-action-saved-choice', 'actual-rail-action-to-ordinary-preference-restore', 'actual-rail-stale-foreign-choice-fallback');
     if (process.env.EVIDENCE) { mkdirSync(process.env.EVIDENCE, { recursive: true }); writeFileSync(`${process.env.EVIDENCE}/results.json`, JSON.stringify({ fixture: MAP_FIXTURE_VERSION, runtime: process.version, passed: true, checks: records, graphRequests: graphCalls(), detailRequests: routes.filter(p => p === '/v1/plan').length, note: 'Real disposable HTTP; semantic mismatch and HTTP faults explicitly injected. No rendered map or rail preference UI integration claimed.' }, null, 2) + '\n'); }
   } finally { map.dispose(); server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); f.cleanup(); }
