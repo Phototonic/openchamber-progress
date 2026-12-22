@@ -553,9 +553,14 @@ without a report. Restricted tools and unproved ancestry or source still get no 
 The session action uses the open-mode panel item and needs no extra permission. It pins the clicked
 session after checking its source and location. OpenChamber clears the item when the rail
 closes, so opening the panel normally follows the current chat. While the rail stays open, **Show current
-session** is the way back. It resets the scope without a host write or saved state. The SDK gives no ID per
-click, so after that reset the same session's action looks like a repeat and does not pin again until the
-rail closes or another session's action is used. This limit has no upstream issue.
+session** is the way back.
+
+From 2.10 the host ties the open rail to the clicked session: `ready.session` names that session, not the
+visible chat, until the rail is opened normally again. The SDK has no other source for the visible chat. The
+button therefore calls `openSurface` for this panel, which OpenChamber documents as opening it the way its
+rail icon does; on 2.10.2 and 2.11.1 that ends the tie and sends the visible chat. The call acts on the
+pinned session's own project. If another project is on screen, it succeeds without effect, and the panel
+tells the user to close and reopen it. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. There is no link to Workflows, because the
 SDK can open one known run but not the Workflows list.

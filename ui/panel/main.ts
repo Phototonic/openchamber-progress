@@ -471,14 +471,15 @@ startView<Ui>({
 });
 
 const scopeCopy = {
-  en: { label: 'Progress for selected session', mention: 'This plan was opened from a mention.', reset: 'Show current session', done: 'Showing the current session' },
-  ru: { label: 'Прогресс выбранной сессии', mention: 'Этот план открыт из упоминания.', reset: 'Показать текущую сессию', done: 'Показана текущая сессия' },
-  'zh-CN': { label: '所选会话的进度', mention: '此计划是从提及中打开的。', reset: '显示当前会话', done: '正在显示当前会话' },
+  en: { label: 'Progress for selected session', mention: 'This plan was opened from a mention.', reset: 'Show current session', done: 'Showing the current session', held: 'To follow the active chat, close and reopen this panel.' },
+  ru: { label: 'Прогресс выбранной сессии', mention: 'Этот план открыт из упоминания.', reset: 'Показать текущую сессию', done: 'Показана текущая сессия', held: 'Чтобы видеть текущий чат, закройте и снова откройте панель.' },
+  'zh-CN': { label: '所选会话的进度', mention: '此计划是从提及中打开的。', reset: '显示当前会话', done: '正在显示当前会话', held: '要跟随当前聊天，请关闭并重新打开此面板。' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 /**
  * The pinned scope of an action or citation, with its explicit local way back (also while the target is
- * checking, unavailable or invalid). Focus that was on the reset goes to the resulting state's heading.
+ * checking, unavailable or invalid). Focus that was on the reset goes to the resulting state's heading, or to
+ * the way out when the host kept the pin; only the first says that the current session is shown.
  */
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
@@ -488,9 +489,17 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {
-      vc.handoff({ heading: (root) => recoveredHeading(root) ?? root.querySelector<HTMLElement>('[role="alert"] button'), notice: (_heading, locale = language) => scopeCopy[locale].done });
+      vc.handoff({
+        heading: (root) => root.querySelector<HTMLElement>('[data-testid="session-action-held"]') ?? recoveredHeading(root) ?? root.querySelector<HTMLElement>('[role="alert"] button'),
+        notice: (heading, locale = language) => heading?.dataset.testid === 'session-action-held' ? '' : scopeCopy[locale].done,
+      });
       reset();
     }, 'ghost');
+  } else if (vc.progressHeld) {
+    const held = testid(el('span', '', copy.held), 'session-action-held');
+    held.tabIndex = -1;
+    held.setAttribute('role', 'status');
+    line.append(held);
   }
   return line;
 }

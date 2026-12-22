@@ -36,11 +36,13 @@ export interface ViewContext<U> {
   /** Point read of the clicked plan, independent of the active session's reading. */
   mentionReading?: Loadable<Extract<DetailResult, { ok: true }>>;
   /**
-   * Panel only, while a session action pins the scope: return to the host's current session in this
-   * frame. A pending hand-off requested just before it survives the transition; replays of the same
-   * delivered item are then ignored until the host delivers a different or cleared item.
+   * Panel only, while an item pins the scope: return to the chat on screen, by asking the host when its own
+   * session is the pinned one. A pending hand-off requested just before it survives the transition. After a
+   * local reset, replays of the same item are ignored until the host delivers a different or cleared one.
    */
   progressReset?: () => void;
+  /** The host kept the pin when asked to end it: only closing and reopening the panel follows the visible chat again. */
+  progressHeld?: boolean;
   health: HealthView | null;
   /** Data for the current scope only (null while that scope is loading or not configured). */
   read: StoreRead | null;

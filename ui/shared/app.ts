@@ -23,6 +23,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 import { el, refreshLabels, type Env } from './components.ts';
 import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel } from './live.ts';
+import { PANEL_SURFACE_ID } from './config.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem } from './session-context.ts';
 import type { HealthView, PlanView, StoreRead } from './model.ts';
 import { RecentMemory, RefreshGate } from './refresh.ts';
@@ -124,6 +125,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   const sessionAction = () => item.kind === 'target' || item.kind === 'invalid';
   /** Delivered item the user explicitly reset away from in this frame; never stored. */
   let resetItem: string | null = null;
+  /** The host's own session is the pinned one, or unknown: a local reset would show nothing else. */
+  const tied = () => item.kind === 'invalid' || item.kind === 'target' && (!hostSession || hostSession.id === item.target.id);
+  /** The pin the host was asked to end, and the pin it did not end (see resetProgress). */
+  let releasing: string | null = null, heldPin: string | null = null;
   let itemBeforeReady = false;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
@@ -738,6 +743,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const partGeneration = details.generation;
     const canReadPart = () => !disposed && partGeneration === details.generation && currentScope() !== null && readScope === scopeKey(currentScope());
     const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
+    const held = pinned !== null && pinned === heldPin && tied();
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
       device: ctx?.device,
@@ -754,7 +760,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       openLinkedWorkUrl: openWebUrl,
     };
     const view: ViewContext<U> = {
-      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: sessionAction(), progressReset: pinned ? () => resetProgress(pinned) : undefined,
+      host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: sessionAction(), progressReset: pinned && !held ? () => resetProgress(pinned) : undefined, progressHeld: held,
       mentionReading: item.kind !== 'mention' ? undefined : !mentionDetail ? { state: 'loading' } :
         mentionDetail.ok ? { state: 'ready', value: mentionDetail } : { state: 'error', failure: mentionDetail.failure },
       health, read: readScope === scopeKey(currentScope()) ? read : null,
@@ -1030,12 +1036,31 @@ export function startView<U>(spec: ViewSpec<U>) {
       resetItem = null;
     }
     if (key === JSON.stringify(item) && !(item.kind === 'mention' && mentionDetail?.ok === false)) return;
+    const released = releasing !== null && next.kind === 'ordinary';
     item = next;
-    if (ctx) changeItem();
+    releasing = heldPin = null;
+    // The host ended the pin as this frame's reset asked: keep the hand-off that activation requested.
+    if (ctx) { if (released) handoffs.keepThrough(changeItem); else changeItem(); }
   };
-  /** Explicit local return to the host's current session: frame-local, no host or store write. */
+  /**
+   * Explicit return to the chat on screen; no store write. From OpenChamber 2.10 a session action ties the open rail to
+   * the clicked session, which `ready.session` then names, so a local reset would only show that session again. Opening
+   * this panel as its rail icon does ends the tie: the host then sends the visible chat and no item. It does not for a
+   * pin from another project, although it answers the call; the pin then stays, and the view says how to leave it.
+   */
   const resetProgress = (pinned: string) => {
     if (disposed || !ctx || spec.surface !== 'panel' || item.kind === 'ordinary' || JSON.stringify(item) !== pinned) return;
+    if (tied()) {
+      if (releasing === pinned) return;
+      releasing = pinned;
+      const answered = () => {
+        if (disposed || releasing !== pinned) return;
+        releasing = null; heldPin = pinned;
+        versions.ctx++; schedule();
+      };
+      void host.openSurface(PANEL_SURFACE_ID).then(answered, answered);
+      return;
+    }
     resetItem = pinned;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.

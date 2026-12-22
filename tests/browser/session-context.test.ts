@@ -69,7 +69,10 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
     if (q.path === '/v1/history') return response({ ...envelope(), data: [], nextCursor: null });
     return response({ error: 'not-found' }, 404);
   };
-  const host = { serviceRequest: (q: GuestRequest) => { requests.push(q); return handler(q); }, storage: {
+  const openedSurfaces: string[] = [];
+  /** What the host does when this panel asks to be opened as its rail icon opens it. */
+  let openPanel = async () => {};
+  const host = { openSurface: async (id: string) => { openedSurfaces.push(id); await openPanel(); }, serviceRequest: (q: GuestRequest) => { requests.push(q); return handler(q); }, storage: {
     get: async (key: string, options?: { scope: string }) => { storageCalls.push(key); if (key !== 'interface-language.v1') return undefined; languageStorage.push({ op: 'get', key, scope: options?.scope }); return languageValue; },
     set: async (key: string, value: unknown, options?: { scope: string }) => { storageCalls.push(key); if (key === 'interface-language.v1') { languageStorage.push({ op: 'set', key, scope: options?.scope }); await languageWrite; languageValue = value; } },
     delete: async () => {},
@@ -103,7 +106,7 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
       commitInfoPaint(root: object) { assert.equal(view(), root, 'dispose previous handles after root replacement'); infoPaints.push({ kind: 'commit', root }); real.commitInfoPaint(root); },
     }),
   } });
-  return { page, send: guest.send, requests, paints, contexts, languageStorage, storageCalls,
+  return { page, openedSurfaces, onOpenPanel: (run: () => Promise<void>) => { openPanel = run; }, send: guest.send, requests, paints, contexts, languageStorage, storageCalls,
     get setupRetirements() { return setupRetirements; },
     live: guest.live.set,
     tick: (ms: number) => page.reach(ms),
@@ -399,13 +402,57 @@ test('reset leaves unavailable, checking, invalid and no-current-session pins wi
       assert.equal(c.vc.progressAction, true, mode); assert.equal(typeof c.vc.progressReset, 'function', mode);
       if (mode !== 'no-session') assert.equal(c.vc.progressContext, mode, mode);
       const mark = c.requests.length;
+      // Without a target, or without a host session to compare, only the host can say what is on screen.
+      c.onOpenPanel(async () => c.ready(mode === 'no-session' ? null : 'B'));
       c.vc.progressReset!(); await settle();
+      assert.equal(c.openedSurfaces.length, mode === 'invalid' || mode === 'no-session' ? 1 : 0, mode);
       assert.equal(c.vc.progressAction, false, mode); assert.equal(c.vc.progressContext, null, mode);
       assert.equal(c.requests.slice(mark).some(q => q.query?.session === 'A'), false, `${mode}: no pinned read is needed`);
       if (mode === 'no-session') {
         assert.equal(c.vc.session, null); assert.equal(c.vc.read, null, 'ordinary no-session state, no substitute');
         assert.equal(c.requests.slice(mark).some(q => q.path === '/v1/plans'), false);
       } else { assert.equal(c.vc.session?.id, 'B', mode); assert.deepEqual(c.vc.read?.plans, [], mode); }
+    } finally { c.stop(); }
+  }
+});
+
+test('a pin the host itself holds is ended by the host, then the panel follows the chat and can pin again', async () => {
+  const c = controller();
+  try {
+    // From 2.10 the open rail is tied to the clicked session: the host names A although B is on screen.
+    c.live(actionLive()); c.ready('A', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
+    const answer = deferred<void>();
+    c.onOpenPanel(() => answer.promise);
+    const pressed = c.vc;
+    pressed.progressReset!(); pressed.progressReset!(); await settle();
+    assert.deepEqual(c.openedSurfaces, ['plugin:agent-progress-probe'], 'asked once');
+    assert.equal(c.vc.progressAction, true, 'still pinned until the host says so'); assert.equal(c.vc.session?.id, 'A');
+    c.ready('B'); answer.resolve(); await settle();
+    assert.equal(c.vc.progressAction, false); assert.equal(c.vc.progressReset, undefined); assert.equal(c.vc.progressHeld, false);
+    assert.equal(c.vc.session?.id, 'B', 'the chat on screen'); assert.deepEqual(c.vc.read?.plans, []);
+    c.send('session', { id: 'A' }); await settle(); assert.equal(c.vc.session?.id, 'A', 'chat switches are followed again');
+    c.ready('B', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
+    assert.equal(c.vc.progressAction, true, 'the same session can be opened again'); assert.equal(c.vc.session?.id, 'A');
+  } finally { c.stop(); }
+});
+
+test('a pin the host keeps stays pinned and the reset is not offered again', async () => {
+  for (const mode of ['answered', 'refused']) {
+    const c = controller();
+    try {
+      c.live(actionLive()); c.ready('A', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
+      assert.equal(c.vc.progressHeld, false, mode);
+      c.onOpenPanel(async () => { if (mode === 'refused') throw new Error('UNSUPPORTED'); });
+      c.vc.progressReset!(); await settle();
+      assert.equal(c.vc.progressAction, true, mode); assert.equal(c.vc.session?.id, 'A', mode); assert.equal(c.vc.read?.plans[0]?.id, 'P-A', mode);
+      assert.equal(c.vc.progressReset, undefined, mode); assert.equal(c.vc.progressHeld, true, mode);
+      // Retained snapshots change nothing; a host session other than the pin makes the reset useful again.
+      c.ready('A', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle(); assert.equal(c.vc.progressHeld, true, mode);
+      c.send('session', { id: 'B' }); await settle(); assert.equal(typeof c.vc.progressReset, 'function', mode); assert.equal(c.vc.progressHeld, false, mode);
+      c.send('session', { id: 'A' }); await settle(); assert.equal(c.vc.progressHeld, true, mode);
+      // Closing and reopening the panel: no item, the chat on screen. A later pin starts afresh.
+      c.ready('B'); await settle(); assert.equal(c.vc.progressAction, false, mode); assert.equal(c.vc.session?.id, 'B', mode);
+      c.ready('A', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle(); assert.equal(typeof c.vc.progressReset, 'function', mode);
     } finally { c.stop(); }
   }
 });
@@ -418,6 +465,7 @@ test('a reset handle from an earlier pin cannot reset a newer target or an ordin
     c.send('item', progressAction('B')); await settle();
     old.progressReset!(); await settle();
     assert.equal(c.vc.progressAction, true, 'newer target stays pinned'); assert.equal(c.vc.session?.id, 'B');
+    c.onOpenPanel(async () => c.ready('B'));
     const pinnedB = c.vc; pinnedB.progressReset!(); await settle();
     c.send('session', { id: 'A' }); await settle(); assert.equal(c.vc.session?.id, 'A');
     pinnedB.progressReset!(); await settle();
@@ -444,6 +492,13 @@ test('focus on the reset control is handed to the resulting ordinary heading onc
     c.setFocus(true, 'outside');
     c.live(actionLive(['A', 'B', 'C'])); await settle();
     assert.equal(c.page.root.contains(c.page.document.activeElement), false, 'ordinary refreshes do not take focus again');
+    // The host's own answer keeps the hand-off too.
+    c.send('item', null); await settle();
+    c.ready('A', '/fixture/Alpha', 'fixture', undefined, progressAction()); await settle();
+    c.setFocus(true, 'control');
+    c.vc.handoff({ heading: root => root.querySelector<HTMLElement>('[data-testid="empty-state"]') });
+    c.onOpenPanel(async () => c.ready('B')); c.vc.progressReset!(); await settle();
+    assert.equal(c.vc.session?.id, 'B'); assert.equal(c.page.document.activeElement.dataset.testid, 'empty-state', 'the host-ended pin hands focus on as well');
   } finally { c.stop(); }
 });
 

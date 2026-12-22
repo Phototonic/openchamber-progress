@@ -29,6 +29,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 A mention adds a plan's recorded progress to your message. Type `@` and a plan title or ID in the composer, then choose a row. A chip with a short code and the plan title appears in the draft.
 
 - Click the chip to see the plan's current progress in the Agent Progress panel. Choose **Show current session**, or switch chats, to return.
+- **Open Agent Progress**, in the session menu's **Export** submenu, shows that session in the panel and keeps it there when you switch chats. Choose **Show current session** to follow your chats again. If the session belongs to another project, that may not work: the panel then asks you to close and reopen it.
 - The message carries the progress as it was when you chose the plan. Delete the chip to leave it out.
 - The link in the draft opens this page. It is not a copy of your plan, and it gives nobody access to it.
 - If the plan cannot be read, the panel says so and tries again.
