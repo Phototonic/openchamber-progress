@@ -26,8 +26,9 @@ const LINE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 
 /**
  * Task and readiness states a mark can show. Recorded statuses keep their own names; `ready` and
  * `waiting` are the readiness classes of an active plan's pending task (recorded prerequisites only).
+ * `unknown` is a state that was asked for and could not be told.
  */
-export type MarkStatus = 'pending' | 'working' | 'blocked' | 'done' | 'skipped' | 'ready' | 'waiting';
+export type MarkStatus = 'pending' | 'working' | 'blocked' | 'done' | 'skipped' | 'ready' | 'waiting' | 'unknown';
 
 /** One distinct shape per state, so colour is never the only difference. */
 const MARK_SHAPES: Record<MarkStatus, Part[]> = {
@@ -38,6 +39,7 @@ const MARK_SHAPES: Record<MarkStatus, Part[]> = {
   skipped: [['circle', { cx: 8, cy: 8, r: 6.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '2.4 2' }], ['path', { d: 'M5.2 8h5.6', ...LINE, 'stroke-width': 1.6 }]],
   ready: [RING, ['path', { d: 'M6.7 5.3v5.4L10.8 8z', fill: 'currentColor' }]],
   waiting: [RING, ['path', { d: 'M8 5.1V8l1.9 1.3', ...LINE, 'stroke-width': 1.4 }]],
+  unknown: [['circle', { cx: 8, cy: 8, r: 6.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '2.4 2' }], ['path', { d: 'M6.4 6.5a1.6 1.6 0 1 1 2.4 1.4c-.5.3-.8.6-.8 1.1', ...LINE, 'stroke-width': 1.3 }], ['circle', { cx: 8, cy: 10.9, r: 0.8, fill: 'currentColor' }]],
 };
 
 /**
@@ -52,11 +54,12 @@ export const MARK_LABEL: Record<MarkStatus, string> = {
   skipped: 'Skipped',
   ready: 'Ready to start',
   waiting: 'Waiting on earlier tasks',
+  unknown: 'Unknown',
 };
 const LABELS: Record<InterfaceLanguage, { marks: Record<MarkStatus, string>; actions: string }> = {
   en: { marks: MARK_LABEL, actions: 'Plan actions' },
-  ru: { marks: { pending: 'Не начата', working: 'В работе', blocked: 'Заблокирована', done: 'Выполнена', skipped: 'Пропущена', ready: 'Готова к началу', waiting: 'Ждёт предыдущие задачи' }, actions: 'Действия с планом' },
-  'zh-CN': { marks: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过', ready: '已就绪', waiting: '等待前置任务' }, actions: '计划操作' },
+  ru: { marks: { pending: 'Не начата', working: 'В работе', blocked: 'Заблокирована', done: 'Выполнена', skipped: 'Пропущена', ready: 'Готова к началу', waiting: 'Ждёт предыдущие задачи', unknown: 'Неизвестно' }, actions: 'Действия с планом' },
+  'zh-CN': { marks: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过', ready: '已就绪', waiting: '等待前置任务', unknown: '未知' }, actions: '计划操作' },
 };
 
 /** Plain interface icons (never status). Decorative unless given a name. */

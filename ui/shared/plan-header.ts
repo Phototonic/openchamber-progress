@@ -187,14 +187,16 @@ function listFilterToggle(filter: ListFilter, locale: string) {
   return b;
 }
 
-export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter) {
+/** `only`: the views of a reading that is not a plan, with the group's own name. */
+export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter, only?: { modes: readonly DetailView[]; label: string }) {
   const language = resolveLanguage('auto', locale);
   const names = { en: ['Map', 'List', 'Plan view'], ru: ['Карта', 'Список', 'Вид плана'], 'zh-CN': ['依赖图', '列表', '计划视图'] }[language];
   const box = testid(el('div', 'ap-surface-view-switch'), 'plan-view');
-  box.setAttribute('role', 'group'); box.setAttribute('aria-label', names[2]!);
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', only?.label ?? names[2]!);
   const t = shellCopy(locale);
   const documentLabel = { en: 'Document', ru: 'Документ', 'zh-CN': '文档' }[language];
   for (const [mode, label] of [['map', names[0]!], ['list', names[1]!], ['document', documentLabel], ['history', t.history]] as const) {
+    if (only && !only.modes.includes(mode)) continue;
     const holder = button(box, `plan-view-${mode}`, label, () => change(mode), view === mode ? 'outline' : 'ghost');
     const b = holder.querySelector('button')!;
     b.setAttribute('aria-pressed', String(view === mode)); b.setAttribute('data-map-focus-owner', '');

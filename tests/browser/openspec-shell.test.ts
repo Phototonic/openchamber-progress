@@ -795,7 +795,7 @@ test('the indicator is shown beside the stage board or a change only for an inco
   assert.equal(incompleteZeroShown(root(false), { model: { availability: 'unsupported', complete: false } }, false), false);
   assert.equal(incompleteZeroShown(root(false), null, false), false);
   const app = read('ui/shared/app.ts');
-  assert.match(app, /openspec\?\.checked \? incompleteZeroShown\(root, vc\.inbox, !!vc\.read\?\.truncated\) : !root\.querySelector\('\.ap-surface-panel'\)/);
+  assert.match(app, /openspec\?\.checked \|\| beads\?\.checked \? incompleteZeroShown\(root, vc\.inbox, !!vc\.read\?\.truncated\) : !root\.querySelector\('\.ap-surface-panel'\)/);
 });
 
 // --- the rail's More menu -----------------------------------------------------------------------------------
