@@ -60,6 +60,19 @@ test('only a session with runs has a panel, and a restart registers for the sess
   h.runs.follow('M', EMPTY_LIVE); await flush(); h.runs.dispose(); await flush(); assert.deepEqual(h.open, []);
 });
 
+test('a new account, store or binding ends the runs read before, and a reply to them, for the same session too', async () => {
+  const h = start({ M: [run('old')] });
+  h.runs.follow('M', EMPTY_LIVE); await flush();
+  let done = 0; h.runs.panel()!.open('old', () => { done++; });
+  const before = h.changes(); h.answers.M = [run('new')]; h.runs.reset();
+  assert.equal(h.runs.panel(), null, 'gone at once'); assert.equal(h.changes(), before + 1, 'and repainted');
+  h.opens[0]!.settle('NOT_FOUND'); await flush(); assert.equal(done, 0);
+  h.runs.follow('M', EMPTY_LIVE); await flush();
+  assert.deepEqual(h.runs.panel()!.data.runs.map(r => r.id), ['new']); assert.equal(h.runs.panel()!.refused, null);
+  assert.deepEqual(h.open, ['M']); assert.deepEqual(h.asked, ['M', 'M']);
+  h.runs.dispose(); await flush(); assert.deepEqual(h.open, []);
+});
+
 test('a session the host does not know is asked again once each time it is listed', async () => {
   const h = start({ M: 'NOT_FOUND' });
   const paint = async (l: LiveSnapshot) => { h.runs.follow('M', l); await flush(); };
