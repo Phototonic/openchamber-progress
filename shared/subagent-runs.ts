@@ -9,12 +9,12 @@ import { LIVE_DELEGATION_LIMIT, dispatchLabel, installLabelledIntents, installLa
 /** Sub-agent runs revision 1. Neither a run nor a claim is task-report authority. */
 export const RUN_LIMITS = Object.freeze({ parent:1024, total:16384, candidates:256, candidateAdoptionMs:300000, observationEpochs:32, jobs:64, claims:256, intents:LIVE_DELEGATION_LIMIT, page:50, dtoBytes:4096, responseBytes:262144, queryBytes:16384, cursorBytes:4096, traversal:2000, depth:32, calls:64, elapsedMs:10000 });
 export type RunBinding = { sourceId:string|null; verified:boolean };
-export type RunState = 'unknown'|'running'|'succeeded'|'failed'|'interrupted';
-export type RunReason = 'user'|'shutdown'|'superseded'|'inactivity'|'unknown';
+type RunState = 'unknown'|'running'|'succeeded'|'failed'|'interrupted';
+type RunReason = 'user'|'shutdown'|'superseded'|'inactivity'|'unknown';
 export interface RunRequest { storeId:string; binding:RunBinding; source:string; root:string; plan?:string; cleanupRev?:number; view?:'useful'|'history'; cursor?:string }
 export interface ReconcileRequest { storeId:string; binding:RunBinding; source:string; root:string; token?:string }
 export interface DismissLossRequest { storeId:string; binding:RunBinding; source:string; root:string; observedLossSequence:number }
-export interface LossNotice { sequence:number; lastLossAt:number|null; dismissedThrough:number; attention:boolean }
+interface LossNotice { sequence:number; lastLossAt:number|null; dismissedThrough:number; attention:boolean }
 export interface DismissLossReply {
   protocolVersion:2; schemaVersion:2; runFormat:2; storeId:string; sourceBinding:RunBinding; source:string; root:string;
   revision:number; readAt:number; capture:RunRead['capture']; acknowledgedLossSequence:number; coalesced:boolean;
@@ -38,7 +38,7 @@ function parseRunBody(text:string,allowed:string[]):Record<string,any> {
 }
 export function parseReconcileBody(text:string):ReconcileRequest {return parseRunBody(text,['storeId','binding','source','root','token']) as ReconcileRequest;}
 export function parseDismissLossBody(text:string):DismissLossRequest {return parseRunBody(text,['storeId','binding','source','root','observedLossSequence']) as DismissLossRequest;}
-interface StoredRunRow {
+export interface StoredRunRow {
   id:string; kind:'dispatch'|'historical-session'; source:string; parentSessionId:string; childSessionId:string|null;
   tool:'subagent'|'task'|null; agent:string|null; description:string|null;
   dispatch:{ messageId:string; callId:string; at:number }|null;
@@ -64,8 +64,8 @@ export interface RunRead {
 }
 export interface DispatchKey { source:string; parent:string; message:string; call:string }
 export interface ExecutionObservation { source:string; child:string; id:string; sequence:number; at:number; state:Exclude<RunState,'unknown'>; errorType:string|null; interruptionReason:RunReason|null }
-interface StartEvidence { event:ExecutionObservation; epochs:number[]; ambiguous?:boolean }
-interface Candidate { start:ExecutionObservation|null; end:ExecutionObservation|null; startEpoch?:number; endEpoch?:number; startEpochs?:number[]; endEpochs?:number[]; startEvidence?:Record<string,StartEvidence>; ambiguous?:boolean }
+export interface StartEvidence { event:ExecutionObservation; epochs:number[]; ambiguous?:boolean }
+export interface Candidate { start:ExecutionObservation|null; end:ExecutionObservation|null; startEpoch?:number; endEpoch?:number; startEpochs?:number[]; endEpochs?:number[]; startEvidence?:Record<string,StartEvidence>; ambiguous?:boolean }
 export interface RecoveryJob { source:string; root:string; generation:number; claim:string; requestId:string }
 
 const versionOne:Record<string,string> = {
@@ -88,9 +88,9 @@ const versionOne:Record<string,string> = {
   runs_progress_change:'CREATE TRIGGER runs_progress_change AFTER UPDATE ON plans BEGIN UPDATE runs_format SET revision=revision+1 WHERE singleton=1; END',
 };
 const normalized=(s:string)=>s.trim().replace(/\s+/g,' ');
-const integer=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0;
-const obj=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const timestamp=(v:unknown):v is number=>integer(v)&&v<=8_640_000_000_000_000;
+export const integer=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0;
+export const obj=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+export const timestamp=(v:unknown):v is number=>integer(v)&&v<=8_640_000_000_000_000;
 const definitions:Record<string,string>={...versionOne,runs_format:'CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)), last_loss_at INTEGER, loss_sequence INTEGER NOT NULL, dismissed_loss_sequence INTEGER NOT NULL)'};
 const epochless={...versionOne};delete epochless.runs_observation_epoch;
 epochless.runs_capture_epoch=epochless.runs_capture_epoch!.replace(' UPDATE runs_observation_epoch SET invalid_through=epoch,epoch=epoch+1 WHERE singleton=1;','');
@@ -105,7 +105,7 @@ function validateRuns(db:DatabaseSync,expected:Record<string,string>,version:1|2
   if(epochs){const e=db.prepare('SELECT * FROM runs_observation_epoch').all();need(e.length===1&&e[0].singleton===1&&integer(e[0].epoch)&&integer(e[0].invalid_through)&&e[0].invalid_through<=e[0].epoch,'schema');}
   return r;
 }
-function runFormat(db:DatabaseSync):1|2|null {
+export function runFormat(db:DatabaseSync):1|2|null {
   const rows=db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'runs_*'").all();
   if(!rows.length)return null;
   const format=rows.find(r=>r.name==='runs_format');
@@ -113,7 +113,7 @@ function runFormat(db:DatabaseSync):1|2|null {
   validateRuns(db,version===1?versionOne:definitions,version);return version;
 }
 export function runsInstalled(db:DatabaseSync):boolean {return runFormat(db)!==null;}
-export type RunStorageCompatibility = 'absent'|'current'|'previous'|'activation-required';
+type RunStorageCompatibility = 'absent'|'current'|'previous'|'activation-required';
 /** Read-only admission/setup classification, not permission to read or mutate runs.
  * Unsupported shapes throw schema. Activation and run reads retain their own gates. */
 export function runStorageCompatibility(db:DatabaseSync):RunStorageCompatibility {
@@ -157,8 +157,8 @@ export function runControl(db:DatabaseSync) {
   const r=db.prepare('SELECT enabled,generation FROM meta JOIN runs_format USING(singleton)').get()!;
   return {enabled:r.enabled===1,generation:Number(r.generation)};
 }
-function bump(db:DatabaseSync) { db.exec('UPDATE runs_format SET revision=revision+1 WHERE singleton=1'); }
-function loss(db:DatabaseSync) {
+export function bump(db:DatabaseSync) { db.exec('UPDATE runs_format SET revision=revision+1 WHERE singleton=1'); }
+export function loss(db:DatabaseSync) {
   const now=Date.now(),f=db.prepare('SELECT loss_sequence,revision FROM runs_format WHERE singleton=1').get()!;
   need(timestamp(now)&&integer(f.loss_sequence)&&f.loss_sequence<Number.MAX_SAFE_INTEGER&&integer(f.revision)&&f.revision<Number.MAX_SAFE_INTEGER,'schema');
   db.prepare('UPDATE runs_format SET loss=1,last_loss_at=?,loss_sequence=loss_sequence+1,revision=revision+1 WHERE singleton=1').run(now);
@@ -172,43 +172,43 @@ function claimValue(value:unknown):NonNullable<RunRow['claimed']> {
   need(obj(value)&&Object.keys(value).length===6&&Object.keys(value).every(k=>['oid','outcome','summary','reportedAt','sessionId','association'].includes(k))&&identifier(value.oid)&&identifier(value.sessionId)&&['done','partial','blocked'].includes(value.outcome)&&typeof value.summary==='string'&&value.summary.trim().length>0&&value.summary.length<=200&&!/[\u0000\r\n\u2028\u2029]/.test(value.summary)&&integer(value.reportedAt)&&['execution','session-only'].includes(value.association),'corrupt');
   return {oid:value.oid,outcome:value.outcome,summary:value.summary,reportedAt:value.reportedAt,sessionId:value.sessionId,association:value.association};
 }
-type ClaimFence=[string,string];
+export type ClaimFence=[string,string];
 type StartEvent=[string,number];
 function startEvent(value:unknown):StartEvent {
   need(Array.isArray(value)&&value.length===2&&identifier(value[0])&&integer(value[1]),'corrupt');return value as StartEvent;
 }
-function epochList(value:unknown):number[] {
+export function epochList(value:unknown):number[] {
   need(Array.isArray(value)&&value.length<=RUN_LIMITS.observationEpochs&&value.every(integer)&&new Set(value).size===value.length,'corrupt');return value as number[];
 }
 /** Every execution fact needs common observation provenance or positive adjacency. */
-function factContinuity(startEpochs:number[],factEpochs:number[],startSequence?:number,factSequence?:number):boolean {
+export function factContinuity(startEpochs:number[],factEpochs:number[],startSequence?:number,factSequence?:number):boolean {
   return factEpochs.some(epoch=>startEpochs.includes(epoch))||startSequence!==undefined&&factSequence===startSequence+1;
 }
-function stagedClaim(value:string) {
+export function stagedClaim(value:string) {
   const {_epochs,...claim}=JSON.parse(value);
   return {claim:claimValue(claim),epochs:_epochs===undefined?[]:epochList(_epochs)};
 }
-function claimEpochs(db:DatabaseSync,r:StoredRunRow):number[] {
+export function claimEpochs(db:DatabaseSync,r:StoredRunRow):number[] {
   const value=db.prepare("SELECT json_extract(payload,'$._claimEpochs') AS epochs FROM runs_rows WHERE id=?").get(r.id);
   return value?.epochs?epochList(JSON.parse(String(value.epochs))):[];
 }
-function eventEpochs(c:Candidate,kind:'start'|'end'):number[] {
+export function eventEpochs(c:Candidate,kind:'start'|'end'):number[] {
   const list=c[kind==='start'?'startEpochs':'endEpochs'],single=c[kind==='start'?'startEpoch':'endEpoch'];
   return list!==undefined?epochList(list):single!==undefined?epochList([single]):[];
 }
-function candidateStarts(c:Candidate):StartEvidence[] {
+export function candidateStarts(c:Candidate):StartEvidence[] {
   return [...Object.values(c.startEvidence??{}),...(c.start?[{event:c.start,epochs:eventEpochs(c,'start'),ambiguous:c.ambiguous}]:[])].sort((a,b)=>a.event.sequence-b.event.sequence);
 }
 function dropCandidateStart(c:Candidate,id:string) {
   if(c.start?.id===id){c.start=null;c.ambiguous=false;}
   if(c.startEvidence)delete c.startEvidence[id];
 }
-function mergeEpochs(db:DatabaseSync,known:number[],observed:number[]):number[] {
+export function mergeEpochs(db:DatabaseSync,known:number[],observed:number[]):number[] {
   const merged=[...new Set([...known,...observed])];
   if(merged.length>RUN_LIMITS.observationEpochs){runCaptureUnavailable(db);return known;}
   return merged;
 }
-function runEventEpochs(db:DatabaseSync,r:StoredRunRow,kind:'start'|'end'):number[] {
+export function runEventEpochs(db:DatabaseSync,r:StoredRunRow,kind:'start'|'end'):number[] {
   const value=db.prepare(`SELECT json_extract(payload,'$._${kind}Epochs') AS epochs,json_extract(payload,'$._epoch') AS epoch FROM runs_rows WHERE id=?`).get(r.id);
   return value?.epochs?epochList(JSON.parse(String(value.epochs))):integer(value?.epoch)?[Number(value.epoch)]:[];
 }
@@ -216,7 +216,7 @@ function claimFence(value:unknown):ClaimFence {
   need(Array.isArray(value)&&value.length===2&&identifier(value[0])&&typeof value[1]==='string'&&/^[a-f0-9]{64}$/.test(value[1]),'corrupt');
   return value as ClaimFence;
 }
-function row(value:unknown):StoredRunRow {
+export function row(value:unknown):StoredRunRow {
   need(typeof value==='string'&&Buffer.byteLength(value)<=RUN_LIMITS.dtoBytes,'corrupt');
   let r:StoredRunRow&{_retiredClaim?:unknown;_startEvent?:unknown;_epoch?:unknown;_startEpochs?:unknown;_endEpochs?:unknown;_claimEpochs?:unknown;_refresh?:unknown};try{r=JSON.parse(value);}catch{need(false,'corrupt');}
   need(obj(r!)&&identifier(r.id)&&identifier(r.source)&&identifier(r.parentSessionId)&&(r.childSessionId===null||identifier(r.childSessionId))&&obj(r.ran)&&['unknown','running','succeeded','failed','interrupted'].includes(r.ran.state),'corrupt');
@@ -235,7 +235,7 @@ function row(value:unknown):StoredRunRow {
   if(r.accepted)need(keys(r.accepted,['plan','revision','items','omittedItems'])&&identifier(r.accepted.plan)&&integer(r.accepted.revision)&&integer(r.accepted.omittedItems)&&Array.isArray(r.accepted.items)&&r.accepted.items.length<=50&&r.accepted.items.every(i=>keys(i,['id','status'])&&identifier(i.id)&&['pending','working','blocked','done','skipped'].includes(i.status)),'corrupt');
   return r;
 }
-function save(db:DatabaseSync,r:StoredRunRow,retiredClaim?:ClaimFence,provenStart?:StartEvent,evidence?:{start?:number[];end?:number[];claim?:number[]}) {
+export function save(db:DatabaseSync,r:StoredRunRow,retiredClaim?:ClaimFence,provenStart?:StartEvent,evidence?:{start?:number[];end?:number[];claim?:number[]}) {
   const existing=db.prepare("SELECT json_extract(payload,'$._retiredClaim') AS fence,json_extract(payload,'$._startEvent') AS start,json_extract(payload,'$._epoch') AS epoch,json_extract(payload,'$._startEpochs') AS start_epochs,json_extract(payload,'$._endEpochs') AS end_epochs,json_extract(payload,'$.ran.eventId') AS event,json_extract(payload,'$._refresh') AS refresh FROM runs_rows WHERE id=?").get(r.id);
   const fence=retiredClaim??(existing?.fence?claimFence(JSON.parse(String(existing.fence))):undefined);
   const start=provenStart??(existing?.start?startEvent(JSON.parse(String(existing.start))):undefined);
@@ -266,10 +266,10 @@ function save(db:DatabaseSync,r:StoredRunRow,retiredClaim?:ClaimFence,provenStar
   db.prepare('UPDATE runs_rows SET child=?,terminal=?,payload=? WHERE id=?').run(r.childSessionId,Number(['succeeded','failed','interrupted'].includes(r.ran.state)||r.ran.dispatchState==='failed-unconfirmed'||r.ran.dispatchState==='unconfirmed'&&r.childSessionId===null),text,r.id);bump(db);
   return true;
 }
-function retainedCount(db:DatabaseSync):number {
+export function retainedCount(db:DatabaseSync):number {
   return Number(db.prepare('SELECT (SELECT count(*) FROM runs_rows)+(SELECT count(*) FROM runs_jobs)+(SELECT count(*) FROM runs_retired)+(SELECT count(*) FROM runs_recovery_lease)+(SELECT count(*) FROM runs_claims)+(SELECT count(*) FROM runs_recovery_work) AS n').get()!.n);
 }
-function capacity(db:DatabaseSync,parent?:{source:string;parent:string}):boolean {
+export function capacity(db:DatabaseSync,parent?:{source:string;parent:string}):boolean {
   for(let attempts=0;attempts<4;attempts++) {
     const fullParent=parent&&Number(db.prepare('SELECT count(*) AS n FROM runs_rows WHERE source=? AND parent=?').get(parent.source,parent.parent)!.n)>=RUN_LIMITS.parent;
     if(!fullParent&&retainedCount(db)<RUN_LIMITS.total)return true;
@@ -297,8 +297,8 @@ function capacity(db:DatabaseSync,parent?:{source:string;parent:string}):boolean
 }
 export function metadataString(v:unknown,max:number):string|null { return typeof v==='string'?v.replace(/[\u0000\r\n\t\u2028\u2029]/g,' ').slice(0,max)||null:null; }
 export function safeErrorType(v:unknown):string { return typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,80}$/.test(v)?v:'unknown'; }
-function hash(v:unknown) {return createHash('sha256').update(canonical(v)).digest('hex');}
-function keyId(k:DispatchKey){return hash([k.source,k.parent,k.message,k.call]);}
+export function hash(v:unknown) {return createHash('sha256').update(canonical(v)).digest('hex');}
+export function keyId(k:DispatchKey){return hash([k.source,k.parent,k.message,k.call]);}
 function validKey(k:DispatchKey){need([k.source,k.parent,k.message,k.call].every(identifier));}
 function captureIdentity(db:DatabaseSync,actor:Actor) {
   // sessions also participates in directory-filtered progress reads. Passive
@@ -330,7 +330,7 @@ export function labelledFenceReason(d:{generation?:unknown;cleanupRev?:unknown},
   if(!integer(d.generation)||!integer(d.cleanupRev))return 'invalid';
   return d.cleanupRev!==cleanupRev?'closed':d.generation!==generation?'capture-disabled':null;
 }
-function intentDisposition(db:DatabaseSync,i:DurableIntent,state:'pending'|'reserved'|'retired'|'bound',reason?:string,dispatch?:string,receipt?:Receipt) {
+export function intentDisposition(db:DatabaseSync,i:DurableIntent,state:'pending'|'reserved'|'retired'|'bound',reason?:string,dispatch?:string,receipt?:Receipt) {
   const run=dispatch?db.prepare('SELECT message,call,child FROM runs_rows WHERE id=? AND source=? AND parent=?').get(dispatch,i.caller.sourceId,i.caller.sessionId):undefined;
   const declaration:DelegationDeclaration={oid:i.request.oid!,coordinatorSessionId:i.caller.sessionId,declaredRevision:i.request.rev!,taskIds:[...i.request.assign!],dispatch:run?{tool:'subagent',messageId:String(run.message),callId:String(run.call)}:null};
   // Additive receipt metadata only: keep legacy state/reason, request hash and
@@ -404,7 +404,7 @@ export function declareIntent(db:DatabaseSync,r:Request,actor:Actor,validate:()=
   }
   return intentDisposition(db,i,r.assign!.length?'pending':'retired',r.assign!.length?undefined:'cancelled');
 }
-function reservedById(db:DatabaseSync,source:string,parent:string,dispatch:string):DurableIntent|null {
+export function reservedById(db:DatabaseSync,source:string,parent:string,dispatch:string):DurableIntent|null {
   const i=activeIntent(db,source,parent);
   if(i?.dispatch===dispatch)return i;
   if(!labelledIntentsInstalled(db))return null;
@@ -421,7 +421,7 @@ function deleteIntent(db:DatabaseSync,i:DurableIntent) {
 export function settleIntent(db:DatabaseSync,i:DurableIntent,receipt?:Receipt,reason?:string) {
   intentDisposition(db,i,receipt?'bound':'retired',reason,i.dispatch??undefined,receipt);deleteIntent(db,i);
 }
-export interface DelegationRefusal {
+interface DelegationRefusal {
   plan:string; label?:string; declaration:DelegationDeclaration; reason:string; recovery:'redeclare-or-link';
 }
 export interface DelegationRefusals {
@@ -517,7 +517,7 @@ function claimOwners(db:DatabaseSync,source:string,child:string,claim:NonNullabl
     AND json_extract(payload,'$.ran.startedAt')<=? AND (json_extract(payload,'$.ran.endedAt') IS NULL OR json_extract(payload,'$.ran.endedAt')>=?)
     ORDER BY coalesce(json_extract(payload,'$._startEvent[1]'),CASE WHEN json_extract(payload,'$.ran.state')='running' THEN json_extract(payload,'$.ran.sequence') END) DESC LIMIT 2`).all(source,child,claim.reportedAt,claim.reportedAt).map(v=>row(v.payload)).filter(r=>claimFits(db,r,claim,epochs));
 }
-function attachClaim(db:DatabaseSync,r:StoredRunRow) {
+export function attachClaim(db:DatabaseSync,r:StoredRunRow) {
   if(!r.childSessionId||r.ran.startedAt===null||r.claimed)return;
   const claims=db.prepare('SELECT * FROM runs_claims WHERE source=? AND child=? LIMIT 2').all(r.source,r.childSessionId);
   const matching=claims.filter(c=>{const {claim,epochs}=stagedClaim(String(c.payload));return claimFits(db,r,claim,epochs)&&(Number(c.execution)===0||Number(c.execution)<=Number(r.ran.sequence));});
@@ -623,7 +623,7 @@ export function beforeRun(db:DatabaseSync,k:DispatchKey,actor:Actor,tool:'subage
   // Use the existing session owner, without exposing the filesystem location in DTOs.
   captureIdentity(db,actor);bump(db);
 }
-function candidate(db:DatabaseSync,source:string,child:string):Candidate|null {
+export function candidate(db:DatabaseSync,source:string,child:string):Candidate|null {
   const r=db.prepare('SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload FROM runs_candidates WHERE source=? AND child=?').get(source,child);
   if(!r)return null;need(typeof r.payload==='string','corrupt');return JSON.parse(r.payload) as Candidate;
 }
@@ -685,7 +685,7 @@ function recomputeInterval(db:DatabaseSync,r:StoredRunRow,start:ExecutionObserva
   return {saved:saveFacts(db,r,start,evidence),displaced};
 }
 /** Interval uncertainty and refinement share claim detachment and retry fencing. */
-function saveFacts(db:DatabaseSync,r:StoredRunRow,start:ExecutionObservation|null,evidence?:{start?:number[];end?:number[]}):boolean {
+export function saveFacts(db:DatabaseSync,r:StoredRunRow,start:ExecutionObservation|null,evidence?:{start?:number[];end?:number[]}):boolean {
   let retiredClaim:ClaimFence|undefined;
   let restaged=false;
   const detachedClaim=r.claimed;
@@ -713,7 +713,7 @@ function saveFacts(db:DatabaseSync,r:StoredRunRow,start:ExecutionObservation|nul
   return true;
 }
 
-function provenStart(db:DatabaseSync,r:StoredRunRow):ExecutionObservation|null {
+export function provenStart(db:DatabaseSync,r:StoredRunRow):ExecutionObservation|null {
   const stored=db.prepare("SELECT json_extract(payload,'$._startEvent') AS start FROM runs_rows WHERE id=?").get(r.id);
   const proof=stored?.start?startEvent(JSON.parse(String(stored.start))):r.ran.state==='running'&&r.ran.eventId&&r.ran.sequence!==null?[r.ran.eventId,r.ran.sequence] as StartEvent:null;
   return proof&&r.childSessionId&&r.ran.startedAt!==null?{source:r.source,child:r.childSessionId,id:proof[0],sequence:proof[1],at:r.ran.startedAt,state:'running',errorType:null,interruptionReason:null}:null;
@@ -721,7 +721,7 @@ function provenStart(db:DatabaseSync,r:StoredRunRow):ExecutionObservation|null {
 function provenEnd(r:StoredRunRow):ExecutionObservation|null {
   return r.childSessionId&&r.ran.endedAt!==null&&r.ran.eventId&&r.ran.sequence!==null&&['succeeded','failed','interrupted'].includes(r.ran.state)?{source:r.source,child:r.childSessionId,id:r.ran.eventId,sequence:r.ran.sequence,at:r.ran.endedAt,state:r.ran.state as ExecutionObservation['state'],errorType:r.ran.errorType,interruptionReason:r.ran.interruptionReason}:null;
 }
-function nextStart(db:DatabaseSync,start:ExecutionObservation):ExecutionObservation|null {
+export function nextStart(db:DatabaseSync,start:ExecutionObservation):ExecutionObservation|null {
   const stored=db.prepare(`SELECT payload,coalesce(json_extract(payload,'$._startEvent[1]'),CASE WHEN json_extract(payload,'$.ran.state')='running' THEN json_extract(payload,'$.ran.sequence') END) AS sequence
     FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL AND sequence>? ORDER BY sequence LIMIT 1`).get(start.source,start.child,start.sequence);
   const known=stored?provenStart(db,row(stored.payload)):null,c=candidate(db,start.source,start.child),pending=c&&candidateStarts(c).find(s=>s.event.sequence>start.sequence)?.event;
@@ -901,7 +901,7 @@ export function observeExecution(db:DatabaseSync,e:ExecutionObservation,epoch=ob
   return epoch;
 }
 
-function identity(db:DatabaseSync,binding:RunBinding,r:RunRequest|ReconcileRequest) {
+export function identity(db:DatabaseSync,binding:RunBinding,r:RunRequest|ReconcileRequest) {
   need(identifier(r.storeId)&&identifier(r.source)&&identifier(r.root));
   need(obj(r.binding)&&Object.keys(r.binding).length===2&&r.binding.sourceId===binding.sourceId&&r.binding.verified===binding.verified&&binding.sourceId===r.source&&binding.verified,'conflict');
   const m=db.prepare('SELECT store_id,enabled FROM meta WHERE singleton=1').get()!;need(m.store_id===r.storeId,'conflict');
@@ -1045,7 +1045,7 @@ export function saveRecoveryWork(db:DatabaseSync,j:RecoveryJob,w:RecoveryWork) {
   db.prepare('INSERT INTO runs_recovery_work VALUES(?,?,?) ON CONFLICT(source,root) DO UPDATE SET payload=excluded.payload').run(j.source,j.root,payload);
 }
 /** One demand per new rejected terminal; reuse the bounded parent recovery job. */
-function refreshGapOutcome(db:DatabaseSync,r:StoredRunRow,e:ExecutionObservation) {
+export function refreshGapOutcome(db:DatabaseSync,r:StoredRunRow,e:ExecutionObservation) {
   const previous=db.prepare("SELECT json_extract(payload,'$._refresh[0]') AS sequence FROM runs_rows WHERE id=?").get(r.id);
   if(integer(previous?.sequence)&&previous.sequence>=e.sequence)return;
   const marker=JSON.stringify([e.sequence,1]);
