@@ -1,7 +1,7 @@
 // One frame's hold on OpenChamber's own plans (ui/shared/project-knowledge.ts) and the "From plan" wording.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProjectKnowledge, plansOfSession } from '../../ui/shared/project-knowledge.ts';
+import { groupTodos, ProjectKnowledge, plansOfSession } from '../../ui/shared/project-knowledge.ts';
 import { planOpenProblem } from '../../ui/shared/session-plan-link.ts';
 import { EMPTY_LIVE, type LiveSnapshot } from '../../ui/shared/live.ts';
 
@@ -104,4 +104,14 @@ test('a refused opening gives one short reason in each language', () => {
     const said = (['refused', 'missing', 'failed'] as const).map(r => planOpenProblem(r, r !== 'refused', locale));
     assert.equal(new Set(said).size, 3); assert.ok(said.every(s => !/^[\x00-\x7f]*$/.test(s)));
   }
+});
+
+test('to-dos group as in OpenChamber: a chain, a join, an unknown ID and a finished blocker', () => {
+  const todo = (id: string, dependsOn: string[] = [], completed = false) => ({ id, text: id, completed, createdAt: 1, planId: 'p', dependsOn });
+  const named = (g: ReturnType<typeof groupTodos>) => ({ ready: g.ready.map(t => t.id), blocked: g.blocked.map(b => [b.todo.id, b.waits.map(t => t.id)]), done: g.done.map(t => t.id) });
+  assert.deepEqual(named(groupTodos([todo('b', ['a']), todo('c', ['b']), todo('a', [], true)])), { ready: ['b'], blocked: [['c', ['b']]], done: ['a'] });
+  assert.deepEqual(named(groupTodos([todo('x'), todo('y'), todo('join', ['x', 'y', 'x']), todo('half', ['x', 'z']), todo('z', [], true)])),
+    { ready: ['x', 'y'], blocked: [['join', ['x', 'y']], ['half', ['x']]], done: ['z'] });
+  assert.deepEqual(named(groupTodos([todo('free', ['nobody'])])), { ready: ['free'], blocked: [], done: [] });
+  assert.deepEqual(named(groupTodos([todo('late', ['open'], true), todo('open')])), { ready: ['open'], blocked: [], done: ['late'] }, 'a finished to-do is done whatever it waited for');
 });

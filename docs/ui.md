@@ -9,7 +9,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Refresh, polling, caches, repaint, focus restoration, storage, source trust, failure states, menus, overlays, test hooks | [Shared rules](ui/shared.md) |
 | Title line, **From plan**, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
 | Rail scope, plan choice, More menu, footer bar and sheets | [Right rail](ui/rail.md) |
-| Plan list, projects, Filters, Plans menu, Insights | [Board](ui/board.md) |
+| Plan list, projects, Filters, Plans menu, Insights, Project knowledge | [Board](ui/board.md) |
 | Search form, scope, results and freshness | [Board search](ui/search.md) |
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |
@@ -52,7 +52,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
-| `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line |
+| `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |

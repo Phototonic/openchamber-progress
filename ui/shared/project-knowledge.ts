@@ -1,7 +1,7 @@
 // One frame's hold on OpenChamber's own plans and to-dos: the one project it follows, read to the end.
 // A project ID names a folder path. It stays in memory here and is only handed back to the host.
 import type { HostClient } from '@openchamber/sdk';
-import { HOST_READ_LIMITS, listKnowledge, openKnowledgePlan, watchKnowledge, type HostReading, type KnowledgeData, type KnowledgePlan, type OpenResult } from './host-reads.ts';
+import { HOST_READ_LIMITS, listKnowledge, openKnowledgePlan, watchKnowledge, type HostReading, type KnowledgeData, type KnowledgePlan, type KnowledgeTodo, type OpenResult } from './host-reads.ts';
 import { planProject, type LiveSnapshot } from './live.ts';
 
 type KnowledgeHost = Pick<HostClient, 'onKnowledge' | 'listProjects' | 'listKnowledge' | 'openKnowledgePlan'>;
@@ -28,6 +28,7 @@ export class ProjectKnowledge {
   private read: object | null = null;
   /** The host said that this project is gone, and its list has shown that since. */
   private absent = false;
+  private refused = false;
   private last: { session: string; project: string } | null = null;
 
   constructor(host: KnowledgeHost, changed: () => void) {
@@ -71,6 +72,15 @@ export class ProjectKnowledge {
     return last.project;
   }
 
+  /** False once the host has said that it does not offer this, or not to us. */
+  get offered() { return !this.refused; }
+
+  /** OpenChamber notices a plan file edited as a file only when it is asked: the change then arrives like any other. */
+  refresh() {
+    const id = this.id;
+    if (id !== null) void listKnowledge(this.host, id, () => this.id === id);
+  }
+
   open(projectId: string, planId: string): Promise<OpenResult> { return openKnowledgePlan(this.host, projectId, planId); }
 
   /** The host can drop subscriptions when the frame's context changes: call it wherever `LiveWorkspace.restart` is called. */
@@ -83,6 +93,7 @@ export class ProjectKnowledge {
 
   private moved() {
     const now = this.watch.current;
+    if (now.status !== 'loading' && now.status !== 'off') this.refused = now.status === 'not-approved' || now.status === 'unsupported';
     if (!now.data) this.drop();
     else if (now.status === 'ready' && now.data !== this.page) {
       if (long(now.data)) {
@@ -112,3 +123,19 @@ export class ProjectKnowledge {
 /** Every plan whose last session is this one. The host does not check the link, and it proves nothing about tasks. */
 export const plansOfSession = (reading: KnowledgeReading, session: string): KnowledgePlan[] =>
   reading.data?.plans.filter(p => p.sessionId === session) ?? [];
+
+export interface TodoGroups { ready: KnowledgeTodo[]; blocked: { todo: KnowledgeTodo; waits: KnowledgeTodo[] }[]; done: KnowledgeTodo[] }
+/**
+ * To-dos as OpenChamber groups them: one waits while any to-do it depends on is open, and an ID that is not there counts as
+ * met. For the entries of one project's reading only.
+ */
+export function groupTodos(todos: readonly KnowledgeTodo[]): TodoGroups {
+  const byId = new Map(todos.map(t => [t.id, t]));
+  const groups: TodoGroups = { ready: [], blocked: [], done: [] };
+  for (const todo of todos) {
+    if (todo.completed) { groups.done.push(todo); continue; }
+    const waits = [...new Set(todo.dependsOn)].flatMap(id => { const other = byId.get(id); return other && !other.completed ? [other] : []; });
+    if (waits.length) groups.blocked.push({ todo, waits }); else groups.ready.push(todo);
+  }
+  return groups;
+}

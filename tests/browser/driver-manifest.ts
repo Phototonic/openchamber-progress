@@ -71,6 +71,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'rail-featured-plan', file: 'rail-featured-plan-qa.ts', args: SOURCE, seconds: 5, timeout: 120 },
   { id: 'rail-plan-choice', file: 'plan-task-search-qa.ts', args: ['--only', 'rail-plan-choice'], build: 'guests', seconds: 3, timeout: 240 },
   { id: 'reading-views', file: 'reading-views-qa.ts', args: SOURCE, seconds: 58, timeout: 240 },
+  { id: 'project-plans', file: 'project-plans-qa.ts', args: SOURCE, seconds: 25, timeout: 150 },
   { id: 'ready-tasks', file: 'ready-tasks-qa.ts', build: 'guests', seconds: 77, timeout: 240 },
   { id: 'reported-durations', file: 'reported-durations-qa.ts', args: SOURCE, seconds: 50, timeout: 180 },
   { id: 'reporting-health', file: 'reporting-health-qa.ts', build: 'service', seconds: 20, timeout: 120 },

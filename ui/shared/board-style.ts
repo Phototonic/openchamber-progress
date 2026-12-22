@@ -7,6 +7,19 @@ export const BOARD_CSS = `
 .ap-plan-list-head .ap-region-h{flex:0 1 auto;min-width:0}
 .ap-filters-quiet{display:flex;align-items:center;min-width:0}
 .ap-filters-quiet .ap-quiet-check{min-width:0;overflow-wrap:anywhere}
+.ap-knowledge{gap:14px;container-type:inline-size}
+.ap-knowledge-head>[data-testid="project-plans-back"]{margin-inline-start:auto}
+.ap-knowledge-project{max-width:24rem}
+.ap-knowledge h3{font-size:13px;color:var(--oc-fg)}
+.ap-knowledge-group{margin:4px 0 0;font-size:11.5px;font-weight:600;color:var(--oc-muted)}
+.ap-knowledge-group>.ap-fold-toggle{padding-inline-start:0}
+.ap-knowledge-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.ap-knowledge-list>li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;min-width:0;padding:6px 0;border-bottom:1px solid var(--oc-border)}
+.ap-knowledge-list>li:last-child{border-bottom:0}
+.ap-knowledge-list>li:focus{outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
+.ap-knowledge-text{flex:1 1 100%;font-size:13px}
+.ap-knowledge-list :is(.ap-knowledge-text,.ap-note,.ap-knowledge-title){min-width:0;max-width:100%;overflow-wrap:anywhere}
+.ap-knowledge-title{font-size:13px;text-align:start}
 @media(min-width:820px){
 /* The open menu hangs below the header row; a short list must not clip it or scroll for it. */
 .ap-plan-list:has(.ap-more-popup:not([hidden])){overflow:visible}
