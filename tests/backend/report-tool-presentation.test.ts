@@ -23,7 +23,7 @@ test('candidate SDK parser retains exact neutral report identity and literal tex
   const {tools,...contributions}=parsed.manifest.contributes;
   assert.deepEqual(contributions,baseline.manifest.contributes,'presentation adds no grants or changes to runtime contributions');
   assert.equal(parsed.manifest.contributes.opencodePlugin,'build/companion');
-  assert.deepEqual(candidate.openchamber.contributes.capabilities,['sessions']);
+  assert.deepEqual(candidate.openchamber.contributes.capabilities,['sessions','knowledge','workflows']);
   // The one declared scope: the OpenSpec command, the Node runtime it may run through, and the Windows tool that ends it. Nothing else, in this order.
   assert.deepEqual(candidate.openchamber.contributes.service,{entry:'build/service/main.js',runtime:'host',permissions:{exec:['openspec','node','taskkill']}});
 });
