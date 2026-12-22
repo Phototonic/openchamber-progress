@@ -1004,6 +1004,16 @@ by a stopped command may outlive it. A native launcher that starts another
 program cannot be told from the command; what covers it is the working-directory
 rule, the fixed arguments and the process-group or tree stop, not the form check.
 
+## Directory-filtered plan reads
+
+Plan lists and the OpenSpec plan lookup select a plan by its own directory or by the
+recorded directory of its coordinator, a linked session or a session credited with
+a contribution, always within the plan's source. The filter starts from each plan's
+own sessions and looks each one up by primary key. It must not start from the
+sessions recorded in the directory: that costs plans × sessions × contributions on
+a query every open view repeats. `tests/backend/plan-directory-filter.test.ts`
+checks results against a plain reference and the SQLite query plan, not wall time.
+
 ## Receipt lookup index
 
 The ordinary, non-unique `receipts_source_oid ON receipts(source, oid)` index
