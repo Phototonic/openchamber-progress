@@ -1,12 +1,10 @@
 import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
-import { readPlanInsights } from '../shared/source.ts';
 import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
-import { mountList, type Tone } from '@openchamber/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
-import { button, el, narrowSurface, recordedLabel, testid, quietAge, type Env } from '../shared/components.ts';
+import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { documentBlock, documentView } from '../shared/document-view.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
@@ -18,118 +16,39 @@ import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
-import { elapsedText, formatCount, plural } from '../shared/format.ts';
-import { childRollupText } from '../shared/child-plan-progress.ts';
-import { coverageFor, liveLabel, planProject } from '../shared/live.ts';
+import { planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentLine } from '../shared/census-view.ts';
-import { lifecycleLabel, summarize, type PlanView, type SearchHitView } from '../shared/model.ts';
-import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
-import {
-  ALL, BoardDerivation, coverageGap, NO_FILTERS, pageListScope, placeOf, projectsFor, searchFilterOptions, type Filters, type Option, type Place,
-} from '../shared/scope.ts';
+import type { PlanView, SearchHitView } from '../shared/model.ts';
+import { resolveLanguage } from '../shared/i18n.ts';
+import { ALL, coverageGap, NO_FILTERS, pageListScope, placeOf, projectsFor, searchFilterOptions, type Filters, type Option } from '../shared/scope.ts';
 import { criteriaKey, freezeLive, inPlace, queryProblem, searchable, scopeAvailability, SearchController, type SearchCriteria, type SearchViewState } from '../shared/search.ts';
-import { CleanupScan, PlanSelection, selectionCopy, tidyCopy } from '../shared/cleanup.ts';
+import { CleanupScan, selectionCopy, tidyCopy } from '../shared/cleanup.ts';
 import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, readPlanHead, type ServiceHost } from '../shared/source.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
-import {
-  announceSearch, boardBar, chipsBlock, NO_DRAFT, resultsBlock, scopeLine, statusLine, unavailableNote, type ChipKind, type SearchDraft,
-} from '../shared/search-view.ts';
-import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
+import { announceSearch, boardBar, chipsBlock, NO_DRAFT, resultsBlock, scopeLine, statusLine, unavailableNote, type ChipKind } from '../shared/search-view.ts';
+import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBlock } from '../shared/setup.ts';
 import { cleanupBlock, cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
-import { icon, moreMenu, segmentedBar, statusMark, warningLine, type MarkStatus, type MoreMenuItem } from '../shared/primitives.ts';
-import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
+import { moreMenu, warningLine, type MoreMenuItem } from '../shared/primitives.ts';
+import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
-import { InboxPartition, partitionInbox, planInboxComplete } from '../shared/inbox.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
-
-type Tab = 'progress' | 'document' | 'history' | 'map';
-const messages = {
-  en: {
-    heading: 'Agent progress', current: 'Current plans', archived: 'Archived plans', cleanupOff: 'Plan cleanup is unavailable with this service version.', noArchived: 'No archived plans', noPlans: 'No plans recorded here', archivedHelp: 'Finished plans you archive will appear here. Their history stays available.', plansHelp: 'New reports appear here. Finished work may be in Archived plans.', clear: 'Clear search and filters', detail: 'Plan detail', noMatch: 'No plans match these filters', chooseLocation: 'Choose another project, worktree or session.', truncated: 'Some older plans were not loaded.', truncatedSearch: 'Some older plans were not loaded here. Search checks every recorded plan.',
-    missing: (n: number) => n === 1 ? 'Live status is unavailable for 1 plan: its session is not in the current workspace coverage, so it can’t be opened from here.' : `Live status is unavailable for ${n} plans: their sessions are not in the current workspace coverage, so they can’t be opened from here.`,
-    otherSource: (n: number) => `${plural(n, 'plan comes', 'plans come')} from another OpenCode setup, so ${n === 1 ? 'it' : 'they'} can be read but not opened from here.`,
-    capped: (n: number) => `Live status is limited to the first projects; ${plural(n, 'project is', 'projects are')} not watched.`,
-    regrouped: 'The plan moved to Finished, so focus moved to this project’s Finished toggle.', emptyQuery: 'Enter words to search, or choose a plan or task status.', removed: 'Filter removed', ended: 'Search ended. The board shows plans with the remaining filters.', cleared: 'Search cleared', clearedAll: (archived: boolean) => `Search and filters cleared. Showing all ${archived ? 'archived' : 'current'} plans.`, search: 'Search', filter: 'Filter plans', updated: 'Results updated', resumed: 'Search resumed', pick: 'Open a result to read it here', chooseOther: 'Choose another plan', progress: 'Progress', document: 'Document', history: 'History', map: 'Map', project: 'Project', worktree: 'Worktree', session: 'Session', setup: 'Agent Progress is not set up yet', setupHelp: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', loaded: 'Plans loaded', watched: 'Live sessions watched', inProgress: 'In progress', active: 'Active', unverified: 'Unverified setup', other: 'Other setup', fromOther: 'from another OpenCode setup', plans: 'Plans', listEmpty: 'No plans match.',
-    plansIn: (name: string) => `Plans in ${name}`, finishedIn: (name: string) => `Finished and cancelled plans in ${name}`, finished: (n: number, incomplete = false) => `Finished · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `${plural(n, 'finished or cancelled plan', 'finished or cancelled plans')} loaded here. Search finds them too.`,
-    searchTask: (title: string) => `Search result: ${title}`, historyTask: (title: string) => `Current task from History: ${title}`, opening: (title: string) => `Opening the current task “${title}”…`, taskFailed: 'The current task list couldn’t be loaded, so the task can’t be shown. Nothing was changed.', taskHistoryFailed: 'The current task list couldn’t be loaded, so the task can’t be shown. Its recorded changes stay here.', taskMoved: (title: string, archived: boolean) => `“${title}” can’t be shown here: its plan moved ${archived ? 'out of Archived plans' : 'to Archived plans'}.`, taskGone: (title: string) => `“${title}” is no longer in the current plan, so it can’t be shown. The plan stays open to read.`, historyGone: (title: string) => `“${title}” is no longer in the current plan, so it can’t be shown there. Its recorded changes stay here.`,
-  },
-  ru: {
-    heading: 'Прогресс агента', current: 'Текущие планы', archived: 'Архивные планы', cleanupOff: 'Очистка планов недоступна в этой версии сервиса.', noArchived: 'Архивных планов нет', noPlans: 'Здесь пока нет записанных планов', archivedHelp: 'Здесь появятся завершённые планы, которые вы архивируете. Их история останется доступной.', plansHelp: 'Здесь появляются новые отчёты. Завершённая работа может находиться в архивных планах.', clear: 'Очистить поиск и фильтры', detail: 'Подробности плана', noMatch: 'Нет планов по этим фильтрам', chooseLocation: 'Выберите другой проект, рабочую копию или сессию.', truncated: 'Некоторые старые планы не загружены.', truncatedSearch: 'Некоторые старые планы не загружены здесь. Поиск проверяет все записанные планы.',
-    missing: (n: number) => `Планов без живого статуса: ${n}. Их сессии не входят в охват текущего рабочего пространства, поэтому открыть их отсюда нельзя.`, otherSource: (n: number) => `Планов из другой установки OpenCode: ${n}. Их можно читать, но нельзя открыть отсюда.`, capped: (n: number) => `Живой статус ограничен первыми проектами; не отслеживается проектов: ${n}.`,
-    regrouped: 'План перемещён в завершённые, поэтому фокус перенесён на переключатель завершённых планов этого проекта.', emptyQuery: 'Введите слова для поиска или выберите статус плана или задачи.', removed: 'Фильтр удалён', ended: 'Поиск завершён. Показаны планы с оставшимися фильтрами.', cleared: 'Поиск очищен', clearedAll: (archived: boolean) => `Поиск и фильтры очищены. Показаны все ${archived ? 'архивные' : 'текущие'} планы.`, search: 'Поиск', filter: 'Фильтрация планов', updated: 'Результаты обновлены', resumed: 'Поиск возобновлён', pick: 'Откройте результат, чтобы прочитать его здесь', chooseOther: 'Выбрать другой план', progress: 'Прогресс', document: 'Документ', history: 'История', map: 'Карта', project: 'Проект', worktree: 'Рабочая копия', session: 'Сессия', setup: 'Agent Progress ещё не настроен', setupHelp: 'Подключите его к OpenCode, чтобы видеть планы.', setUp: 'Настроить', loaded: 'Загружено планов', watched: 'Отслеживаемые живые сессии', inProgress: 'В работе', active: 'Активен', unverified: 'Непроверенная установка', other: 'Другая установка', fromOther: 'из другой установки OpenCode', plans: 'Планы', listEmpty: 'Подходящих планов нет.',
-    plansIn: (name: string) => `Планы проекта ${name}`, finishedIn: (name: string) => `Завершённые и отменённые планы проекта ${name}`, finished: (n: number, incomplete = false) => `Завершённые · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `Загружено завершённых или отменённых планов: ${n}. Поиск также находит их.`,
-    searchTask: (title: string) => `Результат поиска: ${title}`, historyTask: (title: string) => `Текущая задача из истории: ${title}`, opening: (title: string) => `Открываем текущую задачу «${title}»…`, taskFailed: 'Не удалось загрузить текущие задачи, поэтому показать задачу нельзя. Ничего не изменено.', taskHistoryFailed: 'Не удалось загрузить текущие задачи, поэтому показать задачу нельзя. Её записанные изменения остаются здесь.', taskMoved: (title: string, archived: boolean) => `Нельзя показать «${title}»: её план ${archived ? 'восстановлен из архива' : 'перемещён в архив'}.`, taskGone: (title: string) => `Задачи «${title}» больше нет в текущем плане, поэтому показать её нельзя. План остаётся открытым для чтения.`, historyGone: (title: string) => `Задачи «${title}» больше нет в текущем плане, поэтому показать её там нельзя. Её записанные изменения остаются здесь.`,
-  },
-  'zh-CN': {
-    heading: '智能体进度', current: '当前计划', archived: '已归档计划', cleanupOff: '此服务版本不支持计划清理。', noArchived: '没有已归档计划', noPlans: '此处尚未记录计划', archivedHelp: '已结束并归档的计划会显示在这里，历史记录仍可查看。', plansHelp: '新的报告会显示在这里，已结束的工作可能位于已归档计划中。', clear: '清除搜索和筛选', detail: '计划详情', noMatch: '没有符合筛选条件的计划', chooseLocation: '请选择其他项目、工作树或会话。', truncated: '部分较早的计划尚未加载。', truncatedSearch: '此处尚未加载部分较早的计划，搜索会检查所有已记录的计划。',
-    missing: (n: number) => n === 1 ? '有 1 个计划的实时状态不可用：其会话不在当前工作区覆盖范围内，因此无法从此处打开。' : `有 ${n} 个计划的实时状态不可用：其会话不在当前工作区覆盖范围内，因此无法从此处打开。`,
-    otherSource: (n: number) => `${n} 个计划来自其他 OpenCode 配置，可以阅读，但无法从此处打开。`,
-    capped: (n: number) => `实时状态仅覆盖最前面的部分项目；有 ${n} 个项目未被观察。`,
-    regrouped: '计划已移到已结束分组，焦点已移到该项目的已结束折叠按钮。', emptyQuery: '请输入搜索词，或选择计划状态、任务状态。', removed: '已移除筛选条件', ended: '搜索已结束，看板显示符合剩余筛选条件的计划。', cleared: '已清除搜索', clearedAll: (archived: boolean) => `已清除搜索和筛选，正在显示所有${archived ? '已归档' : '当前'}计划。`, search: '搜索', filter: '筛选计划', updated: '已更新结果', resumed: '已恢复搜索', pick: '打开一条结果，在此查看', chooseOther: '选择其他计划', progress: '进度', document: '文档', history: '历史', map: '依赖图', project: '项目', worktree: '工作树', session: '会话', setup: '尚未设置 Agent Progress', setupHelp: '连接 OpenCode 即可显示计划。', setUp: '开始设置', loaded: '已加载计划', watched: '正在观察的实时会话', inProgress: '进行中', active: '活跃', unverified: '配置未经验证', other: '其他配置', fromOther: '来自其他 OpenCode 配置', plans: '计划', listEmpty: '没有匹配的计划。',
-    plansIn: (name: string) => `${name} 中的计划`, finishedIn: (name: string) => `${name} 中已结束和已取消的计划`, finished: (n: number, incomplete = false) => `已结束 · ${n}${incomplete ? '+' : ''}`, finishedHelp: (n: number) => `此处已加载 ${n} 个已结束或已取消的计划，也可通过搜索找到。`,
-    searchTask: (title: string) => `搜索结果：${title}`, historyTask: (title: string) => `来自历史记录的当前任务：${title}`, opening: (title: string) => `正在打开当前任务“${title}”…`, taskFailed: '无法加载当前任务列表，因此无法显示任务，未进行任何更改。', taskHistoryFailed: '无法加载当前任务列表，因此无法显示任务；已记录的变更仍保留在此处。', taskMoved: (title: string, archived: boolean) => `无法在此显示“${title}”：其计划已${archived ? '移出已归档计划' : '移入已归档计划'}。`, taskGone: (title: string) => `“${title}”已不在当前计划中，无法显示；计划保持打开，仍可阅读。`, historyGone: (title: string) => `“${title}”已不在当前计划中，无法在那里显示；已记录的变更仍保留在此处。`,
-  },
-} satisfies Record<InterfaceLanguage, Record<string, string | ((...args: never[]) => string)>>;
-const copy = (locale: string) => messages[resolveLanguage('auto', locale)];
-/** A spoken one-off message in every interface language. */
-const said = (en: string, ru: string, zh: string) => ({ kind: 'message' as const, en, ru, 'zh-CN': zh });
-/** Noun a part's loading line is built from. */
-const PLAN_NOUN = { en: 'plan', ru: 'план', 'zh-CN': '计划' } as const;
-type Problem = { kind: 'query'; q: string } | { kind: 'empty' };
-/** A submitted search: `owner` is the account + store/binding it was submitted under. */
-type Submitted = { key: string; owner: string; criteria: SearchCriteria };
-/**
- * `reveal`: token of an explicit list selection whose detail is scrolled into view once (narrow layout).
- * `search`: the submitted board search (null: ordinary browsing); `draft`: its unsubmitted selects.
- */
-type Ui = { insightsPage?: number | null; filters: Filters; selected: string | null; tab: Tab; reveal: number; setup: SetupUi; archived: boolean; search: Submitted | null; draft: SearchDraft; problem: Problem | null };
-
-const boardDerivation = new BoardDerivation();
-const selection = new PlanSelection();
-let selectionEpoch = 0;
+import { copy, messages, PLAN_NOUN, said } from './board-copy.ts';
+import { board, boardEpoch, boardFocus, boardFor, derivedBoard, focusNext, frame, nextReveal, ownerOf, quietKeys, resetBoard, retireBoardPaint, selection, selectionChanged, selectionEpoch, showFrame, visiblePlans, type Tab, type Ui } from './board-state.ts';
+import { insightLabels, insightsPage, retireInsights, showingInsights } from './insights.ts';
+import { activeCount, focusRegroupedPlan, planList, readRows, retainBoardList, rowPlans, trusted } from './plan-list.ts';
 /** The filters the board displayed when a Tidy/selection was last opened (never while one runs or shows its result). */
 let tidyFilters: Filters | null = null;
 let tidyQuietScope: boolean | string[] = [];
-function selectionChanged() { selectionEpoch++; frame?.updateUi(() => ({})); }
 let selectionPlans: PlanView[] | null = null;
 let selectionHits: SearchViewState['page']['hits'] | null = null;
 let selectionHitCount = -1;
 let selectionSearchPlans: SearchViewState['page']['hits'][number]['plan'][] = [];
-function quietKeys(vc: ViewContext<Ui>) {
-  return (vc.quiet.hide ? vc.read?.plans.filter(p => !admitsQuiet(p, true, vc.env.now)).map(p => p.key) : undefined) ?? [];
-}
-const derivedBoard = (vc: ViewContext<Ui>) => boardDerivation.get({
-  plans: vc.read?.plans ?? [], live: vc.env.live, filters: vc.ui.filters,
-  bound: vc.env.boundSource, locale: resolveLanguage('auto', vc.env.locale), archived: vc.ui.archived,
-  reading: JSON.stringify([vc.identity, vc.ctx.connection?.account, vc.ui.search?.key, [...vc.env.unverifiedSources]]),
-  excluded: new Set(quietKeys(vc)),
-});
-const visiblePlans = (vc: ViewContext<Ui>) => vc.read ? derivedBoard(vc).plans : [];
-let rowInbox: ReturnType<typeof partitionInbox> = new Map();
-let rowPlaces = new Map<string, Place>();
-let rowPlans = new Map<string, PlanView>();
-const inboxPartition = new InboxPartition();
-/** What the rows of this paint, and rows retained from an earlier one, are drawn from. */
-function readRows(vc: ViewContext<Ui>) {
-  const read = vc.read;
-  rowPlaces = read ? derivedBoard(vc).places : new Map();
-  rowPlans = new Map(read?.plans.map(p => [p.key, p]) ?? []);
-  rowInbox = vc.inbox ? inboxPartition.get(vc.inbox.model, vc.inbox.device, vc.inbox.storeId, ownerOf(vc)) : new Map();
-}
-function rowAttention(p: PlanView) {
-  const inbox = frame?.inbox, part = rowInbox.get(p.key);
-  const detail = frame?.detail(p);
-  return { count: part?.counts.needsYou ?? 0, complete: !!inbox && !frame?.failure && planInboxComplete(inbox.model, p, part, detail?.state === 'ready' ? detail.value : null, inbox.device, inbox.storeId) };
-}
-let reveals = 0;
-/** The token of one more explicit selection (`Ui.reveal`). */
-const nextReveal = () => ++reveals;
 let revealed = 0;
 let pendingDetailReveal: { token: number; owner: string; top: number; focus: Element | null } | null = null;
 /**
@@ -143,8 +62,6 @@ let pendingTask: { key: string; item: string; title: string; stage: 'detail' | '
 let shownDigest: DigestPanel | null = null;
 
 // Board search: one controller per frame. Typing never requests; only explicit actions do.
-let frame: ViewContext<Ui> | null = null;
-function showFrame(vc: ViewContext<Ui>) { frame = vc; }
 const search = new SearchController({
   service: (current) => (frame ? frame.service(current) : { serviceRequest: () => Promise.reject(new Error('Retired read')) }),
   changed: () => frame?.invalidate(),
@@ -173,8 +90,6 @@ let caret: [number | null, number | null] | null = null;
 /** Plans opened while searching, most recent last (at most three): their part caches are kept with the selection. */
 const RECENT_OPENED = 3;
 let opened: string[] = [];
-
-const ownerOf = (vc: ViewContext<Ui>) => JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]);
 const captures = new CaptureController({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate() });
 const reporting = new ReportingHealth({service:current=>frame!.service(current),visible:()=>document.visibilityState!=='hidden',changed:()=>frame?.invalidate(),copy:async text=>{if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable');await navigator.clipboard.writeText(text);}});
 const shell = new ProgressShell();
@@ -244,9 +159,6 @@ function searchPlan(vc: ViewContext<Ui>, v: SearchViewState): PlanView | null {
   }
   return heldPlan && heldPlan.run === v.run && heldPlan.key === request.key ? heldPlan.plan : null;
 }
-function showingInsights(vc: ViewContext<Ui>) {
-  return !!vc.read && vc.health?.planInsights === 1 && vc.ui.insightsPage != null && !vc.ui.search;
-}
 function selectedPlan(vc: ViewContext<Ui>) {
   if (showingInsights(vc)) return null;
   const v = searching(vc);
@@ -289,33 +201,6 @@ const chooseTab = (vc: ViewContext<Ui>, tab: Tab) => {
 };
 const boardMap = createMapFrame<Ui>('board', (vc) => chooseTab(vc, 'progress'));
 const progressTab = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="plan-view-list"] button');
-
-/**
- * Frame-local board disclosures (docs/ui.md Fullscreen page): never stored, never per plan.
- * `finished`: open Finished folds by exact project key, for one board reading (account + store/
- * binding, Current/Archived, board filters, submitted search). `filtersOpen`: the Filters panel,
- * for one account + store/binding and mode, so choosing a location inside it keeps it open.
- * `reveal`: the last explicit selection already given a chance to open its fold.
- */
-const board = { key: '', finished: new Map<string, boolean>(), filtersKey: '', filtersOpen: false, reveal: 0 };
-type PlanOptions = Parameters<typeof mountList>[1]['items'];
-const rowCache = new Map<string, { signature: string; holder: HTMLElement; env: Env; options?: PlanOptions; reorder?: string[] }>();
-let rowReading = '';
-let boardEpoch = 0;
-/** Retires every callback painted so far: the board they were painted for is no longer the shown one. */
-function retireBoardPaint() { boardEpoch++; }
-/** Where focus goes once after the next paint (the control that acted was replaced). */
-let boardFocus: { to: 'trigger' | 'panel' } | { to: 'fold'; project: string; notice?: 'regrouped' } | null = null;
-function focusNext(to: typeof boardFocus) { boardFocus = to; }
-function boardFor(vc: ViewContext<Ui>) {
-  const owner = ownerOf(vc);
-  const key = JSON.stringify([owner, vc.ui.archived, vc.ui.filters, vc.ui.search?.key ?? null]);
-  if (key !== board.key) { board.key = key; board.finished = new Map(); }
-  const filtersKey = JSON.stringify([owner, vc.ui.archived]);
-  if (filtersKey !== board.filtersKey) { board.filtersKey = filtersKey; board.filtersOpen = false; }
-  return board;
-}
-function resetBoard() { boardEpoch++; board.key = ''; board.finished = new Map(); board.filtersKey = ''; board.filtersOpen = false; board.reveal = 0; boardFocus = null; }
 // An outside press may focus/activate another control in this same root. Keep
 // that native target connected through click delivery, then dismiss without a
 // focus command. Keyboard focus departure still dismisses immediately.
@@ -349,16 +234,6 @@ const endFiltersPress = () => {
 document.addEventListener('pointerup', endFiltersPress, true);
 document.addEventListener('pointercancel', endFiltersPress, true);
 window.addEventListener('blur', endFiltersPress);
-
-type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
-let insightPage: { key: string; invalidate: () => void; rows?: (Insight | null)[] } | null = null;
-let insightBatchPending = false;
-function retireInsights() { insightPage = null; }
-const insightLabels = {
-  en: { title: 'Insights', plan: 'Plan', span: 'Reported span', blocked: 'Blocked task time', covered: 'Covered revisions only', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
-  ru: { title: 'Аналитика', plan: 'План', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Только охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
-  'zh-CN': { title: '分析', plan: '计划', span: '报告时长', blocked: '任务受阻时间', covered: '仅限已覆盖的修订', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
-};
 // Fullscreen board: every plan in the connected store, filtered by project/worktree/session.
 startView<Ui>({
   surface: 'page',
@@ -685,24 +560,6 @@ function revealBoardDetail(root: HTMLElement, vc: ViewContext<Ui>, previousPageS
   if (canReveal) detail.scrollIntoView({ block: 'start' });
 }
 
-/** A poll may move a pointer-focused active row into a closed Finished fold.
- * Preserve the user's fold choice; hand focus to its toggle once instead of
- * asking the generic restorer to focus the hidden replacement row.
- */
-function focusRegroupedPlan(previous: HTMLElement, next: HTMLElement) {
-  const active = previous.ownerDocument.activeElement as HTMLElement | null;
-  if (!document.hasFocus() || !active?.matches('[data-testid^="plan-row-"][data-source][data-lifecycle="active"]') || !previous.contains(active) || active.closest('[hidden]')) return;
-  const before = active.closest<HTMLElement>('[data-testid="plan-list"]');
-  const list = next.querySelector<HTMLElement>('[data-testid="plan-list"]');
-  if (!before || !list || before.dataset.boardReading !== list.dataset.boardReading) return;
-  const row = [...list.querySelectorAll<HTMLElement>('[data-testid^="plan-row-"][data-source]')].find(n => n.dataset.testid === active.dataset.testid && n.dataset.source === active.dataset.source);
-  const fold = row?.closest<HTMLElement>('[data-testid="board-finished"][hidden]');
-  if (!fold?.dataset.project || (row?.dataset.lifecycle !== 'completed' && row?.dataset.lifecycle !== 'cancelled')) return;
-  focusNext({ to: 'fold', project: fold.dataset.project, notice: 'regrouped' });
-}
-
-const trusted = (p: PlanView, env: Env) => env.boundSource !== null && p.sourceId === env.boundSource;
-
 /** Opening an inbox row is read-only: it leaves board selection, filters and search as they are. */
 function openInbox(vc: ViewContext<Ui>, row: InboxRowView) {
   revealInboxTask(vc.reading, selectedPlan(vc), row, id => boardMap.revealTask(id));
@@ -908,17 +765,6 @@ function selectionControl(vc: ViewContext<Ui>) {
 }
 
 /**
- * The count the list header states: plans that are active now, with a plus while older plans are
- * not loaded. The narrow chooser's accessible name uses this same text, never a position.
- */
-function activeCount(plans: PlanView[], env: Env) {
-  const language = resolveLanguage('auto', env.locale);
-  const n = plans.filter(p => p.lifecycle === 'active').length;
-  const number = `${formatCount(n, language)}${frame?.read?.truncated ? '+' : ''}`;
-  return { en: `${number} active`, ru: `Активных: ${number}`, 'zh-CN': `${number} 个活跃计划` }[language];
-}
-
-/**
  * The Plans menu: Select plans, the Tidy entry and Insights. One instance outlives repaints, so a
  * poll never closes it. Each entry keeps the eligibility, scope and effect of the button it replaced;
  * the Tidy entry needs the cleanup capability only and is disabled, not hidden, while a run is pending, a failure shows or a
@@ -1106,87 +952,6 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
     if (task) viewChoice.choose(key, 'list');
   }
   vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: nextReveal() });
-}
-
-/** `lead`: the library's header row around the heading, if it has one. `open`: shows a plan's History. */
-function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) => HTMLElement | null, open: (plan: PlanView) => void) {
-  const words = insightLabels[vc.env.locale], read = vc.read!;
-  const plans = derivedBoard(vc).plans.filter(p => p.lifecycle !== 'active');
-  const offset = Math.min(vc.ui.insightsPage ?? 0, Math.max(0, Math.floor((plans.length - 1) / 6) * 6));
-  const page = plans.slice(offset, offset + 6);
-  const requests = page.map(p => ({ storeId: read.storeId, binding: read.binding, source: p.sourceId, plan: p.id, through: p.revision, cleanupRev: p.cleanup?.revision ?? 0 }));
-  const key = JSON.stringify([ownerOf(vc), requests, offset, vc.ui.archived, vc.ui.filters]);
-  if (insightPage?.key !== key) insightPage = { key, invalidate: vc.invalidate };
-  // The host cannot abort sent requests. Keep a single six-plan batch across visits and
-  // let the latest visible page start its batch on the first paint after that batch settles.
-  if (!insightBatchPending && !insightPage.rows) {
-    const claim = insightPage;
-    const current = () => insightPage === claim;
-    insightBatchPending = true;
-    void Promise.all(requests.map(r => readPlanInsights(vc.service(current), r).catch(() => null))).then(rows => {
-      insightBatchPending = false;
-      if (current()) claim.rows = rows;
-      insightPage?.invalidate();
-    });
-  }
-  const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
-  const head = lead(el('h2', '', words.title));
-  if (head) section.append(head); else section.append(el('h2', '', words.title));
-  if (read.truncated) section.append(el('p', 'ap-note', words.partial));
-  if (!page.length) section.append(el('p', 'ap-note', words.empty));
-  else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
-  else {
-    const amount = (ms: number | null) => ms === null ? words.unknown : ms === 0 ? words.zero : elapsedText(ms, vc.env.locale) ?? words.unknown;
-    const table = el('table', 'ap-insights-table');
-    table.setAttribute('aria-label', words.title);
-    // Explicit roles keep the table structure when narrow layouts restyle its boxes.
-    table.setAttribute('role', 'table');
-    const header = table.createTHead().insertRow();
-    header.setAttribute('role', 'row');
-    const metrics = [words.span, words.blocked, words.coverage];
-    for (const label of [words.plan, ...metrics]) {
-      const heading = el('th', '', label);
-      heading.scope = 'col';
-      heading.setAttribute('role', 'columnheader');
-      header.append(heading);
-    }
-    const body = table.createTBody();
-    for (const [i, p] of page.entries()) {
-      const row = body.insertRow();
-      row.setAttribute('role', 'row');
-      const planName = el('th');
-      planName.scope = 'row';
-      planName.setAttribute('role', 'rowheader');
-      row.append(planName);
-      button(planName, 'insight-plan-' + p.id, p.title, () => open(p), 'ghost');
-      const result = insightPage.rows[i];
-      if (!result) {
-        const message = row.insertCell();
-        message.colSpan = metrics.length;
-        message.className = 'ap-note';
-        message.setAttribute('role', 'cell');
-        message.textContent = words.failed;
-        continue;
-      }
-      const values = [amount(result.spanMs), amount(result.blockedMs), result.oldest === null ? words.unknown : 'r' + result.oldest + '–r' + p.revision];
-      for (const [column, value] of values.entries()) {
-        const cell = row.insertCell();
-        cell.setAttribute('role', 'cell');
-        const label = el('span', 'ap-insight-label', metrics[column]);
-        label.setAttribute('aria-hidden', 'true');
-        const measure = el('span', 'ap-insight-value', value);
-        if (column === 1 && result.oldest !== null && result.oldest > 1) measure.append(el('small', '', words.covered));
-        cell.append(label, measure);
-      }
-    }
-    section.append(table);
-  }
-  const controls = el('div', 'ap-row');
-  if (insightPage.rows?.includes(null)) button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline');
-  if (offset) button(controls, 'insights-previous', words.previous, () => vc.setUi({ insightsPage: offset - 6 }), 'outline');
-  if (offset + 6 < plans.length) button(controls, 'insights-next', words.next, () => vc.setUi({ insightsPage: offset + 6 }), 'outline');
-  section.append(controls);
-  return section;
 }
 
 /** Progress / Document / History of one selected plan (board browsing and search alike). */
@@ -1393,323 +1158,4 @@ function select(parent: Element, id: string, label: string, value: string, optio
   const epoch = boardEpoch;
   mountLiveSelect(holder, { label, value, options, onChange, searchable: searchable && options.length > 8 }, () => boardEpoch === epoch);
   parent.append(holder);
-}
-
-/** A plan's status at a glance: one mark shape per lifecycle (and reported work), named. */
-function paintPlanMark(row: HTMLElement, p: PlanView, locale: string) {
-  const kind: MarkStatus = p.lifecycle === 'completed' ? 'done' : p.lifecycle === 'cancelled' ? 'skipped' : p.lifecycle === 'failed' ? 'blocked' : p.working.length ? 'working' : 'pending';
-  const old = row.querySelector<HTMLElement>('.ap-plan-mark');
-  if (old?.dataset.status === kind && old.dataset.plan === p.lifecycle) return;
-  const t = copy(locale);
-  const label = p.lifecycle === 'active' ? (p.working.length ? t.inProgress : t.active) : lifecycleLabel(p.lifecycle, resolveLanguage('auto', locale));
-  const mark = statusMark(kind, { label, className: 'ap-plan-mark', locale });
-  mark.dataset.plan = p.lifecycle;
-  if (old) old.replaceWith(mark); else row.prepend(mark);
-}
-
-function planOptionMeta(p: PlanView) {
-  return p.counts?.total ? `${p.counts.done}/${p.counts.total}` : '—';
-}
-
-/**
- * One project's rows in the kit listbox (keyboard, active descendant, selection), each with its
- * mark, title, whole-plan done/total and a decorative mini bar. Location, owner session and live
- * state are part of the row's name; a closed lifecycle, another or unverified setup stay visible
- * as badges.
- */
-function planRows(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, label: string, groupKey: string) {
-  const t = copy(env.locale);
-  if (rowReading !== board.key) { rowCache.clear(); rowReading = board.key; }
-  const key = `rows:${groupKey}`;
-  const selectedId = selected && plans.includes(selected) ? selected.key : null;
-  const options: PlanOptions = selection.mode ? [] : plans.map((p) => {
-    const other = env.boundSource === null || p.sourceId !== env.boundSource;
-    const badge: { label: string; tone: Tone } | undefined = p.lifecycle === 'failed' ? { label: lifecycleLabel('failed', env.locale), tone: 'error' }
-      : p.lifecycle === 'cancelled' ? { label: lifecycleLabel('cancelled', env.locale), tone: 'neutral' }
-      : env.unverifiedSources.has(p.sourceId) ? { label: t.unverified, tone: 'warning' }
-      : other ? { label: t.other, tone: 'neutral' } : undefined;
-    return { id: p.key, title: p.title, meta: planOptionMeta(p), badge };
-  });
-  // A report can change recency, row details and decoration without changing
-  // selection. Patch those in place; compare only mount inputs we can't reuse.
-  const projected = options.map(({ id, title, badge }) => [id, title, badge] as const);
-  const signature = JSON.stringify([label, selectedId, env.locale,
-    selection.mode ? [plans, plans.map(p => quietDays(p, env.now)), selection.version, frame?.cleanup.pending]
-      : projected.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]);
-  const cached = rowCache.get(key);
-  if (cached?.signature === signature && cached.holder.isConnected) {
-    cached.env = env;
-    cached.reorder = cached.options?.some(({ id }, i) => id !== plans[i]?.key) ? plans.map(p => p.key) : undefined;
-    const placeholder = cached.holder.cloneNode(false) as HTMLElement;
-    placeholder.dataset.unchangedRows = 'true';
-    return placeholder;
-  }
-  const holder = el('div', 'ap-plan-rows');
-  holder.dataset.retainKey = key;
-  if (selection.mode) {
-    rowCache.set(key, { signature, holder, env });
-    const epoch = boardEpoch;
-    holder.setAttribute('role', 'group'); holder.setAttribute('aria-label', label);
-    for (const p of plans) {
-      const row = testid(el('button', 'ap-selection-row'), `plan-row-${p.id}`);
-      row.type = 'button';
-      row.disabled = !!frame?.cleanup.pending;
-      Object.assign(row.dataset, { source: p.sourceId, planKey: p.key, revision: String(p.revision), lifecycle: p.lifecycle });
-      row.setAttribute('aria-pressed', String(selection.has(p.key)));
-      const mark = el('span', 'ap-selection-mark', selection.has(p.key) ? '✓' : '');
-      mark.setAttribute('aria-hidden', 'true');
-      row.append(mark, el('span', '', p.title));
-      const quiet = quietAge(p, env); if (quiet) row.append(quiet);
-      row.addEventListener('click', () => { if (row.isConnected && boardEpoch === epoch) { selection.toggle(p); selectionChanged(); } });
-      holder.append(row);
-    }
-    return holder;
-  }
-  // Partitions retain the scoped read's objects; selectedId above only seeds an
-  // option belonging to this list, not a matching key from a different read.
-  mountList(holder, { ariaLabel: label, selectedId, onSelect, items: options });
-  rowCache.set(key, { signature, holder, env, options });
-  const rows = holder.querySelectorAll<HTMLElement>('[role="option"]');
-  plans.forEach((p, i) => {
-    const row = rows[i];
-    if (!row) return;
-    row.dataset.testid = `plan-row-${p.id}`;
-    row.dataset.source = p.sourceId;
-    row.dataset.planKey = p.key;
-    paintPlanOption(row, p, options[i], env);
-  });
-  return holder;
-}
-
-function reorderBoardOptions(holder: HTMLElement, options: PlanOptions, order: string[]) {
-  const list = holder.querySelector<HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }>('[role="listbox"]')!;
-  const rows = new Map([...list.querySelectorAll<HTMLElement>('[role="option"]')].map(row => [row.dataset.planKey!, row]));
-  for (let i = order.length - 1, next: HTMLElement | null = null; i >= 0; i--) {
-    const row = rows.get(order[i])!;
-    // Move the other rows around the selected option, without removing or
-    // reasserting its selection even when it changes position.
-    if (row.nextSibling !== next && row.getAttribute('aria-selected') !== 'true') {
-      if (typeof list.moveBefore === 'function') list.moveBefore(row, next);
-      // Legacy engines can detach a keyboard-active (but unselected) option;
-      // keep matching DOM/key order and the listbox's active-descendant ID.
-      else list.insertBefore(row, next);
-    }
-    next = row;
-  }
-  // SDK 2.8.2's keyboard handler reads the supplied array on each key. Keep the
-  // same array in the new DOM order; the SDK update method remounts every option.
-  const byId = new Map(options.map(option => [option.id, option]));
-  options.splice(0, options.length, ...order.map(id => byId.get(id)!));
-}
-
-function paintPlanOption(row: HTMLElement, p: PlanView, option: PlanOptions[number], env: Env) {
-  if (row.dataset.revision !== String(p.revision)) row.dataset.revision = String(p.revision);
-  if (row.dataset.lifecycle !== p.lifecycle) row.dataset.lifecycle = p.lifecycle;
-  paintPlanMark(row, p, env.locale);
-  paintRowAttention(row, p, env.locale);
-  const meta = row.querySelector<HTMLElement>('.oc-sdk-row-meta');
-  option.meta = planOptionMeta(p);
-  if (meta && meta.textContent !== option.meta) meta.textContent = option.meta;
-  const main = row.querySelector<HTMLElement>('.oc-sdk-row-main');
-  if (!main) return;
-  const place = rowPlaces.get(p.key) ?? placeOf(p, env.live, env.boundSource, env.locale);
-  const live = trusted(p, env) ? liveLabel(coverageFor(p.ownerSessionId, p.directory, env.live), env.locale).label : copy(env.locale).fromOther;
-  const context = `, ${place.worktreeLabel}, ${recordedLabel(p, env)(p.ownerSessionId)}, ${live}`;
-  const oldQuiet = main.querySelector<HTMLTimeElement>('[data-testid="quiet-plan-age"]');
-  const days = quietDays(p, env.now);
-  if (days === null) oldQuiet?.remove();
-  else {
-    const key = JSON.stringify([days, p.reportedAt, env.locale]);
-    if (oldQuiet?.dataset.rowAgeKey !== key) {
-      const quiet = quietAge(p, env)!;
-      if (oldQuiet) {
-        if (oldQuiet.textContent !== quiet.textContent) oldQuiet.textContent = quiet.textContent;
-        if (oldQuiet.dateTime !== quiet.dateTime) oldQuiet.dateTime = quiet.dateTime;
-        if (oldQuiet.title !== quiet.title) oldQuiet.title = quiet.title;
-        oldQuiet.dataset.rowAgeKey = key;
-      } else {
-        quiet.dataset.rowAgeKey = key;
-        main.insertBefore(quiet, main.querySelector('.ap-mini-bar, .ap-sr'));
-      }
-    }
-  }
-  paintPlanMiniBar(main, p);
-  const name = main.querySelector<HTMLElement>('.ap-sr');
-  if (!name) main.append(el('span', 'ap-sr', context));
-  else if (name.textContent !== context) name.textContent = context;
-}
-
-function paintPlanMiniBar(main: HTMLElement, plan: PlanView) {
-  const old = main.querySelector<HTMLElement>('.ap-mini-bar');
-  if (!plan.counts?.total) { old?.remove(); return; }
-  const counts = `${planOptionMeta(plan)}/${plan.working.length}`;
-  if (old?.dataset.counts === counts) return;
-  const bar = segmentedBar(summarize(plan), '');
-  if (!bar) return;
-  // Decorative: the row's done/total says it; no second progress-bar hook per row.
-  delete bar.dataset.testid;
-  bar.removeAttribute('role');
-  bar.removeAttribute('aria-label');
-  bar.setAttribute('aria-hidden', 'true');
-  bar.classList.add('ap-mini-bar');
-  bar.dataset.counts = counts;
-  if (old) old.replaceWith(bar); else main.insertBefore(bar, main.querySelector('.ap-sr'));
-}
-
-/** Inbox authority/busy changes do not rebuild a listbox or any unchanged row. */
-function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
-  const env = frame?.env;
-  const textChild = env ? childRollupText(plan.childPlans, plan.sourceId, env.locale, env.childNeedsYou) : '';
-  let child = row.querySelector<HTMLElement>('[data-testid="board-child-plans"]');
-  if (!textChild) child?.remove();
-  else {
-    if (!child) {
-      child = testid(el('span', 'ap-child-progress'), 'board-child-plans');
-      row.querySelector('.oc-sdk-row-main')?.append(child);
-    }
-    if (child.textContent !== textChild) child.textContent = textChild;
-  }
-  const { count, complete } = rowAttention(plan);
-  let badge = row.querySelector<HTMLElement>('[data-testid="plan-needs-you-count"]');
-  if (frame?.inbox?.model.availability !== 'ready' || count === 0) { badge?.remove(); return; }
-  if (!badge) { badge = testid(el('span', 'ap-inbox-count'), 'plan-needs-you-count'); row.append(badge); }
-  const text = `${count}${complete ? '' : '+'}`;
-  if (badge.textContent !== text) badge.textContent = text;
-  const name = `${inboxCopy(locale).heading}: ${text}`;
-  if (badge.getAttribute('aria-label') !== name) badge.setAttribute('aria-label', name);
-}
-
-/**
- * Plans by project. In Current plans each project's Finished and Cancelled plans fold into one
- * "Finished · N" disclosure (D7; failed plans stay prominent); Archived plans shows every row.
- * Folds belong to this board reading; collapsing never deselects, archives or filters.
- * `lead`: the library's header row around the heading, if it has one.
- */
-function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null) {
-  const t = copy(env.locale);
-  const wrap = testid(el('nav', 'ap-plan-list'), 'plan-list');
-  wrap.dataset.retainKey = 'plan-list';
-  wrap.setAttribute('aria-label', t.plans);
-  wrap.dataset.scrollKey = 'plan-list';
-  // Owning heading of the list region (focus target after Clear all and similar; never a Tab stop).
-  // One heading, "Plans · N active"; beside the narrow chooser only the count stays visible.
-  const heading = testid(el('h2', 'ap-region-h'), 'plan-list-heading');
-  heading.append(el('span', 'ap-list-name', t.plans));
-  if (!archived) heading.append(el('span', 'ap-list-sep', ' · '), el('span', 'ap-list-count', activeCount(plans, env)));
-  heading.tabIndex = -1;
-  const header = lead(heading);
-  if (header) { wrap.append(header); wrap.append(cleanupNotice(frame!)); }
-  const { groups, quietExcluded } = derivedBoard(frame!);
-  const boardKey = b.key;
-  wrap.dataset.boardReading = boardKey;
-  let index = 0;
-  for (const g of groups) {
-    const key = g.key;
-    const n = index++;
-    const section = testid(el('section', 'ap-section ap-board-project'), 'board-project');
-    section.dataset.project = key;
-    section.dataset.retainKey = `project:${key}`;
-    section.append(el('h3', 'ap-h', g.label));
-    const { current, finished } = g;
-    if (current.length) section.append(planRows(current, selected, env, onSelect, t.plansIn(g.label), `${key}:current`));
-    if (finished.length) {
-      const open = b.finished.get(key) ?? false;
-      const id = `ap-finished-${n}`;
-      const toggle = testid(el('button', 'ap-fold-toggle'), 'board-finished-toggle');
-      toggle.type = 'button';
-      toggle.dataset.project = key;
-      toggle.setAttribute('aria-expanded', String(open));
-      toggle.setAttribute('aria-controls', id);
-      toggle.append(icon('chevron-down'), el('span', '', t.finished(finished.length, !!frame?.read?.truncated)));
-      const note = el('span', 'ap-sr', t.finishedHelp(finished.length));
-      note.id = `${id}-note`;
-      toggle.setAttribute('aria-describedby', note.id);
-      toggle.addEventListener('click', () => {
-        if (board.key !== boardKey) return;
-        board.finished.set(key, !open);
-        focusNext({ to: 'fold', project: key });
-        frame?.updateUi(() => ({}));
-      });
-      const fold = testid(el('div', 'ap-board-fold'), 'board-finished');
-      fold.id = id;
-      fold.dataset.project = key;
-      fold.dataset.retainKey = `finished:${key}`;
-      fold.hidden = !open;
-      fold.append(planRows(finished, selected, env, onSelect, t.finishedIn(g.label), `${key}:finished`));
-      section.append(toggle, note, fold);
-    }
-    wrap.append(section);
-  }
-  if (!plans.length && !quietExcluded) wrap.append(testid(el('p', 'ap-note', t.listEmpty), 'list-empty'));
-  return wrap;
-}
-
-/** Retain the container AND its ancestor chain. Moving a nav into a new root, even
- * with scrollTop restored, loses native thumb ownership on engines without moveBefore.
- * Only same-reading lists opt in: account/store/binding/filter/mode/search changes replace.
- */
-function retainBoardList(previous: HTMLElement, next: HTMLElement): HTMLElement {
-  const before = previous.querySelector<HTMLElement>('.ap-plan-list');
-  const after = next.querySelector<HTMLElement>('.ap-plan-list');
-  if (!before?.dataset.boardReading || !after?.dataset.boardReading || before.dataset.boardReading !== after.dataset.boardReading) return next;
-  const reconcile = (target: HTMLElement, template: HTMLElement) => {
-    if (template.dataset.unchangedRows === 'true') {
-      const cached = rowCache.get(template.dataset.retainKey!);
-      if (cached?.options && cached.reorder) {
-        reorderBoardOptions(target, cached.options, cached.reorder);
-        cached.reorder = undefined;
-      }
-      const options = new Map(cached?.options?.map(option => [option.id, option]));
-      for (const row of target.querySelectorAll<HTMLElement>('[data-plan-key]')) {
-        const id = row.dataset.planKey!;
-        const plan = rowPlans.get(id), option = options.get(id);
-        if (!plan) continue;
-        if (cached && option) paintPlanOption(row, plan, option, cached.env);
-        else paintRowAttention(row, plan, frame!.env.locale);
-      }
-      return;
-    }
-    for (const attr of [...target.attributes]) if (!template.hasAttribute(attr.name)) target.removeAttribute(attr.name);
-    for (const attr of [...template.attributes]) if (target.getAttribute(attr.name) !== attr.value) target.setAttribute(attr.name, attr.value);
-    const keyed = new Map([...target.children].filter((n): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.retainKey).map(n => [n.dataset.retainKey!, n]));
-    const wanted = new Set([...template.children].filter((n): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.retainKey).map(n => n.dataset.retainKey!));
-    const retained = (n: ChildNode) => n instanceof HTMLElement && !!n.dataset.retainKey && wanted.has(n.dataset.retainKey);
-    let cursor = target.firstChild;
-    for (const child of [...template.childNodes]) {
-      const held = child instanceof HTMLElement && child.dataset.retainKey ? keyed.get(child.dataset.retainKey) : undefined;
-      const node = held ?? child;
-      if (held) reconcile(held, child as HTMLElement);
-      // Retire obsolete siblings BEFORE a retained ancestor. Otherwise inserting a
-      // fresh heading ahead of its old copy would make us detach/reinsert the board
-      // and nav merely to step over that old heading on engines without moveBefore.
-      if (held) while (cursor && cursor !== held && !retained(cursor)) {
-        const next = cursor.nextSibling; cursor.remove(); cursor = next;
-      }
-      if (!held && cursor && !retained(cursor)) {
-        const old = cursor;
-        if ('moveBefore' in target && typeof target.moveBefore === 'function' && node.isConnected) {
-          target.moveBefore(node, old); old.remove();
-        } else target.replaceChild(node, old);
-        cursor = node.nextSibling;
-        continue;
-      }
-      if (node !== cursor) {
-        if ('moveBefore' in target && typeof target.moveBefore === 'function' && node.isConnected) target.moveBefore(node, cursor);
-        else target.insertBefore(node, cursor);
-      }
-      cursor = node.nextSibling;
-    }
-    while (cursor) { const next = cursor.nextSibling; cursor.remove(); cursor = next; }
-  };
-  reconcile(previous, next);
-  // Changed listbox contents were moved into the connected holder, not vice versa.
-  // Cache the committed holder rather than the discarded paint's template.
-  const used = new Set<string>();
-  for (const holder of previous.querySelectorAll<HTMLElement>('.ap-plan-rows[data-retain-key]')) {
-    used.add(holder.dataset.retainKey!);
-    const cached = rowCache.get(holder.dataset.retainKey!);
-    if (cached) cached.holder = holder;
-  }
-  for (const key of rowCache.keys()) if (!used.has(key)) rowCache.delete(key);
-  return previous;
 }
