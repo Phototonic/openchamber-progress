@@ -115,12 +115,21 @@ let rowInbox: ReturnType<typeof partitionInbox> = new Map();
 let rowPlaces = new Map<string, Place>();
 let rowPlans = new Map<string, PlanView>();
 const inboxPartition = new InboxPartition();
+/** What the rows of this paint, and rows retained from an earlier one, are drawn from. */
+function readRows(vc: ViewContext<Ui>) {
+  const read = vc.read;
+  rowPlaces = read ? derivedBoard(vc).places : new Map();
+  rowPlans = new Map(read?.plans.map(p => [p.key, p]) ?? []);
+  rowInbox = vc.inbox ? inboxPartition.get(vc.inbox.model, vc.inbox.device, vc.inbox.storeId, ownerOf(vc)) : new Map();
+}
 function rowAttention(p: PlanView) {
   const inbox = frame?.inbox, part = rowInbox.get(p.key);
   const detail = frame?.detail(p);
   return { count: part?.counts.needsYou ?? 0, complete: !!inbox && !frame?.failure && planInboxComplete(inbox.model, p, part, detail?.state === 'ready' ? detail.value : null, inbox.device, inbox.storeId) };
 }
 let reveals = 0;
+/** The token of one more explicit selection (`Ui.reveal`). */
+const nextReveal = () => ++reveals;
 let revealed = 0;
 let pendingDetailReveal: { token: number; owner: string; top: number; focus: Element | null } | null = null;
 /**
@@ -135,6 +144,7 @@ let shownDigest: DigestPanel | null = null;
 
 // Board search: one controller per frame. Typing never requests; only explicit actions do.
 let frame: ViewContext<Ui> | null = null;
+function showFrame(vc: ViewContext<Ui>) { frame = vc; }
 const search = new SearchController({
   service: (current) => (frame ? frame.service(current) : { serviceRequest: () => Promise.reject(new Error('Retired read')) }),
   changed: () => frame?.invalidate(),
@@ -292,8 +302,11 @@ type PlanOptions = Parameters<typeof mountList>[1]['items'];
 const rowCache = new Map<string, { signature: string; holder: HTMLElement; env: Env; options?: PlanOptions; reorder?: string[] }>();
 let rowReading = '';
 let boardEpoch = 0;
+/** Retires every callback painted so far: the board they were painted for is no longer the shown one. */
+function retireBoardPaint() { boardEpoch++; }
 /** Where focus goes once after the next paint (the control that acted was replaced). */
 let boardFocus: { to: 'trigger' | 'panel' } | { to: 'fold'; project: string; notice?: 'regrouped' } | null = null;
+function focusNext(to: typeof boardFocus) { boardFocus = to; }
 function boardFor(vc: ViewContext<Ui>) {
   const owner = ownerOf(vc);
   const key = JSON.stringify([owner, vc.ui.archived, vc.ui.filters, vc.ui.search?.key ?? null]);
@@ -321,7 +334,7 @@ const endFiltersPress = () => {
     if (outsideFiltersPress !== key) return;
     outsideFiltersPress = null;
     if (board.filtersKey === key && board.filtersOpen) {
-      board.filtersOpen = false; boardFocus = null;
+      board.filtersOpen = false; focusNext(null);
       // The outside click may just have opened another SDK popup. Close only
       // Filters, not the root/control that received that click.
       const owner = document.querySelector<HTMLElement>('[data-live-popup]');
@@ -340,6 +353,7 @@ window.addEventListener('blur', endFiltersPress);
 type Insight = Awaited<ReturnType<typeof readPlanInsights>>;
 let insightPage: { key: string; invalidate: () => void; rows?: (Insight | null)[] } | null = null;
 let insightBatchPending = false;
+function retireInsights() { insightPage = null; }
 const insightLabels = {
   en: { title: 'Insights', plan: 'Plan', span: 'Reported span', blocked: 'Blocked task time', covered: 'Covered revisions only', coverage: 'Revision coverage', unknown: 'Unknown', previous: 'Previous', next: 'Next', empty: 'No closed plans in this view.', partial: 'Only the loaded plans are shown.', zero: '0 min', failed: 'Couldn’t load measurements.', retry: 'Retry measurements' },
   ru: { title: 'Аналитика', plan: 'План', span: 'Длительность по отчётам', blocked: 'Время блокировки задач', covered: 'Только охваченные версии', coverage: 'Охваченные версии', unknown: 'Неизвестно', previous: 'Назад', next: 'Далее', empty: 'В этом списке нет закрытых планов.', partial: 'Показаны только загруженные планы.', zero: '0 мин', failed: 'Не удалось загрузить показатели.', retry: 'Повторить загрузку' },
@@ -375,7 +389,7 @@ startView<Ui>({
   quietSamples: vc => searching(vc)?.page.groups.map(g => g.plan) ?? [],
   quietChanged: vc => {
     search.quietChanged(vc.quiet.hide);
-    boardEpoch++;
+    retireBoardPaint();
     pendingTask = null; heldPlan = null; openedHit = null;
     vc.setUi(vc.ui.search ? { selected: null, reveal: 0 } : {});
   },
@@ -445,7 +459,7 @@ startView<Ui>({
     captures.retire(); reporting.retire(); search.select(null); return { selected: null };
   },
   beforeUiChange: (previous, next) => {
-    if (JSON.stringify([previous.filters, previous.search?.key]) !== JSON.stringify([next.filters, next.search?.key])) boardEpoch++;
+    if (JSON.stringify([previous.filters, previous.search?.key]) !== JSON.stringify([next.filters, next.search?.key])) retireBoardPaint();
     // Using the list's own controls (mode, filters, search) is leaving the stage board for the plans.
     if (frame?.openspec?.checked && JSON.stringify([previous.archived, previous.filters, previous.search?.key ?? null, previous.insightsPage ?? null]) !== JSON.stringify([next.archived, next.filters, next.search?.key ?? null, next.insightsPage ?? null])) frame.openspec.close();
     if (previous.archived !== next.archived) resetBoard();
@@ -485,20 +499,18 @@ startView<Ui>({
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
   get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } insightPage = null; if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } retireInsights(); if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
   retainParts: (vc) => (isSearching(vc) ? new Set([...opened, ...(vc.ui.selected ? [vc.ui.selected] : [])]) : null),
   paint(root, vc) {
-    frame = vc;
+    showFrame(vc);
     captures.beginPaint();
     const { read, failure, ui } = vc;
     endSelectionWithoutCleanup(vc);
     const env = read ? { ...vc.env, live: derivedBoard(vc).live } : vc.env;
-    rowPlaces = read ? derivedBoard(vc).places : new Map();
-    rowPlans = new Map(read?.plans.map(p => [p.key, p]) ?? []);
-    rowInbox = vc.inbox ? inboxPartition.get(vc.inbox.model, vc.inbox.device, vc.inbox.storeId, ownerOf(vc)) : new Map();
+    readRows(vc);
     const t = copy(env.locale);
     const old = document.getElementById('ap-search-q') as HTMLInputElement | null;
     caret = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
@@ -524,7 +536,7 @@ startView<Ui>({
     button(modes, 'cleanup-archived', t.archived, () => mode(true), ui.archived ? 'outline' : 'ghost', vc.health?.ready === true && !vc.health.planCleanup);
     modes.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(i === (ui.archived ? 1 : 0))));
     const insights = showingInsights(vc);
-    if (!insights) insightPage = null;
+    if (!insights) retireInsights();
     if (!read) {
       root.append(boardTop(vc, null, modes, null, false));
       root.append(cleanupNotice(vc));
@@ -576,7 +588,7 @@ startView<Ui>({
     const openspec = vc.openspec?.available && vc.openspec.checked ? vc.openspec.render(resolveLanguage('auto', env.locale)) : null;
     if (openspec) { openSpecBoard(root, vc, openspec); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
-    if (insights) { root.append(insightsPage(vc)); footer(root, vc, null); return; }
+    if (insights) { root.append(insightsPage(vc, heading => libraryHead(vc, heading), p => openHistory(vc, p))); footer(root, vc, null); return; }
     if (empty) {
       const head = libraryHead(vc); if (head) root.append(head);
       root.append(cleanupNotice(vc));
@@ -602,7 +614,7 @@ startView<Ui>({
     board.dataset.retainKey = 'board';
     const chooser = plan ? boardChooser(vc, plan, visible) : null;
     if (chooser) board.classList.add('ap-has-chooser');
-    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: ++reveals }), ui.archived, b, chooser);
+    const list = planList(visible, plan, env, (key) => vc.setUi({ selected: key, reveal: nextReveal() }), ui.archived, b, heading => libraryHead(vc, ...(chooser ? [chooser] : []), heading));
     board.append(list);
     const detail = testid(el('section', 'ap-detail'), 'plan-detail');
     detail.setAttribute('aria-label', t.detail);
@@ -628,7 +640,7 @@ startView<Ui>({
     // Once: the Filters trigger or heading after it closed or opened, or a fold's own toggle (its
     // shared hook would otherwise restore to the first project's).
     const f = boardFocus;
-    boardFocus = null;
+    focusNext(null);
     if (f) {
       const target = f.to === 'trigger' ? root.querySelector<HTMLElement>('[data-testid="board-filters-trigger"]')
         : f.to === 'panel' ? root.querySelector<HTMLElement>('#ap-board-filters-h')
@@ -686,7 +698,7 @@ function focusRegroupedPlan(previous: HTMLElement, next: HTMLElement) {
   const row = [...list.querySelectorAll<HTMLElement>('[data-testid^="plan-row-"][data-source]')].find(n => n.dataset.testid === active.dataset.testid && n.dataset.source === active.dataset.source);
   const fold = row?.closest<HTMLElement>('[data-testid="board-finished"][hidden]');
   if (!fold?.dataset.project || (row?.dataset.lifecycle !== 'completed' && row?.dataset.lifecycle !== 'cancelled')) return;
-  boardFocus = { to: 'fold', project: fold.dataset.project, notice: 'regrouped' };
+  focusNext({ to: 'fold', project: fold.dataset.project, notice: 'regrouped' });
 }
 
 const trusted = (p: PlanView, env: Env) => env.boundSource !== null && p.sourceId === env.boundSource;
@@ -704,6 +716,14 @@ function compactInboxSection(vc: ViewContext<Ui>, triggerMount: HTMLElement) {
     identity: ownerOf(vc), plans: vc.read?.plans ?? [], shownPlan: plan?.key, changed: () => vc.setUi({}), retry: vc.retry, triggerMount,
     focus: hook => vc.handoff({ to: hook }),
   });
+}
+
+/** A plan chosen on the Insights page opens on its History. */
+function openHistory(vc: ViewContext<Ui>, plan: PlanView) {
+  const target = viewReadingKey(vc, readingScope(vc), plan);
+  viewChoice.identify(target);
+  viewChoice.choose(target, 'history');
+  vc.setUi({ selected: plan.key, tab: 'history', insightsPage: null, reveal: nextReveal() });
 }
 
 /** Leaves search for ordinary browsing: no run, no reveal, no typed text. */
@@ -812,7 +832,7 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
     if (!area.isConnected || board.filtersKey !== filtersKey || boardEpoch !== epoch) return;
     if (!open && focus === null && outsideFiltersPress === filtersKey) return;
     if (board.filtersOpen === open && focus === null) return;
-    board.filtersOpen = open; boardFocus = focus ? { to: focus } : null; frame?.updateUi(() => ({}));
+    board.filtersOpen = open; focusNext(focus ? { to: focus } : null); frame?.updateUi(() => ({}));
   };
   const area = testid(el('section', 'ap-search-area'), capable ? 'search' : 'board-bar');
   const trailing = el('div', 'ap-library-actions');
@@ -834,7 +854,7 @@ function boardTop(vc: ViewContext<Ui>, v: SearchViewState | null, modes: HTMLEle
       submit: () => {
         if (!area.isConnected || board.filtersKey !== filtersKey || boardEpoch !== epoch) return;
         const fromPanel = !!document.activeElement?.closest('#ap-board-filters');
-        if (fromPanel) { board.filtersOpen = false; boardFocus = { to: 'trigger' }; }
+        if (fromPanel) { board.filtersOpen = false; focusNext({ to: 'trigger' }); }
         submitDraft();
         if (fromPanel) frame?.updateUi(() => ({}));
       },
@@ -1038,8 +1058,8 @@ function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: 
   if (v && hit) { linked = null; openHit(vc, v, hit, null); return 'opened'; }
   if (vc.read && derivedBoard(vc).plans.some(p => p.key === key)) {
     linked = null;
-    if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: ++reveals, insightsPage: null }); return 'opened'; }
-    vc.setUi({ selected: key, reveal: ++reveals, insightsPage: null });
+    if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: nextReveal(), insightsPage: null }); return 'opened'; }
+    vc.setUi({ selected: key, reveal: nextReveal(), insightsPage: null });
     return 'opened';
   }
   return resolveLinkedPlan(vc, ref, key, turn);
@@ -1065,7 +1085,7 @@ function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: str
     if (archived !== now.ui.archived && now.health?.ready && !now.health.planCleanup) return 'unread';
     linked = { key, plan: head.plan, owner };
     if (searching(now)) endSearch();
-    const select = { insightsPage: null, selected: key, reveal: ++reveals, search: null, draft: NO_DRAFT, problem: null };
+    const select = { insightsPage: null, selected: key, reveal: nextReveal(), search: null, draft: NO_DRAFT, problem: null };
     // Leaving Current plans for Archived plans (or back) is the list's own mode change: its filters start again.
     now.setUi(archived === now.ui.archived ? select : { ...select, archived, filters: NO_FILTERS });
     return 'opened';
@@ -1085,10 +1105,11 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
     viewChoice.identify(key);
     if (task) viewChoice.choose(key, 'list');
   }
-  vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: ++reveals });
+  vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: nextReveal() });
 }
 
-function insightsPage(vc: ViewContext<Ui>) {
+/** `lead`: the library's header row around the heading, if it has one. `open`: shows a plan's History. */
+function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) => HTMLElement | null, open: (plan: PlanView) => void) {
   const words = insightLabels[vc.env.locale], read = vc.read!;
   const plans = derivedBoard(vc).plans.filter(p => p.lifecycle !== 'active');
   const offset = Math.min(vc.ui.insightsPage ?? 0, Math.max(0, Math.floor((plans.length - 1) / 6) * 6));
@@ -1109,7 +1130,7 @@ function insightsPage(vc: ViewContext<Ui>) {
     });
   }
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
-  const head = libraryHead(vc, el('h2', '', words.title));
+  const head = lead(el('h2', '', words.title));
   if (head) section.append(head); else section.append(el('h2', '', words.title));
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
@@ -1137,12 +1158,7 @@ function insightsPage(vc: ViewContext<Ui>) {
       planName.scope = 'row';
       planName.setAttribute('role', 'rowheader');
       row.append(planName);
-      button(planName, 'insight-plan-' + p.id, p.title, () => {
-        const target = viewReadingKey(vc, readingScope(vc), p);
-        viewChoice.identify(target);
-        viewChoice.choose(target, 'history');
-        vc.setUi({ selected: p.key, tab: 'history', insightsPage: null, reveal: ++reveals });
-      }, 'ghost');
+      button(planName, 'insight-plan-' + p.id, p.title, () => open(p), 'ghost');
       const result = insightPage.rows[i];
       if (!result) {
         const message = row.insertCell();
@@ -1339,7 +1355,7 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
   const picker = planPicker({ title: plan.title, index: plans.indexOf(plan) + 1, count: plans.length, incomplete: vc.read?.truncated, value: plan.key, locale: vc.env.locale, options: plans.map(p => {
     const days = quietDays(p, vc.env.now);
     return { id: p.key, label: p.title, ...(days === null ? {} : { hint: quietLabel(days, vc.env.locale) }) };
-  }), onChange: selected => vc.setUi({ selected, reveal: ++reveals }) });
+  }), onChange: selected => vc.setUi({ selected, reveal: nextReveal() }) });
   picker.classList.add('ap-board-picker');
   const zh = resolveLanguage('auto', vc.env.locale) === 'zh-CN';
   const name = [plan.title, vc.ui.archived ? '' : activeCount(listed, vc.env)].filter(Boolean).join(zh ? '，' : ', ');
@@ -1567,8 +1583,9 @@ function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
  * Plans by project. In Current plans each project's Finished and Cancelled plans fold into one
  * "Finished · N" disclosure (D7; failed plans stay prominent); Archived plans shows every row.
  * Folds belong to this board reading; collapsing never deselects, archives or filters.
+ * `lead`: the library's header row around the heading, if it has one.
  */
-function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, chooser: HTMLElement | null) {
+function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSelect: (key: string) => void, archived: boolean, b: typeof board, lead: (heading: HTMLElement) => HTMLElement | null) {
   const t = copy(env.locale);
   const wrap = testid(el('nav', 'ap-plan-list'), 'plan-list');
   wrap.dataset.retainKey = 'plan-list';
@@ -1580,7 +1597,7 @@ function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSele
   heading.append(el('span', 'ap-list-name', t.plans));
   if (!archived) heading.append(el('span', 'ap-list-sep', ' · '), el('span', 'ap-list-count', activeCount(plans, env)));
   heading.tabIndex = -1;
-  const header = frame && libraryHead(frame, ...(chooser ? [chooser] : []), heading);
+  const header = lead(heading);
   if (header) { wrap.append(header); wrap.append(cleanupNotice(frame!)); }
   const { groups, quietExcluded } = derivedBoard(frame!);
   const boardKey = b.key;
@@ -1610,7 +1627,7 @@ function planList(plans: PlanView[], selected: PlanView | null, env: Env, onSele
       toggle.addEventListener('click', () => {
         if (board.key !== boardKey) return;
         board.finished.set(key, !open);
-        boardFocus = { to: 'fold', project: key };
+        focusNext({ to: 'fold', project: key });
         frame?.updateUi(() => ({}));
       });
       const fold = testid(el('div', 'ap-board-fold'), 'board-finished');
