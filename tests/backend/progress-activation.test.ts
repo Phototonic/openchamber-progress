@@ -129,6 +129,19 @@ test('any other text from write or edit is an unknown result and stays silent', 
   });
 });
 
+test('Code Mode calls with ids of their own give their agent one hint and no result note', async () => {
+  await activationFixture(async f => {
+    const offered = context(); Object.assign(offered.tools, { execute: {} }); await f.context(offered); // a script runs the file tools; none is offered directly
+    const inner = [lineWrite('docs/plans/search.md', 'call_inner_1'), lineWrite('docs/plans/other.md', 'call_inner_2'), lineEdit('docs/plans/search.md', 'call_inner_3')];
+    for (const event of [...inner, inner[0]]) {
+      const e = { ...event, codemode: true, messageID: 'msg_script' }, before = structuredClone(e.result);
+      await f.after(e); assert.deepEqual(e.result, before, 'the script receives its exact value');
+    }
+    await f.after({ ...lineWrite('docs/plans/search.md', 'call_script'), tool: 'execute', messageID: 'msg_script', input: { code: '' } });
+    assert.equal(hint(await next(f)), true); assert.equal(hint(await next(f)), false, 'three calls, one hint');
+  });
+});
+
 test('unknown/opaque/error/partial/unrelated metadata filters before lookup and cannot change original events', async () => {
   await activationFixture(async f => {
     const events = [
