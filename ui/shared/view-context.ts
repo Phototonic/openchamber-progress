@@ -78,6 +78,8 @@ export interface ViewContext<U> {
   planActivity: (plan: PlanView) => PlanActivityView | null;
   setup: Loadable<SetupView> | null;
   requestSetup: () => void;
+  /** Runs Setup work outside `runSetup`; this frame's status reads wait until it has settled. */
+  holdSetup: <T>(run: () => Promise<T>) => Promise<T>;
   runSetup: (action: SetupAction, targets: SetupTargets | null, confirmed: boolean, expected?: string, current?: () => boolean) => Promise<SetupResult>;
   storage: HostClient['storage'];
   identity: string;
@@ -142,6 +144,8 @@ export interface Handoff {
   to?: string;
   heading?: (root: HTMLElement) => HTMLElement | null;
   notice?: string | ((heading: HTMLElement, locale?: InterfaceLanguage) => string);
+  /** Where focus rests while `heading` is not there yet, e.g. the loading line of the part being read again. */
+  waiting?: (root: HTMLElement) => HTMLElement | null;
   /** Outcome-owned actions cancel the handoff when the attempt fails or its reading is retired. */
   current?: () => boolean;
   /** When the action already uses the frame's stable announcer, the handoff note is visual only. */

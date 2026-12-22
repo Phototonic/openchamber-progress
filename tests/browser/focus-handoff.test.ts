@@ -44,6 +44,25 @@ test('while the part is only read again focus waits; it returns to a new failure
   assert.deepEqual(f.paint([f.title()]), { at: 'plan-title', note: said });
 });
 
+test('focus rests on the loading line while a pressed part is read again, unless the reader moves on', () => {
+  const start = () => {
+    const f = frame(), more = { waiting: (root: any) => root.querySelector('[data-testid="part-loading"]') }, retry = f.retry(more);
+    const loading = () => [f.title(), f.el('div', 'part', f.el('p', 'part-loading', 'Reading…'))];
+    f.paint([f.title(), f.el('div', 'part', retry)]); retry.focus();
+    assert.deepEqual(f.paint(loading()), { at: 'part-loading', note: null });
+    assert.deepEqual(f.paint(loading()), { at: 'part-loading', note: null }, 'a repaint keeps it there');
+    return { ...f, again: f.retry(more) };
+  };
+  const failed = start();
+  failed.paint([failed.title(), failed.el('div', 'part', failed.again)]);
+  assert.equal(failed.page.document.activeElement, failed.again, 'back on the retry');
+  const read = start();
+  assert.deepEqual(read.paint([read.title()]), { at: 'plan-title', note: said });
+  const left = start();
+  left.page.document.activeElement.blur();
+  assert.deepEqual(left.paint([left.title()]), { at: null, note: null }, 'focus given up is not taken back');
+});
+
 test('focus that left the retry is never moved, nor is a retired reading’s', () => {
   for (const [name, leave, store, more] of [
     ['elsewhere', (f: any) => f.page.root.querySelector('[data-testid="plan-title"]').focus(), true, {}],

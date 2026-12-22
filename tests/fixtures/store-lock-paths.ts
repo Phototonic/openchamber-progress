@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { captureDocument } from '../../plugin/document.ts';
+import { compactStore, storeSize } from '../../service/compact-store.ts';
 import { confinedReader } from '../../service/openspec-root.ts';
 import { SessionPlanMarkSource } from '../../service/session-plan-mark-source.ts';
 import { SetupController } from '../../service/setup-controller.ts';
@@ -33,6 +34,15 @@ export const STORE_PATHS: Record<string, (run: Run) => unknown> = {
   },
   'Setup status request': ({ env }) => {
     if (observeManagedSetup(env).status.verified !== true) throw new Error('status refused');
+  },
+  'space reading': ({ database }) => {
+    const store = new Store(database, { readOnly: true });
+    try { if (!(storeSize(store.db, database).bytes > 0)) throw new Error('no size'); } finally { store.close(); }
+  },
+  'refused compaction': ({ database }) => {
+    const store = new Store(database, { readOnly: true }), { storeId } = store.list({ limit: 1 }); store.close();
+    try { compactStore(database, storeId); } catch (error) { if ((error as { code?: string }).code === 'busy') return; throw error; }
+    throw new Error('compacted under a lock');
   },
   'document capture of the store': async ({ database }) => {
     const { state } = await captureDocument(database, path.dirname(database), async () => {});
