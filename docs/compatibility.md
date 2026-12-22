@@ -91,6 +91,10 @@ Both need OpenChamber 2.10.2 and one new approval; see
   open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**.
 - Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
   they are not supported.
+- A run opens in the Workflows panel from the sidebar and beside the full page, which stays open. OpenChamber
+  refuses a run of another project than the open chat's, and any run while the full page covers a Workflows
+  panel docked at the bottom. **Open session** leads out of both.
+- After a restart of OpenChamber or OpenCode, a run can stay on Running with nothing working on it.
 - Changing one frame's project, session or server can end its subscriptions without a message.
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.
@@ -181,9 +185,22 @@ Rules for every run against a real host:
 
 ### Report tool presentation
 
-The host shows reports in chat with the extension's neutral label. A richer subtitle is deliberately not
-offered: the receipt alone cannot tell an effective call from a same-status call, and a refused capture
-is known only from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
+The host shows reports in chat with the extension's neutral label, followed for a saved report by the plan title
+and its recorded count. A saved report opens to a host-drawn card
+with the plan title, its recorded count and **Open**. The card says nothing about what the report achieved:
+the receipt alone cannot tell an effective call from a same-status call, and a refused capture is known only
+from a later read. See [report calls in chat](ui/summaries-sessions.md#report-calls-in-chat).
+
+Seen on isolated 2.10.2 web with OpenCode 2.5.1 and scripted calls:
+
+- The card sits inside the expanded row, below the call's input. Saved reports have it; staged uploads, reads,
+  delegations, refusals and an older stored answer show the host's plain result without **Open**.
+- While the extension is disabled or waits for approval, the host applies none of its rules: every report is the
+  host's own row, without a card or **Open**.
+- A Code Mode script cannot call the report tool, so no wrapped result reaches the card.
+- A second click on the same card, after another plan was chosen in the open rail, changes nothing: the host
+  sends the same item again and its public message has no click ID.
+- The phone layout and a panel in its own window follow the card. A mini chat shows the card without **Open**.
 
 ### Plan composer fixture coverage
 
@@ -562,8 +579,9 @@ rail icon does; on 2.10.2 and 2.11.1 that ends the tie and sends the visible cha
 pinned session's own project. If another project is on screen, it succeeds without effect, and the panel
 tells the user to close and reopen it. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
-resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK can open one known run but not the Workflows list.
+resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
+SDK can open one known run but not the Workflows list. A session's runs are opened from
+[Workflow runs](ui/workflow-runs.md).
 
 ### Labelled delegation rollback
 

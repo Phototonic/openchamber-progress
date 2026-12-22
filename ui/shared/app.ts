@@ -24,6 +24,7 @@ import { el, refreshLabels, type Env } from './components.ts';
 import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel } from './live.ts';
 import { PANEL_SURFACE_ID } from './config.ts';
+import { locateCardPlan, type CardItem, type CardTarget } from './plan-card.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem } from './session-context.ts';
 import type { HealthView, PlanView, StoreRead } from './model.ts';
 import { RecentMemory, RefreshGate } from './refresh.ts';
@@ -53,6 +54,8 @@ import { LanguageController } from './language.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
 import { preserveFocusedTaskRow } from './focus-targets.ts';
+import { ProjectKnowledge } from './project-knowledge.ts';
+import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
@@ -64,6 +67,8 @@ import { createFocusHandoff } from './focus-handoff.ts';
 import { createSetupStatus } from './setup-status.ts';
 import { createPlanActivity } from './plan-activity.ts';
 import type { ViewContext, ViewSpec } from './view-context.ts';
+import { WorkflowRuns } from './workflow-runs.ts';
+import { WORKFLOW_CSS } from './workflow-runs-view.ts';
 
 const APP_EN = {
   sessionFailed: 'That session could not be opened here.',
@@ -121,7 +126,11 @@ export function startView<U>(spec: ViewSpec<U>) {
   let hostSession: SessionSnapshot | null = null;
   let hostDirectory: string | null = null;
   let item: ProgressItem = { kind: 'ordinary' };
-  let mentionDetail: DetailResult | null = null;
+  let mentionDetail: Extract<DetailResult, { ok: true }> | { ok: false; failure: ReadFailure } | null = null;
+  /** Where the plan of a chat card was found, once it is not one the current session lists. */
+  let cardTarget: CardTarget | null = null;
+  /** One plan is read by its address, outside the session's list. */
+  const pinnedPlan = () => item.kind === 'mention' || item.kind === 'card' && cardTarget !== null;
   const sessionAction = () => item.kind === 'target' || item.kind === 'invalid';
   /** Delivered item the user explicitly reset away from in this frame; never stored. */
   let resetItem: string | null = null;
@@ -129,6 +138,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   const tied = () => item.kind === 'invalid' || item.kind === 'target' && (!hostSession || hostSession.id === item.target.id);
   /** The pin the host was asked to end, and the pin it did not end (see resetProgress). */
   let releasing: string | null = null, heldPin: string | null = null;
+  /** Session in whose list a card's plan was selected, until the reader resets or moves on, or the account or store changes. */
+  let cardSession: string | null = null;
   let itemBeforeReady = false;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
@@ -364,7 +375,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
 
-  const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
+  /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
+  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }) : null;
+  /** OpenChamber's own workflow runs: the last subscription, for the session on screen only. */
+  const workflows = spec.workflowSession ? new WorkflowRuns(host, () => { versions.live++; schedule(); }) : null;
+  /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
+  const restartHostReads = () => { live.restart(); knowledge?.restart(); workflows?.restart(); };
+
+  const currentScope = () => pinnedPlan() || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
   const guardedHost = (current: () => boolean): ServiceHost => {
@@ -456,7 +474,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
     if (item.kind === 'mention') {
-      await refreshMention(item, generation);
+      await refreshMention(item, generation, item);
+      return;
+    }
+    if (item.kind === 'card' && cardTarget) {
+      await refreshMention(cardTarget, generation, item);
       return;
     }
     // The sequence owns one final invalidation/re-read, never one per plan.
@@ -556,7 +578,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
+        if (identity && authorityChanged) { cardSession = null; ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); restartHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -607,6 +629,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       failure = null;
       lastGoodAt = Date.now();
       refreshQuietClock();
+      knowledge?.poll();
       if (ctx) spec.refreshed?.(context());
       if (authorityChanged && ctx) spec.onContext?.(context());
       // The same visible poll re-reads the eligible sub-agent section; nothing else times it.
@@ -624,8 +647,37 @@ export function startView<U>(spec: ViewSpec<U>) {
         if (cleanup.supportChanged(result.health)) versions.data++;
       }
     }
+    if (item.kind === 'card') {
+      if (!result.ok || result.health.ready) { await openCard(item, generation); return; }
+      settleCard(item); // Setup comes first, on the ordinary screen.
+    }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
+  }
+
+  /** The card's plan is shown as an ordinary choice now; the host may repeat its item without a click. */
+  function settleCard(card: CardItem) {
+    resetItem = JSON.stringify(card);
+    item = { kind: 'ordinary' };
+    mentionDetail = null; versions.data++;
+    if (ctx) spec.onContext?.(context());
+  }
+  /** After a list read: a plan the current session lists is selected there, any other is read by its own address. */
+  async function openCard(card: CardItem, generation: number) {
+    const own = () => generation === gate.current && item === card && !disposed && document.visibilityState !== 'hidden';
+    if (!own()) return;
+    const choose = failure ? null : spec.cardPlan?.(context(), card.plan);
+    if (choose) { settleCard(card); cardSession = session?.id ?? null; choose(); schedule(); plan(REFRESH_MS); return; }
+    const found = failure ? { failure } : await locateCardPlan(guardedHost(own), card.plan, read);
+    if (!own()) return;
+    if ('target' in found) {
+      cardTarget = found.target; requestedScope = scopeKey(currentScope());
+      await refreshMention(cardTarget, generation, card);
+      return;
+    }
+    if (mentionDetail?.ok !== false || mentionDetail.failure.code !== found.failure.code) versions.data++;
+    mentionDetail = { ok: false, failure: found.failure };
+    schedule(); plan(RETRY_MS);
   }
 
   /**
@@ -633,12 +685,12 @@ export function startView<U>(spec: ViewSpec<U>) {
    * that head moved; a failure is retried like any other read. A transient failure keeps the loaded reading, marked
    * out of date; a citation the service no longer knows withdraws it.
    */
-  async function refreshMention(address: MentionItem, generation: number) {
+  async function refreshMention(address: MentionItem | CardTarget, generation: number, owner: MentionItem | CardItem) {
     if (document.visibilityState === 'hidden') return; // becoming visible reads it
-    const own = () => generation === gate.current && item === address && !disposed && document.visibilityState !== 'hidden';
+    const own = () => generation === gate.current && item === owner && !disposed && document.visibilityState !== 'hidden';
     const shown = mentionDetail?.ok ? mentionDetail : null;
     /** `stale`: why the loaded reading could not be refreshed. */
-    const settle = (next: DetailResult, stale: ReadFailure | null = null) => {
+    const settle = (next: NonNullable<typeof mentionDetail>, stale: ReadFailure | null = null) => {
       const same = next === mentionDetail || !next.ok && mentionDetail?.ok === false && next.failure.kind === mentionDetail.failure.kind;
       if (!same || stale?.kind !== failure?.kind) versions.data++;
       mentionDetail = next; failure = stale;
@@ -646,7 +698,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       schedule(); plan(next.ok && !stale ? REFRESH_MS : RETRY_MS);
     };
     if (shown) {
-      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, address);
+      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, 'code' in address ? address : undefined);
       if (!own()) return;
       if (!head.ok && head.failure.kind !== 'not-found') { settle(shown, head.failure); return; }
       if (head.ok && sameMentionHead(shown, head)) {
@@ -761,7 +813,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     };
     const view: ViewContext<U> = {
       host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: sessionAction(), progressReset: pinned && !held ? () => resetProgress(pinned) : undefined, progressHeld: held,
-      mentionReading: item.kind !== 'mention' ? undefined : !mentionDetail ? { state: 'loading' } :
+      fromCard: item.kind === 'card',
+      mentionReading: item.kind !== 'mention' && item.kind !== 'card' ? undefined : !mentionDetail ? { state: 'loading' } :
         mentionDetail.ok ? { state: 'ready', value: mentionDetail } : { state: 'error', failure: mentionDetail.failure },
       health, read: readScope === scopeKey(currentScope()) ? read : null,
       get countFacts() { return countFacts(this.read, this.inbox, paintedRuns, paintedCensus); },
@@ -873,6 +926,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       inbox: inboxPanel,
       openspec,
+      knowledge,
+      workflows: workflows?.panel() ?? null,
     };
     return view;
   }
@@ -903,6 +958,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     cleanup.beginPaint();
     previews.prepare();
     let vc = context();
+    if (workflows) { workflows.follow(spec.workflowSession!(vc), live.snapshot); vc.workflows = workflows.panel(); }
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
     const place = continuity.capture(sameContext);
@@ -983,6 +1039,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     previews.applyFocus(root);
     const targetProject = item.kind === 'target' ? projectFor(item.target.directory, live.snapshot) : undefined;
     live.want(targetProject ? [targetProject.id, ...spec.wantProjects(vc)] : spec.wantProjects(vc));
+    knowledge?.follow(spec.wantKnowledge!(vc), live.snapshot);
     if (vc.read) details.load(spec.wantDetails(vc));
     // Bounded part caches (board search): entries of other plans are dropped.
     const keep = spec.retainParts?.(vc);
@@ -1007,7 +1064,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     contextGeneration++;
     versions.ctx++;
     cleanup.contextChanged(); handoffs.cancel();
-    live.restart();
+    restartHostReads();
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
@@ -1025,6 +1082,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (moved) contextChanged(); else schedule();
   };
 
+  /** The card's plan was archived or removed since: its card must not leave another plan showing in its place. */
+  const cardLeft = (card: ProgressItem) => card.kind === 'card' && cardSession !== null && cardSession === session?.id && !!ctx && !!read && !failure
+    && !spec.cardPlan?.(context(), card.plan) && !!spec.choiceLeft?.(context());
   const applyItem = (value: unknown) => {
     if (spec.surface !== 'panel') return;
     const next = progressItem(value);
@@ -1032,10 +1092,13 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (resetItem !== null) {
       // While the rail stays open, ready snapshots and theme updates re-deliver the item the user reset
       // away from. Only a different or cleared item ends the reset; the host clears it when the rail closes.
-      if (key === resetItem) return;
-      resetItem = null;
+      if (key === resetItem && !cardLeft(next)) return;
+      resetItem = null; cardSession = null;
     }
-    if (key === JSON.stringify(item) && !(item.kind === 'mention' && mentionDetail?.ok === false)) return;
+    if (key === JSON.stringify(item) && !((item.kind === 'mention' || item.kind === 'card') && mentionDetail?.ok === false)) return;
+    // A plan the open rail already lists needs no new read.
+    const choose = next.kind === 'card' && item.kind === 'ordinary' && ctx && !failure ? spec.cardPlan?.(context(), next.plan) : null;
+    if (choose) { resetItem = key; cardSession = session?.id ?? null; choose(); return; }
     const released = releasing !== null && next.kind === 'ordinary';
     item = next;
     releasing = heldPin = null;
@@ -1061,7 +1124,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       void host.openSurface(PANEL_SURFACE_ID).then(answered, answered);
       return;
     }
-    resetItem = pinned;
+    resetItem = pinned; cardSession = null;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.
     handoffs.keepThrough(changeItem);
@@ -1069,7 +1132,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const changeItem = () => {
     // Even ordinary → action for the same ID is a new authority/selection boundary.
     gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi();
-    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null;
+    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null; cardTarget = null;
     contextGeneration++; versions.ctx++;
     applyEffectiveContext();
     requestedScope = scopeKey(currentScope());
@@ -1087,8 +1150,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   });
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
-    mentionDetail = null;
-    contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
+    mentionDetail = null; cardTarget = null;
+    contextGeneration++; versions.ctx++; restartHostReads(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
@@ -1100,7 +1163,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -1116,7 +1179,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (first) {
       if ((!itemBeforeReady || next.item !== undefined) && spec.surface === 'panel') item = progressItem(next.item);
     } else {
-      if (hostSessionChanged && item.kind === 'mention') resetProgress(JSON.stringify(item));
+      if (hostSessionChanged && (item.kind === 'mention' || item.kind === 'card')) resetProgress(JSON.stringify(item));
       applyItem(next.item);
     }
     if (returnSummary && ctx?.features?.deviceStorage !== next.features?.deviceStorage) {
@@ -1132,13 +1195,13 @@ export function startView<U>(spec: ViewSpec<U>) {
     const nextSession = item.kind === 'target' ? { id: item.target.id, title: '', busy: false } : item.kind === 'invalid' ? null : hostSession;
     const nextDirectory = item.kind === 'target' ? item.target.directory : item.kind === 'invalid' ? null : hostDirectory;
     if (integrationAccountChanged) {
-      contextGeneration++;
+      contextGeneration++; cardSession = null;
       gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
-      failure = null; lastGoodAt = null; mentionDetail = null;
+      failure = null; lastGoodAt = null; mentionDetail = null; cardTarget = null;
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
-      versions.ctx++; live.restart(); spec.onContext?.(context()); gate.request();
+      versions.ctx++; restartHostReads(); spec.onContext?.(context()); gate.request();
     }
     if (first) {
       session = nextSession;
@@ -1155,7 +1218,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const changed = hostSession?.id !== next?.id;
     hostSession = next ?? null;
     if (changed && ctx) {
-      if (item.kind === 'mention') resetProgress(JSON.stringify(item));
+      if (item.kind === 'mention' || item.kind === 'card') resetProgress(JSON.stringify(item));
       else if (sessionAction()) revalidateAction();
     }
     applyEffectiveContext();
@@ -1181,6 +1244,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       planLabels();
       digests?.visible();
       if (ctx) setup.visible();
+      knowledge?.visible();
+      workflows?.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {
@@ -1215,6 +1280,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     runs?.retire();
     incomplete.dispose();
     openspec?.dispose();
+    workflows?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');
     html.dataset.apHidden = '';
@@ -1222,6 +1288,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (timer) clearTimeout(timer);
     planLabels();
     live.dispose();
+    knowledge?.dispose();
     memory.clear();
     continuity.dispose();
     previews.dispose();

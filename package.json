@@ -10,7 +10,8 @@
     "contributes": {
       "opencodePlugin": "build/companion",
       "tools": [
-        { "match": "agent_progress_report", "name": "Agent progress report", "icon": "list-check-2", "output": "text" }
+        { "match": "agent_progress_report", "name": "Agent progress report", "icon": "list-check-2", "subtitle": "{output.title} {output.done}", "output": "card",
+          "card": { "label": "{output.done} done", "title": "{output.title}", "open": { "label": "Open", "item": "{output.plan} {output.rev}" } } }
       ],
       "panel": { "id": "agent-progress-probe", "name": "Agent progress", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
       "statusSection": { "entry": "ui/status/index.html", "title": "Agent progress", "height": 160 },

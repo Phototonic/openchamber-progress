@@ -6,9 +6,10 @@ import { parseManifestJson } from '@openchamber/sdk/schemas';
 import { HOST_RANGE } from '../../scripts/supported-versions.ts';
 
 const candidate=JSON.parse(readFileSync('package.json','utf8'));
-const presentation={match:'agent_progress_report',name:'Agent progress report',icon:'list-check-2',output:'text'};
+const presentation={match:'agent_progress_report',name:'Agent progress report',icon:'list-check-2',subtitle:'{output.title} {output.done}',output:'card',
+  card:{label:'{output.done} done',title:'{output.title}',open:{label:'Open',item:'{output.plan} {output.rev}'}}};
 
-test('candidate SDK parser retains exact neutral report identity and literal text, without outcome templates',()=>{
+test('candidate SDK parser retains the exact report identity and its card, without an outcome in the row header',()=>{
   const parsed=parseManifestJson(JSON.stringify(candidate));
   assert.equal(parsed.ok,true);
   if(!parsed.ok)throw new Error('candidate manifest rejected');

@@ -23,6 +23,9 @@ less:
 - It changes nothing: no plan, to-do or run is created, edited, started,
   approved, answered or stopped. Opening a plan or run only shows it in
   OpenChamber's own panel, after a press.
+- None of it is progress. A plan's ticked steps are that plan's own count, a
+  to-do is not a reported task, and the session stored on a plan is only the last
+  one it was sent to, unchecked. They change no task, count, plan state or handoff.
 - The host never gives an extension notes, agent memory, run scripts, prompts,
   answers, logs or results.
 - Only the interface reads them. They are not sent to the service, the companion
@@ -3100,7 +3103,14 @@ process/location. No HTTP acknowledgement route or DTO/code-string change exists
 
 `agent_progress_report`, namespace agent_progress, codemode:false; guidance id
 agent-progress. Input Request / REPORT_SCHEMA in shared/progress.ts. Mutations
-require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`;
+require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`,
+and for a committed plan mutation also the two facts its chat card shows: `title`
+(the plan title on one line, at most 80 code units, cut with …) and `done`
+(`"4/9"`: done of actionable tasks as saved by that report; absent without
+actionable tasks). They are stored with the receipt, so the same oid always
+returns the same answer, also after a later rename; receipts stored by older
+versions replay without them. `stage`, `handoff`, `delegate`, reads and errors
+never carry them;
 errors `{error,rev?,hint?}` (safe optional hint only for invalid tool requests).
 Read without page returns compact plan/revision/lifecycle/
 counts/documentState/detailPageSize without items; explicit 0-based page returns
@@ -3425,7 +3435,7 @@ in `ready.session`, so the reset then asks the host to open this panel again
 (`openSurface`) and stays pinned until the item is cleared. If the host answers
 without clearing it, as for a session of another project, or refuses, the reset is
 withdrawn and the view says to close and reopen the panel. In the other cases,
-including a mention, the reset is frame-local; retained-item replays must not undo
+including a mention and a report card, the reset is frame-local; retained-item replays must not undo
 it, and a different valid target or cleared host item ends replay suppression.
 Visibility/chat changes alone never reset the pinned target. OpenChamber clears
 the action item on close

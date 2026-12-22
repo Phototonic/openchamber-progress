@@ -2,7 +2,7 @@ import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { RECENT_SCOPES, startView } from '../shared/app.ts';
 import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { button, el, narrowSurface, testid } from '../shared/components.ts';
+import { button, el, narrowSurface, testid, trustedSource } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
 import { planPane } from '../shared/plan-pane.ts';
@@ -22,13 +22,16 @@ import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
+import { railWorkflows, runName, WORKFLOW_ENTRY, WORKFLOW_SHEET } from '../shared/workflow-runs-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
+import { CARD_COPY, cardProblem } from '../shared/plan-card.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
@@ -87,8 +90,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
   vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
+  // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
+  if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
-    railActions: chooser,
+    railActions: chooser, origin: plan ? origin : null,
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
@@ -271,6 +277,12 @@ startView<Ui>({
     const presentation = decision.view;
     return vc.ui.presentation === presentation ? null : { presentation };
   },
+  // Under a plan that another session or setup leads, the selected session's runs would look like that plan's: they stay away.
+  workflowSession: vc => {
+    if (vc.mentionReading || vc.progressContext || !vc.session) return null;
+    const plan = current(vc);
+    return !plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env) ? vc.session.id : null;
+  },
   actionPlan: current,
   forgetPlans: (keys, ui, vc) => {
     selectionGeneration++;
@@ -283,12 +295,22 @@ startView<Ui>({
     return keys.has(ui.selected ?? '') ? { selected: null } : {};
   },
   scope: ({ session, directory }) => contextListScope(session?.id, directory),
+  cardPlan: (vc, id) => {
+    const source = vc.read?.binding.sourceId, scope = contextScope(vc.read?.plans ?? [], vc.session?.id, vc.directory);
+    const plan = source && scope.kind !== 'none' ? visibleChoices(scope.plans, vc).find(p => p.id === id && p.sourceId === source) : null;
+    return plan ? () => { shell.showView(vc); choosePlan(vc, plan.key); } : null;
+  },
+  choiceLeft: (vc) => {
+    const scope = contextScope(vc.read?.plans ?? [], vc.session?.id, vc.directory);
+    return scope.kind === 'none' || !visibleChoices(scope.plans, vc).some(p => p.key === vc.ui.selected);
+  },
   // The selected session's own project first: its sub-agents need no reported plan to be listed.
   wantProjects: ({ read, live, directory, session }) => {
     if (!read) return [];
     const own = session ? planProject(session.id, directory ?? '', live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(read.plans, live, directory)])];
   },
+  wantKnowledge: originProject,
   wantDetails: (vc) => { const p = current(vc); return p ? [p] : []; },
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
@@ -344,7 +366,9 @@ startView<Ui>({
     const language = resolveLanguage('auto', env.locale), t = messages[language];
     if (vc.mentionReading) {
       root.append(el('h1', 'ap-sr', t.heading));
-      root.append(pinnedScope(vc, language));
+      // A card whose plan cannot be opened says it in one sentence, with the way back below it.
+      const problem = vc.fromCard && vc.mentionReading.state === 'error' ? cardProblem(vc.mentionReading.failure, language) : null;
+      if (!problem) root.append(pinnedScope(vc, language));
       if (vc.mentionReading.state === 'ready') {
         const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
         const binding = snapshot?.identity.binding;
@@ -358,10 +382,11 @@ startView<Ui>({
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
       else {
-        const unavailable = testid(el('p', 'ap-note', MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
+        const unavailable = testid(el('p', 'ap-note', problem || MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
-        recovers(button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc)), readRecovery);
+        if (problem) root.append(resetAction(vc, language, el('div', 'ap-row')));
+        else recovers(button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc)), readRecovery);
       }
       leaveFooter(vc);
       return;
@@ -418,10 +443,7 @@ startView<Ui>({
       const plan = shown;
       // The title is the picker (several plans): built fresh each paint, so it carries this paint's choice guard.
       const choose = plan && choices.length > 1 ? (standalone = false) => picker(choices, plan, scope.kind === 'session' ? scope.sessionId : null, standalone, (key) => {
-        if (generation !== selectionGeneration) return;
-        selectionGeneration++; // a manual choice also retires a pending preference restore
-        vc.setUi({ selected: key });
-        if (vc.session) { recentSelection.set(vc.session.id, key); void vc.storage.set(storeKey(vc.session.id), key).catch(() => {}); }
+        if (generation === selectionGeneration) choosePlan(vc, key);
       }, language, env.now) : null;
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
@@ -446,13 +468,20 @@ startView<Ui>({
     const parts: FooterPart[] = [];
     const visit = footerVisit ??= { reading: vc.overlay.reading, attempts: new Map() };
     const retries = new Set<string>();
+    const { workflows } = vc;
+    let subagents: ReadonlySet<string> = new Set();
     if (shown && session && verified) {
       const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
+        workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => { vc.overlay.open({ id: WORKFLOW_SHEET, kind: 'sheet', opener: 'subagent-entry' }); } } : undefined,
       }, vc.overlay, footerRetry(vc, visit, 'subagent-entry', retries));
-      if (sub) parts.push(sub);
+      if (sub) { parts.push(sub); subagents = sub.sessions; }
     }
+    if (workflows) parts.push(railWorkflows(workflows, env, vc.overlay, {
+      subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); },
+      announce: text => vc.announce(text, vc.currentContext), offerSession: !!vc.progressAction,
+    }));
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
     // session or account starts it again and retires replies still in flight.
     const inbox = vc.inbox && railInbox(vc.inbox, env, {
@@ -484,8 +513,13 @@ const scopeCopy = {
 function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const copy = scopeCopy[language];
   const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
-  if (vc.mentionReading) line.append(el('span', '', copy.mention));
+  if (vc.mentionReading) line.append(el('span', '', vc.fromCard ? CARD_COPY[language].scope : copy.mention));
   else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
+  return resetAction(vc, language, line);
+}
+
+function resetAction(vc: ViewContext<Ui>, language: InterfaceLanguage, line: HTMLElement) {
+  const copy = scopeCopy[language];
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {
@@ -502,6 +536,28 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
     line.append(held);
   }
   return line;
+}
+
+/** An explicit choice, remembered for this session; it also retires a pending preference restore. */
+function choosePlan(vc: ViewContext<Ui>, key: string) {
+  selectionGeneration++;
+  vc.setUi({ selected: key });
+  if (vc.session) { recentSelection.set(vc.session.id, key); void vc.storage.set(storeKey(vc.session.id), key).catch(() => {}); }
+}
+
+/**
+ * The session **From plan** speaks for: the shown plan's main session, which need not be the selected one, else the selected
+ * one. None while a plan is read by its own address, for a clicked session still being checked, or for another setup's plan.
+ */
+function originSession(vc: ViewContext<Ui>) {
+  if (!vc.read || !vc.session || vc.mentionReading || vc.progressContext) return null;
+  const plan = current(vc);
+  if (!plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env)) return { id: vc.session.id, directory: vc.directory ?? '' };
+  return trustedSource(plan, vc.env) ? { id: plan.ownerSessionId, directory: plan.directory } : null;
+}
+function originProject(vc: ViewContext<Ui>) {
+  const from = originSession(vc);
+  return from && vc.knowledge ? vc.knowledge.projectOf(from.id, from.directory, vc.live) : null;
 }
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>

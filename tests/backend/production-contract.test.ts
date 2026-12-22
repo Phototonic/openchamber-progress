@@ -227,7 +227,7 @@ test('chunked full structure publishes only after complete atomic commit; pagina
     unpublished();
     assert.deepEqual(s.apply({op:'stage',plan:'large',oid:'s1',rev:0,upload:'u',chunk:1,items:[{id:'last',title:'Last',kind:'task'}]},a),{plan:'large',rev:0,structuralRev:0,staged:1});
     unpublished();
-    assert.deepEqual(s.apply({op:'commit',plan:'large',oid:'commit',rev:0,upload:'u',chunks:2,title:'Long'},a),{plan:'large',rev:1,structuralRev:1});
+    assert.deepEqual(s.apply({op:'commit',plan:'large',oid:'commit',rev:0,upload:'u',chunks:2,title:'Long'},a),{plan:'large',rev:1,structuralRev:1,title:'Long',done:'1/31'});
     assert.equal(s.get(a.sourceId,'large')!.revision,1);assert.equal(s.get(a.sourceId,'large')!.structuralRevision,1);
     assert.equal(s.history(a.sourceId,'large').data.length,1);
     assert.equal(s.detail(a.sourceId,'large').items.data.length,20);assert.equal(s.detail(a.sourceId,'large',1).items.data.length,11);
@@ -241,7 +241,7 @@ test('chunked full structure publishes only after complete atomic commit; pagina
     assert.equal(s.get(a.sourceId,'large')!.lifecycle,'cancelled');
     assert.equal(s.get(a.sourceId,'large')!.revision,3);assert.equal(s.get(a.sourceId,'large')!.structuralRevision,2);
     assert.deepEqual(s.history(a.sourceId,'large').data,closedHistory);
-    assert.deepEqual(s.apply({op:'commit',plan:'large',oid:'reopen-commit',rev:3,upload:'new',chunks:1,reopen:true},a),{plan:'large',rev:4,structuralRev:3});
+    assert.deepEqual(s.apply({op:'commit',plan:'large',oid:'reopen-commit',rev:3,upload:'new',chunks:1,reopen:true},a),{plan:'large',rev:4,structuralRev:3,title:'Long',done:'1/1'});
     assert.equal(s.get(a.sourceId,'large')!.revision,4);assert.equal(s.get(a.sourceId,'large')!.structuralRevision,3);
     assert.equal(s.history(a.sourceId,'large').data.length,closedHistory.length+1);
     assert.equal(s.get(a.sourceId,'large')!.lifecycle,'active');

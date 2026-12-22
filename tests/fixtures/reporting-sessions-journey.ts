@@ -144,7 +144,24 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   check('kept-pin-offers-no-reset',!!await browser.guest('panel','!document.querySelector("[data-testid=session-action-reset],[data-testid=focus-handoff-notice]")&&!!document.querySelector("[data-testid=plan-reporting-demo]")'));
   check('kept-pin-names-the-way-out',!!(await pinned())?.includes('To follow the active chat, close and reopen this panel.'));await browser.shot('session-action-held');
   await reopen();await wait(visibleEmpty,Boolean,'closing and reopening follows the chat of the other project');check('kept-pin-ends-on-reopen',true);
-  await browser.selectSession('No reported plan');
+  // A report card in the chat, clicked while the rail is tied to another session: the host ends the tie, so both ways back
+  // lead to the visible chat.
+  const cardRow=`[...document.querySelectorAll('[data-chat-column="main"] [role="button"]')].findLast(e=>e.innerText.includes('Reporting demonstration'))`;
+  const openCard=async()=>{
+    await browser.selectSession('Reporting coordinator');await actions('Other chat','Open Agent Progress');
+    await wait(pinned,v=>!!v?.includes('Other chat'),'rail tied to another session');
+    const open=`[...(${cardRow})?.nextElementSibling?.querySelectorAll('button')??[]].find(e=>e.checkVisibility()&&e.textContent.trim()==='Open')`;
+    if(!await evaluate(`!!(${open})`))await click(cardRow);
+    await click(open);
+    await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=mention-plan-scope] [data-testid=session-action-reset]")&&!!document.querySelector("[data-testid=plan-reporting-demo]")'),Boolean,'the card opens its plan by its own address');
+  };
+  await openCard();await browser.shot('card-opened');
+  await guestClick('panel','[data-testid="session-action-reset"] button');
+  const visibleOrdinary=()=>browser.guest('panel','!!document.querySelector("[data-testid=plan-reporting-demo]")&&!document.querySelector("[data-testid=session-action-scope],[data-testid=mention-plan-scope]")');
+  await wait(visibleOrdinary,Boolean,'the card reset shows the visible chat, not the tied session');
+  await browser.selectSession('No reported plan');await wait(visibleEmpty,Boolean,'the rail follows the chat after a card reset');check('card-reset-follows-visible-chat',true);
+  await openCard();await browser.selectSession('No reported plan');
+  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")?.checkVisibility()&&!document.querySelector("[data-testid=mention-plan-scope]")'),Boolean,'a chat switch leaves the card for the visible chat');check('card-chat-switch-follows',true);
   await actions('Other chat','Open Agent Progress');
   await wait(pinned,v=>!!v?.includes('Other chat'),'different session action ends reset');
   await actions('Reporting coordinator','Open Agent Progress');

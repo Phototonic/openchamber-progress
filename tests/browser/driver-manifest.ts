@@ -55,6 +55,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'large-library', file: 'large-library-qa.ts', args: SOURCE, build: 'service', alone: 'measures timing', seconds: 215, timeout: 540 },
   { id: 'large-plan', file: 'plan-task-search-qa.ts', args: ['--only', 'large-plan', '--built-service', '--measure'], build: 'service', alone: 'measures timing', seconds: 72, timeout: 300 },
   { id: 'managed-migration', file: 'managed-migration-qa.ts', args: SOURCE, seconds: 48, timeout: 240 },
+  { id: 'native-parts-together', file: 'native-parts-together-qa.ts', args: SOURCE, seconds: 10, timeout: 120 },
   { id: 'needs-you', file: 'needs-you-qa.ts', build: 'guests', seconds: 134, timeout: 360 },
   { id: 'needs-you-inbox', file: 'needs-you-inbox-qa.ts', args: [...SOURCE, '--real-service'], build: 'guests', seconds: 97, timeout: 300 },
   { id: 'openspec-changes', file: 'openspec-changes-qa.ts', args: SOURCE, seconds: 274, timeout: 690 },
@@ -71,11 +72,13 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'rail-featured-plan', file: 'rail-featured-plan-qa.ts', args: SOURCE, seconds: 5, timeout: 120 },
   { id: 'rail-plan-choice', file: 'plan-task-search-qa.ts', args: ['--only', 'rail-plan-choice'], build: 'guests', seconds: 3, timeout: 240 },
   { id: 'reading-views', file: 'reading-views-qa.ts', args: SOURCE, seconds: 58, timeout: 240 },
+  { id: 'project-plans', file: 'project-plans-qa.ts', args: SOURCE, seconds: 25, timeout: 150 },
   { id: 'ready-tasks', file: 'ready-tasks-qa.ts', build: 'guests', seconds: 77, timeout: 240 },
   { id: 'reported-durations', file: 'reported-durations-qa.ts', args: SOURCE, seconds: 50, timeout: 180 },
   { id: 'reporting-health', file: 'reporting-health-qa.ts', build: 'service', seconds: 20, timeout: 120 },
   { id: 'return-summary-view', file: 'return-summary-view-qa.ts', seconds: 2, timeout: 90 },
   { id: 'session-context', file: 'session-context-qa.ts', build: 'guests', seconds: 22, timeout: 120 },
+  { id: 'session-plan-link', file: 'session-plan-link-qa.ts', args: SOURCE, seconds: 15, timeout: 120 },
   { id: 'setup-needed-action', file: 'setup-needed-action-qa.ts', args: SOURCE, build: 'service', seconds: 21, timeout: 120 },
   { id: 'single-row-map', file: 'single-row-map-qa.ts', env: { MAP_ROW_ARTIFACTS: '{artifacts}' }, build: 'guests', seconds: 15, timeout: 90 },
   { id: 'status-picker', file: 'status-picker-qa.ts', build: 'guests', seconds: 48, timeout: 120 },
@@ -87,6 +90,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'task-discovery-origin', file: 'task-discovery-origin-qa.ts', env: { DISCOVERY_SCREENSHOT: '{artifacts}/discovery.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'task-report-history', file: 'task-report-history-qa.ts', env: { TASK_HISTORY_SCREENSHOT: '{artifacts}/task-history.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'turn-observation', file: 'turn-observation-qa.ts', args: SOURCE, build: 'service', seconds: 44, timeout: 180 },
+  { id: 'workflow-runs', file: 'workflow-runs-qa.ts', args: SOURCE, seconds: 40, timeout: 180 },
 ];
 
 /** Drivers that need a running host, by the name `--only` would take. The runner never starts them. */

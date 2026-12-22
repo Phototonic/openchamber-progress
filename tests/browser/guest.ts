@@ -29,7 +29,10 @@ export function guestHost(host: Record<string, unknown> = {}) {
       serviceRequest: async (_: GuestRequest): Promise<GuestRequestResult> => ({ status: 404, body: '{"error":"not-found"}' }),
       storage: { get: async () => undefined, set: async () => {}, delete: async () => {}, keys: async () => [] },
       onReady: on('ready'), onSession: on('session'), onDirectory: on('directory'), onItem: on('item'), onConnection: on('connection'),
-      openSession: async () => {}, toast: async () => {}, ...host,
+      openSession: async () => {}, toast: async () => {},
+      // The workflow feature is off by default.
+      onWorkflowRuns: async (sessionId: string, listener: (snapshot: unknown) => void) => { listener({ kind: 'workflow-runs', sessionId, state: 'unavailable', runs: [], runsTotal: 0, complete: false }); return () => {}; },
+      listWorkflowRuns: async (sessionId: string) => ({ kind: 'workflow-runs', sessionId, state: 'unavailable', runs: [], runsTotal: 0, complete: false }), ...host,
     } as Record<string, any>,
     send(name: 'ready' | 'session' | 'directory' | 'item' | 'connection', value: unknown) { for (const run of [...listeners.get(name) ?? []]) run(value); },
   };
@@ -58,7 +61,7 @@ export interface GuestOptions extends LoadOptions {
 export function startGuest<Ui>(spec: ViewSpec<Ui>, options: GuestOptions = {}) {
   const page = options.page ?? surfacePage(), connection = guestHost(options.host), { live, stub } = scriptedLive();
   const ui = loadUi('ui/shared/app.ts', { ...options, page, stubs: {
-    '@openchamber/sdk': () => ({ connectHost: () => connection.host }), ...(options.hostLive ? {} : { 'ui/shared/live.ts': stub }), ...options.stubs,
+    '@openchamber/sdk': real => ({ isGuestToolItem: real.isGuestToolItem, connectHost: () => connection.host }), ...(options.hostLive ? {} : { 'ui/shared/live.ts': stub }), ...options.stubs,
   } });
   ui.exports.startView(spec);
   return {
