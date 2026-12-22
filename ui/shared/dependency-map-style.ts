@@ -2,9 +2,7 @@
 // stylesheet so Work Status, which never mounts the map, ships no map code.
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
 // (!important, style.ts) still stop the one map animation, so it never sets !important itself.
-import { PHONE_LAYOUT_HOOKS } from './components.ts';
 import { MAP_PANEL } from './dependency-map-interaction.ts';
-const POINTER = PHONE_LAYOUT_HOOKS.pointer;
 /** The default ceiling, and the smallest ceiling retained when a desktop rail runs out of room. */
 export const MAP_INSPECTOR_DEFAULT_CAP = 340;
 export const MAP_CSS = `
@@ -51,12 +49,10 @@ export const MAP_CSS = `
 .ap-map-select:hover{border-color:color-mix(in srgb,var(--oc-fg) 35%,var(--oc-bg))}
 .ap-map-select:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-hidden{flex:1 1 14rem;min-width:0;font-size:11.5px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
-/* Pressed-button pairs: map Show all / Unfinished (the list's look) and the rail's Plan view switch */
+/* Pressed-button pair: map Show all / Unfinished (the list's look) */
 .ap-map-pair{display:flex;flex-wrap:wrap;gap:4px;min-width:0}
 .ap-map-pair [aria-pressed="true"]{font-weight:600}
-.ap-map-switch{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;font-size:12px}
-.ap-map-switch-label{color:var(--oc-muted)}
-.ap-map-switch .oc-sdk-btn:focus-visible,.ap-map-pair .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
+.ap-map-pair .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-body{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .ap-map-stage{display:flex;flex-direction:column;min-width:0}
 /* Wide board: the selection panel sits over the canvas's right edge while a task is selected. The
@@ -95,8 +91,6 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] :is(.ap-map-help-trigger,.ap-map-groups>summary,.ap-map-preview-results>summary){box-sizing:border-box;min-height:44px;padding-block:12px}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item{min-height:44px;align-items:center}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item>.ap-map-mark{margin-top:0}
-:root[${POINTER}="coarse"] .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}
-@media (pointer:coarse){:root:not([${POINTER}="fine"]) .ap-map-switch .oc-sdk-btn{min-width:44px;min-height:44px}}
 .ap-map-viewport[data-dragging]{cursor:grabbing}
 /* Edge fade: cut-off content fades over 36 CSS px at a side edge, per side and only while content continues
    (data-fade-left / data-fade-right, set by the view). The mask is on the untransformed layer inside the

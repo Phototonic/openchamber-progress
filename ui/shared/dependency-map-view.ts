@@ -224,7 +224,7 @@ const MARK_TEXT: Record<InterfaceLanguage, Record<Mark, string>> = { en: {
   blocked: '受阻', done: '已完成', skipped: '已跳过', pending: '未开始',
 } };
 const EN = {
-  planView: 'Plan view', list: 'List', map: 'Map', under: 'under 1%', viewList: 'View as list', retry: 'Try again', heading: 'Dependency map',
+  under: 'under 1%', viewList: 'View as list', retry: 'Try again', heading: 'Dependency map',
   closeDetails: 'Close task details', helpTitle: 'Map help and filters',
   needsYou: 'Needs you', clearFilters: 'Clear', openSession: 'Open session',
   stateCounts: (p: string, w: string, b: string, d: string, s: string) => `${p} not started, ${w} in progress, ${b} blocked, ${d} done, ${s} skipped`,
@@ -274,7 +274,7 @@ const EN = {
   },
 };
 const RU: typeof EN = {
-  planView: 'Вид плана', list: 'Список', map: 'Карта', under: 'менее 1%', viewList: 'Показать списком', retry: 'Повторить', heading: 'Карта зависимостей',
+  under: 'менее 1%', viewList: 'Показать списком', retry: 'Повторить', heading: 'Карта зависимостей',
   closeDetails: 'Закрыть сведения о задаче', helpTitle: 'Справка и фильтры карты',
   needsYou: 'Нужно ваше участие', clearFilters: 'Сбросить', openSession: 'Открыть сессию',
   stateCounts: (p, w, b, d, s) => `Не начато: ${p}; в работе: ${w}; заблокировано: ${b}; выполнено: ${d}; пропущено: ${s}`,
@@ -325,7 +325,7 @@ const RU: typeof EN = {
 };
 const ZH: typeof EN = {
   touchHelp: '触控：轻点选中 · 点背景清除 · 拖动平移 · 双指缩放',
-  planView: '计划视图', list: '列表', map: '依赖图', under: '低于 1%', viewList: '查看列表', retry: '重试', heading: '依赖图',
+  under: '低于 1%', viewList: '查看列表', retry: '重试', heading: '依赖图',
   closeDetails: '关闭任务详情', helpTitle: '依赖图帮助和筛选',
   needsYou: '需要你处理', clearFilters: '清除', openSession: '打开会话',
   stateCounts: (p, w, b, d, s) => `未开始 ${p}，进行中 ${w}，受阻 ${b}，已完成 ${d}，已跳过 ${s}`,
@@ -493,30 +493,6 @@ function mapAnnouncer(doc: Document) {
     doc.body.append(node);
   }
   return node;
-}
-
-/**
- * Plan view: List / Map, a pressed-button pair (same look as the list's Show all / Unfinished).
- * Lightweight in-frame switch; no tab or router semantics. Buttons are marked as focus owners so a
- * pending List → Map handoff survives focus staying on the activated switch.
- */
-export function planViewSwitch(presentation: 'list' | 'map', onChange: (next: 'list' | 'map') => void, language: InterfaceLanguage = 'en') {
-  const c = COPY[language];
-  ensureMapStyle(document);
-  const group = testid(el('div', 'ap-map-switch'), 'plan-view');
-  group.setAttribute('role', 'group');
-  const label = el('span', 'ap-map-switch-label', c.planView);
-  label.id = `ap-plan-view-${++instances}`;
-  group.setAttribute('aria-labelledby', label.id);
-  const set = el('div', 'ap-map-pair');
-  for (const [mode, text] of [['list', c.list], ['map', c.map]] as const) {
-    const holder = button(set, `plan-view-${mode}`, text, () => onChange(mode), presentation === mode ? 'outline' : 'ghost');
-    const b = holder.querySelector('button');
-    b?.setAttribute('aria-pressed', String(presentation === mode));
-    b?.setAttribute('data-map-focus-owner', '');
-  }
-  group.append(label, set);
-  return group;
 }
 
 const ICONS = {
