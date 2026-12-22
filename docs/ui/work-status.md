@@ -14,7 +14,7 @@
 2. [State word](plan-header.md#plan-status-word), whole-plan count and bar. The fraction never breaks across lines.
 3. Activity (`status-activity`), only when nonzero: running sub-agents, waiting sub-agents, and the **session's** Needs you count. That count can be positive while the featured plan is In progress. Working tasks never become running agents.
 4. Only when needed: the last report's age for an active plan older than one hour, or **Recording is off**.
-5. **Open progress**, which opens the rail (`openSurface`). It selects nothing there.
+5. **Open progress**, which opens the rail (`openSurface`). It selects nothing there. The Needs you count does the same: it passes no task and expands nothing.
 
 The [Since you last looked](document-history.md#since-you-last-looked) line can follow row 2, and [child plans](map.md#child-plans) use row 2. Failed refresh, detail, inbox, runs and history each have their own line, on closed plans too. A failure never becomes zero. Retry for the refresh is here; the rest is recovered on the rail.
 
@@ -24,4 +24,4 @@ The [Since you last looked](document-history.md#since-you-last-looked) line can 
 
 - The one-hour and seven-day limits are checked on the ordinary refresh, without another timer or request.
 - `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing.
-- Everything wraps at 190 px without horizontal overflow.
+- Everything wraps at 190 px without horizontal overflow. The host owns the side gutters and scrolling, so the frame adds no inset or scrollbar gutter.

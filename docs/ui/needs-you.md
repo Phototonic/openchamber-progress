@@ -5,7 +5,7 @@ Needs you lists what waits for the person. Blocked lists every reported blocker.
 ## Who gets in
 
 - Only current **decision** or **review** details, reported by the plan's main session, when its recorded identity proves that it has no parent. A main session's relay counts. Direct sub-agent reports and sub-agent-owned plans do not. An unknown parent does not count.
-- One pure predicate decides (`shared/needs-you.ts`; `itemNeedsYou` for plan tasks). Everything else stays in Blocked with its literal details. **N more blocked on other work** is only a count.
+- One pure predicate decides (`shared/needs-you.ts`; `itemNeedsYou` for plan tasks). Everything else stays in Blocked with its literal details. **N more blocked on other work** is only a count. Rows that support no current count show words without a number, never zero.
 - A service whose rows lack `mainSessionKind` makes the inbox unavailable and asks for an update of extension and service together. It is never read as empty.
 
 ## The inbox
@@ -14,7 +14,7 @@ Needs you lists what waits for the person. Blocked lists every reported blocker.
 - A positive count is exact only after a complete, ungapped read (and complete session list); otherwise it has a plus. Zero has no number or badge. An incomplete zero says that nothing was found yet. Failed, unverified and unsupported reads have their own line, never zero.
 - The board starts collapsed unless saved open. The rail's sheet always starts closed. One item opens at a time and quotes the agent's reason and request, untranslated. Escape closes it and returns focus to its row. Missing facts say Unknown. Opening an item also selects its task on Map or List, but keyboard focus stays in the inbox. That clears only the filters that hide the task.
 - **Open session** needs the verified source and a host-listed session. **Copy reply** copies a short frame with the literal titles; it confirms only after the clipboard accepts, and otherwise offers the same text to select. Neither sends, drafts, resolves or changes anything. Copy feedback belongs to one item and its exact text and is never stored.
-- **Hide** needs readable host device storage. It affects this device only, offers Undo, and is keyed by store, source, plan, task and blocker-details revision, so new details bring the item back. The inbox always offers a way to unhide. A failed save keeps the item and explains why. It then offers no Undo, announces the reason and leaves focus on the action. After a successful Hide, focus goes to the sheet's heading on the rail and to the inbox button on the board.
+- **Hide** needs readable host device storage. It affects this device only, offers Undo, and is keyed by store, source, plan, task and blocker-details revision, so new details bring the item back. The inbox always offers a way to unhide. A failed save keeps the item and explains why. After a Hide, focus goes to the sheet's heading on the rail and to the inbox button on the board. If the save fails on the rail, focus stays on the action, the reason is announced and no Undo is offered.
 
 ![The Needs you sheet opened from the rail's footer bar over the plan in dark theme: the longest known wait, the This session and All plans switch, and a row with its category and waiting time (synthetic example)](../images/needs-you-dark.png)
 
@@ -36,7 +36,7 @@ Needs you lists what waits for the person. Blocked lists every reported blocker.
 ## Blocked
 
 - The List's **Blocked** group holds every task explicitly reported `blocked` in an active plan with complete current detail, once each, in stored order. Pending tasks that wait on prerequisites are not in it. Filters never hide it. A task leaves when an agent reports another status, or the plan closes.
-- With none, nothing is drawn. If the read is stale or capture is off, a line says that the empty result may be out of date.
+- With none, nothing is drawn. If the read is stale or capture is off, a line says that the empty result may be out of date. Rows shown while capture is off are labelled as the last reported blockers, not current guidance.
 - Each row shows a category (or **Category unknown**, never mapped to a known one), the literal reason and next step or **Unknown**, the reported wait and who supplied the details. Unusable details give a fixed warning, never the rejected text. A marker from an earlier revision is not current. Other reports of the task never imply that they wrote the details.
-- **Reported wait** comes from [`blockedTiming`](../contracts.md#separate-reported-blocked-timing): how long the task was *reported* blocked, not real waiting or work. Lower bounds have a plus, in accessible names too. A missing entry is **Unknown**; a service without the data gives **Unavailable**; never zero.
+- **Reported wait** comes from [`blockedTiming`](../contracts.md#separate-reported-blocked-timing): how long the task was *reported* blocked, not real waiting or work. Lower bounds have a plus, in accessible names too. The longest wait is also a lower bound while the inbox read is incomplete. A missing entry is **Unknown**; a service without the data gives **Unavailable**; never zero.
 - Exports leave out reasons, next actions, provenance and waits.

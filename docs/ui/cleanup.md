@@ -15,15 +15,15 @@ Archive, restore and permanent deletion on the rail and board. The requests, rec
 ## Tidy
 
 - The Plans menu has one Tidy entry: **Archive closed plans…** in Current plans (which offers Archive and Delete) or **Delete archived plans permanently…** in Archived plans (Delete only). Neither the rail nor More has bulk cleanup.
-- It covers closed plans that match the current search and filters, including plans not loaded. It never targets in-progress plans. It needs `planCleanup: 1`, and is disabled, not hidden, during a run, a shown failure or a search that must be refreshed.
+- It covers closed plans that match the current search and filters, including plans not loaded. It never targets in-progress plans. It needs `planCleanup: 1`, and is disabled, not hidden, during a run, a shown failure or a search that must be refreshed. With nothing to clean it stays enabled and the panel says so.
 - **Counting.** A complete loaded list needs no read. Otherwise a separate bounded scan counts with the same effective filters, without filling the ordinary caches. When browsing, a plan is placed by its recorded directory; only a search also needs the chosen location to be discoverable now. One scan stops at 2,000 plan slots or 40 windows. **Check more** continues with a fresh budget. A confirmation holds at most 1,000 targets.
 - **Never claim more than was proved.** "More remain" appears only after a further match was found; an unread cursor says that more plans were not checked. A list read in several pages says that some plans may have been missed, because its pages are not one snapshot. A list read in one page is exact, and so are rows chosen one by one. Each browse page starts one row early and must match the previous page's last plan, otherwise the count fails.
 - **Confirming.** Opening and cancelling send nothing. Cancel has first focus and Enter never defaults to a destructive action. Deletion has its own second step, which repeats any count limit and says that it cannot be undone.
 
 ## Selecting plans
 
-- Only the full page has **Select plans**. Rows become toggle buttons; Space toggles, and **Done** stays visible. Below 820 px rows replace the detail until Done.
-- A selection belongs to the account, store, binding, Current/Archived, filters and submitted search. It survives refreshes, loses departed plans and is never stored. It ends when the service stops offering cleanup.
+- Only the full page has **Select plans**. Rows become toggle buttons; Space toggles, and **Done** stays visible. The count is a live status, announced once per change, not a Tab stop. Below 820 px rows replace the detail until Done.
+- A selection belongs to the account, store, binding, Current/Archived, filters and submitted search. It survives refreshes, loses departed plans and is never stored. It ends when the service stops offering cleanup. A result already shown stays, but its Undo and Try again are then unavailable.
 - **Select all** is a rule over every matching plan, loaded or not. A deselected row stays excluded until it is clicked or Select all is pressed again. If the board falls back to all locations, Select all is retired.
 - A departed plan returns to the rule only when an Undo receipt restores it, a verified read lists it again, the person clicks its row, or a fresh count finds it at a newer cleanup generation. A cached search page is not evidence.
 - Chosen plans are validated by point lookups of at most 50 when `planTaskSearch: 1` allows. A plan with a moved revision is counted at its current revision, except under search or session criteria, where it is skipped as changed.
@@ -38,6 +38,8 @@ Archive, restore and permanent deletion on the rail and board. The requests, rec
 - **Undo** restores exactly the plans with archive receipts, using each receipt's generation. Deletion has no Undo. After a partial Undo, **Try again** sends the same restores again; otherwise it recounts the skipped and unconfirmed plans and asks again. It never widens the scope.
 - The result survives its own reconciliation read and lasts until the next action or refresh after it was painted. Start and result are announced once, never per plan.
 - Progress and the end of a run are background paints: they wait for a held control or open picker. Explicit actions repaint at once. A deferred focus move is dropped as soon as the person focuses something else.
+- Done, and Tidy's Cancel, Stop and the end of a run, return focus to the Plans menu button, never to a menu row that is gone. Cancel in a selection action returns to that action.
+- List reads pause while a run's panel is open, so a store change without an account change is first seen by the read after it.
 
 ## After a request
 

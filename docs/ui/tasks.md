@@ -5,7 +5,7 @@ The List on the rail and board. It is built from complete detail for one revisio
 ## Progress list
 
 - **One row per task.** Every task has exactly one canonical row, and details open in that row. Attention order and plan order are never drawn together.
-- **Groups** in attention order: **Now** (reported working), **Blocked**, **Up next** (pending), then **Done** and **Skipped**, folded. Recorded order is kept inside each. Empty groups are not drawn. Closed plans and invalid readiness say In progress, Blocked, Pending, Done and Skipped. A plan with only groups shows its hierarchy.
+- **Groups** in attention order: **Now** (reported working), **Blocked**, **Up next** (pending), then **Done** and **Skipped**, folded. Recorded order is kept inside each. Empty groups are not drawn. Closed plans and invalid readiness say In progress, Blocked, Pending, Done and Skipped. A plan with only groups shows its hierarchy. An item with an unknown parent stays at the top level; no ancestor is invented.
 - **Counts** always cover the whole plan. There is no percentage. A zero total says "No tasks reported". **All done** needs a nonzero total with nothing remaining and nothing skipped. Skipped is never done.
 - **Rows** show a named status mark, the literal title and one time or readiness word. A row has no chevron; activating it anywhere opens its facts. Its expanded state comes from native `details`, not from `aria-expanded`. Facts are built on opening and removed on closing. Filtered rows stay in the page as `hidden`.
 - **Facts**: reason, next step and reported wait for a blocker; **Needs first**; **Unlocks**; group; assignee; reporter; and child plans. A relayed report names both the reporter and the child. Unknown values say Unknown. The assignee line is absent when there is no recorded assignee and no link.
@@ -50,7 +50,7 @@ An expanded task can show **Discovered while working on** and, on the original t
 Motion marks work that agents **reported** as in progress. It never means that a model is running. Session chips stay still.
 
 - **Gate** (`showsLiveness`): the plan is active with working tasks, the last read succeeded and capture is on. The plan then has `data-motion="on"`. Report age is not an input.
-- One 2.4 s period moves the bar's sheen, the working mark's dot in Now, the status text and the map's beads. List keyframes change only `transform` and `opacity`. Widths, counts and arrows never grow, so motion cannot look like progress. There are no completion effects.
+- One 2.4 s period moves the bar's sheen, the working mark's dot in Now, the status text and the map's beads. List keyframes change only `transform` and `opacity`. Task titles are never tinted or pulsed. Widths, counts and arrows never grow, so motion cannot look like progress. There are no completion effects.
 - The text pulse never drops below the text token's own contrast.
 - A repaint keeps one phase, aligned to the document timeline, without a timer or animation-frame loop. Reduced motion and a hidden or disposed frame (`html[data-ap-hidden]`) remove every animation, pseudo-elements included.
 
@@ -59,7 +59,7 @@ Motion marks work that agents **reported** as in progress. It never means that a
 The optional [`timing`](../contracts.md#optional-reported-working-timing) shows how long a task has been *reported* in progress. It is never CPU, token or model time, or proof that work continued.
 
 - It shows on Now rows and their facts as whole minutes, never seconds. A lower bound has a plus. Work Status shows only the age of the last report.
-- A reply without `timing` shows no label. A working task without a usable entry says "time unknown", never zero.
+- A reply without `timing` shows no label. A working task without a usable entry says "time unknown", never zero. That includes a start later than the reply's own read time.
 - Each entry is anchored to the service clock plus local monotonic time, never browser wall time. The anchor lives in the detail cache.
 - One 30-second ticker per frame updates ages and elapsed text in place. It runs only while the frame is visible and has such a label. It never repaints or sends a request.
 

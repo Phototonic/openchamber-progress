@@ -14,7 +14,7 @@ None is inferred from another. A finished run is not a finished task, and a clai
 
 ## Scope
 
-- **A plan in scope is required.** Rail: the plan shown for the session. Work Status: the featured plan. Board: the selected plan, rooted in its coordinator, verified source only. Without one there is no section, read or reconciliation, however many children the host runs. Losing the plan retires the visit. The companion keeps recording regardless.
+- **A plan in scope is required.** Rail: the plan shown for the session. Work Status: the featured plan. Board: the selected plan, rooted in its coordinator, verified source only. Without one there is no section, read or reconciliation, however many children the host runs. Losing the plan retires the visit. With a plan, the section is still absent when no child is running, waiting, linked to a task or recorded. The companion keeps recording regardless.
 - Rail and Work Status follow the selected session's own subtree and never climb to its parent. Lineage is the exact `parentId` in the root's project stream. Identity conflicts and root cycles are left out. The census is bounded at 2,000 records and depth 32.
 - The rail opens the roster in a footer sheet. The board has one line that expands in place. Work Status has only counts. History and Plan document have no roster.
 - Totals, Now, readiness, featured plan and plan reads ignore the roster. It adds no participant, assignment or authority.
@@ -23,7 +23,7 @@ None is inferred from another. A finished run is not a finished task, and a clai
 ## Counts
 
 - The lead line shows waiting, running, failed and interrupted. Finished and unknown are the quiet group's line. Zero parts are omitted. **Nothing running now** becomes **None seen running** when the count could be low; never **0+**.
-- Each child is in exactly one part, and waiting wins. Waiting adds nothing to Needs you. A recorded child is counted once, loaded or not. A host child without a record is added only when every recorded child is loaded. Running is never lower than the Running rows shown.
+- Each child is in exactly one part, and waiting wins. Waiting adds nothing to Needs you. A recorded child is counted once, loaded or not. A host child without a record is added only when every recorded child is loaded. Until then a waiting child may be one of the recorded running ones, so it lowers the known running count and both parts keep a plus. Running is never lower than the Running rows shown.
 - "Finished" means that the host run succeeded, never task progress.
 
 ## Cards
@@ -31,16 +31,16 @@ None is inferred from another. A finished run is not a finished task, and a clai
 - A card has a title, one state chip and one line: parent, agent type, time. Order: waiting, failed, running, idle, interrupted, then unknown. A launch that was not confirmed is counted as unknown and sits in the quiet group; **Failed** is only for runs counted as failed.
 - **not seen in OpenChamber now** qualifies a recorded Running run whose child is absent from a complete, current census. Missing, stale, truncated or conflicting data never proves absence. The qualifier changes no outcome or count.
 - An opened card lists Run, Says and Task with clock times. "not matched to one run" and **No link to this plan recorded** are said where they apply. A failure shows a safe error-type token, never a message.
-- The quiet group holds finished and unknown recorded runs. Its pager stays while the service holds a cursor, so every recorded row can be reached. Pages and history are read only on request.
+- The quiet group holds finished and unknown recorded runs. Its pager stays while the service holds a cursor, so every recorded row can be reached. Focus stays on the pager as rows arrive. Pages and history are read only on request.
 
 ## Time and state
 
-- **Nothing expires.** Ages are host times. The time a frame received a snapshot is never shown. A Running row stays Running until a terminal event or a different host activity. There is no per-row timer or heartbeat.
+- **Nothing expires.** Ages are host times. "Started" and a duration need a proven start; otherwise the words are "request sent" and "after dispatch". The time a frame received a snapshot is never shown. A Running row stays Running until a terminal event or a different host activity. There is no per-row timer or heartbeat.
 - "Idle now; outcome unknown" needs an active → idle change that this window saw *after* it first showed that execution. A first idle snapshot, a cached value, a reload or an earlier execution proves nothing.
 - **Coverage gate.** Host activity counts only from a ready snapshot with complete directory coverage, including a reload of the same subscription without failed directories. Otherwise host words are withheld, affected counts get a plus, and recorded facts stay.
 - **Correlation.** Only the child ID on a run record joins it to a host session. An unconfirmed launch and a new host child stay separate cards. Task facts and host activity go only to the row the service marks `latestForChild`. If that row is not loaded or marks disagree, no row gets them.
-- **Running again now** needs an idle → active change seen after the latest run ended. The recorded run is not rewritten.
-- The first eligible view of an unreconciled root asks for one bounded, metadata-only reconciliation; none while recording is off. Transient failures get at most three attempts on ordinary refreshes.
+- **Running again now** needs an idle → active change seen after the latest run ended. A Running value that the host still holds from the ended run is not a resume. The recorded run is not rewritten.
+- The first eligible view of an unreconciled root asks for one bounded, metadata-only reconciliation; none while recording is off. Transient failures get at most three attempts on ordinary refreshes. A successful request is never repeated by a poll or repaint.
 - A visit is identified by account, store, binding, source, root, plan and cleanup generation. Any change retires it. Hidden frames read nothing and drop replies in flight.
 
 ## Waiting delegation notes
@@ -66,9 +66,9 @@ The meaning of the plus and of dismissal is fixed in [count qualification](../co
 | Plan position totals, Finished folds | older plans not loaded |
 
 - Map and task counts are exact, because partial detail is withheld.
-- The rail and board end with one **Counts may be incomplete.** control (`incomplete-counts`). It expands to one sentence and offers **Load more** only when a bounded read is available; one press asks for one window. Its appearance is announced once. Work Status has no indicator or pager.
+- The rail and board end with one **Counts may be incomplete.** control (`incomplete-counts`). It expands to one sentence and offers **Load more** only when a bounded read is available; one press asks for one window. Its appearance is announced once. If its focused control goes, focus moves to what is left of the indicator or to More, only in the same reading. Work Status has no indicator or pager.
 - **Dismiss note** is kept per surface in the device record, keyed by store, reasons and detection sequence. A new reason or detection brings it back. Dismissal never removes a plus or access to Load more. A failed write leaves the note.
-- **Recording gaps** stay a reason forever, store-wide. The service owns the 24-hour attention window. During it, dismissal first sends the store-wide acknowledgement for the shown detection; a failure or newer gap leaves the note. No progress or history changes.
+- **Recording gaps** stay a reason forever, store-wide. Narrowing that would need service evidence of what the gap affected. The service owns the 24-hour attention window. During it, dismissal first sends the store-wide acknowledgement for the shown detection; a failure or newer gap leaves the note. Each failed attempt is announced, even with the same text, and a language change never brings back an older message. No progress or history changes.
 - Recording off, failed or stale reads and other-installation limits are separate lines that cannot be dismissed. A failed continuation keeps its own retry, which repeats that read only.
 - Beside an OpenSpec view the indicator is hidden, but pluses stay. One exception: an incomplete zero Needs you entry on the board still shows it.
 - Advanced details and the support summary list reasons, limits, records and the stored detection time, never a receipt time.
