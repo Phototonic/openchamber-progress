@@ -9,6 +9,7 @@ import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from
 import {resolve,join} from 'node:path';
 import {javascriptLiteral as literal} from '../../shared/javascript-literal.ts';
 import {citationToken,mentionCode} from '../../shared/mention-citation.ts';
+import {guestFrames} from './frame-visible.ts';
 
 const arg=(name:string)=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
 const artifacts=arg('--artifacts'),hostUrl=arg('--host-url'),fixtureFile=arg('--fixture'),chromium=arg('--chromium')??process.env.CHROMIUM_PATH;
@@ -28,8 +29,9 @@ try {
  ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
  await new Promise<void>((r,j)=>{ws!.onopen=()=>r();ws!.onerror=()=>j(Error('browser connection'));});
  let next=0;const pending=new Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void}>();
+ const autoAttach={autoAttach:true,waitForDebuggerOnStart:false,flatten:true},processes=new Map<string,{frame:string;parent?:string}>();
  const events:any[]=[];let onEvent:((m:any)=>void)|undefined;
- ws.onmessage=e=>{const m=JSON.parse(String(e.data));const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}else {events.push(m);if(m.method==='Target.attachedToTarget')void send('Runtime.enable',{},m.params.sessionId).catch(()=>{});onEvent?.(m);}};
+ ws.onmessage=e=>{const m=JSON.parse(String(e.data));const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}else {events.push(m);if(m.method==='Target.attachedToTarget'){processes.set(m.params.sessionId,{frame:m.params.targetInfo.targetId,parent:m.sessionId});for(const [method,params] of [['Runtime.enable',{}],['Target.setAutoAttach',autoAttach]] as const)void send(method,params,m.params.sessionId).catch(()=>{});}onEvent?.(m);}};
  const send=(method:string,params:object={},sessionId?:string)=>new Promise<any>((r,j)=>{const id=++next;pending.set(id,{resolve:r,reject:j});ws!.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
  const evaluate=async<T=any>(expression:string):Promise<T>=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description?.split('\n')[0]??'page evaluation failed');return r.result.value;};
  const shot=async(name:string)=>{const s=await send('Page.captureScreenshot',{format:'png'});writeFileSync(join(artifacts,name),Buffer.from(s.data,'base64'));screenshots.push(name);};
@@ -52,14 +54,10 @@ try {
  const chip=(url:string)=>`[...(${editor})?.querySelectorAll('[data-chip-open]')??[]].find(e=>e.dataset.chipOpen===${literal('link:'+url)})`;
  const chipLabel=(url:string)=>evaluate<string>(`(${chip(url)})?.textContent?.trim()??''`);
  const clearDraft=async()=>{await click(editor);await key('a','KeyA',2);await key('Backspace');};
+ const {frameShown,frameOrigin}=guestFrames(send,processes,targets.find(t=>t.type==='page').id);
  const guest=async(surface:string)=>{
    for(const event of events.filter(m=>m.method==='Runtime.executionContextCreated'&&m.params.context.auxData?.isDefault).toReversed()){
      try{
-       const owner=await send('DOM.getFrameOwner',{frameId:event.params.context.auxData.frameId});
-       const node=await send('DOM.resolveNode',{backendNodeId:owner.backendNodeId,objectGroup:'frame-visibility'});
-       const visible=await send('Runtime.callFunctionOn',{objectId:node.object.objectId,functionDeclaration:`function(){const b=this.getBoundingClientRect();return this.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&b.width>0&&b.height>0&&document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===this;}`,returnByValue:true});
-       await send('Runtime.releaseObjectGroup',{objectGroup:'frame-visibility'});
-       if(!visible.result?.value)continue;
        const r=await send('Runtime.evaluate',{contextId:event.params.context.id,returnByValue:true,expression:`(()=>{
          const root=document.querySelector('[data-surface]');
          if(root?.getAttribute('data-surface')!==${literal(surface)}||document.documentElement.hasAttribute('data-ap-hidden'))return null;
@@ -75,12 +73,13 @@ try {
            sessionsCount:sessions?.querySelectorAll('.ap-person').length,sessionsFocused:sessions?.querySelector('.ap-panel-h')===document.activeElement,
            sessionActions:sessions?.querySelectorAll('[data-testid^="open-session-"]').length};
        })()`},event.sessionId);
-       const value=r.result?.value;
-       if(value?.morePoint){
-         const {model}=await send('DOM.getBoxModel',{backendNodeId:owner.backendNodeId});
-         value.morePoint={x:model.content[0]+value.morePoint.x,y:model.content[1]+value.morePoint.y};
+       const value=r.result?.value,frame=event.params.context.auxData.frameId;
+       if(!value||!await frameShown(frame,event.sessionId))continue;
+       if(value.morePoint){
+         const origin=await frameOrigin(frame,event.sessionId);
+         value.morePoint={x:origin.x+value.morePoint.x,y:origin.y+value.morePoint.y};
        }
-       if(value)return value;
+       return value;
      }catch{/* A retired frame/context is not a current observation. */}
    }
    return null;
@@ -108,7 +107,7 @@ try {
    await wait(()=>chipLabel(row.url),value=>value===`${row.id} ${title}`,'inline mention '+title);
    return {url:row.url,text:(await mentionReply('resolve')).text};
  };
- await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});
+ await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Target.setAutoAttach',autoAttach);
  await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
  await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'},{name:'prefers-color-scheme',value:'light'}]});
  await send('Page.navigate',{url:hostUrl});
