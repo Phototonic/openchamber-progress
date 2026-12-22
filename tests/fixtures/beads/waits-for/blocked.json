@@ -1,0 +1,187 @@
+{
+  "data": [
+    {
+      "id": "wf-also-any",
+      "title": "Task also-any",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-mixed"
+      ]
+    },
+    {
+      "id": "wf-also-bare",
+      "title": "Task also-bare",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-bare"
+      ]
+    },
+    {
+      "id": "wf-also-full",
+      "title": "Task also-full",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-full"
+      ]
+    },
+    {
+      "id": "wf-below-also",
+      "title": "Task below-also",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-also-full"
+      ]
+    },
+    {
+      "id": "wf-below-closed",
+      "title": "Task below-closed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-alone-closed"
+      ]
+    },
+    {
+      "id": "wf-below-idle",
+      "title": "Task below-idle",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-idle"
+      ]
+    },
+    {
+      "id": "wf-below-pinned",
+      "title": "Task below-pinned",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-alone-pinned"
+      ]
+    },
+    {
+      "id": "wf-both",
+      "title": "Task both",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-p"
+      ]
+    },
+    {
+      "id": "wf-deep-closed",
+      "title": "Task deep-closed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-below-closed"
+      ]
+    },
+    {
+      "id": "wf-deep-pinned",
+      "title": "Task deep-pinned",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-below-pinned"
+      ]
+    },
+    {
+      "id": "wf-idle",
+      "title": "Task idle",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-bare"
+      ]
+    },
+    {
+      "id": "wf-nested-closed",
+      "title": "Task nested-closed",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-top"
+      ]
+    },
+    {
+      "id": "wf-nested-pinned",
+      "title": "Task nested-pinned",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-top"
+      ]
+    },
+    {
+      "id": "wf-p",
+      "title": "Task p",
+      "status": "open",
+      "priority": 2,
+      "issue_type": "task",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "blocked_by_count": 1,
+      "blocked_by": [
+        "wf-x"
+      ]
+    }
+  ],
+  "schema_version": 1
+}

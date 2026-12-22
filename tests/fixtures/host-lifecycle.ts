@@ -9,19 +9,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { networkInterfaces } from 'node:os';
-import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
-import { OpenCode } from '@opencode/client';
-import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { isolatedEnvironment } from './managed.ts';
-import { nativeOpenCode } from './native-opencode.ts';
+import { COMPANION as plugin, EXTENSION as id, failureText, GIT_SOURCE as url, offlineRoot, startOfflineHost, wait, type OfflineHostOptions } from './offline-host.ts';
 import { managedBindingFile, readManagedBinding } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
-import { writeGuestGitRemote } from './guest-git-remote.ts';
 
-export type LifecycleOptions = {
-  hostModule: string; opencode: string; hostVersion: string; opencodeVersion: string;
+export type LifecycleOptions = Omit<OfflineHostOptions, 'repository'> & {
   source: 'folder' | 'zip' | 'git';
   /** Extension folders as packaged; `<folder>.zip` sits beside each. No `previous` means a first install. */
   candidate: string; previous?: string;
@@ -29,90 +21,18 @@ export type LifecycleOptions = {
   repository: string; candidateBranch: string; previousBranch?: string;
 };
 
-const id = 'agent-progress-probe', plugin = 'agent-progress';
 const options: LifecycleOptions = JSON.parse(fs.readFileSync(process.argv[2]!, 'utf8'));
-assert.deepEqual(Object.keys(networkInterfaces()), ['lo'], 'loopback-only network required');
-assert.ok(process.env.TMPDIR && process.env.HOME?.startsWith(path.dirname(process.env.TMPDIR)), 'synthetic home required');
-assert.equal(fs.existsSync('/etc/opencode'), false, 'system configuration disallows this fixture');
-
-const root = fs.mkdtempSync(path.join(process.env.TMPDIR, 'lifecycle-')), env = isolatedEnvironment(root);
+const { root, env } = offlineRoot('lifecycle');
 const versionOf = (folder: string): string => JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8')).version;
 const candidateVersion = versionOf(options.candidate), previousVersion = options.previous && versionOf(options.previous);
 const completed: string[] = [];
-let stage = 'start', server: any, nativePid: number | undefined, store: Store | undefined;
+let stage = 'start', host: Awaited<ReturnType<typeof startOfflineHost>> | undefined, store: Store | undefined;
 const enter = (name: string) => { completed.push(stage); stage = name; };
-const wait = async <T>(read: () => Promise<T>, ok: (value: T) => boolean, label: string, ms = 20_000): Promise<T> => {
-  for (const end = Date.now() + ms; ;) {
-    let value: T | undefined;
-    try { value = await read(); } catch { /* not ready yet */ }
-    if (value !== undefined && ok(value)) return value;
-    assert.ok(Date.now() < end, `timed out: ${label}`);
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-};
 
 async function lifecycle() {
-  assert.equal(hostPackageVersion(options.hostModule), options.hostVersion);
-  const version = spawnSync(options.opencode, ['--version'], { env, encoding: 'utf8', timeout: 15_000 });
-  assert.equal(version.stdout.trim(), `opencode v${options.opencodeVersion}`);
-
-  const project = `${root}/project`, observer = `${root}/config/opencode/plugins/managed-fixture`;
-  for (const dir of [`${project}/docs/plans`, observer, `${root}/data/opencode`]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const built = spawnSync('bun', ['build', 'tests/fixtures/managed-companion-observer.ts', '--target=node', '--format=esm', `--outfile=${observer}/index.js`], { encoding: 'utf8', timeout: 30_000 });
-  assert.equal(built.status, 0, 'scripted provider build');
-  fs.writeFileSync(`${observer}/package.json`, JSON.stringify({ name: 'synthetic-managed-observer', type: 'module', exports: { '.': './index.js' } }));
-  fs.writeFileSync(`${root}/sdk.mjs`, 'export function createManagedFixture(){return {}}\n');
-  fs.writeFileSync(`${root}/events.jsonl`, '');
-  fs.writeFileSync(`${project}/docs/plans/synthetic.md`, '# Synthetic plan\nTwo synthetic tasks.\n');
-  for (const dir of [`${root}/home/.config/openchamber`, `${root}/config/openchamber`]) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(`${dir}/settings.json`, JSON.stringify({ projects: [{ id: 'fixture-project', path: project, label: 'Synthetic project', addedAt: 1, lastOpenedAt: 1 }], activeProjectId: 'fixture-project' }));
-  }
-
-  // The host chooses every Git command; the wrapper only maps the public-looking URL to the local repository.
-  const url = 'https://progress-fixture.example/fixture/progress.git', bare = `${root}/remote.git`;
-  const git = (args: string[], cwd = bare) => {
-    const result = spawnSync('/usr/bin/git', ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: { ...env, GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8', timeout: 60_000 });
-    assert.equal(result.status, 0, `git ${args[0]}`);
-  };
-  const publish = (branch: string) => git(['fetch', '--no-tags', options.repository, `+refs/heads/${branch}:refs/heads/main`]);
-  if (options.source === 'git') {
-    git(['init', '--quiet', '--bare', '--initial-branch=main', bare], root);
-    env.OPENCHAMBER_GIT_BINARY = writeGuestGitRemote(root, url, bare).binary;
-  }
-
-  // The host reads its whole configuration from the environment of the process that loads it.
-  for (const name of Object.keys(process.env)) delete process.env[name];
-  Object.assign(process.env, env, { OPENCODE_BINARY: options.opencode, OPENCHAMBER_RELAY_HOST: 'off', MANAGED_FIXTURE_ROOT: root });
-  const { startWebUiServer } = await import(pathToFileURL(path.resolve(path.dirname(options.hostModule), '../../index.js')).href);
-  server = await startWebUiServer({ port: 0, host: '127.0.0.1', apiOnly: false, attachSignals: false });
-  await wait(async () => server.isReady(), Boolean, 'host ready', 100_000);
-  const { pid, port, env: vars } = nativeOpenCode(server, options.opencode, env.HOME!);
-  nativePid = pid;
-
-  const location = { directory: project };
-  const client = OpenCode.make({ baseUrl: `http://127.0.0.1:${port}`, headers: { authorization: `Basic ${Buffer.from(`opencode:${vars.OPENCODE_PASSWORD || vars.OPENCODE_SERVER_PASSWORD}`).toString('base64')}` } });
-  const pluginState = async (name: string) => (await client.plugin.list({ location } as any, { signal: AbortSignal.timeout(3000) })).data.find(entry => entry.id === name)?.state.status ?? 'absent';
-  const call = async (method: string, route: string, body?: unknown) => {
-    const zip = Buffer.isBuffer(body);
-    const response = await fetch(`http://127.0.0.1:${server.getPort()}${route}`, { method, signal: AbortSignal.timeout(60_000),
-      headers: { 'content-type': zip ? 'application/octet-stream' : 'application/json' }, ...(body === undefined ? {} : { body: zip ? new Uint8Array(body) : JSON.stringify(body) }) });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
-  };
-  const api = async (method: string, route: string, body?: unknown) => {
-    const reply = await call(method, route, body);
-    assert.ok(reply.status >= 200 && reply.status < 300, `${method} ${route}: ${reply.status} ${reply.body?.error ?? ''}`);
-    return reply.body;
-  };
-  const service = async (route: string, body?: unknown) => {
-    const reply = await api('POST', `/api/guests/${id}/service/request`, { method: body === undefined ? 'GET' : 'POST', path: route, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return { status: reply.status, body: JSON.parse(reply.body) };
-  };
-  const row = async () => (await api('GET', '/api/guests')).guests.find((guest: any) => guest.id === id);
-  await wait(() => pluginState('managed-fixture-observer'), state => state === 'active', 'scripted provider active');
-  assert.equal((await client.credential.list()).length, 0, 'no credentials');
-  const session = await client.session.create({ location, agent: 'build', title: 'Synthetic session', model: { providerID: 'managed-fixture', id: 'script' }, permissions: [{ action: '*', resource: '*', effect: 'allow' }] });
+  host = await startOfflineHost({ ...options, repository: options.source === 'git' ? options.repository : undefined }, root, env, [{ id: 'fixture-project', path: `${root}/project`, label: 'Synthetic project' }]);
+  const { client, call, api, service, pluginState, publish, row } = host;
+  const session = await host.session('Synthetic session');
 
   /** Every source installs, and replaces an installation, the way the host's own Extensions page does. */
   const install = async (folder: string, branch: string, replace: boolean) => {
@@ -141,9 +61,7 @@ async function lifecycle() {
   };
   const report = async (input: Record<string, unknown>, revision: number) => {
     enter(`report ${revision}`);
-    fs.writeFileSync(`${root}/step.json`, JSON.stringify({ name: 'agent_progress_report', input: { plan: 'P-host', ...input } }));
-    await client.session.prompt({ sessionID: session.id, text: 'Run the synthetic local fixture.' }, { signal: AbortSignal.timeout(15_000) });
-    await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(20_000) });
+    await host!.report(session.id, { plan: 'P-host', ...input });
     const { body } = await wait(() => service('/v1/plans'), reply => reply.status === 200, 'plans readable');
     assert.equal(body.data.find((plan: any) => plan.id === 'P-host')?.revision, revision, 'the service shows the reported revision');
   };
@@ -195,11 +113,10 @@ async function lifecycle() {
 let failure: string | undefined;
 try { await lifecycle(); }
 catch (error) {
-  failure = (error instanceof Error ? error.message : 'unknown failure').split('\n')[0]!.replaceAll(root, '<fixture>').replaceAll(/\/(?:home|tmp|root)\/\S*/g, '<path>').slice(0, 300);
+  failure = failureText(error, root);
 } finally {
   store?.close();
-  await Promise.race([server?.stop().catch(() => {}), new Promise(resolve => setTimeout(resolve, 10_000))]);
-  if (nativePid) try { process.kill(nativePid, 'SIGKILL'); } catch { /* already stopped */ }
+  await host?.stop();
   fs.rmSync(root, { recursive: true, force: true });
 }
 // The host writes to standard output too, so the result goes to its own file.

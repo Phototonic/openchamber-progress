@@ -662,6 +662,12 @@ try {
   for (const surface of ['panel', 'page']) {
     await evaluate(`qa.show(${js(surface)},${surface === 'panel' ? 600 : 1200});true`);
     await wait(surface, `!!d.querySelector('[data-testid="incomplete-counts-retry"]')`);
+    // Refused again: the retry stays in place and keeps focus.
+    const refusedAt = await evaluate<number>('qa.requests.length');
+    failFirstContinuation.add(surface);
+    await guest(surface, `w.focus();d.querySelector('[data-testid="incomplete-counts-retry"]').focus();return true`); await key('Enter');
+    await wait(surface, `w.parent.qa.requests.slice(${refusedAt}).some(q=>q.frame===${js(surface)}&&q.path==='/v1/needs-you')&&d.querySelector('[data-testid="incomplete-counts-retry"]')?.getAttribute('aria-disabled')===null`);
+    check(`${surface}-refused-again-keeps-focus-on-retry`, await guest(surface, `return d.activeElement?.dataset.testid==='incomplete-counts-retry'`));
     const retryAt = await evaluate<number>('qa.requests.length');
     await click(surface, '[data-testid="incomplete-counts-retry"]');
     await wait(surface, `!d.querySelector('[data-testid="incomplete-counts-load-error"]') && d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='true'`);

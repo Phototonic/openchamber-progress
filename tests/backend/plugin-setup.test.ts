@@ -188,7 +188,7 @@ test('a companion that starts while the Store is locked answers busy and works o
       assert.ok(performance.now() - started < 500, 'context boundaries do not wait for the lock one after another');
       release!(); release = undefined;
       assert.equal((await host.report(firstReport)).rev, 1, 'the identical retry is accepted');
-      assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+      assert.deepEqual([...host.skills].sort(), ['agent-progress', 'agent-progress-coordination']); assert.equal(f.fds(), 1);
       await dispose(); assert.equal(host.count(), 0); assert.equal(f.fds(), 0);
     } finally { release?.(); await dispose?.(); f.cleanup(); }
   });
@@ -203,7 +203,7 @@ test('a companion held by a lock at its start resumes at a later context boundar
     const now = performance.now.bind(performance);
     t.mock.method(performance, 'now', () => now() + 60_000);
     await host.context();
-    assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+    assert.deepEqual([...host.skills].sort(), ['agent-progress', 'agent-progress-coordination']); assert.equal(f.fds(), 1);
   } finally { if (held) release(); await dispose?.(); f.cleanup(); }
 });
 

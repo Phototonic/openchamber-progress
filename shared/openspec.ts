@@ -20,6 +20,8 @@ export const OPENSPEC_LIMITS = {
   directoryChars: 4096, relativePathChars: 1024, entryNameChars: 255,
   commandDeadlineMs: 10_000, requestDeadlineMs: 15_000,
   commandOutputBytes: 4 * 1024 * 1024, concurrentCommands: 2,
+  /** Entries of a change folder listed to find when it was last worked on. */
+  workedOnEntries: 50,
   /** Bounded no-link reads that the command route needs outside a root. */
   manifestBytes: 64 * 1024, scriptHeadBytes: 256, executableHeadBytes: 64,
   /** Folders above a resolved entry script that may hold the package manifest. */
@@ -350,7 +352,8 @@ export const OPENSPEC_HEALTH_FLAG = 'openspecChanges' as const;
 export const OPENSPEC_FLAG_REVISION = 1 as const;
 
 export interface RootBinding { directory: string; token: RootToken }
-export interface ChangesRequest { directory: string; store?: string; archived?: boolean; cursor?: string }
+/** `named` asks for the changes of one name only (active, then archived, in one reply without a continuation); never with `archived` or `cursor`. */
+export interface ChangesRequest { directory: string; store?: string; archived?: boolean; cursor?: string; named?: string }
 export interface ChangesReply {
   route: RouteInfo; root: { state: RootState; token: RootToken | null };
   stores: StoreList; changes: ChangeSummary[];
@@ -449,8 +452,15 @@ export interface ConfinedRoot {
   stillCurrent(): Promise<boolean>;
   /** Read one regular text file by its path below the `openspec` folder; an absolute path or `..` is refused without touching the file system. */
   read(relative: string, limitBytes?: number): Promise<FileRead>;
-  list(relative: string): Promise<{ state: 'listed'; entries: FolderEntry[]; complete: boolean } | { state: 'missing' } | { state: 'not-read'; reason: IncompleteReason }>;
+  /** A folder's entries by name, at most `entries` of them (never more than `walkEntries`); `complete` is false when it holds more. */
+  list(relative: string, entries?: number): Promise<{ state: 'listed'; entries: FolderEntry[]; complete: boolean } | { state: 'missing' } | { state: 'not-read'; reason: IncompleteReason }>;
   walk(relative: string, bounds?: WalkBounds): Promise<Walk>;
+  /**
+   * The newest modification time (milliseconds) of a folder and the regular files directly in it; null when it cannot be told.
+   * At most `workedOnEntries` entries are listed; `files` are names looked at even when that bound left them out. Nothing is opened
+   * but the folder's own listing, no link is followed and nothing below is looked at.
+   */
+  modifiedAt(folder: string, files?: readonly string[]): Promise<number | null>;
 }
 
 /** `invalid` is a malformed directory (relative, network or device form, NUL, over the path limit), decided before the file system is touched; the facade answers it as an `invalid` refusal. Nothing is thrown. */
@@ -494,7 +504,8 @@ export interface TaskParser {
   headingsAt(text: string, lines: readonly number[]): (string | null)[];
 }
 
-export interface FileListing { changes: ChangeSummary[]; next: string | null; completeness: Completeness }
+/** `after`: beside each change, the continuation that goes on after it, so a page cut to the reply budget can be continued. */
+export interface FileListing { changes: ChangeSummary[]; next: string | null; completeness: Completeness; after?: readonly string[] }
 export interface FileChangeFacts { reading: ChangeReading; completeness: Completeness }
 export interface DocumentPage { id: string; path: string; text: string; next: string | null; shortened: boolean }
 /** What opening a document gives, with the reason a listed document cannot be read (which a page or null cannot carry). */
@@ -692,4 +703,35 @@ export interface ReadingFacade {
   change(request: ChangeRequest): Promise<FacadeResult<ChangeReply>>;
   document(request: DocumentRequest): Promise<FacadeResult<DocumentReply>>;
   evidence(request: EvidenceRequest): Promise<FacadeResult<EvidenceReply>>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The change a recorded document belongs to
+// ---------------------------------------------------------------------------------------------
+
+/** A recorded path as text: Windows-shaped text (drive or UNC) gets `/` separators and an upper-case drive letter; nothing else changes and no case is ever folded. */
+function spelled(text: string): string | null {
+  if (typeof text !== 'string' || text.length === 0 || text.includes('\0')) return null;
+  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith('\\\\')) return text.replaceAll('\\', '/').replace(/^[a-z]:/, drive => drive.toUpperCase());
+  return text.startsWith('/') ? text : null;
+}
+
+export type RecordedTarget =
+  | { kind: 'active'; name: string }
+  | { kind: 'archive'; entry: string };
+
+/**
+ * What a recorded document path names inside the root, by text alone: a file inside
+ * `<root>/openspec/changes/<name>/` or `<root>/openspec/changes/archive/<entry>/`. Dot, empty and
+ * parent segments, a path that is the folder itself, and a path outside the root name nothing.
+ */
+export function recordedTarget(recorded: string, rootPath: string): RecordedTarget | null {
+  const base = spelled(rootPath); const path = spelled(recorded);
+  if (base === null || path === null) return null;
+  const prefix = `${base.endsWith('/') ? base : `${base}/`}openspec/changes/`;
+  if (!path.startsWith(prefix)) return null;
+  const segments = path.slice(prefix.length).split('/');
+  if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) return null;
+  if (segments[0] === 'archive') return segments.length >= 3 ? { kind: 'archive', entry: segments[1]! } : null;
+  return segments.length >= 2 ? { kind: 'active', name: segments[0]! } : null;
 }

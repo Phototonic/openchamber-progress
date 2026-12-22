@@ -95,6 +95,142 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
   return { exports, reading, state, pending, slots, switches, lifecycle, take, settle };
 }
 
+// --- from a plan ----------------------------------------------------------------------------------
+
+test('the change a plan follows is told by its document path and the folders the host lists alone', () => {
+  const f = shellFixture();
+  same(f.reading.changeOf(`${DIR}/openspec/changes/add-search/tasks.md`), { directory: DIR, name: 'add-search', target: { kind: 'active', name: 'add-search' } });
+  same(f.reading.changeOf(`${OTHER}/openspec/changes/archive/2026-01-02-add-search/tasks.md`), { directory: OTHER, name: '2026-01-02-add-search', target: { kind: 'archive', entry: '2026-01-02-add-search' } });
+  for (const path of [undefined, '', `${DIR}/docs/plan.md`, `${DIR}/openspec/changes/tasks.md`, `${DIR}/openspec/changes/../x/tasks.md`, '/fixture/unlisted/openspec/changes/a/tasks.md', 'openspec/changes/a/tasks.md'])
+    assert.equal(f.reading.changeOf(path), null, String(path));
+  f.state.workspace = [{ directory: 'C:\\work\\alpha', name: 'alpha', kind: 'project' as const }];
+  same(f.reading.changeOf('c:\\work\\alpha\\openspec\\changes\\add-search\\tasks.md')?.name, 'add-search');
+});
+
+const follow = (f: ReturnType<typeof shellFixture>, path = `${DIR}/openspec/changes/two/tasks.md`) => {
+  let still = true, opened = 0;
+  const open = () => f.reading.openPlanChange('src/p', f.reading.changeOf(path), () => still, () => { opened++; });
+  open();
+  return { open, leave: () => { still = false; }, opened: () => opened };
+};
+
+test('a plan\'s change is found by name before anything moves, then opened with its list beside it, and Back to the plan closes it', async () => {
+  const f = shellFixture({ surface: 'page' }), g = follow(f);
+  assert.equal(f.reading.shown, 'none');
+  assert.equal(f.reading.seekingFor('src/p'), true);
+  g.open();
+  assert.equal(f.take('changes').length, 1, 'a second press asks nothing');
+  same(f.take('changes')[0]!.request, { directory: DIR, named: 'two' });
+  f.take('changes')[0]!.resolve(ok(listReply(['two'], 'root-9')));
+  await f.settle();
+  assert.equal(g.opened(), 1);
+  assert.equal(f.reading.shown, 'change');
+  assert.equal(f.reading.seekingFor('src/p'), false);
+  assert.equal(f.reading.openFor('src/p'), true);
+  same(f.take('change')[0]!.request, { directory: DIR, token: 'root-9', identity: wt('two') });
+  assert.equal(f.take('changes').length, 1, 'the service reads one thing of a root at a time: the list waits');
+  f.reading.render('en');
+  assert.equal(f.slots.header!.at(-1).fromPlan, true);
+  assert.equal(f.slots.header!.at(-1).stage.active.state, 'loading');
+  f.take('change')[0]!.resolve(ok(changeReply('two')));
+  await f.settle();
+  same(f.take('changes')[1]!.request, { directory: DIR });
+  // Another change opened from the list is not this plan's.
+  f.take('changes')[1]!.resolve(ok(listReply(['one', 'two'], 'root-9')));
+  await f.settle();
+  f.reading.chooseChange(wt('one'));
+  f.reading.render('en');
+  assert.equal(f.slots.header!.at(-1).fromPlan, false);
+  assert.equal(f.reading.openFor('src/p'), false);
+  f.slots.header!.at(-1).calls.backToPlan();
+  assert.equal(f.reading.shown, 'none');
+});
+
+test('a list that waited for the change is read whatever becomes of the change', async () => {
+  for (const [end, settles] of [['not-found', true], ['busy', true], ['left', false]] as const) {
+    const f = shellFixture(); follow(f);
+    f.take('changes')[0]!.resolve(ok(listReply(['two'])));
+    await f.settle();
+    if (settles) f.take('change')[0]!.resolve(failed(end)); else f.reading.show(DIR);
+    await f.settle();
+    same(f.take('changes').map(p => p.request), [{ directory: DIR, named: 'two' }, { directory: DIR }], end);
+    assert.equal(f.reading.shown, end === 'busy' ? 'change' : 'stage', end);
+  }
+});
+
+test('on the rail the plan\'s header stays, so the change\'s own offers no way back', async () => {
+  const f = shellFixture(); follow(f);
+  f.take('changes')[0]!.resolve(ok(listReply(['two'])));
+  await f.settle();
+  f.reading.render('en');
+  assert.equal(f.slots.header!.at(-1).fromPlan, false);
+});
+
+test('an archived change is found again: the one the path names, else the active one, else the one archived last', async () => {
+  const pick = async (path: string, rows: ReturnType<typeof wt>[]) => {
+    const f = shellFixture(); follow(f, path);
+    same((f.take('changes')[0]!.request as any).named, 'two');
+    f.take('changes')[0]!.resolve(ok({ ...listReply([]), changes: rows.map(identity => ({ ...summary(identity.name), identity })) }));
+    await f.settle();
+    return (f.take('change')[0]?.request as any)?.identity ?? null;
+  };
+  const old = wt('two', '2026-01-01-two'), late = wt('two', '2026-03-01-two'), undated = wt('two', 'two');
+  const active = `${DIR}/openspec/changes/two/tasks.md`, archived = `${DIR}/openspec/changes/archive/2026-01-01-two/tasks.md`;
+  // In the service's order: the active one, then the newest archive date, an entry without a date last.
+  same(await pick(active, [wt('two'), old]), wt('two'));
+  same(await pick(active, [late, old, undated]), late);
+  same(await pick(archived, [wt('two'), late, old]), old);
+  assert.equal(await pick(archived, [wt('two'), late]), null);
+});
+
+test('a change that is gone or cannot be read is said once and moves nothing', async () => {
+  for (const [answer, word] of [[ok({ ...listReply([]), completeness: { complete: true, reasons: [] } }), 'no longer'], [ok({ ...listReply([]), completeness: { complete: false, reasons: ['timed-out'] } }), 'Try again'], [failed('busy'), 'Try again']] as const) {
+    const f = shellFixture(), g = follow(f);
+    f.take('changes')[0]!.resolve(answer);
+    await f.settle();
+    assert.equal(f.reading.shown, 'none');
+    assert.equal(g.opened(), 0);
+    assert.equal(f.state.notified.length, 1);
+    assert.ok(f.state.notified[0]!.includes(word), f.state.notified[0]);
+    assert.equal(f.reading.seekingFor('src/p'), false);
+    g.open();
+    assert.equal(f.take('changes').length, 2, 'it can be tried again');
+  }
+});
+
+test('an answer the reader no longer waits for opens nothing: another plan, another session, or OpenSpec opened by hand', async () => {
+  const cases: ((f: ReturnType<typeof shellFixture>, g: ReturnType<typeof follow>) => void)[] = [
+    (_f, g) => g.leave(), f => { f.state.session = 's2'; }, f => { f.state.account = 'account-b'; }, f => { f.reading.show(DIR); f.reading.close(); }, f => f.reading.dispose(),
+  ];
+  for (const change of cases) {
+    const f = shellFixture(), g = follow(f), asked = f.take('changes')[0]!;
+    change(f, g);
+    assert.equal(asked.live(), false);
+    asked.resolve(ok(listReply(['two'])));
+    await f.settle();
+    assert.equal(g.opened(), 0);
+    assert.equal(f.reading.shown, 'none');
+    assert.equal(f.state.notified.length, 0);
+  }
+});
+
+test('opening OpenSpec or a change by hand drops the plan\'s change still being looked for', async () => {
+  for (const by of ['menu', 'menu again', 'row'] as const) {
+    const f = shellFixture();
+    if (by !== 'menu') { f.reading.show(DIR); f.take('changes')[0]!.resolve(ok(listReply(['one', 'two']))); await f.settle(); }
+    const g = follow(f), asked = f.take('changes').at(-1)!;
+    assert.equal((asked.request as any).named, 'two');
+    assert.equal(f.reading.seekingFor('src/p'), true);
+    if (by === 'row') { f.reading.render('en'); f.slots.stage!.at(-1).calls.chooseChange(wt('one')); } else f.reading.show(DIR);
+    assert.equal(asked.live(), false, by);
+    assert.equal(f.reading.seekingFor('src/p'), false, by);
+    asked.resolve(ok(listReply(['two'])));
+    await f.settle();
+    assert.equal(g.opened(), 0, by);
+    assert.equal(f.reading.shown, by === 'row' ? 'change' : 'stage', by);
+  }
+});
+
 // --- the switch -----------------------------------------------------------------------------------
 
 test('the shipped switch is on and the marker, the boolean and the frame agree', () => {
@@ -612,7 +748,7 @@ test('a late failure after the reader left OpenSpec, and a surface that throws, 
   assert.equal(g.state.notified.length, 1);
 });
 
-test('every slot gets the same eight callbacks and nothing else that reads or writes', async () => {
+test('every slot gets the same callbacks and nothing else that reads or writes', async () => {
   const f = await withChange(shellFixture());
   f.reading.render('en');
   const stage = shellFixture();
@@ -620,11 +756,11 @@ test('every slot gets the same eight callbacks and nothing else that reads or wr
   stage.reading.render('en');
   f.slots.stage!.push(...stage.slots.stage!);
   for (const slots of [f.slots.stage!, f.slots.header!, f.slots.map!, f.slots.drafts!]) {
-    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
+    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'backToPlan', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
-  same(keys(f.slots.header!.at(-1)), ['actions', 'calls', 'change', 'chooser', 'locale', 'placement', 'scope', 'stage']);
+  same(keys(f.slots.header!.at(-1)), ['actions', 'calls', 'change', 'chooser', 'fromPlan', 'locale', 'placement', 'scope', 'stage']);
   same(keys(f.slots.stage!.at(-1)), ['calls', 'drafts', 'locale', 'openChange', 'placement', 'scope', 'stage']);
   same(keys(f.slots.drafts!.at(-1)), ['calls', 'change', 'locale', 'placement', 'scope', 'where']);
 });
@@ -795,7 +931,7 @@ test('the indicator is shown beside the stage board or a change only for an inco
   assert.equal(incompleteZeroShown(root(false), { model: { availability: 'unsupported', complete: false } }, false), false);
   assert.equal(incompleteZeroShown(root(false), null, false), false);
   const app = read('ui/shared/app.ts');
-  assert.match(app, /openspec\?\.checked \? incompleteZeroShown\(root, vc\.inbox, !!vc\.read\?\.truncated\) : !root\.querySelector\('\.ap-surface-panel'\)/);
+  assert.match(app, /openspec\?\.checked \|\| beads\?\.checked \? incompleteZeroShown\(root, vc\.inbox, !!vc\.read\?\.truncated\) : !root\.querySelector\('\.ap-surface-panel'\)/);
 });
 
 // --- the rail's More menu -----------------------------------------------------------------------------------
@@ -809,6 +945,10 @@ function railFixture(options: { board?: boolean; locale?: string } = {}) {
   const plan = parsePlansPage(JSON.stringify(plansPage([P1]))).data[0]!;
   const closed: string[] = [];
   const reading = { available: true, checked: false, changeOpen: false, shown: [] as unknown[],
+    // The change the plan's document lies in, and the requests to open it.
+    follows: null as unknown, seeking: false, sought: [] as any[],
+    changeOf(_path: unknown) { return this.follows; }, seekingFor(_plan: string) { return this.seeking; },
+    openPlanChange(plan: string, change: unknown, still: () => boolean, opened: () => void) { this.sought.push({ plan, change, still, opened }); },
     entryText: (locale: string) => ({ entry: locale === 'ru' ? 'Изменения OpenSpec' : 'OpenSpec changes', hint: 'Hint' }),
     show(directory: string | null) { this.shown.push(directory); this.checked = true; }, close() { this.checked = false; this.changeOpen = false; closed.push('closed'); },
     render: () => ({ column: null, detail: page.el('div') }) };
@@ -880,6 +1020,72 @@ test('a panel whose reading ended is closed at the next paint', () => {
   assert.equal(f.shell.activePanel, null);
 });
 
+const switchOf = (root: any) => root.hook('reading-switch');
+const segment = (root: any, id: string) => root.hook(`reading-switch-${id}`)?.querySelector('button');
+
+test('the rail offers OpenSpec beside every plan where More does: the list for a plan that follows no change, and Plan goes back', () => {
+  const f = railFixture();
+  const first = f.paint().root;
+  assert.equal(segment(first, 'plan').getAttribute('aria-pressed'), 'true');
+  assert.equal(segment(first, 'openspec').getAttribute('aria-label'), 'OpenSpec changes');
+  segment(first, 'openspec').click();
+  same(f.reading.shown, [DIR]);
+  assert.equal(f.shell.activePanel, 'openspec');
+  const open = f.paint().root;
+  assert.equal(segment(open, 'openspec').getAttribute('aria-pressed'), 'true');
+  segment(open, 'openspec').click();
+  same(f.reading.shown, [DIR], 'the shown list is not opened again');
+  segment(open, 'plan').click();
+  assert.equal(f.shell.activePanel, null);
+  same(f.panelClosed, ['openspec']);
+});
+
+test('a plan that follows a change opens that change, and the panel comes only once the change is found', () => {
+  const f = railFixture();
+  f.reading.follows = { directory: DIR, name: 'add-search', target: { kind: 'active', name: 'add-search' } };
+  const root = f.paint().root;
+  assert.equal(segment(root, 'openspec').getAttribute('aria-label'), 'OpenSpec change: add-search');
+  segment(root, 'openspec').click();
+  assert.equal(f.shell.activePanel, null, 'the plan stays until then');
+  const [sought] = f.reading.sought;
+  assert.equal(sought.plan, f.plan.key);
+  assert.equal(sought.still(), true);
+  f.reading.seeking = true;
+  assert.equal(segment(f.paint().root, 'openspec').getAttribute('aria-busy'), 'true');
+  f.reading.checked = true; f.reading.changeOpen = true;
+  sought.opened();
+  assert.equal(f.shell.activePanel, 'openspec');
+  // Another plan in the reader's hands ends the wish.
+  f.paint({ ...f.plan, key: 'src/other', id: 'other' });
+  assert.equal(sought.still(), false);
+});
+
+test('the board offers the switch only for a plan that follows a change, and Hide takes it away everywhere', () => {
+  const board = railFixture({ board: true });
+  assert.equal(switchOf(board.paint().root), null);
+  board.reading.follows = { directory: DIR, name: 'add-search', target: { kind: 'active', name: 'add-search' } };
+  const root = board.paint().root;
+  segment(root, 'openspec').click();
+  assert.equal(board.reading.sought.length, 1);
+  board.reading.sought[0].opened();
+  assert.equal(board.shell.activePanel, null, 'the board shows the change in its own columns');
+  for (const f of [board, railFixture()]) {
+    f.reading.follows = board.reading.follows;
+    f.vc.planningTools = { choice: () => ({ value: 'hide' }), offered: () => false, status: () => '' };
+    assert.equal(switchOf(f.paint().root), null);
+  }
+});
+
+test('the switch speaks the interface language', () => {
+  for (const [locale, plan, name] of [['ru', 'План', 'Изменение OpenSpec: $& x'], ['zh-CN', '计划', 'OpenSpec 变更：$& x']] as const) {
+    const f = railFixture({ locale });
+    f.reading.follows = { directory: DIR, name: '$& x', target: { kind: 'active', name: '$& x' } };
+    const root = f.paint().root;
+    assert.equal(segment(root, 'plan').textContent, plan);
+    assert.equal(segment(root, 'openspec').getAttribute('aria-label'), name);
+  }
+});
+
 test('without the capability the rail More is as before and has no panel', () => {
   const before = ['summary-progress', 'summary-handoff', 'sessions', '---', 'quiet-plan-filter', 'settings', '---', 'finish-cancelled'];
   for (const reading of [undefined, null, { available: false, checked: false, changeOpen: false, entryText: () => { throw new Error('unused'); } }]) {
@@ -915,7 +1121,7 @@ function plansMenuFixture(options: { cleanup?: boolean; insights?: boolean; open
 }
 const reading = (state: { checked?: boolean } = {}) => {
   const calls: string[] = [];
-  return { available: true, get checked() { return !!state.checked; }, entryText: () => ({ entry: 'OpenSpec changes', hint: 'Hint' }),
+  return { available: true, changeOf: () => null, get checked() { return !!state.checked; }, entryText: () => ({ entry: 'OpenSpec changes', hint: 'Hint' }),
     defaultDirectory: (directory: string | null) => directory, show(directory: string | null) { calls.push(`show:${directory}`); state.checked = true; }, close() { calls.push('close'); state.checked = false; }, calls };
 };
 
@@ -1092,13 +1298,33 @@ test('view modules may take optional lifecycle hooks: sync before painting, afte
   f.reading.afterPaint(root); // after disposal: nothing throws
 });
 
-test('the host list is settled only when its projects and every worktree list are ready', () => {
+test('the host list is settled once its projects and every worktree list have answered', () => {
   const f = shellFixture();
   const project = { id: 'p1', directory: DIR, name: 'alpha' };
   const snap = (projectsState: string, trees: string) => ({ projectsState, projects: [project], worktrees: new Map([['p1', { state: trees, records: [] }]]) });
-  same(f.exports.settledWorkspaceEntries(snap('ready', 'ready')).map((e: any) => e.directory), [DIR]);
-  for (const [a, b] of [['loading', 'ready'], ['error', 'ready'], ['ready', 'loading'], ['ready', 'error']]) assert.equal(f.exports.settledWorkspaceEntries(snap(a!, b!)), null, a + '/' + b);
-  same(f.exports.settledWorkspaceEntries({ projectsState: 'off', projects: [], worktrees: new Map() }), []);
+  same(f.exports.settledWorkspaceEntries(snap('ready', 'ready'), []).map((e: any) => e.directory), [DIR]);
+  for (const [a, b] of [['loading', 'ready'], ['error', 'ready'], ['ready', 'loading']]) assert.equal(f.exports.settledWorkspaceEntries(snap(a!, b!), []), null, a + '/' + b);
+  same(f.exports.settledWorkspaceEntries({ projectsState: 'off', projects: [], worktrees: new Map() }, []), []);
+});
+
+test('a failed worktree list costs only what that project never listed, and proves nothing gone', () => {
+  const { settledWorkspaceEntries } = shellFixture().exports;
+  const tree = (directory: string) => ({ directory, name: directory.split('/').pop()!, branch: '', status: 'ready' });
+  const list = (state: string, ...dirs: string[]) => ({ state, records: dirs.map(tree) });
+  const snap = (alpha: unknown, beta: unknown, betaRoot = OTHER) => ({ projectsState: 'ready', projects: [{ id: 'a', directory: DIR, name: 'alpha' }, { id: 'b', directory: betaRoot, name: 'beta' }], worktrees: new Map([['a', alpha], ['b', beta]]) });
+  const dirs = (list: any) => list.map((e: any) => e.directory).sort();
+  const betaTree = '/fixture/beta-tree';
+  // Never listed: the other folders are there, and nothing is invented for the failed project.
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error')), [])), [DIR, TREE, OTHER].sort());
+  // Listed before: the failure does not take it away, but the other project's own answer still does.
+  const held = settledWorkspaceEntries(snap(list('ready', TREE), list('ready', betaTree)), []);
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error')), held)), [DIR, TREE, OTHER, betaTree].sort());
+  same(dirs(settledWorkspaceEntries(snap(list('ready'), list('error')), held)), [DIR, OTHER, betaTree].sort());
+  // The project's own later answer, or the same id with another root, ends what was held for it.
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('ready')), held)), [DIR, TREE, OTHER].sort());
+  same(dirs(settledWorkspaceEntries(snap(list('ready', TREE), list('error'), '/fixture/moved'), held)), [DIR, TREE, '/fixture/moved'].sort());
+  // Loading is no answer at all.
+  assert.equal(settledWorkspaceEntries(snap(list('error'), list('loading')), held), null);
 });
 
 // --- a conflict anywhere in the change leaves it, and an older page never overwrites the recovery ---------------

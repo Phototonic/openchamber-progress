@@ -102,7 +102,7 @@ export function mapTool(id: string, name: keyof typeof ICONS, label: string, run
   return t;
 }
 
-export function mark(kind: Mark) {
+export function mark(kind: Mark | 'unknown') {
   const m = el('span', 'ap-map-mark');
   m.dataset.mark = kind;
   m.setAttribute('aria-hidden', 'true');

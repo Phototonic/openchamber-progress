@@ -1,18 +1,19 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import {
-  createFileRoute, fileRoute, headingsAt, isListCursor, parseTaskFile, parseTaskItems, parseTasks,
+  LIST_CURSOR_MAX, createFileRoute, fileRoute, headingsAt, isListCursor, parseTaskFile, parseTaskItems, parseTasks,
+  recentPage,
 } from '../../service/openspec-files.ts';
 import {
   OPENSPEC_LIMITS, TESTED_RELEASES, TEXT_CAPS, findForbiddenKeys, isChangeIdentity, stageOf,
   type ChangeIdentity, type ConfinedRoot, type FileChangeFacts, type TaskRow,
 } from '../../shared/openspec.ts';
 import {
-  PINS_DIR, applyCondition, canCreateLinks, canMakeUnreadable, copyRoot, pinFileName, rootPinSets, snapshotTree,
+  PINS_DIR, applyCondition, canCreateLinks, canMakeUnreadable, copyRoot, pinFileName, rootPinSets, setFixedTimes, snapshotTree,
   type Condition, type PinFile, type RootCopy,
 } from './openspec-fixture.ts';
 
@@ -32,7 +33,7 @@ async function open(directory: string): Promise<ConfinedRoot> {
 }
 const worktree = (name: string, archive: string | null = null): ChangeIdentity => ({ origin: { kind: 'worktree' }, name, archive });
 
-/** A synthetic project: `files` are paths below its `openspec` folder. */
+/** A synthetic project: `files` are paths below its `openspec` folder, all last changed at one past time, so lists go by name. */
 function project(files: Record<string, string | Uint8Array>): string {
   const dir = next();
   mkdirSync(path.join(dir, 'openspec'), { recursive: true });
@@ -41,6 +42,7 @@ function project(files: Record<string, string | Uint8Array>): string {
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
+  setFixedTimes(dir);
   return dir;
 }
 const fixture = (name: string, conditions: Condition[] = []): RootCopy => copyRoot(name, next(), conditions, 'root');
@@ -731,7 +733,7 @@ test('the module opens nothing itself: it imports no file-system, process or net
 // Listing, paging, documents
 // ---------------------------------------------------------------------------------------------
 
-test('active changes are listed eight to a page in name order with a continuation that skips and repeats none', async () => {
+test('active changes of one time are listed eight to a page in name order with a continuation that skips and repeats none', async () => {
   const names = Array.from({ length: 19 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
   const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, { 'proposal.md': 'x\n' }))));
   const root = await open(dir);
@@ -750,6 +752,117 @@ test('active changes are listed eight to a page in name order with a continuatio
   assert.deepEqual(seen, names);
 });
 
+/** Set the time of a change's own folder and of files in it, `minutes` after a fixed past moment. */
+const PAST = 1_790_000_000;
+function worked(dir: string, name: string, minutes: number, files: readonly string[] = ['proposal.md'], folderMinutes = minutes): void {
+  const folder = path.join(dir, 'openspec/changes', name);
+  // What is below `specs/` is as old as it can be, unless a test says otherwise.
+  if (existsSync(path.join(folder, 'specs'))) for (const entry of ['', ...readdirSync(path.join(folder, 'specs'), { recursive: true, encoding: 'utf8' })]) utimesSync(path.join(folder, 'specs', entry), PAST, PAST);
+  for (const file of files) utimesSync(path.join(folder, file), PAST + minutes * 60, PAST + minutes * 60);
+  utimesSync(folder, PAST + folderMinutes * 60, PAST + folderMinutes * 60);
+}
+const namesOf = (listing: { changes: { identity: ChangeIdentity }[] }): string[] => listing.changes.map(c => c.identity.name);
+async function allPages(root: ConfinedRoot, between: (page: number) => void = () => undefined): Promise<string[][]> {
+  const pages: string[][] = [];
+  let cursor: string | null = null;
+  do {
+    const listing = await fileRoute.listChanges(root, { archived: false, cursor });
+    assert.deepEqual(listing.completeness, { complete: true, reasons: [] });
+    pages.push(namesOf(listing));
+    assert.notEqual(listing.next, cursor === null ? '' : cursor);
+    cursor = listing.next;
+    between(pages.length);
+    assert.ok(pages.length < 20, 'the pages end');
+  } while (cursor !== null);
+  return pages;
+}
+
+test('the change last worked on is listed first: the newest of its folder, its specs and the files directly in each, by the minute, the name breaking ties', async () => {
+  const names = ['a-old', 'b-tie', 'c-tie', 'd-folder', 'e-tasks', 'f-spec', 'g-spec-folder', 'h-deeper'];
+  const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, CORE))));
+  for (const name of names) worked(dir, name, 0, ['proposal.md', 'design.md', 'tasks.md']);
+  worked(dir, 'b-tie', 10); worked(dir, 'c-tie', 10);
+  // Later within the same minute is no reason to change places.
+  utimesSync(path.join(dir, 'openspec/changes/c-tie/proposal.md'), PAST + 600 + 15, PAST + 600 + 15);
+  worked(dir, 'd-folder', 0, ['proposal.md'], 20);
+  worked(dir, 'e-tasks', 30, ['tasks.md'], 0);
+  utimesSync(path.join(dir, 'openspec/changes/f-spec/specs/export/spec.md'), PAST + 6000, PAST + 6000);
+  utimesSync(path.join(dir, 'openspec/changes/g-spec-folder/specs'), PAST + 5000, PAST + 5000);
+  // Nothing further down is looked at.
+  mkdirSync(path.join(dir, 'openspec/changes/h-deeper/specs/export/more'));
+  writeFileSync(path.join(dir, 'openspec/changes/h-deeper/specs/export/more/spec.md'), 'just now\n');
+  utimesSync(path.join(dir, 'openspec/changes/h-deeper/specs/export'), PAST, PAST);
+  const root = await open(dir);
+  assert.deepEqual(namesOf(await fileRoute.listChanges(root, { archived: false, cursor: null })), ['f-spec', 'g-spec-folder', 'e-tasks', 'd-folder', 'b-tie', 'c-tie', 'a-old', 'h-deeper']);
+});
+
+test('no more than fifty entries of a change\'s specs are listed to tell when it was worked on', async () => {
+  const dir = project(changeFiles('many', Object.assign({ 'proposal.md': 'x\n' }, ...Array.from({ length: 60 }, (_, i) => ({ [`specs/s${i}/spec.md`]: 'x\n' })))));
+  const real = await open(dir), specs = 'changes/many/specs';
+  const bounded = await real.list(specs, 50), whole = await real.list(specs);
+  assert.ok(bounded.state === 'listed' && bounded.entries.length === 50 && !bounded.complete);
+  assert.ok(whole.state === 'listed' && whole.entries.length === 60 && whole.complete);
+  const asked: (number | undefined)[] = [];
+  const root: ConfinedRoot = Object.create(real, { list: { value: (relative: string, entries?: number) => { if (relative === specs) asked.push(entries); return real.list(relative, entries); } } });
+  await recentPage(root, ['many'], null);
+  assert.deepEqual(asked, [50]);
+});
+
+test('a time in the future counts as now, and one that cannot be told puts the change last without failing the list', async () => {
+  const names = ['a-unknown', 'b-old', 'c-future', 'd-unknown'];
+  const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, CORE))));
+  worked(dir, 'b-old', 1); worked(dir, 'c-future', 60 * 24 * 365 * 20);
+  const real = await open(dir);
+  const root: ConfinedRoot = Object.create(real, { modifiedAt: { value: async (folder: string, files?: readonly string[]) => folder.endsWith('unknown') ? null : real.modifiedAt(folder, files) } });
+  const listing = await fileRoute.listChanges(root, { archived: false, cursor: null });
+  assert.deepEqual(namesOf(listing), ['c-future', 'b-old', 'a-unknown', 'd-unknown']);
+  assert.deepEqual(listing.completeness, { complete: true, reasons: [] });
+});
+
+test('a linked file or a second name of a file gives a change no time', { skip: linksOk ? false : 'this process cannot create links' }, async () => {
+  const names = ['a-plain', 'b-link', 'c-hard'];
+  const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, { 'proposal.md': 'x\n' }))));
+  writeFileSync(path.join(dir, 'outside.md'), 'new\n');
+  symlinkSync(path.join(dir, 'outside.md'), path.join(dir, 'openspec/changes/b-link/notes.md'));
+  linkSync(path.join(dir, 'outside.md'), path.join(dir, 'openspec/changes/c-hard/notes.md'));
+  worked(dir, 'a-plain', 1); worked(dir, 'b-link', 0); worked(dir, 'c-hard', 0);
+  assert.deepEqual(namesOf(await fileRoute.listChanges(await open(dir), { archived: false, cursor: null })), ['a-plain', 'b-link', 'c-hard']);
+});
+
+test('changes edited between two pages are shown after the others, and none is lost', async () => {
+  const names = Array.from({ length: 30 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
+  const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, { 'proposal.md': 'x\n' }))));
+  names.forEach((name, i) => worked(dir, name, 100 - i));
+  const root = await open(dir);
+  const edit = (name: string) => writeFileSync(path.join(dir, 'openspec/changes', name, 'proposal.md'), 'edited\n');
+  assert.deepEqual((await allPages(root)).flat(), names, 'nothing is repeated while nothing is edited');
+  const change = (...numbers: number[]) => numbers.map(i => names[i]!);
+  const pages = await allPages(root, page => {
+    // One already shown, the first of the next page, and others further on, the last of them on the last page.
+    if (page === 1) change(2, 8, 10, 11, 12, 13, 14, 25).forEach(edit);
+    // While the edited ones are gone through: one of them again, and two that were shown.
+    if (page === 3) change(25, 1, 9).forEach(edit);
+  });
+  assert.deepEqual(pages, [
+    change(0, 1, 2, 3, 4, 5, 6, 7), change(9, 15, 16, 17, 18, 19, 20, 21), change(22, 23, 24, 26, 27, 28, 29, 2), change(8, 9, 10, 11, 12, 13, 14, 25),
+  ]);
+  assert.deepEqual(new Set(pages.flat()), new Set(names));
+});
+
+test('changes written while the list is first read are repeated after the others rather than lost', async () => {
+  const names = Array.from({ length: 20 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
+  const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, { 'proposal.md': 'x\n' }))));
+  for (const name of names) writeFileSync(path.join(dir, 'openspec/changes', name, 'proposal.md'), 'just now\n');
+  const seen = (await allPages(await open(dir))).flat();
+  assert.deepEqual([...new Set(seen)], names);
+});
+
+test('archived changes are listed by the newest archive date, then by name, with undated entries last', async () => {
+  const dir = project(Object.assign({}, ...['2026-01-05-b', '2026-01-05-a', '2025-12-31-z', 'undated', '2026-02-01-c'].map(n => changeFiles(`archive/${n}`, { 'proposal.md': 'x\n' }))));
+  const listing = await fileRoute.listChanges(await open(dir), { archived: true, cursor: null });
+  assert.deepEqual(listing.changes.map(c => c.identity.archive), ['2026-02-01-c', '2026-01-05-a', '2026-01-05-b', '2025-12-31-z', 'undated']);
+});
+
 test('archived changes are listed fifty to a page, and a continuation of the other kind or a forged one yields nothing, marked incomplete', async () => {
   const entries = Array.from({ length: 52 }, (_, i) => `2026-01-01-item-${String(i).padStart(2, '0')}`);
   const dir = project(Object.assign({}, ...entries.map(n => changeFiles(`archive/${n}`, { 'proposal.md': 'x\n' }))));
@@ -762,7 +875,7 @@ test('archived changes are listed fifty to a page, and a continuation of the oth
   assert.equal(second.next, null);
   const unusable = { changes: [], next: null, completeness: { complete: false, reasons: ['bound-reached'] } };
   assert.deepEqual(await fileRoute.listChanges(root, { archived: false, cursor: first.next }), unusable);
-  for (const cursor of ['c:Zm9v', 'a:!!', 'x', 'a:' + 'A'.repeat(600), '', 'a:']) {
+  for (const cursor of ['c:Zm9v', 'c:1~1~Zm9v', 'a:!!', 'x', 'a:' + 'A'.repeat(600), '', 'a:']) {
     assert.deepEqual(await fileRoute.listChanges(root, { archived: true, cursor }), unusable, cursor);
   }
   assert.equal(isListCursor(first.next), true);
@@ -980,7 +1093,7 @@ test('a task file with a very large number of continuation lines is parsed in li
 test('a name of the longest accepted width ends a page and its continuation is accepted by the route that made it', async () => {
   // Windows accepts 255 UTF-16 units, which a Linux folder cannot hold, so the listing is given by a stand-in for the root.
   const wide = `2026-01-01-${'\u754c'.repeat(200)}`;
-  const names = [...Array.from({ length: OPENSPEC_LIMITS.archivedChangesPerPage - 1 }, (_, i) => `2025-01-01-a${String(i).padStart(2, '0')}`), wide, '2027-01-01-z'];
+  const names = [...Array.from({ length: OPENSPEC_LIMITS.archivedChangesPerPage - 1 }, (_, i) => `2027-01-01-a${String(i).padStart(2, '0')}`), wide, '2025-01-01-z'];
   const real = await open(project({ 'config.yaml': 'schema: spec-driven\n' }));
   const stand: ConfinedRoot = Object.create(real, {
     list: {
@@ -997,12 +1110,13 @@ test('a name of the longest accepted width ends a page and its continuation is a
   assert.ok(first.next !== null && first.next.length > 513);
   assert.equal(isListCursor(first.next), true);
   const second = await fileRoute.listChanges(stand, { archived: true, cursor: first.next });
-  assert.deepEqual(second.changes.map(c => c.identity.archive), ['2027-01-01-z']);
+  assert.deepEqual(second.changes.map(c => c.identity.archive), ['2025-01-01-z']);
   assert.equal(second.next, null);
   // The widest name that can be accepted fits too, and a longer cursor does not.
   const widest = '\u754c'.repeat(OPENSPEC_LIMITS.entryNameChars);
-  assert.equal(isListCursor(`c:${Buffer.from(widest, 'utf8').toString('base64url')}`), true);
-  assert.equal(isListCursor(`c:${Buffer.from(`${widest}\u754c`, 'utf8').toString('base64url')}`), false);
+  assert.equal(isListCursor(`c:99999999999~9999999999~${Buffer.from(widest, 'utf8').toString('base64url')}`), true);
+  assert.equal(`c:99999999999~9999999999~${Buffer.from(widest, 'utf8').toString('base64url')}`.length, LIST_CURSOR_MAX);
+  assert.equal(isListCursor(`c:1~1~${Buffer.from(`${widest}\u754c`, 'utf8').toString('base64url')}`), false);
 });
 
 test('a very long line of blanks or brackets is scanned in linear time', () => {

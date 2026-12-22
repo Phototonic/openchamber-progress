@@ -540,6 +540,8 @@ function parseReportRequest(value) {
   validRequest(r.op !== "relate" || identifier(r.item) && (r.action === "set" || r.action === "remove") && validRelation(r.relation, r.plan, r.action), "relate");
   return JSON.parse(JSON.stringify(r));
 }
+var BLOCKER_SCHEMA = { anyOf: [{ type: "null" }, { type: "object", additionalProperties: false, properties: { category: { type: "string", enum: ["decision", "dependency", "review", "external", "other"] }, reason: { type: "string", minLength: 1, maxLength: 512 }, nextAction: { type: "string", minLength: 1, maxLength: 512 } } }], description: "Blocked tasks only. Optional complete replacement: category, nonblank reason and nextAction (each at most 512 JS code units, no NUL). Null clears details, not status; omit to retain only verified-current details." };
+var BLOCKER_AGAIN = { anyOf: BLOCKER_SCHEMA.anyOf };
 var VALIDATION_HINTS = {
   request: "Send one request object.",
   op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.",
@@ -4447,6 +4449,7 @@ var OPENSPEC_LIMITS = {
   requestDeadlineMs: 15000,
   commandOutputBytes: 4 * 1024 * 1024,
   concurrentCommands: 2,
+  workedOnEntries: 50,
   manifestBytes: 64 * 1024,
   scriptHeadBytes: 256,
   executableHeadBytes: 64,
@@ -4499,6 +4502,7 @@ var isArtifactId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0
 function isEntryName(value) {
   return typeof value === "string" && value.length > 0 && value.length <= OPENSPEC_LIMITS.entryNameChars && value !== "." && value !== ".." && !/[\0/\\]/.test(value);
 }
+var isAbsolutePathText = (value) => /^(?:[\\/]|[A-Za-z]:)/.test(value);
 function isRelativePath(value, maxChars = OPENSPEC_LIMITS.relativePathChars) {
   if (typeof value !== "string" || value.length === 0 || value.length > maxChars)
     return false;
@@ -4623,6 +4627,28 @@ function blockedTaskCounts(apply, status) {
     return { tracking: "not-written", checked: 0, total: null, exact: true };
   }
   return { tracking: "tracked", checked: 0, total: null, exact: false };
+}
+function spelled(text) {
+  if (typeof text !== "string" || text.length === 0 || text.includes("\x00"))
+    return null;
+  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith("\\\\"))
+    return text.replaceAll("\\", "/").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  return text.startsWith("/") ? text : null;
+}
+function recordedTarget(recorded, rootPath) {
+  const base = spelled(rootPath);
+  const path = spelled(recorded);
+  if (base === null || path === null)
+    return null;
+  const prefix = `${base.endsWith("/") ? base : `${base}/`}openspec/changes/`;
+  if (!path.startsWith(prefix))
+    return null;
+  const segments = path.slice(prefix.length).split("/");
+  if (segments.some((segment) => segment === "" || segment === "." || segment === ".."))
+    return null;
+  if (segments[0] === "archive")
+    return segments.length >= 3 ? { kind: "archive", entry: segments[1] } : null;
+  return segments.length >= 2 ? { kind: "active", name: segments[0] } : null;
 }
 
 // shared/task-discovery.ts
@@ -13352,30 +13378,85 @@ async function readChangeFacts(ctx, identity, options = {}) {
   return { reading, completeness: completenessOf(gaps, extra) };
 }
 var CURSOR_NAME_MAX = Math.ceil(OPENSPEC_LIMITS.entryNameChars * 3 * 4 / 3);
-var CURSOR = new RegExp(`^[ac]:[A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}}$`);
-function encodeCursor(archived, afterName) {
-  return `${archived ? "a" : "c"}:${Buffer.from(afterName, "utf8").toString("base64url")}`;
+var ARCHIVE_CURSOR = new RegExp(`^a:([A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}})$`);
+var ACTIVE_CURSOR = new RegExp(`^c:(\\d{1,11})~(\\d{0,10})~([A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}})$`);
+var LIST_CURSOR_MAX = 2 + 11 + 1 + 10 + 1 + CURSOR_NAME_MAX;
+var encodeName = (name) => Buffer.from(name, "utf8").toString("base64url");
+function decodeName(encoded) {
+  const name = Buffer.from(encoded, "base64url").toString("utf8");
+  return encodeName(name) === encoded && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
 }
-function decodeCursor2(cursor, archived) {
-  if (!CURSOR.test(cursor) || cursor[0] !== (archived ? "a" : "c"))
+var activeCursor = (place) => `c:${place.since}~${place.minute ?? ""}~${encodeName(place.name)}`;
+function activePlaceOf(cursor) {
+  const match = ACTIVE_CURSOR.exec(cursor);
+  const name = match ? decodeName(match[3]) : null;
+  if (!match || name === null)
     return null;
-  const name = Buffer.from(cursor.slice(2), "base64url").toString("utf8");
-  return encodeCursor(archived, name) === cursor && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
+  const place = { since: Number(match[1]), minute: match[2] === "" ? null : Number(match[2]), name };
+  return activeCursor(place) === cursor ? place : null;
 }
-var isListCursor = (value) => typeof value === "string" && CURSOR.test(value) && decodeCursor2(value, value[0] === "a") !== null;
+var archiveCursor = (entry) => `a:${encodeName(entry)}`;
+function archiveEntryOf(cursor) {
+  const match = ARCHIVE_CURSOR.exec(cursor);
+  return match ? decodeName(match[1]) : null;
+}
+var isListCursor = (value) => typeof value === "string" && (activePlaceOf(value) !== null || archiveEntryOf(value) !== null);
 var byCodeUnit = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+var archiveDate = (entry) => ARCHIVE_DATE_PREFIX.exec(entry)?.[0] ?? "";
+var byArchiveDate = (a, b) => byCodeUnit(archiveDate(b), archiveDate(a)) || byCodeUnit(a, b);
+var TIME_MARGIN_S = 2;
+var TIMES_AT_ONCE = 16;
+var WORK_FILES = ["tasks.md", "proposal.md", "design.md"];
+var SPEC_FOLDERS = 20;
+async function workedOn(root, name) {
+  const folder = `changes/${name}`, newest = await root.modifiedAt(folder, WORK_FILES);
+  if (newest === null)
+    return null;
+  const specs = await root.list(`${folder}/specs`, OPENSPEC_LIMITS.workedOnEntries);
+  if (specs.state !== "listed")
+    return newest;
+  const inside = specs.entries.filter((entry) => entry.kind === "directory").map((entry) => entry.name).sort(byCodeUnit).slice(0, SPEC_FOLDERS);
+  let time = Math.max(newest, await root.modifiedAt(`${folder}/specs`) ?? 0);
+  for (const spec of inside)
+    time = Math.max(time, await root.modifiedAt(`${folder}/specs/${spec}`, ["spec.md"]) ?? 0);
+  return time;
+}
+async function recentPage(root, names, after, before = () => {
+  return;
+}) {
+  const now = Math.floor(Date.now() / 1000);
+  const since = after?.since ?? now - TIME_MARGIN_S;
+  const main = [];
+  const changed = [];
+  for (let at = 0;at < names.length; at += TIMES_AT_ONCE) {
+    before();
+    const together = names.slice(at, at + TIMES_AT_ONCE);
+    const times = await Promise.all(together.map((name) => workedOn(root, name)));
+    for (const [index, name] of together.entries()) {
+      const seconds = Math.max(0, Math.floor((times[index] ?? 0) / 1000));
+      if (after !== null && seconds >= since)
+        changed.push(name);
+      else
+        main.push({ name, minute: Math.floor(Math.min(seconds, now) / 60) });
+    }
+  }
+  const order = (a, b) => b.minute - a.minute || byCodeUnit(a.name, b.name);
+  const rest = after === null ? main : after.minute === null ? [] : main.filter((row) => order(row, { name: after.name, minute: after.minute }) > 0);
+  const again = after?.minute === null ? changed.filter((name) => byCodeUnit(name, after.name) > 0) : changed;
+  const all = [...rest.sort(order).map((row) => ({ since, ...row })), ...again.sort(byCodeUnit).map((name) => ({ since, minute: null, name }))];
+  const page = all.slice(0, OPENSPEC_LIMITS.activeChangesPerPage);
+  return { rows: page.map((place) => ({ name: place.name, after: activeCursor(place) })), more: all.length > page.length };
+}
 function summaryOf(reading) {
   return { identity: reading.identity, nameValid: reading.nameValid, stage: reading.stage, artifacts: reading.artifactCounts, tasks: reading.taskCounts, gaps: reading.gaps };
 }
 async function listChanges(root, options) {
   const archived = options.archived;
   const parent = archived ? "changes/archive" : "changes";
-  let after = null;
-  if (options.cursor !== null) {
-    after = decodeCursor2(options.cursor, archived);
-    if (after === null)
-      return { changes: [], next: null, completeness: { complete: false, reasons: ["bound-reached"] } };
-  }
+  const activeAfter = !archived && options.cursor !== null ? activePlaceOf(options.cursor) : null;
+  const archivedAfter = archived && options.cursor !== null ? archiveEntryOf(options.cursor) : null;
+  if (options.cursor !== null && activeAfter === null && archivedAfter === null)
+    return { changes: [], next: null, completeness: { complete: false, reasons: ["bound-reached"] } };
   const listing = await root.list(parent);
   if (listing.state === "missing")
     return { changes: [], next: null, completeness: { complete: true, reasons: [] } };
@@ -13405,23 +13486,31 @@ async function listChanges(root, options) {
     }
     candidates.push({ entry: entry.name, name });
   }
-  candidates.sort((a, b) => byCodeUnit(a.entry, b.entry));
-  const rest = after === null ? candidates : candidates.filter((c) => byCodeUnit(c.entry, after) > 0);
-  const size = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
-  const page = rest.slice(0, size);
+  let page;
+  let more;
+  if (archived) {
+    const rest = candidates.filter((c) => archivedAfter === null || byArchiveDate(c.entry, archivedAfter) > 0).sort((a, b) => byArchiveDate(a.entry, b.entry));
+    page = rest.slice(0, OPENSPEC_LIMITS.archivedChangesPerPage).map((c) => ({ ...c, after: archiveCursor(c.entry) }));
+    more = rest.length > page.length;
+  } else {
+    const recent = await recentPage(root, candidates.map((c) => c.name), activeAfter);
+    page = recent.rows.map((row) => ({ entry: row.name, name: row.name, after: row.after }));
+    more = recent.more;
+  }
   const ctx = { root, facts: null };
   const changes = [];
-  for (const { entry, name } of page) {
+  const after = [];
+  for (const { entry, name, after: place } of page) {
     const identity = { origin: { kind: "worktree" }, name, archive: archived ? entry : null };
     const facts = await readChangeFacts(ctx, identity);
-    if (facts !== null)
+    if (facts !== null) {
       changes.push(summaryOf(facts.reading));
-    else if (!reasons.includes("path-refused"))
+      after.push(place);
+    } else if (!reasons.includes("path-refused"))
       reasons.push("path-refused");
   }
-  const last = page[page.length - 1];
-  const next = rest.length > page.length && last !== undefined ? encodeCursor(archived, last.entry) : null;
-  return { changes, next, completeness: { complete: reasons.length === 0, reasons } };
+  const next = more ? page[page.length - 1]?.after ?? null : null;
+  return { changes, next, after, completeness: { complete: reasons.length === 0, reasons } };
 }
 var PAGE_CURSOR = /^p(\d{1,9})$/;
 async function readDocumentDetailed(root, identity, id, cursor, options = {}) {
@@ -13583,6 +13672,7 @@ function toStat(s) {
     birthtimeNs: s.birthtimeNs,
     ctimeNs: s.ctimeNs,
     changedMs: Number(s.ctimeMs),
+    modifiedMs: Number(s.mtimeMs),
     reparse: false
   };
 }
@@ -13744,37 +13834,60 @@ async function locate(d, base, parts, finalKind) {
   return { ok: true, target: current, stats };
 }
 var sameFile2 = (a, b) => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
-async function readConfined(d, base, parts, limit, mode) {
-  const found = await locate(d, base, parts, "file");
-  if (!found.ok)
-    return "missing" in found.failure ? { state: "missing" } : { state: "refused", reason: found.failure.reason };
-  if (isStoreFile(found.target))
-    return { state: "refused", reason: "file-unreadable" };
+async function openLocated(d, base, parts, found, take) {
   const looked = found.stats[found.stats.length - 1];
   let handle;
   try {
     handle = await d.open(found.target);
   } catch (error) {
-    const f = failureOf(error);
-    return "missing" in f ? { state: "missing" } : { state: "refused", reason: f.reason };
+    return { ok: false, why: "error", error };
   }
+  const refuse = async (why, error) => {
+    await handle.close();
+    return { ok: false, why, error };
+  };
   try {
     const opened = await handle.stat();
     if (opened.kind !== "file")
-      return { state: "refused", reason: "file-unreadable" };
+      return await refuse("not-a-file");
     if (!sameFile2(opened, looked))
-      return { state: "refused", reason: "file-unreadable" };
+      return await refuse("replaced");
     if (opened.nlink > 1n)
-      return { state: "refused", reason: "file-unreadable" };
+      return await refuse("hard-linked");
     const named = await handle.path();
+    if (take !== undefined) {
+      await take(handle);
+      await handle.close();
+    }
     if (named !== null) {
       if (named !== found.target)
-        return { state: "refused", reason: "file-unreadable" };
+        return await refuse("replaced");
     } else {
       const again = await locate(d, base, parts, "file");
       if (!again.ok || again.stats.length !== found.stats.length || again.stats.some((s, i) => !sameFile2(s, found.stats[i])))
-        return { state: "refused", reason: "file-unreadable" };
+        return await refuse("replaced");
     }
+    return { ok: true, handle, stat: opened };
+  } catch (error) {
+    return refuse("error", error);
+  }
+}
+async function readConfined(d, base, parts, limit, mode, seen) {
+  const found = await locate(d, base, parts, "file");
+  if (!found.ok)
+    return "missing" in found.failure ? { state: "missing" } : { state: "refused", reason: found.failure.reason };
+  if (isStoreFile(found.target))
+    return { state: "refused", reason: "file-unreadable" };
+  const failed = (error) => {
+    const f = failureOf(error);
+    return "missing" in f ? { state: "missing" } : { state: "refused", reason: f.reason };
+  };
+  const file = await openLocated(d, base, parts, found);
+  if (!file.ok)
+    return file.why === "error" ? failed(file.error) : { state: "refused", reason: "file-unreadable" };
+  const { handle } = file;
+  try {
+    seen?.(file.stat);
     const buffer = new Uint8Array(limit + 1);
     let n = 0;
     while (n < buffer.length) {
@@ -13787,8 +13900,7 @@ async function readConfined(d, base, parts, limit, mode) {
       return mode === "whole" ? { state: "refused", reason: "file-oversized" } : { state: "read", bytes: buffer.slice(0, limit), truncated: true };
     return { state: "read", bytes: buffer.slice(0, n), truncated: false };
   } catch (error) {
-    const f = failureOf(error);
-    return "missing" in f ? { state: "missing" } : { state: "refused", reason: f.reason };
+    return failed(error);
   } finally {
     await handle.close();
   }
@@ -13926,9 +14038,10 @@ var identityOf = (s) => [
   s.ino.toString(),
   s.birthtimeNs > 0n ? `b${s.birthtimeNs}` : `c${s.ctimeNs}`
 ];
+var keyedToken = (key, facts) => createHmac3("sha256", key).update(JSON.stringify(facts)).digest("base64url");
 function tokenFor(key, flavor, canonical, root, base) {
   const text = flavor === "win32" ? canonical.toLowerCase() : canonical;
-  return createHmac3("sha256", key).update(JSON.stringify(["openspec-root", 1, text, identityOf(root), identityOf(base)])).digest("base64url");
+  return keyedToken(key, ["openspec-root", 1, text, identityOf(root), identityOf(base)]);
 }
 async function resolveRoot(d, key, named) {
   if (!isSupportedDirectory(named, d.flavor))
@@ -14014,7 +14127,7 @@ function makeRoot(d, key, named, facts) {
         return { state: "not-read", reason: "file-unreadable" };
       }
     },
-    async list(relative) {
+    async list(relative, entries = OPENSPEC_LIMITS.walkEntries) {
       if (relative !== "" && !isRelativeFor(d.flavor, relative))
         return { state: "not-read", reason: "path-refused" };
       try {
@@ -14036,7 +14149,7 @@ function makeRoot(d, key, named, facts) {
             return "missing" in found.failure ? { state: "missing" } : { state: "not-read", reason: found.failure.reason };
           before = found.stats[found.stats.length - 1];
         }
-        const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, OPENSPEC_LIMITS.walkEntries);
+        const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, Math.min(entries, OPENSPEC_LIMITS.walkEntries));
         if (!listed.ok)
           return "missing" in listed.failure ? { state: "missing" } : { state: "not-read", reason: listed.failure.reason };
         return { state: "listed", entries: listed.entries, complete: listed.complete && listed.unsafeNames === 0 };
@@ -14055,6 +14168,39 @@ function makeRoot(d, key, named, facts) {
       } catch {
         return { files: [], skipped: [], complete: false };
       }
+    },
+    async modifiedAt(folder, files = []) {
+      if (!isRelativeFor(d.flavor, folder))
+        return null;
+      try {
+        if (await baseFailure() !== null)
+          return null;
+        const found = await locate(d, confinementBase, folder.split("/"), "directory");
+        if (!found.ok)
+          return null;
+        const before = found.stats[found.stats.length - 1];
+        const listed = await listFolder(d, found.target, before, OPENSPEC_LIMITS.workedOnEntries);
+        if (!listed.ok)
+          return null;
+        const names = new Set(listed.entries.filter((entry) => entry.kind === "file").map((entry) => entry.name));
+        if (!listed.complete)
+          for (const name of files)
+            names.add(name);
+        let newest = before.modifiedMs;
+        for (const name of names) {
+          if (!isRelativeFor(d.flavor, name) || name.includes("/"))
+            continue;
+          const s = await d.lstat(pathOf(d.flavor).join(found.target, name)).catch(() => null);
+          if (s !== null && s.kind === "file" && !s.reparse && s.nlink <= 1n)
+            newest = Math.max(newest, s.modifiedMs);
+        }
+        const after = await locate(d, confinementBase, folder.split("/"), "directory");
+        if (!after.ok || after.stats.some((s, i) => !sameFile2(s, found.stats[i])))
+          return null;
+        return Number.isFinite(newest) ? newest : null;
+      } catch {
+        return null;
+      }
     }
   };
   return root;
@@ -14068,8 +14214,9 @@ function confineToFolder(root, folder) {
     matches: (token) => root.matches(token),
     stillCurrent: () => root.stillCurrent(),
     read: async (relative, limitBytes) => inside(relative) ? root.read(relative, limitBytes) : refusedFile,
-    list: async (relative) => inside(relative) ? root.list(relative) : { state: "not-read", reason: "path-refused" },
-    walk: async (relative, bounds) => inside(relative) ? root.walk(relative, bounds) : { files: [], skipped: [{ path: "", reason: "path-refused" }], complete: false }
+    list: async (relative, entries) => inside(relative) ? root.list(relative, entries) : { state: "not-read", reason: "path-refused" },
+    walk: async (relative, bounds) => inside(relative) ? root.walk(relative, bounds) : { files: [], skipped: [{ path: "", reason: "path-refused" }], complete: false },
+    modifiedAt: async (relative, files) => inside(relative) ? root.modifiedAt(relative, files) : null
   };
 }
 async function canonicalBase(d, base) {
@@ -14171,7 +14318,7 @@ function parseOpenSpecRequest(route, body) {
     return null;
   const directory = body.directory;
   if (route === "changes") {
-    if (!hasKeys(body, ["directory"], ["store", "archived", "cursor"]))
+    if (!hasKeys(body, ["directory"], ["store", "archived", "cursor", "named"]))
       return null;
     if ("store" in body && !isOpenSpecName(body.store))
       return null;
@@ -14180,11 +14327,14 @@ function parseOpenSpecRequest(route, body) {
     const cursor = "cursor" in body ? parseCursor2(body.cursor) : null;
     if (cursor === undefined)
       return null;
+    if ("named" in body && (!isSafeEntryName(body.named) || ("archived" in body) || ("cursor" in body)))
+      return null;
     return {
       directory,
       ..."store" in body ? { store: body.store } : {},
       ..."archived" in body ? { archived: body.archived } : {},
-      ...cursor !== null ? { cursor } : {}
+      ...cursor !== null ? { cursor } : {},
+      ..."named" in body ? { named: body.named } : {}
     };
   }
   const shape = route === "change" ? { required: ["directory", "token", "identity"], optional: [] } : route === "document" ? { required: ["directory", "token", "identity", "document"], optional: ["cursor"] } : { required: ["directory", "token", "identity", "storeId", "binding"], optional: [] };
@@ -14406,28 +14556,20 @@ function mapCommandReading(identity, status, apply, extra = []) {
   };
 }
 var COMMAND_CURSOR = "c1.";
-var NAME_CURSOR_CHARS = Math.ceil(OPENSPEC_LIMITS.entryNameChars * 3 * 4 / 3);
-var COMMAND_CURSOR_MAX = COMMAND_CURSOR.length + NAME_CURSOR_CHARS;
-var commandCursor = (lastName) => COMMAND_CURSOR + Buffer.from(lastName, "utf8").toString("base64url");
+var listCursorOf = (cursor) => `c:${cursor.slice(COMMAND_CURSOR.length)}`;
 function parseCommandCursor(cursor) {
   if (cursor === null)
     return { ok: true, after: null };
-  if (!cursor.startsWith(COMMAND_CURSOR) || cursor.length > COMMAND_CURSOR_MAX)
-    return { ok: false };
-  const encoded = cursor.slice(COMMAND_CURSOR.length);
-  if (!/^[A-Za-z0-9_-]+$/.test(encoded))
-    return { ok: false };
-  const name = Buffer.from(encoded, "base64url").toString("utf8");
-  return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
+  const after = cursor.startsWith(COMMAND_CURSOR) ? activePlaceOf(listCursorOf(cursor)) : null;
+  return after !== null && isSafeEntryName(after.name) ? { ok: true, after } : { ok: false };
 }
-var listCursorOf = (cursor) => cursor === null ? null : `c:${cursor.slice(COMMAND_CURSOR.length)}`;
 function commandCursorOf(listCursor) {
   const cursor = COMMAND_CURSOR + listCursor.slice(2);
-  return isListCursor(listCursor) && listCursor[0] === "c" && parseCommandCursor(cursor).ok ? cursor : null;
+  return listCursor.startsWith("c:") && parseCommandCursor(cursor).ok ? cursor : null;
 }
 var FALLBACK_CURSOR = "f1.";
 var fallbackCursor = (reason, inner, version = null) => `${FALLBACK_CURSOR}${reason}.${version === null ? "" : `${version}.`}${inner}`;
-var CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map((reason) => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + 2 + NAME_CURSOR_CHARS;
+var CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map((reason) => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + LIST_CURSOR_MAX;
 function parseFallbackCursor(cursor) {
   if (!cursor.startsWith(FALLBACK_CURSOR))
     return null;
@@ -14449,7 +14591,6 @@ function parseFallbackCursor(cursor) {
     return null;
   return { reason, inner: payload.slice(separator + 1), version };
 }
-var byCodeUnit3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function createReadingFacade(deps, options = {}) {
   const deadlineMs = options.requestDeadlineMs ?? OPENSPEC_LIMITS.requestDeadlineMs;
   const budget = options.replyBytes ?? OPENSPEC_LIMITS.replyBytes;
@@ -14763,19 +14904,19 @@ function createReadingFacade(deps, options = {}) {
       return { documents: [], gaps: [{ reason: "file-unreadable" }] };
     }
   }
-  async function loadChange(root, scope, identity, signal, acc) {
+  async function loadChange(root, scope, identity, signal, acc, listed) {
     const archived = identity.archive !== null;
-    const choice = await chooseRoute(root, signal);
+    const choice = listed ?? await chooseRoute(root, signal);
     if (choice.failure && scope.store !== null)
       return refuse("conflict");
     acc.route = choice.route;
     acc.failure = choice.failure;
     let route = choice.route;
     const extra = choice.failure ? [choice.failure] : [];
-    const listed = await listNames(scope.root, archived);
-    if ("unreadable" in listed)
-      return { route, reading: emptyReading2(identity, [listed.unreadable]), completeness: completenessOf2(extra, [listed.unreadable]), scope };
-    if (!listed.names.includes(archived ? identity.archive : identity.name))
+    const onDisk = await listNames(scope.root, archived);
+    if ("unreadable" in onDisk)
+      return { route, reading: emptyReading2(identity, [onDisk.unreadable]), completeness: completenessOf2(extra, [onDisk.unreadable]), scope };
+    if (!onDisk.names.includes(archived ? identity.archive : identity.name))
       return refuse("not-found");
     if (choice.use === "command" && !archived && isOpenSpecName(identity.name)) {
       const readScope = { root: scope.root, store: scope.store, signal };
@@ -14795,7 +14936,7 @@ function createReadingFacade(deps, options = {}) {
       if (status.ok && apply.ok) {
         let reading = mapCommandReading(identity, status.value, apply.value);
         reading = await enrich(scope, identity, reading, apply.value.progress, signal);
-        const docs = await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
+        const docs = listed ? { documents: [], gaps: [] } : await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
         reading = { ...reading, documents: docs.documents, gaps: gapsOf([...reading.gaps, ...docs.gaps]) };
         return { route, reading, completeness: completenessOf2(reading.gaps.map((gap) => gap.reason)), scope };
       }
@@ -14900,11 +15041,12 @@ function createReadingFacade(deps, options = {}) {
     if (!listing.completeness.complete && reasons.length === 0)
       reasons.push("bound-reached");
     const summaries = [];
+    const after = new Map;
     const cap = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
     const surplus = listing.changes.length > cap;
     if (surplus)
       reasons.push("bound-reached");
-    for (const summary of surplus ? listing.changes.slice(0, cap) : listing.changes) {
+    for (const [index, summary] of (surplus ? listing.changes.slice(0, cap) : listing.changes).entries()) {
       const { name, archive } = summary.identity;
       const identity = { origin: originFor(scope), name, archive };
       if (!isChangeIdentity(identity) || !isSafeEntryName(name) || archive !== null && !isSafeEntryName(archive) || archive !== null !== archived) {
@@ -14913,14 +15055,17 @@ function createReadingFacade(deps, options = {}) {
       }
       const clean = cleanSummary(identity, summary);
       summaries.push(clean);
+      const place = listing.after?.[index];
+      if (isListCursor(place))
+        after.set(clean, place);
       for (const gap of clean.gaps)
         reasons.push(gap.reason);
     }
-    const next = !surplus && listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
-    return { summaries, next, reasons };
+    const next = !surplus && listing.next !== null && isOpaque(listing.next, LIST_CURSOR_MAX) ? listing.next : null;
+    return { summaries, after, next, reasons };
   }
   const ROWS_AT_ONCE = OPENSPEC_LIMITS.concurrentCommands;
-  async function commandPage(scope, cursor, signal, out, progressed) {
+  async function commandPage(scope, cursor, signal, out, places, progressed) {
     const parsed = parseCommandCursor(cursor);
     if (!parsed.ok)
       return { ok: false, badCursor: true };
@@ -14969,10 +15114,8 @@ function createReadingFacade(deps, options = {}) {
         return ok;
       });
     }
-    const rows = [...names].sort(byCodeUnit3);
-    const start = parsed.after === null ? 0 : rows.findIndex((name) => name > parsed.after);
-    const slice = start < 0 ? [] : rows.slice(start, start + OPENSPEC_LIMITS.activeChangesPerPage);
-    const more = start >= 0 && start + slice.length < rows.length;
+    const page = await recentPage(scope.root, names, parsed.after, () => live(signal));
+    const slice = page.rows.map((row) => ({ name: row.name, after: commandCursorOf(row.after) }));
     const readRow = async (name) => {
       const identity = { origin: originFor(scope), name, archive: null };
       const { refused } = await checkOf(name);
@@ -15001,10 +15144,10 @@ function createReadingFacade(deps, options = {}) {
     for (let at = 0;at < slice.length; at += ROWS_AT_ONCE) {
       live(signal);
       const together = slice.slice(at, at + ROWS_AT_ONCE);
-      const running = together.map(readRow);
+      const running = together.map((row) => readRow(row.name));
       const ended = Promise.allSettled(running);
       try {
-        for (const [index, name] of together.entries()) {
+        for (const [index, { after }] of together.entries()) {
           const row = await running[index];
           live(signal);
           if ("conflict" in row)
@@ -15013,17 +15156,72 @@ function createReadingFacade(deps, options = {}) {
             reasons.push("reply-unusable");
           else {
             out.push(row.summary);
+            places.set(row.summary, after);
             for (const gap of row.summary.gaps)
               reasons.push(gap.reason);
           }
-          progressed({ after: name, more: more || at + index + 1 < slice.length });
+          progressed({ after, more: page.more || at + index + 1 < slice.length });
         }
       } finally {
         await ended;
       }
     }
-    const last = slice[slice.length - 1];
-    return { ok: true, next: more && last !== undefined ? commandCursor(last) : null, reasons };
+    return { ok: true, next: page.more ? slice[slice.length - 1]?.after ?? null : null, reasons };
+  }
+  async function namedPage(root, scope, named, choice, signal, acc, out) {
+    let route = choice.route;
+    const reasons = choice.failure ? [choice.failure] : [];
+    const parts = [];
+    const foldersOf = async (archived) => {
+      const listed = await scope.root.list(archived ? "changes/archive" : "changes");
+      if (listed.state === "missing")
+        return [];
+      if (listed.state === "not-read") {
+        reasons.push(listed.reason);
+        return [];
+      }
+      const own = listed.entries.filter(({ name }) => isSafeEntryName(name) && (archived ? !name.startsWith(".") && archiveChangeName(name) === named : name === named && name !== "archive"));
+      if (own.some((entry) => entry.kind === "link"))
+        reasons.push("file-linked");
+      const found = own.filter((entry) => entry.kind === "directory").map((entry) => entry.name);
+      if (!listed.complete && (archived || found.length === 0))
+        reasons.push("bound-reached");
+      return found;
+    };
+    if ((await foldersOf(false)).length > 0) {
+      try {
+        const loaded = await loadChange(root, scope, { origin: originFor(scope), name: named, archive: null }, signal, acc, choice);
+        live(signal);
+        route = loaded.route;
+        parts.push(loaded.completeness);
+        out.push(summaryOf2(loaded.reading));
+      } catch (error) {
+        if (!(error instanceof Refusal) || error.code !== "not-found")
+          throw error;
+      }
+    }
+    const entries = (await foldersOf(true)).sort(byArchiveDate);
+    const room = OPENSPEC_LIMITS.activeChangesPerPage - out.length;
+    if (entries.length > room)
+      reasons.push("bound-reached");
+    for (const archive of entries.slice(0, room)) {
+      live(signal);
+      const identity = { origin: originFor(scope), name: named, archive };
+      const facts = await files.readChange(scope.root, identity);
+      live(signal);
+      if (facts === null) {
+        reasons.push("path-refused");
+        continue;
+      }
+      const summary = summaryOf2(cleanReading(identity, facts.reading, []));
+      out.push(summary);
+      reasons.push(...summary.gaps.map((gap) => gap.reason));
+      if (route.kind === "command") {
+        route = { ...route, limitedToDefaultSchema: true };
+        reasons.push("archived-from-files");
+      }
+    }
+    return { route, completeness: completenessOf2(reasons, ...parts) };
   }
   async function doChanges(request) {
     const opened = await open(request.directory);
@@ -15042,15 +15240,16 @@ function createReadingFacade(deps, options = {}) {
     const archived = request.archived === true;
     const cursor = request.cursor ?? null;
     const acc = { route: null, stores: null, summaries: [], scope: null, progress: null };
-    const afterSummary = (last) => commandCursor(last.identity.name);
+    const places = new Map;
+    const afterSummary = (last) => places.get(last) ?? null;
     const timedOut = () => fitChanges({
       route: acc.route ?? fileRoute2("command-disabled"),
       root: { state: "ready", token: acc.scope?.root.token ?? root.token },
       stores: acc.stores ?? { state: "unavailable", reason: "request-timed-out" },
-      next: acc.progress?.more ? commandCursor(acc.progress.after) : null,
+      next: acc.progress?.more ? acc.progress.after : null,
       completeness: completenessOf2(acc.failure ? [acc.failure, "request-timed-out"] : ["request-timed-out"], acc.summaries.flatMap((summary) => summary.gaps.map((gap) => gap.reason)))
     }, acc.summaries, acc.progress ? afterSummary : undefined);
-    const key = JSON.stringify(["changes", root.token, request.store ?? null, archived, cursor]);
+    const key = JSON.stringify(["changes", root.token, request.store ?? null, archived, cursor, request.named ?? null]);
     const run = async (signal) => {
       const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
       if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null)
@@ -15085,6 +15284,10 @@ function createReadingFacade(deps, options = {}) {
           return fitChanges({ route, root: { state: "ready", token: null }, stores, next: null, completeness: completenessOf2(choice.failure ? reasons : ["stores-need-command"]) }, []);
       }
       acc.scope = scope;
+      if (request.named !== undefined) {
+        const page = await namedPage(root, scope, request.named, choice, signal, acc, acc.summaries);
+        return fitChanges({ route: page.route, root: { state: "ready", token: rootToken }, stores, next: null, completeness: page.completeness }, acc.summaries);
+      }
       let next = null;
       let pagedByCommand = false;
       if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
@@ -15096,7 +15299,7 @@ function createReadingFacade(deps, options = {}) {
       } else if (choice.use === "command" && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR))
           return refuse("conflict");
-        const page = await commandPage(scope, cursor, signal, acc.summaries, (progress) => {
+        const page = await commandPage(scope, cursor, signal, acc.summaries, places, (progress) => {
           acc.progress = progress;
         });
         if ("badCursor" in page)
@@ -15107,9 +15310,14 @@ function createReadingFacade(deps, options = {}) {
           pagedByCommand = true;
         } else if ("refused" in page) {
           route = { ...route, limitedToDefaultSchema: true };
-          const listing = await fileSummaries(scope, false, listCursorOf(cursor));
+          const listing = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...listing.summaries);
           reasons.push(page.refused.reason, ...listing.reasons);
+          for (const [summary, after] of listing.after) {
+            const place = commandCursorOf(after);
+            if (place !== null)
+              places.set(summary, place);
+          }
           next = listing.next === null ? null : commandCursorOf(listing.next);
           if (listing.next !== null && next === null)
             reasons.push("bound-reached");
@@ -15300,6 +15508,580 @@ function createReadingFacade(deps, options = {}) {
   };
 }
 
+// shared/beads.ts
+var BEADS_LIMITS = {
+  replyBytes: 512 * 1024,
+  copyBytes: 256 * 1024 * 1024,
+  copyFiles: 4096,
+  copyAttempts: 5,
+  issuesPerStore: 1e4,
+  issuesPerRoot: 500,
+  rootsPerReply: 500,
+  commandOutputBytes: 16 * 1024 * 1024,
+  commandDeadlineMs: 1e4,
+  requestDeadlineMs: 20000,
+  metadataBytes: 64 * 1024,
+  redirectBytes: 4096,
+  listedDirectories: 64,
+  directoryChars: OPENSPEC_LIMITS.directoryChars,
+  idChars: 255,
+  labelsPerIssue: 20,
+  waitsPerIssue: 50
+};
+if (BEADS_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("Beads reply budget must stay below the service reply limit");
+var BEADS_TEXT_CAPS = { title: 256, status: 64, type: 64, assignee: 128, label: 64, linkType: 64, gate: 64 };
+var BEADS_TESTED_RELEASES = ["1.4.0", "1.4.1", "1.4.2"];
+var isBeadsRelease = (value) => parsePlainVersion(value) !== null && BEADS_TESTED_RELEASES.includes(value);
+var BEADS_SCHEMA_MIGRATION = 74;
+var BEADS_COMMANDS = {
+  version: ["version", "--json"],
+  list: ["--readonly", "list", "--all", "--limit", "0", "--include-gates", "--brief", "--json"],
+  ready: ["--readonly", "ready", "--limit", "0", "--brief", "--json"],
+  blocked: ["--readonly", "blocked", "--json"],
+  statuses: ["--readonly", "statuses", "--json"]
+};
+var BEADS_ENVIRONMENT = {
+  BD_JSON_ENVELOPE: "1",
+  BEADS_MAX_ROWS: "0",
+  BD_DISABLE_METRICS: "1",
+  BD_DISABLE_EVENT_FLUSH: "1",
+  DOLT_DISABLE_EVENT_FLUSH: "1",
+  DO_NOT_TRACK: "1",
+  NO_COLOR: "1"
+};
+var BEADS_RUN_FOLDER = {
+  parentName: "beads-runs",
+  storeName: "store",
+  homeName: "home",
+  workName: "work",
+  temporaryName: "tmp",
+  clearAfterMs: BEADS_LIMITS.requestDeadlineMs + 60000
+};
+var isBeadsStoreFileName = (name) => typeof name === "string" && /^(?:manifest|[0-9a-v]{32}(?:\.darc)?)$/.test(name);
+var isMacStrayFileName = (name) => typeof name === "string" && /^(?:\.DS_Store|\._[^/\\\x00-\x1f]{1,253})$/.test(name);
+var isBeadsSkippedFileName = (name) => isMacStrayFileName(name) || typeof name === "string" && /^(?:LOCK|journal\.idx|nbs_[a-z]{1,16}_\d{1,20})$/.test(name);
+var BEADS_STORE_REASONS = [
+  "beads-folder-unusable",
+  "metadata-unusable",
+  "store-not-embedded",
+  "database-name-refused",
+  "store-not-created",
+  "redirect-unusable",
+  "store-outside-projects",
+  "store-linked",
+  "store-layout-unknown",
+  "store-unreadable",
+  "store-too-large",
+  "store-too-many-files",
+  "store-changing",
+  "runtime-folder-unusable",
+  "runtime-folder-in-root",
+  "copy-failed"
+];
+var BEADS_COMMAND_REASONS = [
+  "command-not-found",
+  "form-not-supported",
+  "version-not-tested",
+  "version-not-plain",
+  "version-check-failed",
+  "schema-not-tested"
+];
+var BEADS_READ_REASONS = [
+  "command-failed",
+  "command-timed-out",
+  "output-too-large",
+  "reply-unusable",
+  "reply-shortened",
+  "request-timed-out",
+  "too-many-issues",
+  "store-schema-mismatch"
+];
+var BEADS_REPLY_REASONS = ["root-too-large", "reply-too-large"];
+var BEADS_COVERAGE_REASONS = ["too-many-roots", "parent-cycle", "statuses-unread"];
+var BEADS_REASONS = [...BEADS_STORE_REASONS, ...BEADS_COMMAND_REASONS, ...BEADS_READ_REASONS, ...BEADS_REPLY_REASONS, ...BEADS_COVERAGE_REASONS];
+function beadsCompleteness(reasons = []) {
+  const unique = [...new Set(reasons)];
+  return { complete: unique.length === 0, reasons: unique };
+}
+var withdrawsReadiness = (reason) => !BEADS_COVERAGE_REASONS.includes(reason);
+var isBeadsProjectId = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value);
+var isBeadsDatabaseName = (value) => typeof value === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/.test(value) && !/^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(value);
+function isBeadsStoreId(value) {
+  return isRec(value) && isRootToken(value.token) && isBeadsProjectId(value.projectId) && isBeadsDatabaseName(value.database);
+}
+function isBeadsIssueId(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= BEADS_LIMITS.idChars * 2 && !/\p{Cs}/u.test(value) && (value.length <= BEADS_LIMITS.idChars || [...value].length <= BEADS_LIMITS.idChars);
+}
+var isOtherProjectRef = (id) => id.startsWith("external:");
+var beadsStoreKey = (account, store) => JSON.stringify([account, store.token, store.projectId, store.database]);
+function beadsText(value, cap) {
+  const { text, truncated, altered } = cleanReadingText(value, cap);
+  return { text, ...truncated ? { shortened: true } : {}, ...altered ? { altered: true } : {} };
+}
+var LINK_ROLES = new Map([
+  ["blocks", "blocks"],
+  ["conditional-blocks", "conditional"],
+  ["waits-for", "waits-for"],
+  ["parent-child", "parent"]
+]);
+var BEADS_STATUS_CATEGORIES = ["active", "wip", "frozen", "done", "unspecified"];
+var BEADS_TYPES_NOT_OFFERED = new Set(["gate", "molecule", "merge-request", "rig", "agent", "role", "message"]);
+var BEADS_ROUTES = { roots: "/v1/beads/roots", graph: "/v1/beads/graph" };
+var BEADS_HEALTH_FLAG = "beadsIssues";
+var BEADS_FLAG_REVISION = 1;
+class Unusable extends Error {
+}
+function need8(condition) {
+  if (!condition)
+    throw new Unusable("unusable");
+}
+function isRec(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+var isOneOf = (list, value) => list.includes(value);
+var absent = (value) => value === undefined || value === null;
+function attempt(reason, build) {
+  try {
+    return { ok: true, value: build() };
+  } catch {
+    return { ok: false, reason };
+  }
+}
+function id2(value) {
+  need8(isBeadsIssueId(value));
+  return value;
+}
+function list2(value, max) {
+  need8(Array.isArray(value) && value.length <= max);
+  return value;
+}
+var ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+function time(value) {
+  need8(typeof value === "string" && value.length <= 40 && ISO_TIME.test(value));
+  const at = Date.parse(value);
+  need8(Number.isFinite(at));
+  return new Date(at).toISOString();
+}
+var timeOrNull = (value) => absent(value) ? null : time(value);
+var encoder2 = new TextEncoder;
+var overBytes = (text, limit) => text.length > limit || text.length * 3 > limit && encoder2.encode(text).length > limit;
+function bdData(text) {
+  if (overBytes(text, BEADS_LIMITS.commandOutputBytes))
+    return { ok: false, reason: "output-too-large" };
+  const parsed = attempt("reply-unusable", () => {
+    const v = JSON.parse(text);
+    need8(isRec(v) && v.schema_version === 1 && Object.hasOwn(v, "data"));
+    return v;
+  });
+  if (!parsed.ok)
+    return parsed;
+  const { data, pagination } = parsed.value;
+  if (isRec(data) && Object.hasOwn(data, "error"))
+    return { ok: false, reason: "command-failed" };
+  if (pagination !== undefined && !(isRec(pagination) && pagination.truncated !== true && pagination.returned === pagination.total))
+    return { ok: false, reason: "reply-shortened" };
+  return { ok: true, value: data };
+}
+function bdRows(text, build) {
+  const data = bdData(text);
+  if (!data.ok)
+    return data;
+  if (Array.isArray(data.value) && data.value.length > BEADS_LIMITS.issuesPerStore)
+    return { ok: false, reason: "too-many-issues" };
+  return attempt("reply-unusable", () => {
+    const rows = list2(data.value, BEADS_LIMITS.issuesPerStore).map((row) => {
+      need8(isRec(row));
+      return row;
+    });
+    need8(new Set(rows.map((row) => id2(row.id))).size === rows.length);
+    return build(rows);
+  });
+}
+function parseBdVersion(text) {
+  const data = bdData(text);
+  if (!data.ok)
+    return data;
+  return attempt("reply-unusable", () => {
+    need8(isRec(data.value));
+    const { version, latest_schema_migration: schemaMigration } = data.value;
+    need8(typeof version === "string" && version.length <= 128);
+    if (schemaMigration === undefined)
+      return { version, schemaMigration: null };
+    need8(isCount(schemaMigration));
+    return { version, schemaMigration };
+  });
+}
+function checkBdVersion(reply) {
+  if (!reply.ok)
+    return { ok: false, reason: "version-check-failed", version: null };
+  const { version, schemaMigration } = reply.value;
+  if (!isPlainVersion(version))
+    return { ok: false, reason: "version-not-plain", version: null };
+  if (!isBeadsRelease(version))
+    return { ok: false, reason: "version-not-tested", version };
+  if (schemaMigration === null && version !== "1.4.0")
+    return { ok: false, reason: "version-check-failed", version: null };
+  return schemaMigration === null || schemaMigration === BEADS_SCHEMA_MIGRATION ? { ok: true, version } : { ok: false, reason: "schema-not-tested", version: null };
+}
+function bdName(value) {
+  need8(typeof value === "string" && value.length > 0 && value.length <= 1024);
+  return value;
+}
+function bdText(value, cap) {
+  need8(absent(value) || typeof value === "string");
+  return absent(value) || value === "" ? null : beadsText(value, cap);
+}
+function waitsForMeta(value) {
+  need8(absent(value) || typeof value === "string");
+  const meta = attempt("invalid", () => JSON.parse(value ?? "{}"));
+  const fields = meta.ok && isRec(meta.value) ? meta.value : {};
+  return { children: fields.gate === "any-children" ? "any" : "all", alsoBlocks: fields.also_blocks === true || fields.also_blocks === "true" };
+}
+function bdLink(from, value, seen) {
+  need8(isRec(value) && value.issue_id === from);
+  const name = bdName(value.type), key = JSON.stringify([name, value.depends_on_id]);
+  need8(!seen.has(key));
+  seen.add(key);
+  const role = LINK_ROLES.get(name) ?? "other";
+  const waits = role === "waits-for" ? waitsForMeta(value.metadata) : null;
+  return { from, to: id2(value.depends_on_id), role, type: beadsText(name, BEADS_TEXT_CAPS.linkType), children: waits?.children ?? null, alsoBlocks: waits?.alsoBlocks ?? false };
+}
+var MAX_TIME_MS = 8640000000000000;
+function bdGate(row, createdAt) {
+  const awaits = bdText(row.await_type, BEADS_TEXT_CAPS.gate);
+  const kind = row.await_type === "human" || row.await_type === "timer" ? row.await_type : "other";
+  need8(absent(row.timeout) || typeof row.timeout === "number" && Number.isFinite(row.timeout) && row.timeout >= 0);
+  const ends = kind === "timer" && row.timeout ? Date.parse(createdAt) + Math.round(row.timeout / 1e6) : null;
+  return { kind, awaits, expiresAt: ends !== null && ends <= MAX_TIME_MS ? new Date(ends).toISOString() : null };
+}
+function bdIssue(row) {
+  const own = id2(row.id);
+  const statusName = bdName(row.status), typeName = bdName(row.issue_type);
+  need8(typeof row.title === "string" && isCount(row.priority) && row.priority <= 99 && (absent(row.pinned) || typeof row.pinned === "boolean"));
+  const labels = absent(row.labels) ? [] : list2(row.labels, BEADS_LIMITS.issuesPerStore).map((label) => {
+    need8(typeof label === "string");
+    return label;
+  });
+  const seen = new Set;
+  const links = absent(row.dependencies) ? [] : list2(row.dependencies, BEADS_LIMITS.issuesPerStore * 2).map((link) => bdLink(own, link, seen));
+  const parents = links.filter((link) => link.role === "parent").map((link) => link.to);
+  need8(absent(row.parent) || typeof row.parent === "string");
+  const createdAt = time(row.created_at);
+  return {
+    statusName,
+    typeName,
+    pinned: row.pinned === true,
+    parents,
+    links,
+    facts: {
+      id: own,
+      title: beadsText(row.title, BEADS_TEXT_CAPS.title),
+      status: beadsText(statusName, BEADS_TEXT_CAPS.status),
+      type: beadsText(typeName, BEADS_TEXT_CAPS.type),
+      priority: row.priority,
+      assignee: bdText(row.assignee, BEADS_TEXT_CAPS.assignee),
+      labels: labels.slice(0, BEADS_LIMITS.labelsPerIssue).map((label) => beadsText(label, BEADS_TEXT_CAPS.label)),
+      labelsOmitted: Math.max(0, labels.length - BEADS_LIMITS.labelsPerIssue),
+      parent: parents.find((parent) => parent === row.parent) ?? parents[0] ?? null,
+      createdAt,
+      updatedAt: time(row.updated_at),
+      closedAt: timeOrNull(row.closed_at),
+      deferUntil: timeOrNull(row.defer_until),
+      gate: typeName === "gate" ? bdGate(row, createdAt) : null
+    }
+  };
+}
+var parseBdList = (text) => bdRows(text, (rows) => rows.map(bdIssue));
+var parseBdReady = (text) => bdRows(text, (rows) => new Set(rows.map((row) => id2(row.id))));
+var parseBdBlocked = (text) => bdRows(text, (rows) => new Map(rows.map((row) => {
+  const by = list2(row.blocked_by, BEADS_LIMITS.issuesPerStore).map(id2);
+  need8(by.length > 0 && row.blocked_by_count === by.length);
+  return [id2(row.id), [...new Set(by)]];
+})));
+var BUILT_IN_STATUSES = new Map([
+  ["open", "active"],
+  ["in_progress", "wip"],
+  ["blocked", "wip"],
+  ["hooked", "wip"],
+  ["deferred", "frozen"],
+  ["pinned", "frozen"],
+  ["closed", "done"]
+]);
+function parseBdStatuses(text) {
+  const data = bdData(text);
+  if (!data.ok)
+    return data;
+  return attempt("reply-unusable", () => {
+    need8(isRec(data.value) && Array.isArray(data.value.built_in_statuses));
+    const names = new Map;
+    for (const row of absent(data.value.custom_statuses) ? [] : list2(data.value.custom_statuses, 1000)) {
+      need8(isRec(row) && typeof row.category === "string");
+      names.set(bdName(row.name), isOneOf(BEADS_STATUS_CATEGORIES, row.category) ? row.category : "unspecified");
+    }
+    for (const [name, category] of BUILT_IN_STATUSES)
+      names.set(name, category);
+    return names;
+  });
+}
+var settled = (issue) => issue.statusName === "closed" || issue.statusName === "pinned";
+var holds = (link) => link.role === "blocks" || link.role === "conditional" || link.role === "waits-for";
+var DOUBT_ORDER = ["conditional-link", "blocker-in-other-project", "blocker-not-listed", "ready-contradicted"];
+function classifyBeads(reads, now) {
+  const { issues, ready, blocked, statuses } = reads;
+  const states = new Map;
+  const unknown = (reason, issue = null, through = null) => ({ state: "unknown", reason, issue, through });
+  if (!ready || !blocked) {
+    for (const issue of issues)
+      states.set(issue.facts.id, unknown("not-read"));
+    return states;
+  }
+  const byId = new Map(issues.map((issue) => [issue.facts.id, issue]));
+  const children = new Map;
+  for (const issue of issues)
+    for (const parent of issue.parents) {
+      const known = children.get(parent);
+      if (known)
+        known.push(issue);
+      else
+        children.set(parent, [issue]);
+    }
+  const below = new Map([...children].map(([parent, rows]) => [parent, { open: rows.some((row) => !settled(row)), closed: rows.some((row) => row.statusName === "closed") }]));
+  const holding = new Map(issues.map((issue) => {
+    const links = new Map;
+    for (const link of issue.links)
+      if (holds(link) && (link.role === "blocks" || !links.has(link.to)))
+        links.set(link.to, link);
+    return [issue.facts.id, links];
+  }));
+  const ahead = (issue) => !!issue && issue.facts.deferUntil !== null && Date.parse(issue.facts.deferUntil) > now;
+  const childrenHold = (link) => {
+    const spawned = below.get(link.to);
+    return !!spawned?.open && !(link.children === "any" && spawned.closed);
+  };
+  const stillHolds = (link, target) => link.role === "waits-for" ? childrenHold(link) || link.alsoBlocks && !settled(target) : !settled(target);
+  const ownDoubt = (issue) => {
+    let worst = null;
+    for (const link of issue.links) {
+      if (!holds(link))
+        continue;
+      const target = byId.get(link.to);
+      const reason = link.role === "conditional" ? "conditional-link" : isOtherProjectRef(link.to) ? "blocker-in-other-project" : !target ? "blocker-not-listed" : stillHolds(link, target) ? "ready-contradicted" : null;
+      if (reason && (!worst || DOUBT_ORDER.indexOf(reason) < DOUBT_ORDER.indexOf(worst.reason)))
+        worst = { reason, issue: link.to };
+    }
+    return worst;
+  };
+  const doubts = new Map;
+  for (const issue of issues) {
+    if (settled(issue))
+      continue;
+    const doubt = ownDoubt(issue) ?? (blocked.has(issue.facts.id) ? { reason: "ready-contradicted", issue: null } : null);
+    if (doubt)
+      doubts.set(issue.facts.id, doubt);
+  }
+  const inherited = new Map;
+  const queue = [...doubts].map(([from, doubt]) => ({ at: from, doubt: { ...doubt, through: from } }));
+  for (let i = 0;i < queue.length; i += 1) {
+    const { at, doubt } = queue[i];
+    for (const child of children.get(at) ?? []) {
+      if (settled(child) || inherited.has(child.facts.id))
+        continue;
+      inherited.set(child.facts.id, doubt);
+      queue.push({ at: child.facts.id, doubt });
+    }
+  }
+  const causes = new Map;
+  const ownCauses = (issue) => {
+    const own = issue.facts.id, held = causes.get(own);
+    if (held)
+      return held;
+    const found = { waits: [], idle: [], contradicted: null };
+    const links = holding.get(own), by = blocked.get(own) ?? [], named = new Set(by), through = null;
+    const spawner = (link) => ({ kind: "children", issue: link.to, children: link.children ?? "all", through });
+    for (const blocker of by) {
+      const link = links.get(blocker), target = byId.get(blocker);
+      if (!link) {
+        if (!issue.parents.includes(blocker))
+          found.contradicted ??= blocker;
+      } else if (isOtherProjectRef(blocker))
+        found.waits.push({ kind: "other-project", issue: blocker, through });
+      else if (link.role === "waits-for") {
+        const blocks = link.alsoBlocks && !!target && !settled(target), children = childrenHold(link);
+        if (blocks)
+          found.waits.push({ kind: "blocker", issue: blocker, through });
+        if (children)
+          found.waits.push(spawner(link));
+        if (!blocks && !children)
+          found.idle.push(spawner(link));
+      } else if (target && settled(target))
+        found.contradicted ??= blocker;
+      else if (target?.facts.gate) {
+        const { kind, expiresAt } = target.facts.gate;
+        found.waits.push({ kind: "gate", issue: blocker, gate: kind, expired: expiresAt !== null && Date.parse(expiresAt) <= now, through });
+      } else
+        found.waits.push({ kind: "blocker", issue: blocker, through });
+    }
+    if (!ready.has(own) && !settled(issue))
+      for (const link of links.values()) {
+        if (link.role === "waits-for" && !named.has(link.to) && childrenHold(link))
+          found.waits.push(spawner(link));
+      }
+    causes.set(own, found);
+    return found;
+  };
+  const heldBack = (issue) => blocked.has(issue.facts.id) || ownCauses(issue).waits.length > 0;
+  const carriers = new Map;
+  const carrierOf = (start) => {
+    const path = new Set;
+    let at = start, found = null;
+    for (;; ) {
+      const id = at.facts.id, held = carriers.get(id);
+      if (held !== undefined) {
+        found = held;
+        break;
+      }
+      if (path.has(id))
+        break;
+      path.add(id);
+      const own = ownCauses(at);
+      if (own.waits.length > 0 || own.contradicted !== null) {
+        found = at;
+        break;
+      }
+      const named = (blocked.get(id) ?? []).find((blocker) => at.parents.includes(blocker));
+      const above = (named !== undefined ? [named] : own.idle.length > 0 ? at.parents : []).map((parent) => byId.get(parent)).find((parent) => parent && heldBack(parent));
+      if (!above) {
+        if (own.idle.length > 0)
+          found = at;
+        break;
+      }
+      at = above;
+    }
+    for (const step of path)
+      carriers.set(step, found);
+    return found;
+  };
+  const explained = new Map;
+  const explain = (carrier, through) => {
+    const key = JSON.stringify([carrier.facts.id, through]), held = explained.get(key);
+    if (held)
+      return held;
+    const own = ownCauses(carrier), waits = (own.waits.length > 0 ? own.waits : own.idle).map((wait) => ({ ...wait, through }));
+    const conditional = carrier.links.find((link) => link.role === "conditional");
+    const foreign = own.waits.find((wait) => wait.kind === "other-project");
+    const answer = conditional ? unknown("conditional-link", conditional.to, through) : own.contradicted !== null ? unknown("blocked-contradicted", own.contradicted, through) : foreign?.kind === "other-project" && own.waits.every((wait) => wait.kind === "other-project") ? unknown("blocker-in-other-project", foreign.issue, through) : waits;
+    explained.set(key, answer);
+    return answer;
+  };
+  const blockedState = (issue) => {
+    const carrier = carrierOf(issue);
+    if (carrier)
+      return explain(carrier, carrier === issue ? null : carrier.facts.id);
+    if (ownCauses(issue).idle.length > 0)
+      return explain(issue, null);
+    const parent = blocked.get(issue.facts.id).find((blocker) => issue.parents.includes(blocker));
+    const listed = byId.get(parent);
+    return listed && !heldBack(listed) ? unknown("blocked-contradicted", parent) : [{ kind: "parent", through: parent }];
+  };
+  const waiting = (waits) => ({ state: "waiting", waits: waits.slice(0, BEADS_LIMITS.waitsPerIssue), waitsOmitted: Math.max(0, waits.length - BEADS_LIMITS.waitsPerIssue) });
+  const stateOf = (issue) => {
+    const { id: own, deferUntil } = issue.facts;
+    if (issue.statusName === "closed")
+      return { state: "closed" };
+    if (issue.statusName === "in_progress")
+      return { state: "in-progress" };
+    if (issue.pinned || BEADS_TYPES_NOT_OFFERED.has(issue.typeName))
+      return { state: "not-offered" };
+    if (issue.statusName === "deferred") {
+      if (deferUntil !== null && !ahead(issue))
+        return unknown("wake-date-passed");
+      const others = heldBack(issue) ? blockedState(issue) : [];
+      return waiting([{ kind: "deferred", until: deferUntil, through: null }, ...Array.isArray(others) ? others : []]);
+    }
+    const isReady = ready.has(own), isBlocked = heldBack(issue);
+    const category = BUILT_IN_STATUSES.get(issue.statusName) ?? statuses?.get(issue.statusName);
+    if (category !== undefined && category !== "active")
+      return isReady ? unknown("ready-contradicted") : { state: "held", category };
+    if (category === undefined && !isReady)
+      return unknown("status-unknown");
+    const conditional = issue.links.find((link) => link.role === "conditional");
+    if (conditional)
+      return unknown("conditional-link", conditional.to);
+    const late = issue.parents.map((parent) => byId.get(parent)).find(ahead);
+    const dates = [
+      ...ahead(issue) ? [{ kind: "deferred", until: deferUntil, through: null }] : [],
+      ...late ? [{ kind: "deferred", until: late.facts.deferUntil, through: late.facts.id }] : []
+    ];
+    if (isReady) {
+      if (isBlocked || dates.length > 0)
+        return unknown("ready-contradicted");
+      const doubt = doubts.get(own);
+      if (doubt)
+        return unknown(doubt.reason, doubt.issue);
+      const above = inherited.get(own);
+      return above ? unknown(above.reason, above.issue, above.through) : { state: "ready" };
+    }
+    if (isBlocked) {
+      const waits = blockedState(issue);
+      return Array.isArray(waits) ? waiting([...waits, ...dates]) : waits;
+    }
+    if (dates.length > 0)
+      return waiting(dates);
+    return unknown(deferUntil !== null ? "wake-date-passed" : "unexplained");
+  };
+  for (const issue of issues)
+    states.set(issue.facts.id, stateOf(issue));
+  return states;
+}
+function onlyKeys(value, keys) {
+  need8(isRec(value) && Object.keys(value).every((key) => keys.includes(key)));
+  return value;
+}
+function directory(value) {
+  need8(typeof value === "string" && value.length > 0 && value.length <= BEADS_LIMITS.directoryChars && !value.includes("\x00") && isAbsolutePathText(value));
+  return value;
+}
+function folders(body) {
+  return { directory: directory(body.directory), ...body.listed === undefined ? {} : { listed: list2(body.listed, BEADS_LIMITS.listedDirectories).map(directory) } };
+}
+function storeId(value) {
+  need8(isBeadsStoreId(value));
+  return { token: value.token, projectId: value.projectId, database: value.database };
+}
+var parseBeadsRootsRequest = (body) => attempt("invalid", () => {
+  const v = onlyKeys(body, ["directory", "listed", "closed"]);
+  need8(v.closed === undefined || typeof v.closed === "boolean");
+  return { ...folders(v), ...v.closed === undefined ? {} : { closed: v.closed } };
+});
+var parseBeadsGraphRequest = (body) => attempt("invalid", () => {
+  const v = onlyKeys(body, ["directory", "listed", "store", "root"]);
+  return { ...folders(v), store: storeId(onlyKeys(v.store, ["token", "projectId", "database"])), root: id2(v.root) };
+});
+var beadsReplyFits = (reply) => jsonBytes(reply) <= BEADS_LIMITS.replyBytes;
+
+// shared/planning-tools.ts
+var PLANNING_TOOLS = ["openspec", "beads"];
+var PLANNING_TOOLS_ROUTE = "/v1/planning-tools";
+var PLANNING_TOOLS_HEALTH_FLAG = "planningTools";
+var PLANNING_TOOLS_FLAG_REVISION = 1;
+var PLANNING_TOOLS_LIMITS = { directories: 64, directoryChars: OPENSPEC_LIMITS.directoryChars, requestDeadlineMs: 3000 };
+var isRec2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var onlyKeys2 = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+var isPlanningDirectory = (value) => typeof value === "string" && value.length > 0 && value.length <= PLANNING_TOOLS_LIMITS.directoryChars && !value.includes("\x00") && isAbsolutePathText(value);
+var isTool = (value) => PLANNING_TOOLS.includes(value);
+function parsePlanningToolsRequest(body) {
+  if (!isRec2(body) || !onlyKeys2(body, ["directories", "tools"]))
+    return null;
+  const { directories, tools } = body;
+  if (!Array.isArray(directories) || directories.length === 0 || directories.length > PLANNING_TOOLS_LIMITS.directories || !directories.every(isPlanningDirectory))
+    return null;
+  if (!Array.isArray(tools) || tools.length === 0 || !tools.every(isTool) || new Set(tools).size !== tools.length)
+    return null;
+  return { directories: [...directories], tools: [...tools] };
+}
+
 // service/server.ts
 var SETUP_HTTP_STATUS = new Map([
   ...["invalid", "confirmation-required", "targets-unverified"].map((code) => [code, 400]),
@@ -15333,11 +16115,11 @@ var SETUP_HTTP_STATUS = new Map([
   ].map((code) => [code, 409])
 ]);
 var OPENSPEC_PATHS = new Map(Object.entries(OPENSPEC_ROUTES).map(([name, route]) => [route, name]));
-var OPENSPEC_HTTP_STATUS = { invalid: 400, unauthorized: 401, "not-found": 404, "wrong-method": 405, conflict: 409, binding: 409, "source-unverified": 409, busy: 503, unavailable: 503 };
+var READ_HTTP_STATUS = { invalid: 400, unauthorized: 401, "not-found": 404, "wrong-method": 405, conflict: 409, binding: 409, "source-unverified": 409, busy: 503, unavailable: 503 };
 function managedStepHttpStatus(code) {
   return SETUP_HTTP_STATUS.get(code) ?? 503;
 }
-function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations, openspec, openspecOptions) {
+function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations, openspec, openspecOptions, beads, planningTools) {
   if (!token)
     throw new ProgressError("binding");
   const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
@@ -15400,8 +16182,10 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         return answer(200, { ok: true });
       }
       const openspecRoute = openspecFacade ? OPENSPEC_PATHS.get(url.pathname) : undefined;
-      if (openspecFacade && openspecRoute) {
-        const refuse = (code) => answer(OPENSPEC_HTTP_STATUS[code], { error: code });
+      const beadsRoute = beads && (url.pathname === BEADS_ROUTES.roots || url.pathname === BEADS_ROUTES.graph);
+      const toolsRoute = planningTools && url.pathname === PLANNING_TOOLS_ROUTE;
+      if (openspecRoute || beadsRoute || toolsRoute) {
+        const refuse = (code) => answer(READ_HTTP_STATUS[code], { error: code });
         if (url.origin !== "http://127.0.0.1")
           return refuse("not-found");
         if (req.method !== "POST")
@@ -15417,6 +16201,41 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         } catch {
           return refuse("invalid");
         }
+        if (toolsRoute) {
+          const parsed = parsePlanningToolsRequest(body);
+          if (parsed === null)
+            return refuse("invalid");
+          let reply;
+          try {
+            reply = await planningTools(parsed);
+          } catch {
+            reply = null;
+          }
+          return reply === null ? refuse("unavailable") : answer(200, reply);
+        }
+        if (beadsRoute) {
+          const gone = new AbortController;
+          res.once("close", () => gone.abort());
+          let result;
+          try {
+            if (url.pathname === BEADS_ROUTES.roots) {
+              const parsed = parseBeadsRootsRequest(body);
+              if (!parsed.ok)
+                return refuse("invalid");
+              result = await beads.roots(parsed.value, gone.signal);
+            } else {
+              const parsed = parseBeadsGraphRequest(body);
+              if (!parsed.ok)
+                return refuse("invalid");
+              result = await beads.graph(parsed.value, gone.signal);
+            }
+          } catch {
+            return refuse("unavailable");
+          }
+          return result.ok ? answer(200, result.reply) : refuse(result.code);
+        }
+        if (!openspecFacade || !openspecRoute)
+          return refuse("not-found");
         const request = parseOpenSpecRequest(openspecRoute, body);
         if (request === null)
           return refuse("invalid");
@@ -15668,7 +16487,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
           ...setup && health.ready ? { storageCare: STORAGE_CARE } : {},
-          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
+          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...beads ? { [BEADS_HEALTH_FLAG]: BEADS_FLAG_REVISION } : {}, ...planningTools ? { [PLANNING_TOOLS_HEALTH_FLAG]: PLANNING_TOOLS_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
           runtime: { node: process.versions.node, bun: process.versions.bun ?? null }
@@ -15933,7 +16752,7 @@ function cancelStorageCode(code) {
 }
 
 // shared/release.ts
-var RELEASE = "1.13.0";
+var RELEASE = "1.14.0";
 
 // service/turn-observations.ts
 import { closeSync as closeSync7, constants as constants5, fstatSync as fstatSync4, lstatSync as lstatSync17, openSync as openSync7, readSync as readSync3, realpathSync as realpathSync9 } from "node:fs";
@@ -15944,7 +16763,7 @@ import { lstatSync as lstatSync16 } from "node:fs";
 var TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, scanMs: 100, records: 256, cacheBytes: 512 * 1024 };
 var integer7 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
 var record4 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var directory = (v) => typeof v === "string" && !!v.trim() && v.length <= 4096 && !v.includes("\x00");
+var directory2 = (v) => typeof v === "string" && !!v.trim() && v.length <= 4096 && !v.includes("\x00");
 var stamp = (v) => typeof v === "string" && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v ? Date.parse(v) : NaN;
 function turnScope(store, identity) {
   const source = store.verifiedReadSource();
@@ -15955,7 +16774,7 @@ function turnScope(store, identity) {
     return;
   const meta = db.prepare("SELECT enabled,store_id FROM meta WHERE singleton=1").get();
   const row = db.prepare("SELECT verified,config_root,data_root FROM sources WHERE id=?").get(source);
-  if (meta?.enabled !== 1 || !identifier(meta.store_id) || row?.verified !== 1 || !directory(row.config_root) || !directory(row.data_root) || identity && identity.storeId !== meta.store_id)
+  if (meta?.enabled !== 1 || !identifier(meta.store_id) || row?.verified !== 1 || !directory2(row.config_root) || !directory2(row.data_root) || identity && identity.storeId !== meta.store_id)
     return;
   const formats = runStorageCompatibility(db);
   let proof;
@@ -15987,7 +16806,7 @@ function actorRow(db, source, session, budget) {
   if (budget)
     budget.remaining -= Buffer.byteLength(row.actor);
   const a = JSON.parse(row.actor);
-  return record4(a) && a.sourceId === source && a.sessionId === session && directory(a.directory) && (a.projectId === undefined || directory(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
+  return record4(a) && a.sourceId === source && a.sessionId === session && directory2(a.directory) && (a.projectId === undefined || directory2(a.projectId)) && (a.parentId === null ? Array.isArray(a.ancestry) && a.ancestry.length === 0 : identifier(a.parentId) && Array.isArray(a.ancestry) && a.ancestry[0] === a.parentId && a.ancestry.length <= 32 && a.ancestry.every(identifier) && !a.ancestry.includes(session) && new Set(a.ancestry).size === a.ancestry.length) ? a : null;
 }
 function turnActor(db, source, session, budget) {
   const actor = actorRow(db, source, session, budget);
@@ -16125,10 +16944,10 @@ function liveTurnPin(db, installed, observation, session, owner, proof, actor) {
 // service/turn-observations.ts
 var FILE = "turn-observations.json";
 var hash6 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
-var time = (v, min = 1) => integer7(v, min) && v <= 8640000000000000;
+var time2 = (v, min = 1) => integer7(v, min) && v <= 8640000000000000;
 var empty = (scope = null, cutoff = 0) => ({ scope, cutoff, events: new Map, sessions: new Map, plans: new Map });
 var hasPin = (p) => ("observation" in p);
-var mark = (v) => time(v.at) && identifier(v.session);
+var mark = (v) => time2(v.at) && identifier(v.session);
 function entries(v, valid) {
   if (!Array.isArray(v) || v.length > TURN_OBSERVATION_LIMITS.records)
     return null;
@@ -16150,10 +16969,10 @@ function parseCache(bytes) {
   } catch {
     return null;
   }
-  if (!record4(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time(v.cutoff, 0))
+  if (!record4(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time2(v.cutoff, 0))
     return null;
   const events = entries(v.events, (e) => record4(e) && mark(e) && hash6(e.proof));
-  const sessions = entries(v.sessions, (entry) => time(entry));
+  const sessions = entries(v.sessions, (entry) => time2(entry));
   const plans = entries(v.plans, (p, id) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
   const cutoff = v.cutoff;
   if (!events || !sessions || !plans || [...events.values()].some((e) => e.at > cutoff && (sessions.get(e.session) ?? 0) < e.at) || [...plans.values()].some((p) => hasPin(p) && (sessions.get(p.session) ?? 0) < p.at))
@@ -16766,28 +17585,6 @@ var EVIDENCE_LIMITS = {
   unattachedPlans: 20,
   replyBytes: OPENSPEC_LIMITS.replyBytes
 };
-function spelled(text) {
-  if (typeof text !== "string" || text.length === 0 || text.includes("\x00"))
-    return null;
-  if (/^[A-Za-z]:[\\/]/.test(text) || text.startsWith("\\\\"))
-    return text.replaceAll("\\", "/").replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-  return text.startsWith("/") ? text : null;
-}
-function recordedTarget(recorded, rootPath) {
-  const base = spelled(rootPath);
-  const path = spelled(recorded);
-  if (base === null || path === null)
-    return null;
-  const prefix = `${base.endsWith("/") ? base : `${base}/`}openspec/changes/`;
-  if (!path.startsWith(prefix))
-    return null;
-  const segments = path.slice(prefix.length).split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === ".."))
-    return null;
-  if (segments[0] === "archive")
-    return segments.length >= 3 ? { kind: "archive", entry: segments[1] } : null;
-  return segments.length >= 2 ? { kind: "active", name: segments[0] } : null;
-}
 function classifyTarget(target, identity, activeNames, archiveEntries) {
   if (target.kind === "archive")
     return identity.archive === target.entry ? "linked" : "none";
@@ -17043,16 +17840,15 @@ function doneDates(store, storeId, summary) {
   return { at, reasons };
 }
 
-// service/openspec-cli.ts
+// service/command-process.ts
 import { spawn as nodeSpawn } from "node:child_process";
 import { realpath as realpathCallback2 } from "node:fs";
 import path26 from "node:path";
 
-// service/openspec-resolve.ts
+// service/command-resolve.ts
 import { createHash as createHash13 } from "node:crypto";
 import { constants as constants6, promises as fsp2 } from "node:fs";
 import path25 from "node:path";
-var PACKAGE_NAME = "@fission-ai/openspec";
 var NODE_SHEBANG = "#!/usr/bin/env node";
 var MAX_SEARCH_ENTRIES = 256;
 var SHIM_FOLDER = "shims";
@@ -17138,7 +17934,7 @@ class Refused extends Error {
 var refuse3 = (reason = "form-not-supported", version) => {
   throw new Refused(reason, version);
 };
-function createCommandResolver(options = {}) {
+function createToolResolver(tool, options = {}) {
   const dialect = options.dialect ?? systemResolverDialect();
   const reader = options.reader ?? (options.dialect === undefined ? confinedReader : undefined);
   if (reader === undefined)
@@ -17146,7 +17942,7 @@ function createCommandResolver(options = {}) {
   return {
     async resolve(input) {
       try {
-        return await resolveWith(dialect, reader, input);
+        return await resolveWith(tool, dialect, reader, input);
       } catch (error) {
         if (!(error instanceof Refused))
           return { ok: false, reason: "form-not-supported" };
@@ -17155,8 +17951,7 @@ function createCommandResolver(options = {}) {
     }
   };
 }
-var commandResolver = createCommandResolver();
-async function resolveWith(d, reader, input) {
+async function resolveWith(tool, d, reader, input) {
   if (typeof input !== "object" || input === null || input.platform !== "posix" && input.platform !== "windows")
     return refuse3();
   const windows = input.platform === "windows";
@@ -17278,7 +18073,7 @@ async function resolveWith(d, reader, input) {
       return refuse3();
     return program;
   };
-  const first = await findFirst("openspec");
+  const first = await findFirst(tool.name);
   if (first === null)
     return refuse3("command-not-found");
   const fingerprintOf = async (files, extra) => {
@@ -17307,14 +18102,14 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
     if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest))
       return refuse3();
     const m = manifest;
-    if (m.name !== PACKAGE_NAME)
+    if (m.name !== tool.packageName)
       return refuse3();
     if (!isPlainVersion(m.version))
       return refuse3("version-not-plain");
-    if (!isTestedRelease(m.version))
+    if (!tool.isTested(m.version))
       return refuse3("version-not-tested", m.version);
     const bin = m.bin;
-    const named = typeof bin === "string" ? bin : typeof bin === "object" && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, "openspec") ? bin.openspec : undefined;
+    const named = typeof bin === "string" ? bin : typeof bin === "object" && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, tool.name) ? bin[tool.name] : undefined;
     const entry = packageEntry(named);
     if (entry === null)
       return refuse3();
@@ -17329,11 +18124,30 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
       return refuse3();
     return script;
   };
+  const packagedNative = async (packageDir, relative, version) => {
+    if (!isRelativePath(relative))
+      return refuse3();
+    const file = await checkEntry(packageDir, relative);
+    if (!hasName(file, tool.name))
+      return refuse3();
+    if (!windows && !await d.executable(file).catch(() => false))
+      return refuse3();
+    if (nativeFormat(await head(file, OPENSPEC_LIMITS.executableHeadBytes), input.platform) === null)
+      return refuse3();
+    return {
+      ok: true,
+      form: "native",
+      program: file,
+      leadingArguments: [],
+      manifestVersion: version,
+      fingerprint: await fingerprintOf([file, P.join(packageDir, "package.json")], "native")
+    };
+  };
   if (windows) {
     if (first.extension === ".exe") {
       const program = await target(first);
       outsideShims(first.file, program.file);
-      if (!hasName(program.file, "openspec"))
+      if (!hasName(program.file, tool.name))
         return refuse3();
       if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), "windows") === null)
         return refuse3();
@@ -17344,11 +18158,13 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
     if (P.basename(first.dir).toLowerCase() === ".bin")
       return refuse3();
     outsideShims(first.file);
-    const packageDir = P.join(first.dir, "node_modules", "@fission-ai", "openspec");
+    const packageDir = P.join(first.dir, "node_modules", ...tool.packageName.split("/"));
     const manifest = await checkManifest(packageDir);
     if (manifest === "missing")
       return refuse3();
     const script = await checkEntry(packageDir, manifest.entry);
+    if (tool.nativeFile !== undefined)
+      return packagedNative(packageDir, tool.nativeFile("windows"), manifest.version);
     const node = await resolveNode();
     return {
       ok: true,
@@ -17363,7 +18179,7 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
   outsideShims(first.file, program.file);
   const lead = await head(program.file, OPENSPEC_LIMITS.scriptHeadBytes);
   if (nativeFormat(lead, "posix") !== null) {
-    if (!hasName(program.file, "openspec"))
+    if (!hasName(program.file, tool.name))
       return refuse3();
     return { ok: true, form: "native", program: program.file, leadingArguments: [], manifestVersion: null, fingerprint: await fingerprintOf([program.file], "native") };
   }
@@ -17390,6 +18206,8 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
   const script = await checkEntry(packageDir, manifest.entry);
   if (!sameText(flavor, script, program.file))
     return refuse3();
+  if (tool.nativeFile !== undefined)
+    return packagedNative(packageDir, tool.nativeFile("posix"), manifest.version);
   const node = await resolveNode();
   return {
     ok: true,
@@ -17401,217 +18219,15 @@ ${s === null ? "gone" : [s.kind, s.dev, s.ino, s.size, s.ctimeNs, s.birthtimeNs,
   };
 }
 
-// service/openspec-cli.ts
+// service/command-process.ts
+var STARTABLE_PROGRAMS = ["openspec", "node", "bd"];
 var pathOf3 = (flavor) => flavor === "win32" ? path26.win32 : path26.posix;
-function storeArguments(store) {
-  return store === null ? [] : ["--store", store];
-}
-var COMMANDS = {
-  version: () => ["version", "--json"],
-  storeList: () => ["store", "list", "--json"],
-  list: (archived, store) => ["list", ...archived ? ["--archived"] : [], "--json", ...storeArguments(store)],
-  statusAll: (store) => ["status", "--all", "--json", ...storeArguments(store)],
-  status: (name, store) => ["status", "--change", name, "--json", ...storeArguments(store)],
-  apply: (name, store) => ["instructions", "apply", "--change", name, "--json", ...storeArguments(store)]
-};
-var ENVIRONMENT_SWITCHES = {
-  OPENSPEC_TELEMETRY: "0",
-  DO_NOT_TRACK: "1",
-  OPENSPEC_NO_UPDATE_CHECK: "1",
-  OPENSPEC_NO_COMPLETIONS: "1",
-  NO_COLOR: "1"
-};
-var POSIX_PASSED = ["HOME", "TMPDIR", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
-var WINDOWS_PASSED = ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SystemRoot", "SystemDrive", "windir", "LANG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
-var DEFAULT_WINDOWS_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
-var DEFAULT_LIMITS = {
-  deadlineMs: OPENSPEC_LIMITS.commandDeadlineMs,
-  outputBytes: OPENSPEC_LIMITS.commandOutputBytes,
-  concurrent: OPENSPEC_LIMITS.concurrentCommands,
-  graceMs: 1000,
-  taskkillDeadlineMs: 3000,
-  slotBackstopMs: 1e4,
-  quickFailMs: 2000,
-  retryDelayMs: 100
-};
-var MAX_STORES = 64;
-var GIT_FILE_BYTES = 4096;
-var CACHE_LIMIT = 32;
-var FAILED_VERSION_MS = 30000;
-var systemSpawn = (program, args, options) => nodeSpawn(program, [...args], options);
 var comparable2 = (flavor, value) => flavor === "win32" ? value.replaceAll("/", "\\").toLowerCase() : value;
-var isSeparator = (flavor, ch) => ch === "/" || flavor === "win32" && ch === "\\";
-function relativeBelowOpenSpec(folders, reported) {
-  if (typeof reported !== "string" || reported.length === 0 || reported.length > OPENSPEC_LIMITS.directoryChars + OPENSPEC_LIMITS.relativePathChars)
-    return null;
-  for (const known of [...folders.linkSpellings, folders.confinementBase]) {
-    if (known.length === 0 || reported.length <= known.length)
-      continue;
-    if (comparable2(folders.flavor, reported.slice(0, known.length)) !== comparable2(folders.flavor, known) || !isSeparator(folders.flavor, reported[known.length]))
-      continue;
-    const rest = reported.slice(known.length + 1);
-    const relative = folders.flavor === "win32" ? rest.replaceAll("\\", "/") : rest;
-    return isRelativePath(relative) ? relative : null;
-  }
-  return null;
-}
-function insideChange(relative, name) {
-  if (relative === null)
-    return null;
-  const prefix = `changes/${name}/`;
-  return relative.startsWith(prefix) && relative.length > prefix.length ? relative.slice(prefix.length) : null;
-}
-var isChangeFolder = (relative, name) => relative === `changes/${name}`;
-async function reportedRootMatches(flavor, reported, expected, resolvePath) {
-  if (!isSupportedDirectory(reported, flavor))
-    return false;
-  const trim = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
-  if (comparable2(flavor, trim(reported)) === comparable2(flavor, trim(expected)))
-    return true;
-  let resolved;
-  try {
-    resolved = localForm(flavor, await resolvePath(reported));
-  } catch {
-    return false;
-  }
-  return resolved !== null && comparable2(flavor, trim(resolved)) === comparable2(flavor, trim(expected));
-}
-var byCodeUnit4 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-
-class Unusable extends Error {
-  reason;
-  constructor(reason = "reply-unusable") {
-    super(reason);
-    this.reason = reason;
-  }
-}
-var unusable = (reason = "reply-unusable") => {
-  throw new Unusable(reason);
-};
-var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-var asObject = (value) => isObject(value) ? value : unusable();
-var asArray = (value) => Array.isArray(value) ? value : unusable();
-var asString = (value, cap = TEXT_CAPS.heading) => typeof value === "string" && value.length > 0 && value.length <= cap ? value : unusable();
-var asIds = (value) => asArray(value).map((item) => asString(item, TEXT_CAPS.artifactId));
-function reportsError(reply) {
-  const status = reply.status;
-  return Array.isArray(status) && status.some((entry) => isObject(entry) && entry.severity === "error");
-}
-async function checkRoot(context, reply) {
-  const root = asObject(reply.root);
-  if (!await reportedRootMatches(context.flavor, root.path, context.expectedRoot, context.resolvePath))
-    unusable();
-}
-var mapFile = (context, reported, name) => insideChange(relativeBelowOpenSpec(context.folders, reported), name) ?? unusable();
-function mapListReply(reply) {
-  const changes = asArray(asObject(reply).changes);
-  if (changes.length > OPENSPEC_LIMITS.walkEntries)
-    return unusable("bound-reached");
-  return changes.map((entry) => {
-    const row = asObject(entry);
-    const name = typeof row.name === "string" && isEntryName(row.name) ? row.name : unusable();
-    const { completedTasks: checked, totalTasks: total } = row;
-    return { name, tasks: isCount(checked) && isCount(total) && checked <= total ? { checked, total } : null };
-  }).sort((a, b) => byCodeUnit4(a.name, b.name));
-}
-var ARTIFACT_STATUSES2 = ["done", "ready", "blocked", "skipped"];
-function mapArtifacts2(context, entry, name) {
-  const paths = entry.artifactPaths === undefined ? {} : asObject(entry.artifactPaths);
-  return asArray(entry.artifacts).map((value) => {
-    const artifact = asObject(value);
-    const id = asString(artifact.id, TEXT_CAPS.artifactId);
-    const status = ARTIFACT_STATUSES2.includes(artifact.status) ? artifact.status : unusable();
-    const reported = !Object.hasOwn(paths, id) || paths[id] === undefined ? null : asObject(paths[id]);
-    const existing = reported === null || reported.existingOutputPaths === undefined ? [] : asArray(reported.existingOutputPaths);
-    return {
-      id,
-      requires: asIds(artifact.requires),
-      status,
-      missing: artifact.missingDeps === undefined ? [] : asIds(artifact.missingDeps),
-      outputPattern: asString(artifact.outputPath, TEXT_CAPS.filePath),
-      files: existing.map((file) => mapFile(context, file, name)).sort(byCodeUnit4)
-    };
-  });
-}
-function mapStatusEntry(context, value, expectedName) {
-  const entry = asObject(value);
-  const name = typeof entry.changeName === "string" && isEntryName(entry.changeName) ? entry.changeName : unusable();
-  if (expectedName !== null && name !== expectedName)
-    return unusable();
-  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, entry.changeRoot), name))
-    return unusable();
-  const schema = entry.schemaName === undefined || entry.schemaName === null ? null : capText(asString(entry.schemaName, 4096), TEXT_CAPS.schemaName).text;
-  return { name, schema, artifacts: mapArtifacts2(context, entry, name), applyRequires: asIds(entry.applyRequires) };
-}
-async function mapStatusAllReply(context, reply) {
-  const body = asObject(reply);
-  await checkRoot(context, body);
-  const changes = asArray(body.changes);
-  if (changes.length > OPENSPEC_LIMITS.walkEntries)
-    return unusable("bound-reached");
-  return changes.map((entry) => mapStatusEntry(context, entry, null)).sort((a, b) => byCodeUnit4(a.name, b.name));
-}
-async function mapStatusReply(context, reply, name) {
-  const body = asObject(reply);
-  await checkRoot(context, body);
-  return mapStatusEntry(context, body, name);
-}
-var APPLY_STATES = ["ready", "blocked", "all_done"];
-async function mapApplyReply(context, reply, expectedName) {
-  const body = asObject(reply);
-  await checkRoot(context, body);
-  if (body.changeName !== expectedName)
-    return unusable();
-  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, body.changeDir), expectedName))
-    return unusable();
-  const progress = asObject(body.progress);
-  if (!isCount(progress.total) || !isCount(progress.complete) || progress.complete > progress.total)
-    return unusable();
-  if (typeof body.taskTrackingConfigured !== "boolean")
-    return unusable();
-  const state = APPLY_STATES.includes(body.state) ? body.state : unusable();
-  const kept = asArray(body.tasks);
-  if (kept.length > OPENSPEC_LIMITS.tasksPerChange)
-    return unusable("bound-reached");
-  const tasks = kept.map((value, index) => {
-    const task = asObject(value);
-    if (typeof task.description !== "string" || typeof task.done !== "boolean")
-      return unusable();
-    if (typeof task.line !== "number" || !Number.isSafeInteger(task.line) || task.line < 1)
-      return unusable();
-    const number = typeof task.id === "string" && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
-    const text = cleanReadingText(task.description, TEXT_CAPS.taskText);
-    return {
-      number,
-      text: text.text,
-      checked: task.done,
-      file: mapFile(context, task.sourcePath, expectedName),
-      line: task.line,
-      ...text.truncated ? { textTruncated: true } : {},
-      ...text.altered ? { lossy: true } : {}
-    };
-  });
-  const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles).map((value) => mapFile(context, asObject(value).path, expectedName));
-  const tracked = new Set([...tasks.map((task) => task.file), ...unavailable]);
-  if (body.contextFiles !== undefined) {
-    for (const group of Object.values(asObject(body.contextFiles))) {
-      const files = asArray(group).map((file) => mapFile(context, file, expectedName));
-      if (files.some((file) => tracked.has(file)))
-        for (const file of files)
-          tracked.add(file);
-    }
-  }
-  return {
-    name: expectedName,
-    taskTrackingConfigured: body.taskTrackingConfigured,
-    state,
-    progress: { total: progress.total, complete: progress.complete },
-    trackedFiles: [...tracked].sort(byCodeUnit4),
-    unavailableFiles: [...new Set(unavailable)].sort(byCodeUnit4),
-    tasks
-  };
-}
+var DEFAULT_WINDOWS_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
+var STOP_LIMITS = { graceMs: 1000, taskkillDeadlineMs: 3000, slotBackstopMs: 1e4, quickFailMs: 2000, retryDelayMs: 100 };
+var ERROR_TEXT_BYTES = 64 * 1024;
+var systemSpawn = (program, args, options) => nodeSpawn(program, [...args], options);
+var systemResolvePath = (file) => new Promise((resolve, reject) => realpathCallback2.native(file, (error, resolved) => error ? reject(error) : resolve(resolved)));
 var lookup = (env, flavor, name) => {
   if (flavor === "posix")
     return env[name];
@@ -17646,15 +18262,29 @@ async function filterSearchPath(flavor, searchPath, excluded, resolvePath) {
   }
   return kept;
 }
-function buildEnvironment(flavor, source, searchPath) {
+function buildEnvironment(flavor, source, searchPath, passed, switches) {
   const env = {};
-  for (const name of flavor === "win32" ? WINDOWS_PASSED : POSIX_PASSED) {
+  for (const name of passed) {
     const value = lookup(source, flavor, name);
     if (plainText(value))
       env[name] = value;
   }
   env[flavor === "win32" ? "Path" : "PATH"] = searchPath.join(flavor === "win32" ? ";" : ":");
-  return { ...env, ...ENVIRONMENT_SWITCHES };
+  return { ...env, ...switches };
+}
+function textSearch(text, limit) {
+  let found = false, tail = "", left = limit;
+  return {
+    add(chunk) {
+      if (found || left <= 0)
+        return;
+      const seen = tail + Buffer.from(chunk.subarray(0, left)).toString("latin1");
+      left -= chunk.length;
+      found = seen.includes(text);
+      tail = found || left <= 0 || text.length < 2 ? "" : seen.slice(1 - text.length);
+    },
+    found: () => found
+  };
 }
 function parsesAsJson(chunks) {
   try {
@@ -17664,34 +18294,24 @@ function parsesAsJson(chunks) {
     return false;
   }
 }
-function createCommandRunner(options) {
-  const platform = options.platform ?? (process.platform === "win32" ? "windows" : "posix");
+function createProcessRunner(options) {
+  const { platform, env, resolver, limits } = options;
   const flavor = platform === "windows" ? "win32" : "posix";
   const P = pathOf3(flavor);
-  const resolver = options.resolver ?? commandResolver;
-  const reader = options.reader ?? confinedReader;
-  const env = options.env ?? process.env;
   const spawn = options.spawn ?? systemSpawn;
   const killGroup = options.killGroup ?? ((pid, signal) => {
     process.kill(-pid, signal);
   });
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const observe = (event) => {
     try {
       options.observe?.(event);
     } catch {}
   };
-  let lastAcquireRefusal = null;
-  function observeAcquireRefusal(reason, cause) {
-    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause)
-      return;
-    lastAcquireRefusal = { kind: "run-folder-acquire-refused", reason, ...cause === undefined ? {} : { cause } };
-    observe(lastAcquireRefusal);
-  }
   const stopFs = options.stopFs ?? nodeDialect();
-  const resolvePath = options.resolvePath ?? ((file) => new Promise((resolve, reject) => realpathCallback2.native(file, (error, resolved) => error ? reject(error) : resolve(resolved))));
+  const resolvePath = options.resolvePath ?? systemResolvePath;
+  const programs = STARTABLE_PROGRAMS.filter((name) => options.programs.includes(name));
+  const issued = new WeakSet;
   const background = new Set;
-  const cache = new Map;
   const running = new Set;
   const inflight = new Set;
   let closing = false;
@@ -17739,26 +18359,7 @@ function createCommandRunner(options) {
     });
     background.add(done);
   };
-  async function commonCheckout(root) {
-    const read = await reader.readBounded({ base: root.facts.canonicalPath, relative: ".git", limitBytes: GIT_FILE_BYTES, mode: "whole" }).catch(() => null);
-    if (read === null || read.state !== "read")
-      return null;
-    const match = /^gitdir:\s*(.+?)\s*$/m.exec(new TextDecoder().decode(read.bytes));
-    if (match === null)
-      return null;
-    const text = flavor === "win32" ? match[1].replaceAll("\\", "/") : match[1];
-    const at = text.lastIndexOf("/.git/worktrees/");
-    if (at < 0)
-      return null;
-    const folder = text.slice(0, at);
-    const absolute = P.isAbsolute(folder) ? folder : P.resolve(root.facts.canonicalPath, folder);
-    return isSupportedDirectory(absolute, flavor) ? absolute : null;
-  }
-  async function prepare(root) {
-    const excluded = [root.facts.canonicalPath];
-    const common = await commonCheckout(root);
-    if (common !== null)
-      excluded.push(common);
+  async function prepare(excluded) {
     const searchPath = lookup(env, flavor, "PATH") ?? "";
     const pathext = lookup(env, flavor, "PATHEXT");
     const extensions = flavor === "win32" ? plainText(pathext) ? pathext.split(";").filter(Boolean) : [...DEFAULT_WINDOWS_EXTENSIONS] : [];
@@ -17772,13 +18373,20 @@ function createCommandRunner(options) {
       return { ok: false, outcome: refusedForm };
     const base = P.basename(resolved.program);
     const stem = flavor === "win32" ? base.replace(/\.exe$/i, "").toLowerCase() : base;
-    const nodeAlias = flavor === "posix" && stem === "nodejs" && resolved.form === "node-script" && resolved.leadingArguments.length === 1;
-    if (stem !== "node" && stem !== "openspec" && !nodeAlias)
+    const nodeAlias = programs.includes("node") && flavor === "posix" && stem === "nodejs" && resolved.form === "node-script" && resolved.leadingArguments.length === 1;
+    if (!programs.includes(stem) && !nodeAlias)
       return { ok: false, outcome: refusedForm };
     if (resolved.leadingArguments.length > 1 || resolved.leadingArguments.some((arg) => !P.isAbsolute(arg) || !/\.(?:js|mjs|cjs)$/i.test(arg)))
       return { ok: false, outcome: refusedForm };
     const filtered = await filterSearchPath(flavor, searchPath, excluded, resolvePath);
-    return { ok: true, value: { program: resolved.program, leading: [...resolved.leadingArguments], env: buildEnvironment(flavor, env, filtered), resolved } };
+    const value = Object.freeze({
+      program: resolved.program,
+      leading: Object.freeze([...resolved.leadingArguments]),
+      env: Object.freeze(buildEnvironment(flavor, env, filtered, options.passed, options.switches)),
+      resolved
+    });
+    issued.add(value);
+    return { ok: true, value };
   }
   async function taskkillPath() {
     const systemRoot = lookup(env, flavor, "SystemRoot");
@@ -17811,10 +18419,11 @@ function createCommandRunner(options) {
     live.stopping = true;
     const { child } = live;
     const pid = child.pid;
-    const membersMayLive = !live.exited || !live.stdoutEnded;
-    try {
-      child.stdout?.destroy();
-    } catch {}
+    const membersMayLive = !live.exited || !live.stdoutEnded || !live.stderrEnded;
+    for (const stream of [child.stdout, child.stderr])
+      try {
+        stream?.destroy();
+      } catch {}
     if (flavor === "posix") {
       const signal = (name) => {
         try {
@@ -17904,6 +18513,8 @@ function createCommandRunner(options) {
     }
   }
   async function execute(spec) {
+    if (!issued.has(spec.prepared))
+      throw new TypeError("a command must be prepared by this runner");
     if (closing)
       return { kind: "failed", reason: "command-failed" };
     const work = attempts(spec);
@@ -17939,6 +18550,8 @@ function createCommandRunner(options) {
     return start(spec, { retryable: false });
   }
   async function start(spec, attempt) {
+    const deadlineMs = spec.limits?.deadlineMs ?? limits.deadlineMs;
+    const outputBytes = spec.limits?.outputBytes ?? limits.outputBytes;
     if (spec.signal?.aborted)
       return { kind: "failed", reason: "request-timed-out" };
     const free = await acquireSlot(spec.signal);
@@ -17953,27 +18566,16 @@ function createCommandRunner(options) {
     };
     let run;
     try {
-      const acquired = await options.runFolders.acquire({
-        link: spec.link,
-        readFor: spec.readFor,
-        onClear: ({ state, cleared, left }) => {
-          const retained = {};
-          for (const { diagnostic } of left)
-            retained[diagnostic] = (retained[diagnostic] ?? 0) + 1;
-          observe({ kind: "run-folder-clear", state, cleared, retained });
-        }
-      });
+      const acquired = await spec.acquire();
       if (!acquired.ok) {
         freeOnce();
-        observeAcquireRefusal(acquired.reason, acquired.cause);
         return { kind: "unsupported", reason: acquired.reason };
       }
-      lastAcquireRefusal = null;
       run = acquired.run;
     } catch {
       freeOnce();
-      observeAcquireRefusal("runtime-folder-unusable");
-      return { kind: "unsupported", reason: "runtime-folder-unusable" };
+      observe({ kind: "failed", detail: "start", exitCode: null, elapsedMs: 0, stdoutBytes: 0 });
+      return { kind: "failed", reason: "command-failed" };
     }
     const release = async () => {
       try {
@@ -18003,17 +18605,17 @@ function createCommandRunner(options) {
     try {
       child = spawn(spec.prepared.program, [...spec.prepared.leading, ...spec.args], {
         cwd: run.directory,
-        env: spec.prepared.env,
+        env: { ...spec.prepared.env, ...spec.environment?.(run) },
         shell: false,
         detached: flavor === "posix",
         windowsHide: true,
-        stdio: ["ignore", "pipe", "ignore"]
+        stdio: ["ignore", "pipe", spec.errorText === undefined ? "ignore" : "pipe"]
       });
     } catch {
       observe({ kind: "failed", detail: "start", exitCode: null, elapsedMs: Date.now() - startedAt, stdoutBytes: 0 });
       return finishWith({ kind: "failed", reason: "command-failed" });
     }
-    const live = { child, exited: false, stdoutEnded: false, exitWaiters: [], stopping: false };
+    const live = { child, exited: false, stdoutEnded: false, stderrEnded: !child.stderr, exitWaiters: [], stopping: false };
     running.add(live);
     tracked = live;
     const markExited = () => {
@@ -18023,6 +18625,7 @@ function createCommandRunner(options) {
     };
     const chunks = [];
     let bytes = 0;
+    const search = spec.errorText === undefined ? null : textSearch(spec.errorText.text, ERROR_TEXT_BYTES);
     const verdict = await new Promise((resolve) => {
       let done = false;
       let exitCode = null;
@@ -18035,7 +18638,7 @@ function createCommandRunner(options) {
         resolve(value);
       };
       const onAbort = () => finish({ kind: "stop", cause: "request" });
-      const timer = setTimeout(() => finish({ kind: "stop", cause: "deadline" }), limits.deadlineMs);
+      const timer = setTimeout(() => finish({ kind: "stop", cause: "deadline" }), deadlineMs);
       spec.signal?.addEventListener("abort", onAbort, { once: true });
       if (spec.signal?.aborted)
         finish({ kind: "stop", cause: "request" });
@@ -18043,7 +18646,7 @@ function createCommandRunner(options) {
         if (done)
           return;
         bytes += chunk.length;
-        if (bytes > limits.outputBytes) {
+        if (bytes > outputBytes) {
           chunks.length = 0;
           finish({ kind: "stop", cause: "output" });
           return;
@@ -18056,6 +18659,18 @@ function createCommandRunner(options) {
       child.stdout?.on("error", () => {
         return;
       });
+      if (search !== null) {
+        child.stderr?.on("data", (chunk) => {
+          if (!done)
+            search.add(chunk);
+        });
+        child.stderr?.on("end", () => {
+          live.stderrEnded = true;
+        });
+        child.stderr?.on("error", () => {
+          return;
+        });
+      }
       child.on("exit", (code) => {
         exitCode = code;
         markExited();
@@ -18103,6 +18718,8 @@ function createCommandRunner(options) {
       track(settleAfter(null));
       const elapsedMs = Date.now() - startedAt;
       observe({ kind: "failed", detail: verdict.kind === "error" ? "error" : "exit", exitCode: verdict.kind === "error" ? null : verdict.code, elapsedMs, stdoutBytes: bytes });
+      if (spec.errorText !== undefined && verdict.kind === "closed" && verdict.code !== null && search?.found())
+        return { kind: "failed", reason: spec.errorText.reason };
       attempt.retryable = verdict.kind === "closed" && typeof verdict.code === "number" && elapsedMs <= limits.quickFailMs && !parsesAsJson(chunks);
       return { kind: "failed", reason: "command-failed" };
     }
@@ -18113,21 +18730,341 @@ function createCommandRunner(options) {
       else {
         let reply;
         try {
-          reply = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+          reply = (spec.parse ?? JSON.parse)(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
         } catch {
           return finishWith({ kind: "failed", reason: "reply-unusable" });
         }
-        if (isObject(reply) && reportsError(reply)) {
+        if (options.reportsError(reply)) {
           observe({ kind: "failed", detail: "error-reply", exitCode: 0, elapsedMs: Date.now() - startedAt, stdoutBytes: bytes });
           return finishWith({ kind: "failed", reason: "command-failed" });
         }
-        outcome = { kind: "ok", value: await spec.map(reply, { directory: run.directory, linkSpellings: run.linkSpellings }) };
+        const mapped = await spec.map(reply, run);
+        outcome = mapped.ok ? { kind: "ok", value: mapped.value } : { kind: "failed", reason: mapped.reason };
       }
-    } catch (error) {
-      outcome = { kind: "failed", reason: error instanceof Unusable ? error.reason : "reply-unusable" };
+    } catch {
+      outcome = { kind: "failed", reason: "reply-unusable" };
     }
     return finishWith(outcome);
   }
+  return {
+    prepare,
+    execute,
+    closing: () => closing,
+    async drain() {
+      while (background.size > 0)
+        await Promise.all([...background]);
+    },
+    async shutdown() {
+      closing = true;
+      await Promise.all([...running].map((live) => stop(live, "request")));
+      await Promise.allSettled([...inflight]);
+      while (background.size > 0)
+        await Promise.all([...background]);
+    }
+  };
+}
+
+// service/openspec-resolve.ts
+var OPENSPEC = { name: "openspec", packageName: "@fission-ai/openspec", isTested: isTestedRelease };
+var createCommandResolver = (options = {}) => createToolResolver(OPENSPEC, options);
+var commandResolver = createCommandResolver();
+
+// service/openspec-cli.ts
+function storeArguments(store) {
+  return store === null ? [] : ["--store", store];
+}
+var COMMANDS = {
+  version: () => ["version", "--json"],
+  storeList: () => ["store", "list", "--json"],
+  list: (archived, store) => ["list", ...archived ? ["--archived"] : [], "--json", ...storeArguments(store)],
+  statusAll: (store) => ["status", "--all", "--json", ...storeArguments(store)],
+  status: (name, store) => ["status", "--change", name, "--json", ...storeArguments(store)],
+  apply: (name, store) => ["instructions", "apply", "--change", name, "--json", ...storeArguments(store)]
+};
+var ENVIRONMENT_SWITCHES = {
+  OPENSPEC_TELEMETRY: "0",
+  DO_NOT_TRACK: "1",
+  OPENSPEC_NO_UPDATE_CHECK: "1",
+  OPENSPEC_NO_COMPLETIONS: "1",
+  NO_COLOR: "1"
+};
+var POSIX_PASSED = ["HOME", "TMPDIR", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+var WINDOWS_PASSED = ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SystemRoot", "SystemDrive", "windir", "LANG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+var DEFAULT_LIMITS = {
+  deadlineMs: OPENSPEC_LIMITS.commandDeadlineMs,
+  outputBytes: OPENSPEC_LIMITS.commandOutputBytes,
+  concurrent: OPENSPEC_LIMITS.concurrentCommands,
+  ...STOP_LIMITS
+};
+var MAX_STORES = 64;
+var GIT_FILE_BYTES = 4096;
+var CACHE_LIMIT = 32;
+var FAILED_VERSION_MS = 30000;
+var isSeparator = (flavor, ch) => ch === "/" || flavor === "win32" && ch === "\\";
+function relativeBelowOpenSpec(folders, reported) {
+  if (typeof reported !== "string" || reported.length === 0 || reported.length > OPENSPEC_LIMITS.directoryChars + OPENSPEC_LIMITS.relativePathChars)
+    return null;
+  for (const known of [...folders.linkSpellings, folders.confinementBase]) {
+    if (known.length === 0 || reported.length <= known.length)
+      continue;
+    if (comparable2(folders.flavor, reported.slice(0, known.length)) !== comparable2(folders.flavor, known) || !isSeparator(folders.flavor, reported[known.length]))
+      continue;
+    const rest = reported.slice(known.length + 1);
+    const relative = folders.flavor === "win32" ? rest.replaceAll("\\", "/") : rest;
+    return isRelativePath(relative) ? relative : null;
+  }
+  return null;
+}
+function insideChange(relative, name) {
+  if (relative === null)
+    return null;
+  const prefix = `changes/${name}/`;
+  return relative.startsWith(prefix) && relative.length > prefix.length ? relative.slice(prefix.length) : null;
+}
+var isChangeFolder = (relative, name) => relative === `changes/${name}`;
+async function reportedRootMatches(flavor, reported, expected, resolvePath) {
+  if (!isSupportedDirectory(reported, flavor))
+    return false;
+  const trim = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
+  if (comparable2(flavor, trim(reported)) === comparable2(flavor, trim(expected)))
+    return true;
+  let resolved;
+  try {
+    resolved = localForm(flavor, await resolvePath(reported));
+  } catch {
+    return false;
+  }
+  return resolved !== null && comparable2(flavor, trim(resolved)) === comparable2(flavor, trim(expected));
+}
+var byCodeUnit3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+
+class Unusable2 extends Error {
+  reason;
+  constructor(reason = "reply-unusable") {
+    super(reason);
+    this.reason = reason;
+  }
+}
+var unusable = (reason = "reply-unusable") => {
+  throw new Unusable2(reason);
+};
+var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isCount2 = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+var asObject = (value) => isObject(value) ? value : unusable();
+var asArray = (value) => Array.isArray(value) ? value : unusable();
+var asString = (value, cap = TEXT_CAPS.heading) => typeof value === "string" && value.length > 0 && value.length <= cap ? value : unusable();
+var asIds = (value) => asArray(value).map((item) => asString(item, TEXT_CAPS.artifactId));
+function reportsError(reply) {
+  const status = reply.status;
+  return Array.isArray(status) && status.some((entry) => isObject(entry) && entry.severity === "error");
+}
+async function checkRoot(context, reply) {
+  const root = asObject(reply.root);
+  if (!await reportedRootMatches(context.flavor, root.path, context.expectedRoot, context.resolvePath))
+    unusable();
+}
+var mapFile = (context, reported, name) => insideChange(relativeBelowOpenSpec(context.folders, reported), name) ?? unusable();
+function mapListReply(reply) {
+  const changes = asArray(asObject(reply).changes);
+  if (changes.length > OPENSPEC_LIMITS.walkEntries)
+    return unusable("bound-reached");
+  return changes.map((entry) => {
+    const row = asObject(entry);
+    const name = typeof row.name === "string" && isEntryName(row.name) ? row.name : unusable();
+    const { completedTasks: checked, totalTasks: total } = row;
+    return { name, tasks: isCount2(checked) && isCount2(total) && checked <= total ? { checked, total } : null };
+  }).sort((a, b) => byCodeUnit3(a.name, b.name));
+}
+var ARTIFACT_STATUSES2 = ["done", "ready", "blocked", "skipped"];
+function mapArtifacts2(context, entry, name) {
+  const paths = entry.artifactPaths === undefined ? {} : asObject(entry.artifactPaths);
+  return asArray(entry.artifacts).map((value) => {
+    const artifact = asObject(value);
+    const id = asString(artifact.id, TEXT_CAPS.artifactId);
+    const status = ARTIFACT_STATUSES2.includes(artifact.status) ? artifact.status : unusable();
+    const reported = !Object.hasOwn(paths, id) || paths[id] === undefined ? null : asObject(paths[id]);
+    const existing = reported === null || reported.existingOutputPaths === undefined ? [] : asArray(reported.existingOutputPaths);
+    return {
+      id,
+      requires: asIds(artifact.requires),
+      status,
+      missing: artifact.missingDeps === undefined ? [] : asIds(artifact.missingDeps),
+      outputPattern: asString(artifact.outputPath, TEXT_CAPS.filePath),
+      files: existing.map((file) => mapFile(context, file, name)).sort(byCodeUnit3)
+    };
+  });
+}
+function mapStatusEntry(context, value, expectedName) {
+  const entry = asObject(value);
+  const name = typeof entry.changeName === "string" && isEntryName(entry.changeName) ? entry.changeName : unusable();
+  if (expectedName !== null && name !== expectedName)
+    return unusable();
+  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, entry.changeRoot), name))
+    return unusable();
+  const schema = entry.schemaName === undefined || entry.schemaName === null ? null : capText(asString(entry.schemaName, 4096), TEXT_CAPS.schemaName).text;
+  return { name, schema, artifacts: mapArtifacts2(context, entry, name), applyRequires: asIds(entry.applyRequires) };
+}
+async function mapStatusAllReply(context, reply) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  const changes = asArray(body.changes);
+  if (changes.length > OPENSPEC_LIMITS.walkEntries)
+    return unusable("bound-reached");
+  return changes.map((entry) => mapStatusEntry(context, entry, null)).sort((a, b) => byCodeUnit3(a.name, b.name));
+}
+async function mapStatusReply(context, reply, name) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  return mapStatusEntry(context, body, name);
+}
+var APPLY_STATES = ["ready", "blocked", "all_done"];
+async function mapApplyReply(context, reply, expectedName) {
+  const body = asObject(reply);
+  await checkRoot(context, body);
+  if (body.changeName !== expectedName)
+    return unusable();
+  if (!isChangeFolder(relativeBelowOpenSpec(context.folders, body.changeDir), expectedName))
+    return unusable();
+  const progress = asObject(body.progress);
+  if (!isCount2(progress.total) || !isCount2(progress.complete) || progress.complete > progress.total)
+    return unusable();
+  if (typeof body.taskTrackingConfigured !== "boolean")
+    return unusable();
+  const state = APPLY_STATES.includes(body.state) ? body.state : unusable();
+  const kept = asArray(body.tasks);
+  if (kept.length > OPENSPEC_LIMITS.tasksPerChange)
+    return unusable("bound-reached");
+  const tasks = kept.map((value, index) => {
+    const task = asObject(value);
+    if (typeof task.description !== "string" || typeof task.done !== "boolean")
+      return unusable();
+    if (typeof task.line !== "number" || !Number.isSafeInteger(task.line) || task.line < 1)
+      return unusable();
+    const number = typeof task.id === "string" && /^\d{1,9}$/.test(task.id) ? Number(task.id) : index + 1;
+    const text = cleanReadingText(task.description, TEXT_CAPS.taskText);
+    return {
+      number,
+      text: text.text,
+      checked: task.done,
+      file: mapFile(context, task.sourcePath, expectedName),
+      line: task.line,
+      ...text.truncated ? { textTruncated: true } : {},
+      ...text.altered ? { lossy: true } : {}
+    };
+  });
+  const unavailable = body.unavailableTrackingFiles === undefined ? [] : asArray(body.unavailableTrackingFiles).map((value) => mapFile(context, asObject(value).path, expectedName));
+  const tracked = new Set([...tasks.map((task) => task.file), ...unavailable]);
+  if (body.contextFiles !== undefined) {
+    for (const group of Object.values(asObject(body.contextFiles))) {
+      const files = asArray(group).map((file) => mapFile(context, file, expectedName));
+      if (files.some((file) => tracked.has(file)))
+        for (const file of files)
+          tracked.add(file);
+    }
+  }
+  return {
+    name: expectedName,
+    taskTrackingConfigured: body.taskTrackingConfigured,
+    state,
+    progress: { total: progress.total, complete: progress.complete },
+    trackedFiles: [...tracked].sort(byCodeUnit3),
+    unavailableFiles: [...new Set(unavailable)].sort(byCodeUnit3),
+    tasks
+  };
+}
+function createCommandRunner(options) {
+  const platform = options.platform ?? (process.platform === "win32" ? "windows" : "posix");
+  const flavor = platform === "windows" ? "win32" : "posix";
+  const P = pathOf3(flavor);
+  const resolver = options.resolver ?? commandResolver;
+  const reader = options.reader ?? confinedReader;
+  const env = options.env ?? process.env;
+  const observe = (event) => {
+    try {
+      options.observe?.(event);
+    } catch {}
+  };
+  let lastAcquireRefusal = null;
+  function observeAcquireRefusal(reason, cause) {
+    if (lastAcquireRefusal?.reason === reason && lastAcquireRefusal.cause === cause)
+      return;
+    lastAcquireRefusal = { kind: "run-folder-acquire-refused", reason, ...cause === undefined ? {} : { cause } };
+    observe(lastAcquireRefusal);
+  }
+  const resolvePath = options.resolvePath ?? systemResolvePath;
+  const runner = createProcessRunner({
+    platform,
+    env,
+    resolver,
+    programs: ["openspec", "node"],
+    passed: flavor === "win32" ? WINDOWS_PASSED : POSIX_PASSED,
+    switches: ENVIRONMENT_SWITCHES,
+    reportsError: (reply) => isObject(reply) && reportsError(reply),
+    limits: { ...DEFAULT_LIMITS, ...options.limits },
+    spawn: options.spawn,
+    killGroup: options.killGroup,
+    stopFs: options.stopFs,
+    resolvePath,
+    observe
+  });
+  const cache = new Map;
+  async function commonCheckout(root) {
+    const read = await reader.readBounded({ base: root.facts.canonicalPath, relative: ".git", limitBytes: GIT_FILE_BYTES, mode: "whole" }).catch(() => null);
+    if (read === null || read.state !== "read")
+      return null;
+    const match = /^gitdir:\s*(.+?)\s*$/m.exec(new TextDecoder().decode(read.bytes));
+    if (match === null)
+      return null;
+    const text = flavor === "win32" ? match[1].replaceAll("\\", "/") : match[1];
+    const at = text.lastIndexOf("/.git/worktrees/");
+    if (at < 0)
+      return null;
+    const folder = text.slice(0, at);
+    const absolute = P.isAbsolute(folder) ? folder : P.resolve(root.facts.canonicalPath, folder);
+    return isSupportedDirectory(absolute, flavor) ? absolute : null;
+  }
+  async function prepare(root) {
+    const excluded = [root.facts.canonicalPath];
+    const common = await commonCheckout(root);
+    if (common !== null)
+      excluded.push(common);
+    return runner.prepare(excluded);
+  }
+  async function acquire(spec) {
+    try {
+      const acquired = await options.runFolders.acquire({
+        link: spec.link,
+        readFor: spec.readFor,
+        onClear: ({ state, cleared, left }) => {
+          const retained = {};
+          for (const { diagnostic } of left)
+            retained[diagnostic] = (retained[diagnostic] ?? 0) + 1;
+          observe({ kind: "run-folder-clear", state, cleared, retained });
+        }
+      });
+      if (acquired.ok)
+        lastAcquireRefusal = null;
+      else
+        observeAcquireRefusal(acquired.reason, acquired.cause);
+      return acquired;
+    } catch {
+      observeAcquireRefusal("runtime-folder-unusable");
+      return { ok: false, reason: "runtime-folder-unusable" };
+    }
+  }
+  const execute = (spec) => runner.execute({
+    prepared: spec.prepared,
+    args: spec.args,
+    signal: spec.signal,
+    acquire: () => acquire(spec),
+    map: async (reply, run) => {
+      try {
+        return { ok: true, value: await spec.map(reply, run) };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Unusable2 ? error.reason : "reply-unusable" };
+      }
+    }
+  });
   function judge(version, manifestVersion) {
     if (!isPlainVersion(version))
       return { state: "unsupported", reason: "version-not-plain" };
@@ -18171,7 +19108,7 @@ function createCommandRunner(options) {
             return reply.version;
           }
         });
-        if (closing)
+        if (runner.closing())
           return timedOut;
         if (outcome.kind === "failed" && isVersionCheckFailure(outcome.reason)) {
           if (!await root.stillCurrent())
@@ -18302,17 +19239,8 @@ function createCommandRunner(options) {
     statusAll: (scope) => read(scope, COMMANDS.statusAll(scope.store), (reply, context) => mapStatusAllReply(context, reply)),
     status: async (scope, name) => typeof name === "string" && isOpenSpecName(name) ? read(scope, COMMANDS.status(name, scope.store), (reply, context) => mapStatusReply(context, reply, name)) : refusedName,
     apply: async (scope, name) => typeof name === "string" && isOpenSpecName(name) ? read(scope, COMMANDS.apply(name, scope.store), (reply, context) => mapApplyReply(context, reply, name)) : refusedName,
-    async drain() {
-      while (background.size > 0)
-        await Promise.all([...background]);
-    },
-    async shutdown() {
-      closing = true;
-      await Promise.all([...running].map((live) => stop(live, "request")));
-      await Promise.allSettled([...inflight]);
-      while (background.size > 0)
-        await Promise.all([...background]);
-    }
+    drain: () => runner.drain(),
+    shutdown: () => runner.shutdown()
   };
 }
 
@@ -18416,25 +19344,11 @@ function targetKey(flavor, value) {
   const plain = flavor === "win32" ? value.replace(/^\\\\[?]\\|^\\[?][?]\\/, "").replace(/\//g, "\\") : value;
   return foldCase(flavor, plain.length > 3 ? plain.replace(/[\\/]+$/, "") : plain);
 }
-var MAX_LEFTOVERS_EXAMINED = 1000;
-var emptyClear = (state) => ({ state, cleared: 0, left: [] });
-function createRunFolders(options) {
-  const fs = options.fs ?? nodeRunFs();
-  const env = options.environment;
+function createRuntimePlace(fs, env, parentName, random = randomBytes4) {
   if (env.platform === "windows" !== (fs.flavor === "win32"))
     throw new RangeError("platform");
   const flavor = fs.flavor;
   const P = pathOf4(flavor);
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const random = options.random ?? ((bytes) => randomBytes4(bytes));
-  const requested = options.removalAttempts ?? 4;
-  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
-  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
-  const linkName = RUNTIME_FOLDER.linkName;
-  let clearedOnce = null;
-  let clearWaitSpent = false;
-  let reportedUnexamined = false;
   const trimmed = (value) => value.length > 3 ? value.replace(/[\\/]+$/, "") : value;
   function baseChain() {
     if (env.platform === "windows") {
@@ -18491,7 +19405,7 @@ function createRunFolders(options) {
   }
   async function locationRefusal(runs, roots) {
     for (const root of roots)
-      if (isInside2(flavor, runs, root.facts.canonicalPath))
+      if (isInside2(flavor, runs, root))
         return "runtime-folder-in-root";
     for (const folder of await protectedForms())
       if (isInside2(flavor, runs, folder))
@@ -18529,7 +19443,7 @@ function createRunFolders(options) {
     const prospectiveBase = localForm2(flavor, await resolveProspective(last));
     if (prospectiveBase === null)
       return unusable;
-    const prospectiveRuns = P.join(prospectiveBase, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName);
+    const prospectiveRuns = P.join(prospectiveBase, RUNTIME_FOLDER.name, parentName);
     const early = await locationRefusal(prospectiveRuns, roots);
     if (early !== null)
       return { state: "refused", reason: early };
@@ -18551,7 +19465,7 @@ function createRunFolders(options) {
     if (flavor === "win32" && !isSupportedDirectory(baseReal, "win32"))
       return unusable;
     const runtime = P.join(baseReal, RUNTIME_FOLDER.name);
-    const runs = P.join(runtime, RUNTIME_FOLDER.runsName);
+    const runs = P.join(runtime, parentName);
     for (const folder of [runtime, runs]) {
       if (await fs.lstat(folder) === null) {
         if (!create)
@@ -18564,8 +19478,63 @@ function createRunFolders(options) {
     const late = await locationRefusal(runs, roots);
     if (late !== null)
       return { state: "refused", reason: late };
-    return { state: "ready", runs, spelledRuns: P.join(last, RUNTIME_FOLDER.name, RUNTIME_FOLDER.runsName) };
+    return { state: "ready", runs, spelledRuns: P.join(last, RUNTIME_FOLDER.name, parentName) };
   }
+  async function makeRun(runs) {
+    let name = "";
+    let directory = "";
+    let folder = null;
+    try {
+      for (let tries = 0;tries < 8 && folder === null; tries++) {
+        name = Buffer.from(random(RUNTIME_FOLDER.nameBytes)).toString("hex");
+        if (!isRunFolderName(name))
+          return { ok: false, created: null };
+        directory = P.join(runs, name);
+        if (await makeFolder(directory))
+          folder = await fs.lstat(directory);
+      }
+    } catch (error) {
+      return { ok: false, created: null, error };
+    }
+    if (folder === null)
+      return { ok: false, created: null };
+    const created = { directory, folder };
+    if (folder.kind !== "directory" || flavor === "posix" && (fs.uid === null || folder.uid !== fs.uid || (folder.mode & 18) !== 0))
+      return { ok: false, created };
+    let resolved = null;
+    let plain = null;
+    let error;
+    try {
+      resolved = localForm2(flavor, await fs.realpath(directory));
+      try {
+        plain = localForm2(flavor, await fs.realpathPlain(directory));
+      } catch {}
+    } catch (caught) {
+      error = caught;
+    }
+    if (resolved === null || !samePath2(flavor, resolved, directory))
+      return { ok: false, created, error };
+    return { ok: true, name, directory, folder, resolved, plain };
+  }
+  return { prepare, makeRun };
+}
+var MAX_LEFTOVERS_EXAMINED = 1000;
+var emptyClear = (state) => ({ state, cleared: 0, left: [] });
+function createRunFolders(options) {
+  const fs = options.fs ?? nodeRunFs();
+  const env = options.environment;
+  const place = createRuntimePlace(fs, env, RUNTIME_FOLDER.runsName, options.random);
+  const flavor = fs.flavor;
+  const P = pathOf4(flavor);
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const requested = options.removalAttempts ?? 4;
+  const attempts = Number.isFinite(requested) ? Math.max(1, Math.min(10, Math.floor(requested))) : 4;
+  const budget = options.clearBudgetMs !== undefined && Number.isFinite(options.clearBudgetMs) ? Math.max(0, options.clearBudgetMs) : CLEAR_BUDGET_MS;
+  const linkName = RUNTIME_FOLDER.linkName;
+  let clearedOnce = null;
+  let clearWaitSpent = false;
+  let reportedUnexamined = false;
   async function attempt(step, otherwise) {
     const busy = busyCodes(flavor);
     for (let n = 1;; n++) {
@@ -18682,7 +19651,7 @@ function createRunFolders(options) {
     };
     let prepared;
     try {
-      prepared = await prepare(true, watched);
+      prepared = await place.prepare(true, watched.map((root) => root.facts.canonicalPath));
     } catch (error) {
       return refusePreparation("runtime-folder-unusable", error);
     }
@@ -18709,47 +19678,15 @@ function createRunFolders(options) {
       if (outcome === "late")
         clearWaitSpent = true;
     }
-    let name = "";
-    let directory = "";
-    let folder = null;
-    try {
-      for (let tries = 0;tries < 8 && folder === null; tries++) {
-        name = Buffer.from(random(RUNTIME_FOLDER.nameBytes)).toString("hex");
-        if (!isRunFolderName(name))
-          return { ok: false, reason: "runtime-folder-unusable" };
-        directory = P.join(prepared.runs, name);
-        if (await makeFolder(directory))
-          folder = await fs.lstat(directory);
-      }
-    } catch (error) {
-      return acquireRefusal("runtime-folder-unusable", error);
+    const made = await place.makeRun(prepared.runs);
+    if (!made.ok) {
+      if (made.created !== null)
+        await dismantle(made.created.directory, { folder: made.created.folder, link: null, target: null }).catch(() => {
+          return;
+        });
+      return acquireRefusal("runtime-folder-unusable", made.error);
     }
-    if (folder === null)
-      return { ok: false, reason: "runtime-folder-unusable" };
-    const created = folder;
-    if (created.kind !== "directory" || flavor === "posix" && (fs.uid === null || created.uid !== fs.uid || (created.mode & 18) !== 0)) {
-      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
-        return;
-      });
-      return { ok: false, reason: "runtime-folder-unusable" };
-    }
-    let resolved = null;
-    let plain = null;
-    let resolveError;
-    try {
-      resolved = localForm2(flavor, await fs.realpath(directory));
-      try {
-        plain = localForm2(flavor, await fs.realpathPlain(directory));
-      } catch {}
-    } catch (error) {
-      resolveError = error;
-    }
-    if (resolved === null || !samePath2(flavor, resolved, directory)) {
-      await dismantle(directory, { folder: created, link: null, target: null }).catch(() => {
-        return;
-      });
-      return acquireRefusal("runtime-folder-unusable", resolveError);
-    }
+    const { name, directory, folder: created, resolved, plain } = made;
     let linkStat = null;
     const spellings = [];
     if (target.link !== null) {
@@ -18802,7 +19739,7 @@ function createRunFolders(options) {
   async function clearLeftovers() {
     let prepared;
     try {
-      prepared = await prepare(false, []);
+      prepared = await place.prepare(false, []);
     } catch {
       return emptyClear("unexamined");
     }
@@ -18831,6 +19768,1434 @@ function protectedFolders(env = process.env, report = printOnce) {
   }
 }
 
+// service/beads-store.ts
+import { createHash as createHash14, randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+class Refused2 extends Error {
+  reason;
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+var missing = (error) => ["ENOENT", "ENOTDIR"].includes(codeOf(error));
+var busy = (d, error) => d.flavor === "win32" && ["EBUSY", "EPERM", "EACCES"].includes(codeOf(error));
+var GIT_FILE_BYTES2 = 16 * 1024;
+var MANIFEST_BYTES = 1024 * 1024;
+var LISTED_ENTRIES = BEADS_LIMITS.copyFiles * 4;
+var BEADS_SETTLE_MS = 25;
+var statKey = (s) => s === null ? "-" : `${s.size}:${s.dev}:${s.ino}:${s.ctimeNs}`;
+async function readSmall(d, base, parts, limit) {
+  let stat = null;
+  const got = await readConfined(d, base, parts, limit, "whole", (s) => {
+    stat = s;
+  });
+  if (got.state === "missing")
+    return got;
+  if (got.state === "refused")
+    return { state: "refused", linked: got.reason === "file-linked" };
+  const text = decodeText(got.bytes);
+  return text === null ? { state: "refused", linked: false } : { state: "read", text, key: statKey(stat) };
+}
+async function canonicalFolder(d, folder) {
+  if (!isSupportedDirectory(folder, d.flavor))
+    return null;
+  try {
+    const real = localCanonical(d.flavor, await d.realpath(folder));
+    return real !== null && (await d.lstat(real))?.kind === "directory" ? real : null;
+  } catch {
+    return null;
+  }
+}
+function namedPath(d, from, text) {
+  const P = pathOf(d.flavor);
+  const full = P.isAbsolute(text) ? P.normalize(text) : P.join(from, text);
+  const trimmed = full.length > 3 ? full.replace(/[\\/]+$/, "") : full;
+  return isSupportedDirectory(trimmed, d.flavor) ? trimmed : null;
+}
+async function mainCheckout(d, directory) {
+  const P = pathOf(d.flavor);
+  const git = await readSmall(d, directory, [".git"], GIT_FILE_BYTES2);
+  const pointer = git.state === "read" ? /^gitdir:[ \t]*(.+?)\s*$/m.exec(git.text) : null;
+  if (pointer === null)
+    return null;
+  const record = namedPath(d, directory, pointer[1]);
+  if (record === null)
+    return null;
+  const name = P.basename(record), worktrees = P.dirname(record), common = P.dirname(worktrees);
+  if (P.basename(worktrees) !== "worktrees" || P.basename(common) !== ".git" || !isRelativeFor(d.flavor, name))
+    return null;
+  const main = await canonicalFolder(d, P.dirname(common));
+  if (main === null || samePath(d.flavor, main, directory))
+    return null;
+  const back = await readSmall(d, main, [".git", "worktrees", name, "gitdir"], GIT_FILE_BYTES2);
+  if (back.state !== "read")
+    return null;
+  const named = namedPath(d, P.join(main, ".git", "worktrees", name), back.text.trim());
+  if (named === null || P.basename(named) !== ".git")
+    return null;
+  const worktree = await canonicalFolder(d, P.dirname(named));
+  return worktree !== null && samePath(d.flavor, worktree, directory) ? main : null;
+}
+async function hasBeadsFolder(d, directory) {
+  const has = async (folder) => await d.lstat(pathOf(d.flavor).join(folder, ".beads")) !== null;
+  if (await has(directory))
+    return true;
+  const main = await mainCheckout(d, directory);
+  return main !== null && await has(main);
+}
+var redirectLine = (text) => text.split(`
+`).map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#")) ?? null;
+function namedDatabase(text) {
+  try {
+    return JSON.parse(text)?.dolt_database;
+  } catch {
+    return;
+  }
+}
+async function choose(d, directory, main, listed) {
+  const P = pathOf(d.flavor);
+  const has = async (...parts) => await d.lstat(P.join(...parts)) !== null;
+  const own = P.join(directory, ".beads");
+  const ownEntry = await d.lstat(own);
+  const ownIsUsed = ownEntry !== null && (ownEntry.kind !== "directory" || await has(own, "redirect") || await has(own, "embeddeddolt") || await has(own, "dolt"));
+  const fromMain = main !== null && !ownIsUsed && await has(main, ".beads");
+  if (!fromMain && ownEntry === null)
+    return null;
+  const project = fromMain ? main : directory;
+  const start = P.join(project, ".beads");
+  const location = fromMain ? "main-checkout" : "project";
+  await requireFolder(d, start);
+  const redirect = await readSmall(d, start, ["redirect"], BEADS_LIMITS.redirectBytes);
+  if (redirect.state === "refused")
+    throw new Refused2(redirect.linked ? "store-linked" : "redirect-unusable");
+  const line = redirect.state === "read" ? redirectLine(redirect.text) : null;
+  const keys = [redirect.state === "read" ? redirect.key : "-"];
+  if (line === null)
+    return { beads: start, location, keys, expectedDatabase: undefined };
+  const target = namedPath(d, project, line);
+  if (target === null)
+    throw new Refused2("redirect-unusable");
+  let beads;
+  try {
+    const entry = await d.lstat(target);
+    if (entry !== null && (entry.kind === "link" || entry.reparse))
+      throw new Refused2("store-linked");
+    beads = entry?.kind === "directory" ? localCanonical(d.flavor, await d.realpath(target)) : null;
+  } catch (error) {
+    if (error instanceof Refused2)
+      throw error;
+    beads = null;
+  }
+  if (beads === null)
+    throw new Refused2("redirect-unusable");
+  const place = await locationOf(d, beads, directory, main, listed);
+  if (place === null)
+    throw new Refused2("store-outside-projects");
+  await requireFolder(d, beads);
+  const source = await readSmall(d, start, ["metadata.json"], BEADS_LIMITS.metadataBytes);
+  if (source.state === "refused")
+    throw new Refused2(source.linked ? "store-linked" : "redirect-unusable");
+  return { beads, location: place, keys: [...keys, source.state === "read" ? source.key : "-"], expectedDatabase: source.state === "read" ? namedDatabase(source.text) : undefined };
+}
+async function locationOf(d, beads, directory, main, listed) {
+  if (isInside2(d.flavor, beads, directory))
+    return "project";
+  if (main !== null && isInside2(d.flavor, beads, main))
+    return "main-checkout";
+  const parent = pathOf(d.flavor).dirname(beads);
+  for (const folder of listed.slice(0, BEADS_LIMITS.listedDirectories)) {
+    const real = await canonicalFolder(d, folder);
+    if (real !== null && samePath(d.flavor, real, parent))
+      return "listed-folder";
+  }
+  return null;
+}
+async function requireFolder(d, folder) {
+  let entry, real;
+  try {
+    entry = await d.lstat(folder);
+    real = entry === null ? null : localCanonical(d.flavor, await d.realpath(folder));
+  } catch {
+    throw new Refused2("beads-folder-unusable");
+  }
+  if (entry !== null && (entry.kind === "link" || entry.reparse))
+    throw new Refused2("store-linked");
+  if (entry === null || entry.kind !== "directory" || real === null || !samePath(d.flavor, real, folder))
+    throw new Refused2("beads-folder-unusable");
+  return entry;
+}
+async function readMetadata(d, beads) {
+  const file = await readSmall(d, beads, ["metadata.json"], BEADS_LIMITS.metadataBytes);
+  if (file.state === "refused" && file.linked)
+    throw new Refused2("store-linked");
+  if (file.state !== "read")
+    throw new Refused2("metadata-unusable");
+  let value;
+  try {
+    value = JSON.parse(file.text);
+  } catch {
+    throw new Refused2("metadata-unusable");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Refused2("metadata-unusable");
+  const { backend, dolt_mode: mode, dolt_database: database, project_id: projectId } = value;
+  if (backend !== "dolt" || mode !== "embedded")
+    throw new Refused2("store-not-embedded");
+  if (!isBeadsProjectId(projectId))
+    throw new Refused2("metadata-unusable");
+  if (!isBeadsDatabaseName(database))
+    throw new Refused2("database-name-refused");
+  return { projectId, database, key: file.key };
+}
+async function listContents(d, beads, beadsStat, database, keys) {
+  const P = pathOf(d.flavor);
+  const refused = (reason) => ({ state: "refused", reason });
+  const changed = (otherwise = "store-changing") => ({ state: "changed", otherwise });
+  try {
+    const base = await d.lstat(beads);
+    if (base === null || base.kind !== "directory" || base.reparse || !sameFile2(base, beadsStat))
+      return { state: "conflict" };
+    let folder = beads;
+    let stat = base;
+    for (const part of ["embeddeddolt", database, ".dolt", "noms"]) {
+      folder = P.join(folder, part);
+      const s = await d.lstat(folder);
+      if (s === null)
+        return refused("store-not-created");
+      if (s.kind === "link" || s.reparse)
+        return refused("store-linked");
+      if (s.kind !== "directory")
+        return refused("store-layout-unknown");
+      stat = s;
+    }
+    const files = [];
+    let bytes = 0;
+    let entries = 0;
+    const visit = async (where, directory, before) => {
+      const names = new Set;
+      let older = false;
+      for await (const entry of d.entries(directory, before)) {
+        if (++entries > LISTED_ENTRIES)
+          return refused("store-too-many-files");
+        if (where === "noms" && entry.name === "oldgen")
+          older = true;
+        else if (isBeadsStoreFileName(entry.name)) {
+          names.add(entry.name);
+          if (files.length + names.size > BEADS_LIMITS.copyFiles)
+            return refused("store-too-many-files");
+        } else if (!isBeadsSkippedFileName(entry.name))
+          return refused("store-layout-unknown");
+        else if (isMacStrayFileName(entry.name)) {
+          const kind = entry.kind === "unknown" ? (await d.lstat(P.join(directory, entry.name)))?.kind ?? "file" : entry.kind;
+          if (kind !== "file")
+            return refused(kind === "link" ? "store-linked" : "store-layout-unknown");
+        }
+      }
+      const after = await d.lstat(directory);
+      if (after === null || !sameFile2(after, before))
+        return changed();
+      for (const name of [...names].sort()) {
+        const s = await d.lstat(P.join(directory, name));
+        if (s === null)
+          return changed();
+        if (s.kind === "link" || s.reparse || s.kind === "file" && s.nlink > 1n)
+          return refused("store-linked");
+        if (s.kind !== "file")
+          return refused("store-layout-unknown");
+        if (s.ino === 0n || !Number.isSafeInteger(s.size))
+          return refused("store-unreadable");
+        bytes += s.size;
+        if (bytes > BEADS_LIMITS.copyBytes)
+          return refused("store-too-large");
+        files.push({ folder: where, name, size: s.size, stat: s });
+      }
+      if (!older)
+        return null;
+      const inner = P.join(directory, "oldgen");
+      const s = await d.lstat(inner);
+      if (s === null)
+        return changed();
+      if (s.kind === "link" || s.reparse)
+        return refused("store-linked");
+      return s.kind === "directory" ? visit("oldgen", inner, s) : refused("store-layout-unknown");
+    };
+    const problem = await visit("noms", folder, stat);
+    if (problem !== null)
+      return problem;
+    const current = files.filter((file) => file.folder === "noms");
+    if (files.length === 0)
+      return refused("store-not-created");
+    if (!current.some((file) => file.name === "manifest"))
+      return changed("store-layout-unknown");
+    const mark = createHash14("sha256").update(JSON.stringify([...keys, ...files.map((file) => `${file.folder}/${file.name}:${statKey(file.stat)}`)])).digest("hex");
+    return { state: "listed", files, bytes, mark };
+  } catch (error) {
+    return missing(error) || codeOf(error) === "ESTALE" ? changed() : busy(d, error) ? changed("store-unreadable") : refused(codeOf(error) === "ELOOP" ? "store-linked" : "store-unreadable");
+  }
+}
+var inMemory = (stat, bytes) => ({
+  stat: async () => stat,
+  path: async () => null,
+  close: async () => {
+    return;
+  },
+  async read(buffer, position) {
+    const part = bytes.subarray(position, position + buffer.length);
+    buffer.set(part);
+    return part.length;
+  }
+});
+async function openFile(d, beads, database, file) {
+  const parts = ["embeddeddolt", database, ".dolt", "noms", ...file.folder === "oldgen" ? ["oldgen"] : [], file.name];
+  const found = await locate(d, beads, parts, "file");
+  if (!found.ok) {
+    if ("missing" in found.failure)
+      return { state: "changed", otherwise: "store-changing" };
+    return found.failure.reason === "file-linked" ? { state: "refused", reason: "store-linked" } : { state: "changed", otherwise: "store-unreadable" };
+  }
+  let taken = null;
+  const take = file.name !== "manifest" || file.size > MANIFEST_BYTES ? undefined : async (handle) => {
+    const buffer = new Uint8Array(file.size + 1);
+    let n = 0;
+    for (let got = 1;got > 0 && n < buffer.length; n += got)
+      got = await handle.read(buffer.subarray(n), n);
+    taken = buffer.subarray(0, n);
+  };
+  const opened = await openLocated(d, beads, parts, found, take);
+  if (opened.ok) {
+    if (sameFile2(opened.stat, file.stat) && opened.stat.size === file.size)
+      return { state: "open", handle: taken === null ? opened.handle : inMemory(opened.stat, taken) };
+    await opened.handle.close();
+    return { state: "changed", otherwise: "store-changing" };
+  }
+  if (opened.why === "hard-linked")
+    return { state: "refused", reason: "store-linked" };
+  if (opened.why !== "error" || missing(opened.error))
+    return { state: "changed", otherwise: "store-changing" };
+  if (codeOf(opened.error) === "ELOOP")
+    return { state: "refused", reason: "store-linked" };
+  return busy(d, opened.error) ? { state: "changed", otherwise: "store-unreadable" } : { state: "refused", reason: "store-unreadable" };
+}
+var sameToken = (a, b) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual3(x, y);
+};
+function createBeadsStores(options = {}) {
+  const d = options.dialect ?? nodeDialect();
+  const key = options.key ?? randomBytes5(32);
+  if (key.length < 16)
+    throw new RangeError("key");
+  const P = pathOf(d.flavor);
+  const spelled = (value) => d.flavor === "win32" ? value.toLowerCase() : value;
+  async function look(request) {
+    if (!isSupportedDirectory(request.directory, d.flavor))
+      return { state: "invalid" };
+    const listed = request.listed ?? [];
+    try {
+      let directory;
+      try {
+        directory = localCanonical(d.flavor, await d.realpath(request.directory));
+      } catch (error) {
+        if (missing(error))
+          return { state: "none" };
+        throw error;
+      }
+      if (directory === null)
+        return { state: "invalid" };
+      const root = await d.lstat(directory);
+      if (root === null || root.kind !== "directory")
+        return { state: "none" };
+      const main = await mainCheckout(d, directory);
+      const chosen = await choose(d, directory, main, listed);
+      if (chosen === null)
+        return { state: "none" };
+      const { beads, location } = chosen;
+      const beadsStat = await requireFolder(d, beads);
+      const metadata = await readMetadata(d, beads);
+      const { database } = metadata;
+      if (typeof chosen.expectedDatabase === "string" && chosen.expectedDatabase !== "" && chosen.expectedDatabase !== database)
+        return { state: "refused", reason: "redirect-unusable" };
+      const id = {
+        token: keyedToken(key, ["beads-store", 1, spelled(directory), identityOf(root), spelled(beads), identityOf(beadsStat)]),
+        projectId: metadata.projectId,
+        database
+      };
+      const keys = [...chosen.keys, metadata.key];
+      return { state: "ready", seen: { id, location, beads, beadsStat, keys, folders: [...new Set([directory, ...main === null ? [] : [main], P.dirname(beads)])] } };
+    } catch (error) {
+      return { state: "refused", reason: error instanceof Refused2 ? error.reason : "beads-folder-unusable" };
+    }
+  }
+  async function find(request) {
+    const own = { directory: request.directory, listed: [...request.listed ?? []] };
+    const first = await look(own);
+    if (first.state !== "ready")
+      return first;
+    const { id, location, folders } = first.seen;
+    const matches = (other) => sameToken(id.token, other.token) && id.projectId === other.projectId && id.database === other.database;
+    const contents = async () => {
+      const again = await look(own);
+      if (again.state === "refused")
+        return again;
+      if (again.state !== "ready" || !matches(again.seen.id))
+        return { state: "conflict" };
+      return listContents(d, again.seen.beads, again.seen.beadsStat, id.database, again.seen.keys);
+    };
+    return { state: "ready", store: {
+      id,
+      location,
+      folders,
+      matches,
+      contents,
+      async stillCurrent() {
+        const again = await look(own);
+        return again.state === "ready" && matches(again.seen.id);
+      },
+      async mark() {
+        let last = "store-changing";
+        for (let n = 0;n < BEADS_LIMITS.copyAttempts; n++) {
+          const seen = await contents();
+          if (seen.state === "listed")
+            return { ok: true, mark: seen.mark };
+          if (seen.state !== "changed")
+            return { ok: false, reason: seen.state === "conflict" ? "conflict" : seen.reason };
+          last = seen.otherwise;
+          if (n + 1 < BEADS_LIMITS.copyAttempts)
+            await new Promise((resolve) => setTimeout(resolve, BEADS_SETTLE_MS * (n + 1)));
+        }
+        return { ok: false, reason: last };
+      },
+      open: (file) => openFile(d, first.seen.beads, id.database, file)
+    } };
+  }
+  return { find };
+}
+
+// service/beads-copy.ts
+import { constants as constants7, promises as fsp4 } from "node:fs";
+var BEADS_COPY_DIAGNOSTICS = ["unexpected-folder", "not-a-run-folder", "entry-busy", "entry-not-removed", "name-not-pattern", "not-exited"];
+var BEADS_COPIES_AT_ONCE = 2;
+function nodeBeadsCopyFs() {
+  return {
+    ...nodeRunFs(),
+    async create(file) {
+      const handle = await fsp4.open(file, constants7.O_WRONLY | constants7.O_CREAT | constants7.O_EXCL | (constants7.O_NOFOLLOW ?? 0), 384);
+      return {
+        async write(bytes) {
+          for (let at = 0;at < bytes.length; )
+            at += (await handle.write(bytes, at)).bytesWritten;
+        },
+        close: () => handle.close()
+      };
+    }
+  };
+}
+var nothing = () => null;
+var folders2 = (known) => (name) => Object.hasOwn(known, name) ? known[name] : null;
+var database = folders2({ ".dolt": folders2({ noms: folders2({ oldgen: nothing }), temptf: nothing }) });
+var databases = (name) => isBeadsDatabaseName(name) ? database : null;
+var RUN_LAYOUT = folders2({
+  [BEADS_RUN_FOLDER.storeName]: folders2({ embeddeddolt: databases }),
+  [BEADS_RUN_FOLDER.homeName]: folders2({ ".dolt": nothing, AppData: folders2({ Roaming: nothing, Local: nothing }) }),
+  [BEADS_RUN_FOLDER.workName]: nothing,
+  [BEADS_RUN_FOLDER.temporaryName]: nothing
+});
+var CHUNK_BYTES = 1024 * 1024;
+var REMOVAL_ATTEMPTS = 4;
+var CLEAR_BUDGET_MS2 = 2000;
+var MAX_LEFTOVERS_EXAMINED2 = 1000;
+var NEUTRAL_REPO_STATE = `{"head":"refs/heads/main","remotes":{},"backups":{},"branches":{}}
+`;
+
+class Ended extends Error {
+  reason;
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+function createBeadsCopies(options) {
+  const fs = options.fs ?? nodeBeadsCopyFs();
+  const place = createRuntimePlace(fs, options.environment, BEADS_RUN_FOLDER.parentName, options.random);
+  const P = pathOf4(fs.flavor);
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const budget = options.clearBudgetMs ?? CLEAR_BUDGET_MS2;
+  const observe = (event) => {
+    try {
+      options.observe?.(event);
+    } catch {}
+  };
+  const ending = new AbortController;
+  const working = new Set;
+  const held = new Set;
+  const unfinished = new Set;
+  let places = BEADS_COPIES_AT_ONCE;
+  const queue = [];
+  const givePlace = () => {
+    const next = queue.shift();
+    if (next === undefined)
+      places++;
+    else
+      next();
+  };
+  function takePlace(stop) {
+    if (stop.aborted)
+      return Promise.resolve(false);
+    if (places > 0) {
+      places--;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const enter = () => {
+        stop.removeEventListener("abort", leave);
+        resolve(true);
+      };
+      const leave = () => {
+        queue.splice(queue.indexOf(enter), 1);
+        resolve(false);
+      };
+      queue.push(enter);
+      stop.addEventListener("abort", leave, { once: true });
+    });
+  }
+  async function step(act) {
+    for (let n = 1;; n++) {
+      try {
+        await act();
+        return null;
+      } catch (error) {
+        const code = codeOf2(error);
+        if (code === "ENOENT")
+          return null;
+        if (!busyCodes(fs.flavor).includes(code))
+          return "entry-not-removed";
+        if (n >= REMOVAL_ATTEMPTS)
+          return "entry-busy";
+        await sleep(25 * n);
+      }
+    }
+  }
+  async function unlinkEntry(file, kind) {
+    try {
+      await fs.unlink(file);
+    } catch (error) {
+      if (fs.flavor !== "win32" || kind !== "link" || codeOf2(error) === "ENOENT")
+        throw error;
+      await fs.rmdir(file);
+    }
+  }
+  async function empty(directory, before, layout) {
+    const names = await fs.readdir(directory);
+    const after = await fs.lstat(directory);
+    if (after === null)
+      return null;
+    if (after.kind !== "directory" || !sameEntry(after, before))
+      return "not-a-run-folder";
+    let left = null;
+    for (const name of names) {
+      const file = P.join(directory, name);
+      const entry = await fs.lstat(file);
+      if (entry === null)
+        continue;
+      let problem;
+      if (entry.kind !== "directory")
+        problem = await step(() => unlinkEntry(file, entry.kind));
+      else {
+        const inner = entry.reparse ? null : layout(name);
+        problem = inner === null ? "unexpected-folder" : await empty(file, entry, inner) ?? await step(() => fs.rmdir(file));
+      }
+      left ??= problem;
+    }
+    return left;
+  }
+  async function dismantle(directory, created) {
+    const left = (diagnostic) => ({ removed: false, diagnostic });
+    try {
+      const folder = await fs.lstat(directory);
+      if (folder === null)
+        return { removed: true, diagnostic: null };
+      if (folder.kind !== "directory" || folder.reparse || created !== null && !sameEntry(folder, created))
+        return left("not-a-run-folder");
+      const problem = await empty(directory, folder, RUN_LAYOUT) ?? await step(() => fs.rmdir(directory));
+      return problem === null ? { removed: true, diagnostic: null } : left(problem);
+    } catch {
+      return left("entry-not-removed");
+    }
+  }
+  async function discard(made) {
+    const removal = await dismantle(made.directory, made.created);
+    if (removal.diagnostic === "entry-busy" || removal.diagnostic === "entry-not-removed")
+      unfinished.add(made);
+    else
+      unfinished.delete(made);
+    if (removal.diagnostic !== null)
+      observe({ kind: "left", diagnostic: removal.diagnostic });
+    return removal;
+  }
+  const discardUnfinished = async () => {
+    for (const made of [...unfinished])
+      await discard(made);
+  };
+  let clearedOnce = null;
+  let clearWaitSpent = false;
+  async function clearPass(runs) {
+    let names;
+    try {
+      names = (await fs.readdir(runs)).sort();
+    } catch {
+      return { state: "unexamined", cleared: 0, left: [] };
+    }
+    const result = { state: names.length > MAX_LEFTOVERS_EXAMINED2 ? "capped" : "examined", cleared: 0, left: [] };
+    for (const name of names.slice(0, MAX_LEFTOVERS_EXAMINED2)) {
+      try {
+        const directory = P.join(runs, name);
+        const s = await fs.lstat(directory);
+        if (s === null || !(now() - s.mtimeMs > BEADS_RUN_FOLDER.clearAfterMs))
+          continue;
+        if (!isRunFolderName(name)) {
+          result.left.push({ name, diagnostic: "name-not-pattern" });
+          continue;
+        }
+        const removal = await dismantle(directory, s);
+        if (removal.removed)
+          result.cleared++;
+        else
+          result.left.push({ name, diagnostic: removal.diagnostic ?? "entry-not-removed" });
+      } catch {
+        result.left.push({ name, diagnostic: "entry-not-removed" });
+      }
+    }
+    return result;
+  }
+  async function clearFirst(runs) {
+    clearedOnce ??= clearPass(runs).then((result) => {
+      if (result.state === "unexamined")
+        clearedOnce = null;
+      observe({ kind: "cleared", result });
+    });
+    if (clearWaitSpent)
+      return;
+    let timer;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(true), budget);
+    });
+    clearWaitSpent = await Promise.race([clearedOnce.then(() => false), late]);
+    clearTimeout(timer);
+  }
+  async function makeFolder(store) {
+    let prepared;
+    try {
+      prepared = await place.prepare(true, store.folders);
+    } catch {
+      throw new Ended("runtime-folder-unusable");
+    }
+    if (prepared.state !== "ready")
+      throw new Ended(prepared.state === "refused" ? prepared.reason : "runtime-folder-unusable");
+    await clearFirst(prepared.runs);
+    await discardUnfinished();
+    const run = await place.makeRun(prepared.runs);
+    if (!run.ok) {
+      if (run.created !== null)
+        await dismantle(run.created.directory, run.created.folder);
+      throw new Ended("runtime-folder-unusable");
+    }
+    const made = { directory: run.resolved, created: run.folder };
+    const at = (name) => P.join(run.resolved, name);
+    const inner = { store: at(BEADS_RUN_FOLDER.storeName), home: at(BEADS_RUN_FOLDER.homeName), work: at(BEADS_RUN_FOLDER.workName), tmp: at(BEADS_RUN_FOLDER.temporaryName) };
+    const appData = P.join(inner.home, "AppData");
+    const more = fs.flavor === "win32" ? [appData, P.join(appData, "Roaming"), P.join(appData, "Local")] : [];
+    try {
+      for (const folder of [...Object.values(inner), ...more])
+        await fs.mkdir(folder, 448);
+    } catch {
+      await discard(made);
+      throw new Ended("copy-failed");
+    }
+    return { ...made, inner };
+  }
+  const ours = async (act) => {
+    try {
+      return await act();
+    } catch {
+      throw new Ended("copy-failed");
+    }
+  };
+  const writeText = (file, text) => ours(async () => {
+    const out = await fs.create(file);
+    try {
+      await out.write(Buffer.from(text));
+    } finally {
+      await out.close();
+    }
+  });
+  async function copyFile(store, file, target, buffer, check) {
+    const source = await store.open(file);
+    if (source.state === "changed")
+      return source.otherwise;
+    if (source.state !== "open")
+      throw new Ended(source.state === "conflict" ? "conflict" : source.reason);
+    try {
+      const out = await ours(() => fs.create(target));
+      let at = 0;
+      try {
+        while (at <= file.size) {
+          check();
+          let got;
+          try {
+            got = await source.handle.read(buffer.subarray(0, Math.min(buffer.length, file.size + 1 - at)), at);
+          } catch (error) {
+            if (fs.flavor === "win32" && busyCodes("win32").includes(codeOf2(error)))
+              return "store-unreadable";
+            throw new Ended("store-unreadable");
+          }
+          if (got <= 0)
+            break;
+          at += got;
+          if (at > file.size)
+            return "store-changing";
+          await ours(() => out.write(buffer.subarray(0, got)));
+        }
+      } finally {
+        await ours(() => out.close());
+      }
+      return at === file.size ? null : "store-changing";
+    } finally {
+      await source.handle.close();
+    }
+  }
+  async function fill(store, data, check) {
+    const buffer = new Uint8Array(CHUNK_BYTES);
+    const noms = P.join(data, "noms"), oldgen = P.join(noms, "oldgen");
+    let last = "store-changing";
+    for (let n = 1;n <= BEADS_LIMITS.copyAttempts; n++) {
+      if (n > 1)
+        await sleep(BEADS_SETTLE_MS * (n - 1));
+      check();
+      const before = await store.contents();
+      if (before.state === "conflict")
+        throw new Ended("conflict");
+      if (before.state === "refused")
+        throw new Ended(before.reason);
+      if (before.state === "changed") {
+        last = before.otherwise;
+        continue;
+      }
+      const partial = await ours(() => fs.lstat(noms));
+      if (partial !== null && (partial.kind !== "directory" || await ours(() => empty(noms, partial, folders2({ oldgen: nothing }))) !== null))
+        throw new Ended("copy-failed");
+      await ours(async () => {
+        if (partial === null)
+          await fs.mkdir(noms, 448);
+        await fs.mkdir(oldgen, 448);
+      });
+      let problem = null;
+      for (const file of before.files) {
+        problem = await copyFile(store, file, P.join(file.folder === "oldgen" ? oldgen : noms, file.name), buffer, check);
+        if (problem !== null)
+          break;
+      }
+      if (problem === null) {
+        const after = await store.contents();
+        if (after.state === "conflict")
+          throw new Ended("conflict");
+        if (after.state === "refused")
+          throw new Ended(after.reason);
+        if (after.state === "listed" && after.mark === before.mark)
+          return before.mark;
+        problem = after.state === "changed" ? after.otherwise : "store-changing";
+      }
+      last = problem;
+    }
+    throw new Ended(last);
+  }
+  async function writeCopy(store, beads, check) {
+    const { database: name, projectId } = store.id;
+    let data = beads;
+    for (const part of ["embeddeddolt", name, ".dolt"]) {
+      data = P.join(data, part);
+      await ours(() => fs.mkdir(data, 448));
+    }
+    const mark = await fill(store, data, check);
+    await writeText(P.join(beads, "metadata.json"), `${JSON.stringify({ database: "dolt", backend: "dolt", dolt_mode: "embedded", dolt_database: name, project_id: projectId })}
+`);
+    await writeText(P.join(beads, "config.yaml"), "");
+    await writeText(P.join(data, "repo_state.json"), NEUTRAL_REPO_STATE);
+    check();
+    return mark;
+  }
+  function share(made, unchanged, removed = () => {
+    return;
+  }) {
+    const { inner } = made;
+    const environment = Object.freeze({
+      HOME: inner.home,
+      BEADS_DIR: inner.store,
+      ...fs.flavor === "win32" ? {
+        USERPROFILE: inner.home,
+        APPDATA: P.join(inner.home, "AppData", "Roaming"),
+        LOCALAPPDATA: P.join(inner.home, "AppData", "Local"),
+        TEMP: inner.tmp,
+        TMP: inner.tmp
+      } : { TMPDIR: inner.tmp }
+    });
+    let users = 0;
+    let gone = () => {
+      return;
+    };
+    const life = new Promise((resolve) => {
+      gone = resolve;
+    });
+    held.add(life);
+    const hold = () => {
+      users++;
+      let ended = null;
+      return () => ended ??= (async () => {
+        if (--users > 0)
+          return { removed: false, diagnostic: null };
+        try {
+          return await discard(made);
+        } finally {
+          held.delete(life);
+          gone();
+          removed();
+        }
+      })();
+    };
+    const release = hold();
+    return {
+      release,
+      async acquire() {
+        if (users === 0 || ending.signal.aborted)
+          return { ok: false, reason: "copy-failed" };
+        const end = hold();
+        return { ok: true, run: {
+          directory: inner.work,
+          environment,
+          unchanged,
+          release: async (commandExited) => commandExited === true ? end() : { removed: false, diagnostic: "not-exited" }
+        } };
+      }
+    };
+  }
+  async function bounded(signal, work) {
+    const stop = signal === undefined ? ending.signal : AbortSignal.any([signal, ending.signal]);
+    const why = () => signal?.aborted ? "request-timed-out" : "copy-failed";
+    if (stop.aborted)
+      return { ok: false, reason: why() };
+    const check = () => {
+      if (stop.aborted)
+        throw new Ended(why());
+    };
+    const task = work(check, stop).then((value) => ({ ok: true, value }), (error) => ({ ok: false, reason: error instanceof Ended ? error.reason : "copy-failed" }));
+    const track = (promise) => {
+      working.add(promise);
+      promise.finally(() => working.delete(promise));
+    };
+    track(task);
+    let onStop = () => {
+      return;
+    };
+    const stopped = new Promise((resolve) => {
+      onStop = () => resolve(null);
+    });
+    stop.addEventListener("abort", onStop, { once: true });
+    const outcome = await Promise.race([task, stopped]);
+    stop.removeEventListener("abort", onStop);
+    if (outcome !== null)
+      return outcome;
+    track(task.then((late) => late.ok ? late.value.release() : undefined));
+    return { ok: false, reason: why() };
+  }
+  return {
+    async copy(store, signal) {
+      const result = await bounded(signal, async (check, stop) => {
+        if (!await takePlace(stop)) {
+          check();
+          throw new Ended("copy-failed");
+        }
+        let made = null;
+        try {
+          made = await makeFolder(store);
+          check();
+          const mark = await writeCopy(store, made.inner.store, check);
+          return { ...share(made, () => store.stillCurrent(), givePlace), mark };
+        } catch (error) {
+          try {
+            if (made !== null)
+              await discard(made);
+          } finally {
+            givePlace();
+          }
+          throw error;
+        }
+      });
+      return result.ok ? { ok: true, copy: result.value } : result;
+    },
+    async blank(store, signal) {
+      const result = await bounded(signal, async () => share(await makeFolder(store), async () => true));
+      return result.ok ? { ok: true, folder: result.value } : result;
+    },
+    async clearLeftovers() {
+      let prepared;
+      try {
+        prepared = await place.prepare(false, []);
+      } catch {
+        return { state: "unexamined", cleared: 0, left: [] };
+      }
+      return prepared.state === "ready" ? clearPass(prepared.runs) : { state: prepared.state === "absent" ? "absent" : "unexamined", cleared: 0, left: [] };
+    },
+    async shutdown() {
+      ending.abort();
+      await Promise.allSettled([...working]);
+      await Promise.all([...held]);
+      await discardUnfinished();
+    }
+  };
+}
+
+// service/beads-cli.ts
+var BD = { name: "bd", packageName: "@beads/bd", isTested: isBeadsRelease, nativeFile: (platform) => platform === "windows" ? "bin/bd.exe" : "bin/bd" };
+var createBeadsResolver = (options = {}) => createToolResolver(BD, options);
+var BEADS_WINDOWS_PASSED = ["SystemRoot", "SystemDrive", "windir"];
+var BEADS_RUNNER_LIMITS = {
+  deadlineMs: BEADS_LIMITS.commandDeadlineMs,
+  outputBytes: BEADS_LIMITS.commandOutputBytes,
+  concurrent: 2,
+  ...STOP_LIMITS
+};
+var SCHEMA_MISMATCH_TEXT = "schema version mismatch: database is at v";
+var FAILED_VERSION_MS2 = 30000;
+var VERSION_CACHE = 32;
+function createBeadsCommands(options = {}) {
+  const platform = options.platform ?? (process.platform === "win32" ? "windows" : "posix");
+  const observe = (event) => {
+    try {
+      options.observe?.(event);
+    } catch {}
+  };
+  const runner = createProcessRunner({
+    platform,
+    env: options.env ?? process.env,
+    resolver: options.resolver ?? createBeadsResolver(),
+    programs: ["bd"],
+    passed: platform === "windows" ? BEADS_WINDOWS_PASSED : [],
+    switches: BEADS_ENVIRONMENT,
+    reportsError: () => false,
+    limits: { ...BEADS_RUNNER_LIMITS, ...options.limits },
+    spawn: options.spawn,
+    killGroup: options.killGroup,
+    stopFs: options.stopFs,
+    resolvePath: options.resolvePath,
+    observe
+  });
+  const execute = (prepared, command, folder, parse, signal) => runner.execute({
+    prepared,
+    args: BEADS_COMMANDS[command],
+    signal,
+    environment: (run) => run.environment,
+    acquire: () => folder.acquire(),
+    errorText: { text: SCHEMA_MISMATCH_TEXT, reason: "store-schema-mismatch" },
+    parse: (text) => text,
+    map: async (text) => parse(text)
+  });
+  const verdicts = new Map;
+  const flights = new Map;
+  async function askVersion(prepared, blank) {
+    const made = await blank();
+    if (!made.ok)
+      return made.reason === "conflict" ? { kind: "conflict" } : made.reason === "request-timed-out" ? { kind: "ended" } : { kind: "refused", reason: made.reason, version: null };
+    let outcome;
+    try {
+      outcome = await execute(prepared, "version", made.folder, (text) => ({ ok: true, value: checkBdVersion(parseBdVersion(text)) }));
+    } finally {
+      await made.folder.release();
+    }
+    if (runner.closing())
+      return { kind: "ended" };
+    if (outcome.kind === "conflict")
+      return outcome;
+    if (outcome.kind === "unsupported")
+      return { kind: "refused", reason: outcome.reason, version: null };
+    const verdict = outcome.kind === "ok" ? outcome.value : { ok: false, reason: "version-check-failed", version: null };
+    const failed = !verdict.ok && verdict.reason === "version-check-failed";
+    if (failed)
+      observe({ kind: "version-check-failed" });
+    const key = prepared.resolved.fingerprint;
+    verdicts.delete(key);
+    if (verdicts.size >= VERSION_CACHE)
+      verdicts.delete(verdicts.keys().next().value);
+    verdicts.set(key, { verdict, expires: failed ? performance.now() + FAILED_VERSION_MS2 : Infinity });
+    return verdict;
+  }
+  async function verdictOf(prepared, blank, signal) {
+    const key = prepared.resolved.fingerprint;
+    for (;; ) {
+      if (signal.aborted || runner.closing())
+        return { kind: "ended" };
+      const known = verdicts.get(key);
+      if (known !== undefined && known.expires > performance.now())
+        return known.verdict;
+      const running = flights.get(key);
+      const flight = running ?? askVersion(prepared, blank).finally(() => {
+        flights.delete(key);
+      });
+      if (running === undefined)
+        flights.set(key, flight);
+      const result = await new Promise((resolve, reject) => {
+        const onAbort = () => resolve({ kind: "ended" });
+        signal.addEventListener("abort", onAbort, { once: true });
+        flight.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      });
+      if (running === undefined || "ok" in result)
+        return result;
+    }
+  }
+  async function readAll(bd, copy, signal) {
+    const reasons = [];
+    let reads = null;
+    let end = null;
+    const next = async (command, parse) => {
+      const outcome = await execute(bd.prepared, command, copy, parse, signal);
+      if (outcome.kind === "ok")
+        return outcome.value;
+      if (outcome.kind === "conflict")
+        end = outcome;
+      else if (outcome.kind === "unsupported")
+        end = { kind: "refused", reason: outcome.reason };
+      else if (command === "statuses")
+        reasons.push("statuses-unread");
+      else
+        reasons.push(signal.aborted ? "request-timed-out" : outcome.reason);
+      return null;
+    };
+    const issues = await next("list", parseBdList);
+    if (issues !== null) {
+      const ready = await next("ready", parseBdReady);
+      const blocked = ready && await next("blocked", parseBdBlocked);
+      const statuses = blocked && await next("statuses", parseBdStatuses);
+      reads = { issues, ready, blocked, statuses };
+    }
+    return end ?? { kind: "read", reading: { reads, reasons } };
+  }
+  return {
+    async check({ excluded, blank, signal }) {
+      const prepared = await runner.prepare(excluded);
+      if (signal.aborted || runner.closing())
+        return { kind: "ended" };
+      if (!prepared.ok) {
+        const { reason, version } = prepared.outcome;
+        return { kind: "refused", reason, version: reason === "version-not-tested" ? version ?? null : null };
+      }
+      const verdict = await verdictOf(prepared.value, blank, signal);
+      if ("kind" in verdict)
+        return verdict;
+      if (!verdict.ok)
+        return { kind: "refused", reason: verdict.reason, version: verdict.version };
+      return { kind: "ok", bd: { version: verdict.version, prepared: prepared.value } };
+    },
+    read: ({ bd, copy, signal }) => readAll(bd, copy, AbortSignal.any([signal, AbortSignal.timeout(options.requestDeadlineMs ?? BEADS_LIMITS.requestDeadlineMs)])),
+    drain: () => runner.drain(),
+    shutdown: () => runner.shutdown()
+  };
+}
+
+// service/beads-model.ts
+var closed = (issue) => issue.statusName === "closed";
+var holdsBack = (link) => link.role === "blocks" || link.role === "conditional" || link.role === "waits-for";
+var NONE = [];
+function familyOf(issues) {
+  const indexOf = new Map(issues.map((issue, index) => [issue.facts.id, index]));
+  const children = issues.map(() => NONE);
+  const hasParent = new Uint8Array(issues.length);
+  issues.forEach((issue, index) => {
+    for (const parent of issue.parents) {
+      const at = indexOf.get(parent);
+      if (at === undefined)
+        continue;
+      hasParent[index] = 1;
+      if (children[at] === NONE)
+        children[at] = [index];
+      else
+        children[at].push(index);
+    }
+  });
+  return { issues, indexOf, children, hasParent };
+}
+function walker({ children, issues }) {
+  const seen = new Int32Array(issues.length), queue = new Int32Array(issues.length);
+  let round = 1;
+  return {
+    queue,
+    begin() {
+      round += 1;
+    },
+    below(start, limit = Infinity) {
+      if (seen[start] === round)
+        return 0;
+      seen[start] = round;
+      queue[0] = start;
+      let length = 1;
+      for (let at = 0;at < length && length <= limit; at += 1) {
+        for (const child of children[queue[at]]) {
+          if (seen[child] === round)
+            continue;
+          seen[child] = round;
+          queue[length++] = child;
+        }
+      }
+      return length;
+    }
+  };
+}
+var statesOf = (reads, reasons, now) => classifyBeads(reasons.some(withdrawsReadiness) ? { ...reads, ready: null, blocked: null } : reads, now);
+function unreadBeadsReply(route, store) {
+  const completeness = beadsCompleteness(store.state === "refused" ? [store.reason] : []);
+  return route === "roots" ? { store, roots: [], loose: null, completeness } : { store, result: { state: "not-read" }, completeness };
+}
+function beadsRootsReply(store, reading, wanted, now) {
+  const { reads } = reading;
+  if (reads === null)
+    return { store, roots: [], loose: null, completeness: beadsCompleteness(reading.reasons) };
+  const family = familyOf(reads.issues), { issues, children, hasParent } = family;
+  const states = statesOf(reads, reading.reasons, now);
+  const withdrawn = reading.reasons.some(withdrawsReadiness);
+  const reasons = new Set(reading.reasons);
+  const tops = [], listed = [];
+  let loose = 0, reached = 0, found = 0;
+  const walk = walker(family);
+  walk.begin();
+  issues.forEach((issue, index) => {
+    if (hasParent[index])
+      return;
+    if (children[index].length === 0 && issue.typeName !== "epic") {
+      loose += 1;
+      return;
+    }
+    tops.push(index);
+    reached += walk.below(index);
+    if (closed(issue) !== wanted.closed)
+      return;
+    found += 1;
+    if (listed.length < BEADS_LIMITS.rootsPerReply)
+      listed.push(index);
+  });
+  if (found > listed.length)
+    reasons.add("too-many-roots");
+  if (reached + loose < issues.length)
+    reasons.add("parent-cycle");
+  const roots = listed.map((index) => {
+    walk.begin();
+    const length = walk.below(index);
+    let done = 0, ready = 0;
+    for (let at = 1;at < length; at += 1) {
+      const issue = issues[walk.queue[at]];
+      if (closed(issue))
+        done += 1;
+      else if (states.get(issue.facts.id).state === "ready")
+        ready += 1;
+    }
+    const issue = issues[index];
+    return { issue: { ...issue.facts, outside: false, readiness: states.get(issue.facts.id) }, descendants: length - 1, closed: done, ready: withdrawn ? null : ready };
+  });
+  const reply = { store, roots, loose, completeness: beadsCompleteness(reasons) };
+  if (beadsReplyFits(reply))
+    return reply;
+  return { store, roots: [], loose, completeness: beadsCompleteness([...reasons, "reply-too-large"]) };
+}
+function beadsGraphReply(store, reading, root, now) {
+  const { reads, reasons } = reading;
+  const reply = (result, ...more) => ({ store, result, completeness: beadsCompleteness([...reasons, ...more]) });
+  if (reads === null)
+    return reply({ state: "not-read" });
+  const family = familyOf(reads.issues), { issues, indexOf } = family;
+  const start = indexOf.get(root);
+  if (start === undefined)
+    return reply({ state: reasons.some(withdrawsReadiness) ? "not-read" : "root-not-listed" });
+  const tooLarge = () => reply({ state: "not-read" }, "root-too-large");
+  const walk = walker(family);
+  const count = walk.below(start, BEADS_LIMITS.issuesPerRoot);
+  if (count > BEADS_LIMITS.issuesPerRoot)
+    return tooLarge();
+  const inside = new Set(walk.queue.subarray(0, count));
+  const states = statesOf(reads, reasons, now);
+  const shown = new Set(inside);
+  const show = (id) => {
+    const at = indexOf.get(id);
+    if (at !== undefined)
+      shown.add(at);
+  };
+  for (const index of inside) {
+    const issue = issues[index];
+    for (const link of issue.links)
+      if (holdsBack(link))
+        show(link.to);
+    const state = states.get(issue.facts.id);
+    if (state.state === "waiting")
+      for (const wait of state.waits) {
+        if ("issue" in wait)
+          show(wait.issue);
+        if (wait.through !== null)
+          show(wait.through);
+      }
+    if (shown.size > BEADS_LIMITS.issuesPerRoot)
+      return tooLarge();
+  }
+  const graph = { root, issues: [], links: [] };
+  const target = (to) => {
+    const at = indexOf.get(to);
+    if (at !== undefined)
+      return inside.has(at) ? "inside" : "outside";
+    return isOtherProjectRef(to) ? "other-project" : "not-listed";
+  };
+  for (const index of [...shown].sort((a, b) => a - b)) {
+    const { facts, links } = issues[index], outside = !inside.has(index);
+    graph.issues.push({ ...facts, outside, readiness: states.get(facts.id) });
+    for (const link of links) {
+      if (outside && !(holdsBack(link) && shown.has(indexOf.get(link.to) ?? -1)))
+        continue;
+      const { from, to, role, type, children } = link;
+      graph.links.push({ from, to, role, type, children, target: target(to) });
+    }
+  }
+  const whole = reply({ state: "read", graph });
+  return beadsReplyFits(whole) ? whole : reply({ state: "not-read" }, "reply-too-large");
+}
+
+// service/beads-read.ts
+var BEADS_READINGS_KEPT = 4;
+
+class Refusal2 extends Error {
+  code;
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+class Ended2 extends Refusal2 {
+  constructor() {
+    super("unavailable");
+  }
+}
+var TIMED_OUT = "request-timed-out";
+var LATE = { reads: null, reasons: [TIMED_OUT] };
+async function until(end, work) {
+  let onEnd = () => {
+    return;
+  };
+  const ended = new Promise((resolve) => {
+    onEnd = resolve;
+  });
+  end.addEventListener("abort", onEnd, { once: true });
+  work.catch(() => {
+    return;
+  });
+  try {
+    if (!end.aborted) {
+      const result = await Promise.race([work.then((value) => ({ value })), ended]);
+      if (result && !end.aborted)
+        return result.value;
+    }
+    throw new Ended2;
+  } finally {
+    end.removeEventListener("abort", onEnd);
+  }
+}
+function createBeadsService({ stores, copies, commands }, options = {}) {
+  const deadlineMs = options.requestDeadlineMs ?? BEADS_LIMITS.requestDeadlineMs;
+  const now = options.now ?? Date.now;
+  const ending = new AbortController;
+  const flights = new Map;
+  const kept = new Map;
+  function keep(key, entry) {
+    kept.delete(key);
+    kept.set(key, entry);
+    if (kept.size > BEADS_READINGS_KEPT)
+      kept.delete(kept.keys().next().value);
+  }
+  async function copyAndRead(store, bd, key, signal) {
+    const made = await copies.copy(store, signal);
+    if (!made.ok)
+      return made.reason === "conflict" ? { kind: "conflict" } : made.reason === TIMED_OUT ? { kind: "read", reading: LATE } : { kind: "refused", reason: made.reason };
+    try {
+      const result = await commands.read({ bd, copy: made.copy, signal });
+      if (result.kind === "read" && result.reading.reasons.length === 0)
+        keep(key, { mark: made.copy.mark, reading: result.reading });
+      return result;
+    } finally {
+      await made.copy.release();
+    }
+  }
+  async function sharedRead(store, bd, key, mark, end) {
+    const name = JSON.stringify([key, mark]);
+    let flight = flights.get(name);
+    if (flight === undefined) {
+      const stop = new AbortController;
+      flight = { waiting: 0, stop, outcome: copyAndRead(store, bd, key, AbortSignal.any([stop.signal, AbortSignal.timeout(deadlineMs)])) };
+      flights.set(name, flight);
+    }
+    const drop = () => {
+      if (flights.get(name) === flight)
+        flights.delete(name);
+    };
+    flight.waiting++;
+    try {
+      return await until(end, flight.outcome.finally(drop));
+    } finally {
+      if (--flight.waiting === 0) {
+        drop();
+        flight.stop.abort();
+      }
+    }
+  }
+  async function read(request, named, end) {
+    const found = await until(end, stores.find({ directory: request.directory, listed: request.listed }));
+    if (found.state === "invalid")
+      throw new Refusal2("invalid");
+    if (found.state === "none")
+      return { state: "none" };
+    if (found.state === "refused")
+      return { state: "refused", reason: found.reason, version: null };
+    const { store } = found;
+    if (named !== null && !store.matches(named))
+      throw new Refusal2("conflict");
+    const checked = await until(end, commands.check({ excluded: store.folders, blank: () => copies.blank(store), signal: end }));
+    if (checked.kind === "ended")
+      throw new Ended2;
+    if (checked.kind === "conflict")
+      throw new Refusal2("conflict");
+    if (checked.kind === "refused")
+      return { state: "refused", reason: checked.reason, version: checked.version };
+    const { bd } = checked;
+    const ready = { state: "ready", id: store.id, location: store.location, version: bd.version };
+    const key = JSON.stringify([beadsStoreKey("", store.id), bd.prepared.resolved.fingerprint]);
+    try {
+      for (;; ) {
+        const seen = await until(end, store.mark());
+        if (!seen.ok) {
+          if (seen.reason === "conflict")
+            throw new Refusal2("conflict");
+          return { state: "refused", reason: seen.reason, version: null };
+        }
+        const known = kept.get(key);
+        let outcome;
+        if (known?.mark === seen.mark) {
+          keep(key, known);
+          outcome = { kind: "read", reading: known.reading };
+        } else
+          outcome = await sharedRead(store, bd, key, seen.mark, end);
+        if (outcome.kind === "conflict")
+          throw new Refusal2("conflict");
+        if (outcome.kind === "refused")
+          return { state: "refused", reason: outcome.reason, version: null };
+        if (outcome.reading.reasons.includes(TIMED_OUT))
+          continue;
+        if (!await until(end, store.stillCurrent()))
+          throw new Refusal2("conflict");
+        return { store: ready, reading: outcome.reading };
+      }
+    } catch (error) {
+      if (error instanceof Ended2 && !ending.signal.aborted)
+        return { store: ready, reading: LATE };
+      throw error;
+    }
+  }
+  async function answer(request, named, gone, unread, whole) {
+    const end = AbortSignal.any([ending.signal, AbortSignal.timeout(deadlineMs), ...gone === undefined ? [] : [gone]]);
+    try {
+      const result = await read(request, named, end);
+      return { ok: true, reply: "reading" in result ? whole(result.store, result.reading) : unread(result) };
+    } catch (error) {
+      return { ok: false, code: error instanceof Refusal2 ? error.code : "unavailable" };
+    }
+  }
+  return {
+    roots: (request, gone) => answer(request, null, gone, (store) => unreadBeadsReply("roots", store), (store, reading) => beadsRootsReply(store, reading, { closed: request.closed === true }, now())),
+    graph: (request, gone) => answer(request, request.store, gone, (store) => unreadBeadsReply("graph", store), (store, reading) => beadsGraphReply(store, reading, request.root, now())),
+    async shutdown() {
+      ending.abort();
+      await Promise.allSettled([commands.shutdown(), copies.shutdown()]);
+    }
+  };
+}
+
+// service/beads-diagnostics.ts
+function formatBeadsDiagnostic(event) {
+  switch (event.kind) {
+    case "version-check-failed":
+      return JSON.stringify({ kind: "version-check-failed" });
+    case "left":
+      return JSON.stringify({ kind: "copy-left", diagnostic: event.diagnostic });
+    case "cleared": {
+      const { state, cleared, left } = event.result;
+      const retained = {};
+      for (const code of BEADS_COPY_DIAGNOSTICS) {
+        const count = left.filter((entry) => entry.diagnostic === code).length;
+        if (count > 0)
+          retained[code] = count;
+      }
+      return JSON.stringify({ kind: "copies-cleared", state, cleared, retained });
+    }
+    default:
+      return null;
+  }
+}
+function createBeadsLog(write) {
+  let last = null;
+  return (event) => {
+    const line = formatBeadsDiagnostic(event);
+    if (line === null || line === last)
+      return;
+    last = line;
+    write(line);
+  };
+}
+
+// service/planning-tools.ts
+var TOGETHER = 8;
+function createPlanningToolsCheck(options = {}) {
+  const d = options.dialect ?? nodeDialect();
+  const deadlineMs = options.requestDeadlineMs ?? PLANNING_TOOLS_LIMITS.requestDeadlineMs;
+  const uses = {
+    openspec: async (folder) => {
+      const entry = await d.lstat(pathOf(d.flavor).join(folder, "openspec"));
+      return entry !== null && entry.kind !== "file";
+    },
+    beads: (folder) => hasBeadsFolder(d, folder)
+  };
+  async function look(request, ended) {
+    const used = Object.fromEntries(request.tools.map((tool) => [tool, []]));
+    for (let from = 0;from < request.directories.length && !ended(); from += TOGETHER) {
+      await Promise.all(request.directories.slice(from, from + TOGETHER).map(async (directory, n) => {
+        const folder = await canonicalFolder(d, directory);
+        if (folder !== null) {
+          for (const tool of request.tools)
+            if (await uses[tool](folder).catch(() => false))
+              used[tool].push(from + n);
+        }
+      }));
+    }
+    for (const places of Object.values(used))
+      places.sort((a, b) => a - b);
+    return { used };
+  }
+  return async (request) => {
+    let timer, over = false;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        over = true;
+        resolve(null);
+      }, deadlineMs);
+    });
+    try {
+      return await Promise.race([look(request, () => over), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
 // service/main.ts
 var COMMAND_SHUTDOWN_BOUND_MS = 2500;
 var SHUTDOWN_BOUND_MS = 4000;
@@ -18847,16 +21212,19 @@ if (isSetupRequestWorker()) {
     if (!Number.isInteger(port) || port < 1 || port > 65535 || !token)
       throw new Error;
     setup = new SetupController({ env: process.env }, () => ({ plugin: readFileSync9(new URL("../companion/index.js", import.meta.url), "utf8"), guidance: readFileSync9(new URL("../companion/SKILL.md", import.meta.url), "utf8"), removal: readFileSync9(new URL("../setup/main.js", import.meta.url), "utf8"), version: RELEASE }), undefined, undefined, new URL(import.meta.url));
+    const environment = { ...runtimeEnvironmentFromProcess([]), get protectedFolders() {
+      return protectedFolders(process.env);
+    } };
     const command = createCommandRunner({
-      runFolders: createRunFolders({ environment: { ...runtimeEnvironmentFromProcess([]), get protectedFolders() {
-        return protectedFolders(process.env);
-      } } }),
+      runFolders: createRunFolders({ environment }),
       observe: (event) => {
         const diagnostic = formatOpenSpecDiagnostic(event);
         if (diagnostic !== null)
           console.error("agent-progress-openspec", diagnostic);
       }
     });
+    const observe = createBeadsLog((line) => console.error("agent-progress-beads", line));
+    const beads = createBeadsService({ stores: createBeadsStores(), copies: createBeadsCopies({ environment, observe }), commands: createBeadsCommands({ observe }) });
     const observations = new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
     const admittedSetup = setup;
     const server = createProgressServer(undefined, token, undefined, setup, async (event) => {
@@ -18870,7 +21238,7 @@ if (isSetupRequestWorker()) {
       files: fileRoute,
       command,
       evidence: createEvidenceLookup({ store: async () => (await admittedSetup.currentForRequest()).store ?? null })
-    });
+    }, undefined, beads, createPlanningToolsCheck());
     if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV])
       marks = new SessionPlanMarkPublisher(new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
     server.on("error", () => {
@@ -18890,7 +21258,7 @@ if (isSetupRequestWorker()) {
         process.exit(0);
       };
       setTimeout(finish, SHUTDOWN_BOUND_MS).unref();
-      Promise.race([command.shutdown(), new Promise((resolve) => setTimeout(resolve, COMMAND_SHUTDOWN_BOUND_MS))]).finally(() => {
+      Promise.race([Promise.allSettled([command.shutdown(), beads.shutdown()]), new Promise((resolve) => setTimeout(resolve, COMMAND_SHUTDOWN_BOUND_MS))]).finally(() => {
         server.close(finish);
         server.closeIdleConnections();
       });

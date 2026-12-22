@@ -33,6 +33,10 @@ import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../shared/needs-you.ts';
 import { delegationView } from './delegation-view.ts';
 import { OPENSPEC_HEALTH_FLAG, OPENSPEC_FLAG_REVISION, OPENSPEC_ROUTES, type OpenSpecDependencies, type RefusalCode } from '../shared/openspec.ts';
 import { createReadingFacade, parseOpenSpecRequest, type FacadeOptions, type OpenSpecRouteName } from './openspec-read.ts';
+import { BEADS_FLAG_REVISION, BEADS_HEALTH_FLAG, BEADS_ROUTES, parseBeadsGraphRequest, parseBeadsRootsRequest } from '../shared/beads.ts';
+import type { BeadsService } from './beads-read.ts';
+import { PLANNING_TOOLS_FLAG_REVISION, PLANNING_TOOLS_HEALTH_FLAG, PLANNING_TOOLS_ROUTE, parsePlanningToolsRequest } from '../shared/planning-tools.ts';
+import type { PlanningToolsCheck } from './planning-tools.ts';
 
 // Both step envelopes and compatibility routes retain the same setup refusals.
 // In particular the retained configuration lock is a conflict, not worker busy.
@@ -44,13 +48,13 @@ const SETUP_HTTP_STATUS=new Map<string,number>([
     'managed-action-required','managed-service-required','managed-configuration-busy','managed-path-unverified','managed-scope-unsupported',
     'managed-binding-invalid','managed-binding-modified','ownership-invalid','modified-owned-files','foreign-files','collision','schema','binding','source-unverified'].map(code=>[code,409] as const),
 ]);
-// The four OpenSpec reads answer fixed codes only; the contract's names, never an exception's text.
+// The OpenSpec and Beads reads answer fixed codes only; the contract's names, never an exception's text.
 const OPENSPEC_PATHS = new Map<string,OpenSpecRouteName>(Object.entries(OPENSPEC_ROUTES).map(([name,route])=>[route,name as OpenSpecRouteName]));
-const OPENSPEC_HTTP_STATUS:Record<RefusalCode,number>={invalid:400,unauthorized:401,'not-found':404,'wrong-method':405,conflict:409,binding:409,'source-unverified':409,busy:503,unavailable:503};
+const READ_HTTP_STATUS:Record<RefusalCode,number>={invalid:400,unauthorized:401,'not-found':404,'wrong-method':405,conflict:409,binding:409,'source-unverified':409,busy:503,unavailable:503};
 export function managedStepHttpStatus(code:string):number {return SETUP_HTTP_STATUS.get(code)??503;}
 
 /** Only fixed routes. No store path, token or SQL from request bodies. */
-export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions) {
+export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions, beads?: BeadsService, planningTools?: PlanningToolsCheck) {
   if (!token) throw new ProgressError('binding');
   // Built once and held: the facade owns the in-flight reads of the service run. Without the dependencies the routes do not exist and health has no flag.
   const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
@@ -104,14 +108,32 @@ export function createProgressServer(store: Store | undefined, token: string, un
         return answer(200,{ok:true});
       }
       const openspecRoute=openspecFacade?OPENSPEC_PATHS.get(url.pathname):undefined;
-      if(openspecFacade&&openspecRoute){
-        const refuse=(code:RefusalCode)=>answer(OPENSPEC_HTTP_STATUS[code],{error:code});
+      const beadsRoute=beads&&(url.pathname===BEADS_ROUTES.roots||url.pathname===BEADS_ROUTES.graph);
+      const toolsRoute=planningTools&&url.pathname===PLANNING_TOOLS_ROUTE;
+      if(openspecRoute||beadsRoute||toolsRoute){
+        const refuse=(code:RefusalCode)=>answer(READ_HTTP_STATUS[code],{error:code});
         if(url.origin!=='http://127.0.0.1')return refuse('not-found');
         if(req.method!=='POST')return refuse('wrong-method');
         // The directory is a body field, never a query: a path does not belong in a URL.
         if(url.search||req.url?.includes('#'))return refuse('invalid');
         const bytes=await readBody(req,LIMITS.requestBytes);if(!bytes)return refuse('invalid');
         let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));}catch{return refuse('invalid');}
+        if(toolsRoute){
+          const parsed=parsePlanningToolsRequest(body);if(parsed===null)return refuse('invalid');
+          let reply;try{reply=await planningTools(parsed);}catch{reply=null;}
+          return reply===null?refuse('unavailable'):answer(200,reply);
+        }
+        if(beadsRoute){
+          // A client that left needs no copy and no command any more.
+          const gone=new AbortController();res.once('close',()=>gone.abort());
+          let result;
+          try{
+            if(url.pathname===BEADS_ROUTES.roots){const parsed=parseBeadsRootsRequest(body);if(!parsed.ok)return refuse('invalid');result=await beads.roots(parsed.value,gone.signal);}
+            else{const parsed=parseBeadsGraphRequest(body);if(!parsed.ok)return refuse('invalid');result=await beads.graph(parsed.value,gone.signal);}
+          }catch{return refuse('unavailable');}
+          return result.ok?answer(200,result.reply):refuse(result.code);
+        }
+        if(!openspecFacade||!openspecRoute)return refuse('not-found');
         const request=parseOpenSpecRequest(openspecRoute,body);
         if(request===null)return refuse('invalid');
         let result;
@@ -262,7 +284,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {

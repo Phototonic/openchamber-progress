@@ -710,7 +710,7 @@ test('a folder whose name cannot be a relative path is listed with its true kind
 // The Windows rules, through a dialect of their own
 // ---------------------------------------------------------------------------------------------
 
-interface WinNode { path: string; kind: EntryKind; ino: bigint; dev?: bigint; nlink?: bigint; reparse?: boolean; content?: Uint8Array; target?: string }
+interface WinNode { path: string; kind: EntryKind; ino: bigint; dev?: bigint; nlink?: bigint; reparse?: boolean; content?: Uint8Array; target?: string; modified?: number }
 function windows(options: { realpath?: (file: string) => string | undefined; openAs?: (file: string, node: WinNode) => WinNode } = {}) {
   const nodes = new Map<string, WinNode>();
   const calls: string[] = [];
@@ -718,7 +718,7 @@ function windows(options: { realpath?: (file: string) => string | undefined; ope
   let ino = 100n;
   const key = (p: string) => p.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase();
   const error = (code: string) => Object.assign(new Error('fs'), { code });
-  const stat = (n: WinNode): DialectStat => ({ kind: n.kind, dev: n.dev ?? 1n, ino: n.ino, nlink: n.nlink ?? 1n, size: n.content?.length ?? 0, birthtimeNs: 5_000n, ctimeNs: 6_000n, changedMs: 6, reparse: n.reparse ?? false });
+  const stat = (n: WinNode): DialectStat => ({ kind: n.kind, dev: n.dev ?? 1n, ino: n.ino, nlink: n.nlink ?? 1n, size: n.content?.length ?? 0, birthtimeNs: 5_000n, ctimeNs: 6_000n, changedMs: 6, modifiedMs: n.modified ?? 6, reparse: n.reparse ?? false });
   const add = (p: string, extra: Partial<WinNode> & { kind: EntryKind }) => {
     for (let parent = path.win32.dirname(p); parent !== path.win32.dirname(parent); parent = path.win32.dirname(parent)) if (!nodes.has(key(parent))) nodes.set(key(parent), { path: parent, kind: 'directory', ino: ino++ });
     nodes.set(key(p), { path: p, ino: ino++, ...extra });
@@ -921,6 +921,32 @@ test('Windows: the openspec folder is inspected again before each read, so a roo
   assert.deepEqual(await root.walk('changes'), { files: [], skipped: [{ path: '', reason: 'file-linked' }], complete: false });
   assert.deepEqual(w.opened, []);
   assert.deepEqual(w.calls.filter(c => c.startsWith('entries ')), []);
+});
+
+test('Windows: the time of a folder is the newest of itself and its own readable files, with nothing opened', async () => {
+  const folder = `${BASE}\\changes\\add-export`;
+  const w = sampleWindows();
+  const file = (name: string, modified: number, extra: Partial<WinNode> = {}) => w.add(`${folder}\\${name}`, { kind: 'file', content: text('x'), modified, ...extra });
+  w.add(folder, { kind: 'directory', modified: 100 });
+  const root = await ready(createConfinedReader({ dialect: w.dialect }), ROOT);
+  assert.equal(await root.modifiedAt('changes/add-export'), 100);
+  file('tasks.md', 300);
+  assert.equal(await root.modifiedAt('changes/add-export'), 300);
+  // A device name, a second name, another reparse point, a link, and a file further down give no time.
+  file('aux.md', 900); file('notes.md', 900, { nlink: 2n }); file('cloud.md', 900, { reparse: true }); file('link.md', 900, { kind: 'link' }); file('specs\\export\\spec.md', 900);
+  assert.equal(await root.modifiedAt('changes/add-export'), 300);
+  for (const refused of ['', '..', 'changes/../changes', 'changes\\add-export', 'C:/Work', 'changes/con', 'changes/missing', 'changes/add-export/tasks.md']) assert.equal(await root.modifiedAt(refused), null, refused);
+  // The names asked for are looked at only when the listing was cut, and only directly in the folder.
+  assert.equal(await root.modifiedAt('changes/add-export', ['link.md', 'specs/export/spec.md']), 300);
+  for (let i = 0; i < OPENSPEC_LIMITS.workedOnEntries; i++) file(`more-${i}.md`, 200);
+  file('later.md', 400);
+  assert.equal(await root.modifiedAt('changes/add-export', ['later.md', 'specs/export/spec.md', '../x.md']), 400);
+  assert.deepEqual(w.opened, []);
+  // A junction on the way.
+  w.add(`${BASE}\\changes\\elsewhere`, { kind: 'link', target: folder });
+  assert.equal(await root.modifiedAt('changes/elsewhere'), null);
+  w.add(`${BASE}\\changes`, { kind: 'directory', reparse: true });
+  assert.equal(await root.modifiedAt('changes/add-export'), null);
 });
 
 test('Windows: a file with another hard link is not read', async () => {

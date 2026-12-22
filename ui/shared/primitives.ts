@@ -26,8 +26,9 @@ const LINE = { fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 
 /**
  * Task and readiness states a mark can show. Recorded statuses keep their own names; `ready` and
  * `waiting` are the readiness classes of an active plan's pending task (recorded prerequisites only).
+ * `unknown` is a state that was asked for and could not be told.
  */
-export type MarkStatus = 'pending' | 'working' | 'blocked' | 'done' | 'skipped' | 'ready' | 'waiting';
+export type MarkStatus = 'pending' | 'working' | 'blocked' | 'done' | 'skipped' | 'ready' | 'waiting' | 'unknown';
 
 /** One distinct shape per state, so colour is never the only difference. */
 const MARK_SHAPES: Record<MarkStatus, Part[]> = {
@@ -38,6 +39,7 @@ const MARK_SHAPES: Record<MarkStatus, Part[]> = {
   skipped: [['circle', { cx: 8, cy: 8, r: 6.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '2.4 2' }], ['path', { d: 'M5.2 8h5.6', ...LINE, 'stroke-width': 1.6 }]],
   ready: [RING, ['path', { d: 'M6.7 5.3v5.4L10.8 8z', fill: 'currentColor' }]],
   waiting: [RING, ['path', { d: 'M8 5.1V8l1.9 1.3', ...LINE, 'stroke-width': 1.4 }]],
+  unknown: [['circle', { cx: 8, cy: 8, r: 6.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '2.4 2' }], ['path', { d: 'M6.4 6.5a1.6 1.6 0 1 1 2.4 1.4c-.5.3-.8.6-.8 1.1', ...LINE, 'stroke-width': 1.3 }], ['circle', { cx: 8, cy: 10.9, r: 0.8, fill: 'currentColor' }]],
 };
 
 /**
@@ -52,11 +54,12 @@ export const MARK_LABEL: Record<MarkStatus, string> = {
   skipped: 'Skipped',
   ready: 'Ready to start',
   waiting: 'Waiting on earlier tasks',
+  unknown: 'Unknown',
 };
 const LABELS: Record<InterfaceLanguage, { marks: Record<MarkStatus, string>; actions: string }> = {
   en: { marks: MARK_LABEL, actions: 'Plan actions' },
-  ru: { marks: { pending: 'Не начата', working: 'В работе', blocked: 'Заблокирована', done: 'Выполнена', skipped: 'Пропущена', ready: 'Готова к началу', waiting: 'Ждёт предыдущие задачи' }, actions: 'Действия с планом' },
-  'zh-CN': { marks: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过', ready: '已就绪', waiting: '等待前置任务' }, actions: '计划操作' },
+  ru: { marks: { pending: 'Не начата', working: 'В работе', blocked: 'Заблокирована', done: 'Выполнена', skipped: 'Пропущена', ready: 'Готова к началу', waiting: 'Ждёт предыдущие задачи', unknown: 'Неизвестно' }, actions: 'Действия с планом' },
+  'zh-CN': { marks: { pending: '未开始', working: '进行中', blocked: '受阻', done: '已完成', skipped: '已跳过', ready: '已就绪', waiting: '等待前置任务', unknown: '未知' }, actions: '计划操作' },
 };
 
 /** Plain interface icons (never status). Decorative unless given a name. */
@@ -391,6 +394,9 @@ export interface MoreRow {
   id: string;
   label: string;
   checked?: boolean;
+  /** With `checked`: one of several that exclude each other (`menuitemradio`). `name` is its accessible name, which begins with the label. */
+  radio?: boolean;
+  name?: string;
   disabled?: boolean;
   destructive?: boolean;
   value?: string;
@@ -405,7 +411,9 @@ export interface MoreRow {
    */
   description?: string;
 }
-export type MoreMenuItem = MenuItem | MoreRow;
+/** Words between the rows: the heading of the rows below it, or a sentence. `status` announces its changes. */
+export interface MoreText { text: string; kind: 'heading' | 'note' | 'status' }
+export type MoreMenuItem = MenuItem | MoreRow | MoreText;
 
 export interface MoreMenuOptions {
   /** Accessible name of the trigger and of the root list. */
@@ -427,6 +435,8 @@ export interface MoreMenuOptions {
   items: MoreMenuItem[];
   onSelect: (id: string) => void;
   onOpen?: () => void;
+  /** After the menu was closed, whatever closed it. */
+  onClose?: () => void;
   /** Built-in language list, reached by a `language` row with no `items`. Omit for a plain menu. */
   languageLabel?: string; automatic?: string; unsupported?: string; languageStatus?: string;
   language?: { preference: string; supported: boolean; pending: boolean; choose: (value: 'auto' | 'en' | 'ru' | 'zh-CN') => void };
@@ -508,16 +518,18 @@ export function moreMenu(options: MoreMenuOptions) {
   };
   const self = { close: () => close() };
   const close = (restore = false) => {
+    const wasOpen = !popup.hidden;
     movedFocus = null;
     popup.hidden = true; trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
     if (openMenu === self) openMenu = null;
     if (restore) trigger.focus({ preventScroll: true });
+    if (wasOpen) options.onClose?.();
   };
   const outside = (e: Event) => { if (!(e.target instanceof Node) || !root.contains(e.target)) close(); };
   const back = () => { const from = path.pop(); paint(); if (from) focusId(from); };
   const enter = (id: string) => { path.push(id); paint(); focus(0); };
-  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean; description?: string };
+  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; name?: string; drill?: boolean; generic?: boolean; description?: string };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
     // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
@@ -550,6 +562,7 @@ export function moreMenu(options: MoreMenuOptions) {
       // this paint. Release it under the guard before disabling it instead.
       if (o.disabled && b === document.activeElement) b.blur();
       b.disabled = !!o.disabled; b.setAttribute('role', role);
+      if (o.name) b.setAttribute('aria-label', o.name); else b.removeAttribute('aria-label');
       if (o.checked === undefined) b.removeAttribute('aria-checked');
       else b.setAttribute('aria-checked', String(o.checked));
       if (o.drill) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
@@ -585,7 +598,7 @@ export function moreMenu(options: MoreMenuOptions) {
       if (!lang.supported && options.unsupported) note('unsupported', options.unsupported);
       if (options.languageStatus) note('status', options.languageStatus);
     } else {
-      let separator = 0;
+      let separator = 0, text = 0;
       for (const item of level.items) {
         if ('separator' in item) {
           const key = `separator:${separator++}`;
@@ -593,12 +606,21 @@ export function moreMenu(options: MoreMenuOptions) {
           line.setAttribute('role', 'separator'); next.set(key, line);
           continue;
         }
+        if ('kind' in item) {
+          if (item.kind === 'status') note('status', item.text);
+          else {
+            const key = `text:${text++}`;
+            note(key, item.text);
+            next.get(key)!.className = item.kind === 'heading' ? 'ap-more-heading' : 'ap-note';
+          }
+          continue;
+        }
         const more = item as MoreRow;
         const drill = isDrill(more);
         row(item.id, item.label, () => {
           if (drill) enter(item.id);
           else { close(true); options.onSelect(item.id); }
-        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : 'menuitemcheckbox', destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
+        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : more.radio ? 'menuitemradio' : 'menuitemcheckbox', name: more.name, destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
       }
     }
     for (const [key, stale] of rendered) if (!next.has(key)) stale.remove();

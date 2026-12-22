@@ -159,6 +159,9 @@ export const MAP_CSS = `
   .ap-map-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}
   .ap-map-toolbar .ap-map-tool-set{grid-column:span 2}
   .ap-map-toolbar .ap-map-help-trigger{margin-inline:auto}
+  /* An epic's map has no Follow, so with a mouse all five tools fit one row. */
+  .ap-map[data-kind="beads"]:not([data-pointer="coarse"]) .ap-map-toolbar{display:flex}
+  .ap-map[data-kind="beads"]:not([data-pointer="coarse"]) .ap-map-help-trigger{margin-inline:0}
 }
 @container ap-map (max-width:145px){
   .ap-map-toolbar{display:flex;flex-wrap:wrap}
@@ -173,6 +176,11 @@ export const MAP_CSS = `
 .ap-map-edge{fill:none;stroke:color-mix(in srgb,var(--oc-fg) 62%,var(--oc-bg));stroke-width:1.5;stroke-linecap:round}
 .ap-map-edge[data-tone="quiet"]{stroke:color-mix(in srgb,var(--oc-fg) 38%,var(--oc-bg))}
 .ap-map-edge[data-skipped]{stroke-dasharray:5 4}
+.ap-map-edge[data-arrow-style="conditional"]{stroke-dasharray:9 5}
+.ap-map-edge[data-arrow-style="children"]{stroke-width:2.25;stroke-dasharray:.1 5}
+.ap-map-legend{display:flex;flex-wrap:wrap;gap:2px 16px;margin:0;padding:0;list-style:none;font-size:11.5px;color:var(--oc-muted)}
+.ap-map-legend>li{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.ap-map-legend-line{flex:none;width:28px;height:8px}
 .ap-map-marker-open .ap-map-arrowhead{fill:color-mix(in srgb,var(--oc-fg) 62%,var(--oc-bg))}
 .ap-map-marker-quiet .ap-map-arrowhead{fill:color-mix(in srgb,var(--oc-fg) 38%,var(--oc-bg))}
 .ap-map-card{position:absolute;display:flex;flex-direction:column;gap:5px;margin:0;padding:9px 11px 8px 13px;border:1px solid var(--oc-border);border-radius:8px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden;box-shadow:0 1px 2px color-mix(in srgb,var(--oc-fg) 9%,transparent)}
@@ -183,10 +191,11 @@ export const MAP_CSS = `
 .ap-map-card[data-mark="working"]{--ap-map-accent:var(--oc-info)}
 .ap-map-card[data-mark="ready"]{--ap-map-accent:var(--oc-success);border-color:color-mix(in srgb,var(--oc-success) 60%,var(--oc-border))}
 .ap-map-card[data-mark="blocked"]{--ap-map-accent:var(--oc-warning)}
-.ap-map-card:is([data-mark="waiting"],[data-mark="waiting-skipped"],[data-mark="pending"]){--ap-map-accent:color-mix(in srgb,var(--oc-muted) 40%,transparent)}
+.ap-map-card:is([data-mark="waiting"],[data-mark="waiting-skipped"],[data-mark="pending"],[data-mark="unknown"]){--ap-map-accent:color-mix(in srgb,var(--oc-muted) 40%,transparent)}
 .ap-map-card:is([data-mark="done"],[data-mark="skipped"]){background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));box-shadow:none}
 .ap-map-card[data-mark="done"]{--ap-map-accent:color-mix(in srgb,var(--oc-success) 50%,transparent)}
-.ap-map-card[data-mark="skipped"]{border-style:dashed}
+.ap-map-card:is([data-mark="skipped"],[data-outside]){border-style:dashed}
+.ap-map-card[data-outside]{background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));border-color:color-mix(in srgb,var(--oc-muted) 55%,transparent);box-shadow:none}
 .ap-map-card[aria-current="true"]{border-color:var(--oc-primary);background:color-mix(in srgb,var(--oc-primary) 7%,var(--oc-bg));box-shadow:0 0 0 1.5px var(--oc-primary),0 6px 16px color-mix(in srgb,var(--oc-fg) 14%,transparent)}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
 .ap-map-viewport[data-interactive] .ap-map-world{--ap-map-px:max(1px,min(calc(1px / var(--ap-map-zoom,1)),14px))}
@@ -242,7 +251,9 @@ export const MAP_CSS = `
 .ap-map-card-status[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-map-card-title{flex:0 1 auto;min-height:0;max-height:2lh;font-size:14px;font-weight:600;line-height:18px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 /* A change's card without a prerequisite line has room for a third title line; a plan's card keeps two. */
-.ap-map-card[data-card]:not([data-after]) .ap-map-card-title{max-height:3lh;-webkit-line-clamp:3}
+.ap-map-card[data-card]:not([data-after]):not([data-wraps]) .ap-map-card-title{max-height:3lh;-webkit-line-clamp:3}
+.ap-map-card[data-wraps] .ap-map-card-status{align-items:flex-start}
+.ap-map-card[data-wraps] .ap-map-card-word{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:2lh;white-space:normal;overflow-wrap:anywhere}
 .ap-map-card-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--oc-muted)}
 .ap-map-card-group{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* An attributed task keeps a two-line title above its status and session line. */
@@ -277,6 +288,8 @@ export const MAP_CSS = `
 .ap-map-mark[data-mark="done"]::after{width:6px;height:3px;border-left:1.6px solid var(--oc-bg);border-bottom:1.6px solid var(--oc-bg);transform:translateY(-1px) rotate(-45deg)}
 .ap-map-mark[data-mark="skipped"]{border:1.5px dashed var(--oc-muted)}
 .ap-map-mark[data-mark="skipped"]::after{width:6px;height:1.5px;background:var(--oc-muted)}
+.ap-map-mark[data-mark="unknown"]{border:1.5px dashed color-mix(in srgb,var(--oc-muted) 85%,transparent)}
+.ap-map-mark[data-mark="unknown"]::after{content:"?";color:var(--oc-muted);font-size:9px;font-weight:700;line-height:1}
 .ap-map-mark[data-mark="pending"]{border:1.5px solid color-mix(in srgb,var(--oc-muted) 75%,transparent)}
 /* Inspector: literal text; stacked in the rail and a narrow board, over the canvas on a wide board */
 /* Positioned so screen-reader-only text inside scrolls with the panel, never stretching the page. */

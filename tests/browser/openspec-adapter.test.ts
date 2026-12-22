@@ -95,6 +95,8 @@ test('a request that cannot be valid is refused before anything is sent', () => 
   refuses(() => openSpecChangesBody({ directory: '/a\0b' }), 'NUL');
   refuses(() => openSpecChangesBody({ directory: '' }), 'empty');
   refuses(() => openSpecChangesBody({ directory: DIRECTORY, store: 'Not A Name' }), 'store');
+  assert.deepEqual(JSON.parse(openSpecChangesBody({ directory: DIRECTORY, store: 'shared-specs', named: 'Add Export' })), { directory: DIRECTORY, store: 'shared-specs', named: 'Add Export' });
+  for (const extra of [{ named: 'a/b' }, { named: '' }, { named: 'add-export', archived: false }, { named: 'add-export', cursor: 'c1' }]) refuses(() => openSpecChangesBody({ directory: DIRECTORY, ...extra }), JSON.stringify(extra));
   refuses(() => openSpecChangeBody({ ...changeRequest(), token: 'short' }), 'token');
   refuses(() => openSpecChangeBody({ ...changeRequest(), identity: worktree('../escape', null) }), 'identity');
   refuses(() => openSpecDocumentBody(documentRequest({ document: 'has space' })), 'document id');
@@ -233,6 +235,18 @@ test('a list answers the store and the archive flag it was asked for', () => {
   const archived = changesReply({ changes: [summary(worktree('add-export', '2026-01-01-add-export'), { stage: 'archived', tasks: { tracking: 'tracked', checked: 1, total: 4, exact: true } })] });
   assert.equal(parseOpenSpecChanges(text(archived), { directory: DIRECTORY, archived: true }).changes[0]!.stage, 'archived');
   refuses(() => parseOpenSpecChanges(text(archived), changesRequest), 'archived change in an active list');
+});
+
+test('a reply for one name holds that name only, active first, and no continuation', () => {
+  const asked: ChangesRequest = { directory: DIRECTORY, named: 'add-export' };
+  const active = summary(worktree('add-export'));
+  const archived = (entry: string) => summary(worktree('add-export', entry), { stage: 'archived' });
+  for (const changes of [[], [active], [archived('2026-01-01-add-export')], [active, archived('2026-02-01-add-export'), archived('2026-01-01-add-export')]]) {
+    assert.equal(parseOpenSpecChanges(text(changesReply({ changes })), asked).changes.length, changes.length);
+  }
+  refuses(() => parseOpenSpecChanges(text(changesReply()), asked), 'another name beside it');
+  refuses(() => parseOpenSpecChanges(text(changesReply({ changes: [archived('2026-01-01-add-export'), active] })), asked), 'the active change after an archived one');
+  refuses(() => parseOpenSpecChanges(text(changesReply({ changes: [active], next: 'c1' })), asked), 'a continuation');
 });
 
 test('a reply over the reply budget is refused, never parsed', () => {

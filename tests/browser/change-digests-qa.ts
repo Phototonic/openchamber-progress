@@ -7,6 +7,7 @@
 // Usage: node --experimental-strip-types tests/browser/change-digests-qa.ts --artifacts <dir> [--built-service] [--chromium <path>] [--only prerequisites|return-summary]
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { DEVICE_VIEW_KEY, QUIET_VIEW_RECORD } from '../../ui/shared/device-view-state.ts';
+import { toolRecord } from '../../ui/shared/planning-tools.ts';
 import { boardInput } from './board-qa.ts';
 import { LANGUAGE_KEY } from './interface-language-fixture.ts';
 import { progressInput } from './progress-qa.ts';
@@ -857,9 +858,9 @@ try {
     await shot('page', 'reflow-history', D('P-removal'));
     await c.send('Emulation.clearDeviceMetricsOverride');
     await show(['panel', 'status'], 360);
-    // Language, quiet plans and incomplete counts use their own device
+    // Language, planning tools, quiet plans and incomplete counts use their own device
     // records. Do not count those as checkpoint reads on either surface.
-    const otherDeviceRecords = javascriptLiteral([DEVICE_VIEW_KEY, QUIET_VIEW_RECORD, LANGUAGE_KEY]);
+    const otherDeviceRecords = javascriptLiteral([DEVICE_VIEW_KEY, QUIET_VIEW_RECORD, LANGUAGE_KEY, toolRecord('openspec'), toolRecord('beads')]);
     const surfaces = await evaluate<{ panel: boolean; status: boolean; requests: number; storage: number }>(`({panel:!!frame('panel').contentDocument.querySelector('[data-testid="change-digest"]'),status:!!frame('status').contentDocument.querySelector('[data-testid="change-digest"]'),requests:qa.requests.filter(r=>r.path==='/v1/change-digest'&&(r.frame==='panel'||r.frame==='status')).length,storage:qa.storageLog.filter(l=>l.scope==='device'&&(l.frame==='panel'||l.frame==='status')&&!${otherDeviceRecords}.includes(l.key)).length})`);
     check('S7:unscoped-panel-status-inert', !surfaces.panel && !surfaces.status && surfaces.requests === 0 && surfaces.storage === 0, ['Unscoped rail and Work Status show no digest UI and start no digest or checkpoint work'], surfaces);
     requestResults.push({ interaction: 'whole run: panel/status frames', counts: { digestRequests: surfaces.requests, deviceStorageOps: surfaces.storage }, expectation: 'zero', pass: surfaces.requests === 0 && surfaces.storage === 0 });
