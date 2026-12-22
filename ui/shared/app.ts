@@ -382,7 +382,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
   const restartHostReads = () => { live.restart(); knowledge?.restart(); workflows?.restart(); };
   /** The same for a new account, store or binding, which also ends what was read under the previous one. */
-  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); };
+  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); if (ctx) spec.hostReadsReset?.(context()); };
 
   const currentScope = () => pinnedPlan() || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop

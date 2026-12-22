@@ -34,7 +34,7 @@ test('actual Status height: each disclosure layout requests once; repaints and r
     },
     afterAnimationFrames: (_n: number, fn: () => void) => { const j = { fn, live: true }; jobs.push(j); return () => { j.live = false; }; },
   }) } });
-  const vc = { host: { setHeight: async (h: number) => { sent.push(h); frame = h; } } } as ViewContext<Ui>;
+  const vc = { ctx: {}, host: { setHeight: async (h: number) => { sent.push(h); frame = h; } } } as ViewContext<Ui>;
   const setHeight = (n: FakeElement, height: number) => { n.box = { ...n.box, height }; };
   const root = () => { const n = page.el('main'); setHeight(n, 200); return n; };
   let previous = root();
