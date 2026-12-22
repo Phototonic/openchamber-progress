@@ -77,12 +77,14 @@ export class ProgressShell {
   reconcile<U>(vc: ViewContext<U>, plan: PlanView | null, options: { board?: boolean; scope?: string; awaiting?: boolean } = {}) {
     const base = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope]);
     const key = JSON.stringify([vc.ctx.connection?.account, vc.identity, options.board ? null : vc.session?.id, options.scope, plan?.key]);
-    // The first list, or the first plan on an empty board, takes nothing away from Setup or Troubleshooting.
-    const context = JSON.stringify([vc.ctx.connection?.account, options.scope]), store = vc.identity;
+    // The first list, or the first plan where there was none, takes nothing away from Setup or Troubleshooting.
+    const context = JSON.stringify([vc.ctx.connection?.account, options.board ? null : [vc.session?.id, vc.directory], options.scope]), store = vc.identity;
+    const lasting = this.panel === 'setup' || this.panel === 'troubleshooting';
     if (key !== this.key) {
-      const arrived = this.awaited?.context === context && (!this.awaited.store || this.awaited.store === store) && (this.panel === 'setup' || this.panel === 'troubleshooting');
+      const arrived = lasting && this.awaited?.context === context && (!this.awaited.store || this.awaited.store === store);
       this.reset(false, base === this.base, arrived); this.key = key; this.base = base;
-    }
+      // The rail's folder is not in the key: without a plan to replace, its change alone ends the panel here.
+    } else if (lasting && this.awaited && this.awaited.context !== context) this.setPanel(null);
     this.awaited = options.awaiting ? { context, store } : null;
     this.board = !!options.board;
     // The reading the overlays belong to: a change of it closes whatever is open (docs/ui/shared.md Overlays).
@@ -204,7 +206,7 @@ export class ProgressShell {
   }
   paint<U>(root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, options: {
     board?: boolean; scope?: string; picker?: HTMLElement | null;
-    /** Board only: nothing was read yet, or nothing is recorded. */
+    /** Nothing was read yet, or nothing is recorded: for the rail, in its session. */
     awaiting?: boolean;
     /** Board Archived plans: a historical reading keeps its lifecycle badge and no state word. */
     archived?: boolean;
