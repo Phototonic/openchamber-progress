@@ -7,11 +7,13 @@
  * Tests a commit, never the working tree. A source commit is first promoted in a disposable clone, exactly as
  * `scripts/promote.ts` would for a release; a commit that already tracks the outputs is tested as it is.
  * Downloads and dependency installs come first. Everything that runs a host, OpenCode or the package itself runs
- * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model.
+ * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model, and no files but the
+ * two folders below. What ran there may have changed anything in `work`, so nothing is written or started there by this
+ * script once the first of them has run; what it hands over later goes into `given`, which they can only read.
  * The last two options are for `scripts/verify-newest.ts`: other releases than the pinned ones, described the same way,
  * and pictures of the extension inside the running web host. A release rehearsal uses neither. */
 import assert from 'node:assert/strict';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -41,8 +43,10 @@ requirePinnedBun();
 /** Backend tests that check our side of the contract against the host's own modules; without a host they skip those cases. */
 const hostModuleTests = ['openspec-grant-scope', 'session-plan-mark-publisher', 'session-plan-marks-contract', 'turn-event-ingress'];
 const probeCli = '/tmp/opencode/agent-progress-probe-cli/opencode';
+const surfaces = ['status', 'panel', 'page'] as const, themes = ['light', 'dark'] as const;
 
 const repository = process.cwd(), work = mkdtempSync(path.join(tmpdir(), 'agent-progress-host-')), clone = path.join(work, 'source');
+const given = mkdtempSync(path.join(tmpdir(), 'agent-progress-host-given-'));
 const online: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: work, LANG: 'C.UTF-8', GIT_TERMINAL_PROMPT: '0',
   GIT_AUTHOR_NAME: 'Release Rehearsal', GIT_AUTHOR_EMAIL: 'rehearsal@example.invalid', GIT_COMMITTER_NAME: 'Release Rehearsal', GIT_COMMITTER_EMAIL: 'rehearsal@example.invalid' };
 const run = (command: string, args: string[], cwd = clone, quiet = false): string => {
@@ -85,7 +89,8 @@ try {
     run('git', ['checkout', '--quiet', 'rehearsal']);
     tested = run('git', ['rev-parse', 'HEAD']);
   }
-  run('bun', ['install', '--frozen-lockfile', '--ignore-scripts']);
+  // Copies, because a linked file would be the very one in this account's package cache.
+  run('bun', ['install', '--frozen-lockfile', '--ignore-scripts', '--backend=copyfile']);
   version = JSON.parse(readFileSync(path.join(clone, 'package.json'), 'utf8')).version;
 
   // The update checks start from the newest release below this version, built from its own tag.
@@ -100,14 +105,21 @@ try {
   run('git', ['branch', 'host-candidate', tested]);
   run('git', ['worktree', 'add', '--quiet', previous, 'host-previous']);
   symlinkSync(path.join(clone, 'node_modules'), path.join(previous, 'node_modules'));
-  const packaged = (folder: string, value: string) => path.join(folder, 'build/artifacts', `agent-progress-extension-${value}`);
-  for (const folder of [previous, clone]) run('node', ['--experimental-strip-types', 'scripts/package.ts'], folder);
+  const built = (folder: string, value: string) => path.join(folder, 'build/artifacts', `agent-progress-extension-${value}`);
+  const packaged = (value: string) => path.join(given, `agent-progress-extension-${value}`);
+  for (const [folder, value] of [[previous, previousVersion], [clone, version]] as const) {
+    run('node', ['--experimental-strip-types', 'scripts/package.ts'], folder);
+    for (const file of ['', '.zip']) cpSync(`${built(folder, value)}${file}`, `${packaged(value)}${file}`, { recursive: true });
+  }
+  // The clone borrowed its history from the repository, which the runs below cannot see.
+  run('git', ['repack', '-a', '-d', '--quiet']);
+  rmSync(path.join(clone, '.git/objects/info/alternates'));
 
   const cache = path.resolve(flags.get('--cache') ?? path.join(work, 'downloads'));
   const hosts = new Map<string, Provisioned>();
   for (const name of pairs) {
     console.log(`\n=== Download and unpack OpenChamber ${releases[name]!.openchamber.version} with OpenCode ${releases[name]!.opencode.version}`);
-    hosts.set(name, await provision(releases[name]!, path.join(work, name), cache, online, pins));
+    hosts.set(name, await provision(releases[name]!, path.join(given, name), cache, online, pins));
   }
   // The gates in the clone accept only releases that its own list names. The packages under test are already built.
   if (pins !== pinFolder) {
@@ -115,14 +127,24 @@ try {
     writeFileSync(list, JSON.stringify({ ...JSON.parse(readFileSync(list, 'utf8')), ...releases }));
   }
 
-  const offline = offlineEnvironment(path.join(work, 'offline'), { bun: process.env.BUN_BINARY ?? onPath('bun') });
+  const environment = (name: string) => offlineEnvironment(path.join(given, name), { bun: process.env.BUN_BINARY ?? onPath('bun') }, work, [given]);
+  const offline = environment('offline');
+  // The native tests insist on this fixed path. `/tmp/opencode` is private to each environment, so there is one per pair.
+  const native = new Map(pairs.map(name => {
+    const own = environment(`offline-${name}`), cli = path.join(own.root, 'opencode', path.relative('/tmp/opencode', probeCli));
+    mkdirSync(path.dirname(cli));
+    copyFileSync(hosts.get(name)!.opencode, cli);
+    return [name, own] as const;
+  }));
+  const browser = path.join(given, 'chromium');
+  if (pictures) cpSync(path.dirname(realpathSync(chromium!)), browser, { recursive: true });
   const check = (command: string[], timeout: number, env: NodeJS.ProcessEnv = {}) => {
     const result = runOffline(offline, command, { cwd: clone, timeout: timeout * 1000, env });
     assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
   };
   /** A skipped test is a missing prerequisite here, not a pass. */
-  const nodeTests = (files: string[], timeout: number, env: NodeJS.ProcessEnv) => {
-    const result = runOffline(offline, ['node', '--experimental-strip-types', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd: clone, timeout: timeout * 1000, env, capture: true });
+  const nodeTests = (files: string[], timeout: number, env: NodeJS.ProcessEnv, where = offline) => {
+    const result = runOffline(where, ['node', '--experimental-strip-types', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd: clone, timeout: timeout * 1000, env, capture: true });
     const count = (name: string) => Number(result.stdout.match(new RegExp(`^# ${name} (\\d+)$`, 'm'))?.[1] ?? NaN);
     if (result.status !== 0 || count('skipped') !== 0) console.log(`${result.stdout}\n${result.stderr}`);
     assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
@@ -131,13 +153,14 @@ try {
   };
 
   step('all', 'package contents and packaged service', () => check(node('scripts/verify-package.ts'), 300));
+  let lifecycles = 0;
   const projection = path.join(work, 'projection');
   step('all', 'Git distribution contents', () => { check(node('scripts/project-git-package.ts', projection), 60); });
 
   for (const name of pairs) {
     const pair = releases[name]!, { hostModule, opencode } = hosts.get(name)!;
     const env = { AGENT_PROGRESS_HOST_MODULE: hostModule, AGENT_PROGRESS_HOST_VERSION: pair.openchamber.version };
-    const candidate = packaged(clone, version);
+    const candidate = packaged(version);
     step(name, 'folder and ZIP installer', () => check(node('scripts/verify-host-package.ts', candidate), 120, env));
     step(name, 'Git installer and updater', () => {
       if (!existsSync(projection)) check(node('scripts/project-git-package.ts', projection), 60);
@@ -146,27 +169,26 @@ try {
     step(name, 'contract tests against the host modules', () => nodeTests(hostModuleTests.map(file => `tests/backend/${file}.test.ts`), 180, env));
 
     const lifecycle = (options: Pick<LifecycleOptions, 'source'> & Partial<LifecycleOptions>) => {
-      const file = path.join(work, 'lifecycle.json');
-      rmSync(`${file}.result`, { force: true });
+      const file = path.join(given, 'lifecycle.json'), outcome = path.join(work, `lifecycle-${++lifecycles}.json`);
       writeFileSync(file, JSON.stringify({ hostModule, opencode, hostVersion: pair.openchamber.version, opencodeVersion: pair.opencode.version,
         candidate, repository: clone, candidateBranch: 'host-candidate', ...options } satisfies LifecycleOptions));
-      const result = runOffline(offline, node('tests/fixtures/host-lifecycle.ts', file), { cwd: clone, timeout: 300_000, capture: true });
-      if (!existsSync(`${file}.result`)) throw new Error(result.signal ? 'stopped after 300s' : `no result, exit ${result.status}`);
-      return JSON.parse(readFileSync(`${file}.result`, 'utf8')) as { pass: boolean; failedAt?: string; failure?: string; stages?: string[] };
+      const result = runOffline(offline, node('tests/fixtures/host-lifecycle.ts', file, outcome), { cwd: clone, timeout: 300_000, capture: true });
+      if (!existsSync(outcome)) throw new Error(result.signal ? 'stopped after 300s' : `no result, exit ${result.status}`);
+      return JSON.parse(readFileSync(outcome, 'utf8')) as { pass: boolean; failedAt?: string; failure?: string; stages?: string[] };
     };
     const accepted = (options: Parameters<typeof lifecycle>[0]) => {
       const { pass, failedAt, failure, stages } = lifecycle(options);
       assert.ok(pass, `${failedAt}: ${failure}`);
       return { stages: stages!.length };
     };
-    const from = { previous: packaged(previous, previousVersion), previousBranch: 'host-previous' };
+    const from = { previous: packaged(previousVersion), previousBranch: 'host-previous' };
     step(name, `running host: first install of ${version}`, () => accepted({ source: 'folder' }));
     for (const source of ['folder', 'zip', 'git'] as const)
       step(name, `running host: ${source} install of ${previousVersion}, update to ${version}, uninstall`, () => accepted({ source, ...from }));
 
     // The checks above mean something only if they can fail: each damaged package must be refused at the expected place.
     const damaged = (label: string, change: (folder: string) => void) => {
-      const folder = path.join(work, `damaged-${name}-${label}`);
+      const folder = path.join(given, `damaged-${name}-${label}`);
       cpSync(candidate, folder, { recursive: true });
       change(folder);
       assert.equal(spawnSync('zip', ['-q', '-X', '-r', `${folder}.zip`, '.'], { cwd: folder }).status, 0);
@@ -189,35 +211,33 @@ try {
         return { refusedAt: failedAt };
       });
 
-    // `/tmp/opencode` is private to these runs, so the fixed path the native tests insist on never touches a shared one.
-    mkdirSync(path.join(offline.root, 'opencode', path.basename(path.dirname(probeCli))), { recursive: true });
-    copyFileSync(opencode, path.join(offline.root, 'opencode', path.relative('/tmp/opencode', probeCli)));
     for (const file of nativeOnlyTests)
       step(name, `native: ${file}`, () => nodeTests([`tests/backend/${file}`], 720, {
         OPENCODE_BINARY: probeCli, EVIDENCE: path.join(work, `evidence-${name}`), ACTIVATION_COMPANION_ENTRY: path.join(clone, 'build/companion/index.js'),
         PROGRESS_RESUME_PHASE: 'regression',
         // The other profiles need a desktop session or a third-party plugin; see docs/compatibility.md.
         SUBAGENT_ACTIVITY_PHASE: 'regression', SUBAGENT_ACTIVITY_PROFILES: 'builtin', SUBAGENT_ACTIVITY_BACKEND_ONLY: '1',
-      }));
+      }, native.get(name)));
 
     if (pictures) {
       const output = path.join(work, `pictures-${name}`);
       let taken: Record<string, string> = {};
       step(name, 'pictures: install, approve and configure in the browser', () => {
-        // The browser may live in a folder that is hidden from everything that runs here.
-        const browser = path.join(work, 'chromium');
-        if (!existsSync(browser)) cpSync(path.dirname(realpathSync(chromium!)), browser, { recursive: true });
         const result = runOffline(offline, node('tests/fixtures/managed-companion-host.ts', '--pictures', '--host-module', hostModule, '--opencode-binary', opencode,
           '--chromium', path.join(browser, path.basename(realpathSync(chromium!))), '--artifacts', output), { cwd: clone, timeout: 400_000, env, capture: true });
         mkdirSync(pictures, { recursive: true });
-        if (existsSync(output)) cpSync(output, pictures, { recursive: true });
+        for (const surface of surfaces) for (const theme of themes) {
+          const picture = path.join(output, `${surface}-${theme}.png`);
+          // Only a real file at its own place: a link could make this copy something of the account's into the results.
+          if (existsSync(picture) && lstatSync(picture).isFile() && realpathSync(picture) === path.join(realpathSync(work), path.relative(work, picture))) copyFileSync(picture, path.join(pictures, path.basename(picture)));
+        }
         const file = path.join(output, 'results.json');
         assert.ok(existsSync(file), result.signal ? 'stopped after 400s' : `no result, exit ${result.status}`);
         const { phase, failure, pictures: results } = JSON.parse(readFileSync(file, 'utf8'));
         assert.ok(results, `${phase}: ${failure}`);
         taken = results;
       });
-      for (const surface of ['status', 'panel', 'page']) for (const theme of ['light', 'dark'])
+      for (const surface of surfaces) for (const theme of themes)
         step(name, `pictures: ${{ status: 'Work Status section', panel: 'side panel', page: 'full-page board' }[surface]}, ${theme}`, () => {
           const picture = `${surface}-${theme}`;
           assert.equal(taken[picture] ?? 'not taken', 'taken');
@@ -229,8 +249,7 @@ try {
   failedPreparation = error instanceof Error ? error.message : 'Preparation failed';
   console.error(failedPreparation);
 } finally {
-  if (existsSync(clone)) spawnSync('git', ['worktree', 'prune'], { cwd: clone, stdio: 'ignore' });
-  rmSync(work, { recursive: true, force: true });
+  for (const folder of [work, given]) rmSync(folder, { recursive: true, force: true });
 }
 
 const pass = !failedPreparation && steps.length > 0 && steps.every(entry => entry.pass);

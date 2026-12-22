@@ -9,7 +9,7 @@
  *
  * Nobody has reviewed an unpinned release, so nothing it brings runs with access to this account: its package scripts
  * are never run, its dependencies are fixed by digest before any is installed, and the host itself starts only behind
- * `offline.ts`. A digest from GitHub shows that the download is what GitHub published, not that the release is good. */
+ * `offline.ts`, where this account's files do not exist. A digest from GitHub shows that the download is what GitHub published, not that the release is good. */
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
