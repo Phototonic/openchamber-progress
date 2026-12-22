@@ -65,17 +65,14 @@ import { createPaintHold } from './paint-hold.ts';
 const APP_EN = {
   sessionFailed: 'That session could not be opened here.',
   linkFailed: 'Could not open this link.',
-  focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.`,
 };
 const APP_RU: typeof APP_EN = {
   sessionFailed: 'Не удалось открыть эту сессию здесь.',
   linkFailed: 'Не удалось открыть ссылку.',
-  focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».`,
 };
 const APP_ZH: typeof APP_EN = {
   sessionFailed: '无法在此处打开该会话。',
   linkFailed: '无法打开此链接。',
-  focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。`,
 };
 const APP_COPY: Record<InterfaceLanguage, typeof APP_EN> = { en: APP_EN, ru: APP_RU, 'zh-CN': APP_ZH };
 
@@ -336,11 +333,101 @@ export interface ViewSpec<U> {
 
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
 
-export function startView<U>(spec: ViewSpec<U>) {
-  const host = connectHost();
-  const mount = document.getElementById('root');
-  if (!mount) throw new Error('Missing #root');
-  const hold = createPaintHold(mount, () => schedule());
+const HANDOFF_EN = { focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.` };
+const HANDOFF_RU: typeof HANDOFF_EN = { focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».` };
+const HANDOFF_ZH: typeof HANDOFF_EN = { focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。` };
+const HANDOFF_COPY: Record<InterfaceLanguage, typeof HANDOFF_EN> = { en: HANDOFF_EN, ru: HANDOFF_RU, 'zh-CN': HANDOFF_ZH };
+
+/** The one pending focus hand-off of a frame and the notice it leaves (see ViewContext.handoff). `root` holds what is painted. */
+function createFocusHandoff(root: HTMLElement, language: () => InterfaceLanguage) {
+  let handoff: (Handoff & { from: FocusKey }) | null = null;
+  /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
+  let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
+
+  /**
+   * Applies a pending hand-off to this paint. Returns a heading that took focus (to bring into view
+   * after the reading anchor), else null.
+   */
+  function resolve(painted: HTMLElement, before: FocusKey | null): HTMLElement | null {
+    const h = handoff;
+    if (!h) return null;
+    if (h.current && !h.current()) { handoff = null; return null; }
+    const owns = document.hasFocus();
+    const active = document.activeElement as HTMLElement | null;
+    const lost = owns && (!active || active === document.body || !active.isConnected);
+    // The user moved on (another control, another frame) before the action's result painted.
+    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
+    const hook = (id: string) => { const owner = painted.querySelector<HTMLElement>(`[data-testid="${CSS_ESCAPE(id)}"]`); return owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button') ?? owner ?? null; };
+    const fromPainted = focusOwner(painted, h.from);
+    const to = h.to ? hook(h.to) : null;
+    if (to && (lost || fromPainted?.contains(active))) {
+      to.focus({ preventScroll: true }); handoff = null; return null;
+    }
+    if (fromPainted) {
+      // Not finished, or finished without removing it (e.g. a refused action): a control that was
+      // disabled while busy lost focus to body; give it back once it is usable again.
+      const again = (h.from.index < 0 ? fromPainted : fromPainted.querySelectorAll<HTMLElement>(FOCUSABLE)[h.from.index]) as HTMLButtonElement | undefined;
+      if (lost && again && !again.disabled) again.focus({ preventScroll: true });
+      return null;
+    }
+    if (!lost) { handoff = null; return null; }
+    const heading = h.heading?.(painted) ?? null;
+    if (!heading) { if (!h.heading) handoff = null; return null; } // wait for the resulting state's heading
+    handoff = null;
+    // Owning headings carry a stable hook and tabindex=-1 in their components, so a later repaint
+    // keeps focus on them; the notice is drawn by the caller's notice step.
+    heading.focus({ preventScroll: true });
+    const notice = typeof h.notice === 'function' ? h.notice(heading, language()) : h.notice;
+    handoffNote = notice && heading.dataset.testid && h.notice ? { hook: heading.dataset.testid, notice: h.notice, quiet: h.quiet } : null;
+    return heading;
+  }
+
+  /** Draws the notice while focus stays on the heading that took it. */
+  function showNote(painted: HTMLElement) {
+    if (!handoffNote) return;
+    const at = document.activeElement as HTMLElement | null;
+    if (at && painted.contains(at) && at.dataset.testid === handoffNote.hook) {
+      const note = document.createElement('p');
+      note.className = 'ap-note ap-handoff-notice';
+      note.dataset.testid = 'focus-handoff-notice';
+      if (!handoffNote.quiet) note.setAttribute('role', 'status');
+      const locale = language();
+      const text = typeof handoffNote.notice === 'function' ? handoffNote.notice(at, locale) : handoffNote.notice;
+      const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
+      note.textContent = HANDOFF_COPY[locale].focusSuffix(text, name);
+      (at.parentElement?.matches('.ap-row,.ap-status-row') ? at.parentElement : at).after(note);
+    } else handoffNote = null;
+  }
+
+  return {
+    resolve, showNote,
+    request(h: Handoff) { const from = focusKey(root); handoff = from ? { ...h, from } : null; },
+    cancel() { handoff = null; handoffNote = null; },
+    /** A context change cancels hand-offs; this one was requested by the action that makes it. */
+    keepThrough(change: () => void) { const requested = handoff; change(); handoff = requested; },
+  };
+}
+
+/** What reading continuity needs to know of the frame, and what it tells it. */
+interface ReadingContinuityDeps {
+  /** The frame's element; each paint replaces what it contains. */
+  root: HTMLElement;
+  language: () => InterfaceLanguage;
+  /** Whether a painted summary text is still the current one. */
+  previewShown: (generation: string | undefined) => boolean;
+  /** Same-reading landing when a previously focused surface control disappears. */
+  missingFocus?: (painted: HTMLElement, id: string) => HTMLElement | null;
+  /** The reader changed the task view: paint now. */
+  repaint: () => void;
+}
+
+/**
+ * Keeps the reader's place while paints replace the page: focus, scroll, open disclosures, typed values and text selections,
+ * and the task-reading state of the plan being read. Each paint calls `capture` and then the restoring steps in order.
+ */
+function createReadingContinuity(deps: ReadingContinuityDeps) {
+  const root = deps.root;
+  let disposed = false;
   // An unfocused document can still remember its former active control. Calling
   // focus() there would take focus from the host/sibling frame, so retain only a
   // target in the current paint until this frame genuinely regains focus.
@@ -352,11 +439,255 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (disposed || !(document.hasFocus?.() ?? true)) return;
       const target = deferredFocus;
       deferredFocus = null;
-      if (target?.isConnected && mount.contains(target) && emptyFocus(document.activeElement)) target.focus({ preventScroll: true });
+      if (target?.isConnected && root.contains(target) && emptyFocus(document.activeElement)) target.focus({ preventScroll: true });
     });
   };
   const focusReturn = new AbortController();
   document.addEventListener('focusin', returnFocus, { signal: focusReturn.signal });
+
+  /** `parked`/`parkedControl`: a task row or a task-view control whose focus waits at Tasks during a loading paint. */
+  type Reading = { key: string; plan: string; state: ReadingState; open: Map<string, boolean>; anchor: Anchor | null; parked: Logical | null; parkedControl: FocusKey | null; then: ((root: HTMLElement) => void)[];
+    positionId?: string; pagePositions?: Map<string, number>; documentPosition?: { key: string; top: number };
+  };
+  /**
+   * Task-reading state of the current reading identity (ViewSpec.reading). Replaced, never carried
+   * over, when the identity changes; cleared with the caches on authority resets and disposal.
+   */
+  let reading: Reading | null = null;
+  /** The reading the current DOM was painted under: only its own paint is harvested. */
+  let paintedReading: Reading | null = null;
+  function view(): ReadingView | null {
+    const bound = reading;
+    if (!bound) return null;
+    const live = () => !disposed && reading === bound;
+    return {
+      ...bound.state,
+      current: () => (live() ? bound.state : null),
+      set: (patch, then) => {
+        if (!live()) return;
+        bound.state = { ...bound.state, ...patch };
+        if (then) bound.then.push(then);
+        deps.repaint();
+      },
+      remember: (patch) => { if (live()) bound.state = { ...bound.state, ...patch }; },
+    };
+  }
+
+  // A detail refresh may paint a loading gap before rebuilding the same task preview.
+  let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
+  let scrolls = new Map<string, { top: number; beforeGap: number }>();
+
+  /**
+   * Records the painted state before it is replaced. `sameContext`: the host context and store are those of the last
+   * paint, so a focus waiting for this frame to regain it still counts.
+   */
+  function capture(sameContext: boolean) {
+    const ownsFocus = document.hasFocus?.() ?? true;
+    const previousFocus = ownsFocus ? document.activeElement : null;
+    const active = !ownsFocus && !sameContext ? null : deferredFocus && emptyFocus(document.activeElement) ? deferredFocus : document.activeElement as HTMLElement | null;
+    const focus = focusKey(root, active);
+    const coverage = coverageFocus(root, active);
+    deferredFocus = null;
+    const giveFocus = (target: HTMLElement) => {
+      if (ownsFocus) target.focus({ preventScroll: true });
+      else deferredFocus = target;
+    };
+    const supportText = root.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
+    const supportSelection = supportText ? {value:supportText.value,observation:supportText.dataset.observation,start:supportText.selectionStart,end:supportText.selectionEnd,direction:supportText.selectionDirection,top:supportText.scrollTop} : null;
+    const oldText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
+    const textSelection = oldText && deps.previewShown(oldText.dataset.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
+    const taskText = root.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
+    if (taskText) taskSelection = { reading: paintedReading, item: taskText.dataset.testid, generation: taskText.dataset.taskCopyGeneration, value: taskText.value, start: taskText.selectionStart, end: taskText.selectionEnd, direction: taskText.selectionDirection, top: taskText.scrollTop };
+    // Plan-reading disclosures, logical focus and anchor belong to the reading they were painted
+    // under; a loading paint without the task list keeps what an earlier paint recorded.
+    let logical: Logical | null = null;
+    let onFallback = false;
+    /** Focus on a task-view or readiness control (outside the task list) of the plan being read. */
+    let taskControl = false;
+    const oldArticle = root.querySelector<HTMLElement>(READING);
+    if (reading && paintedReading === reading && oldArticle) {
+      for (const d of oldArticle.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) reading.open.set(d.dataset.testid!, d.open);
+      const list = oldArticle.querySelector('ul.ap-items');
+      // A painted list is authoritative about what is in view; only a loading paint keeps an earlier
+      // anchor. With no task row in view (reading Readiness above them), keep the page offset itself.
+      if (list) { const top = document.scrollingElement?.scrollTop ?? 0; reading.anchor = anchorOf(list) ?? (top ? { scroll: top } : null); logical = active ? logicalOf(active, list) : null; }
+      onFallback = !!active?.matches(TASKS_HEADING) && oldArticle.contains(active);
+      // Readiness (Needs you) controls exist only with complete detail too, so they park the same way.
+      taskControl = !logical && !onFallback && !!active?.closest('.ap-tasks,[data-testid="focus-controls"],[data-testid="readiness"]') && oldArticle.contains(active);
+      if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
+    }
+    const open = new Map([...root.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));
+    // A shortened paint can clamp the scroll offset. Keep the last full offset only
+    // while the same keyed region is still at that bottom, not after the reader moves away.
+    const previousScrolls = scrolls;
+    scrolls = new Map([...root.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
+      const key = n.dataset.scrollKey!, top = n.scrollTop;
+      const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
+      const beforeGap = held ? Math.max(top, previousScrolls.get(key)?.beforeGap ?? top) : top;
+      return [key, { top, beforeGap }];
+    }));
+    const pageScroll = document.scrollingElement?.scrollTop ?? 0;
+    const oldMode = root.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
+    if (reading && oldMode && oldMode !== 'history' && (oldMode !== 'progress' || oldArticle?.querySelector(COMPLETE_TASKS))) {
+      (reading.pagePositions ??= new Map()).set(oldMode, pageScroll);
+      const capture = root.querySelector<HTMLElement>('.ap-document-view [data-testid="document-text"]');
+      if (oldMode === 'document' && capture?.dataset.scrollKey) reading.documentPosition = { key: capture.dataset.scrollKey, top: capture.scrollTop };
+    }
+    const values = new Map([...root.querySelectorAll<HTMLInputElement>('input[data-keep]')].map((n) => [n.dataset.keep!, n.value]));
+
+    let sameReading = false, samePosition = false;
+    let readingFollowUps: Reading['then'] = [];
+    let article: HTMLElement | null = null, list: HTMLElement | null = null, complete = false;
+    let nextMode: string | undefined;
+    return {
+      active, previousFocus, focus, pageScroll,
+      /** The new paint shows the reading the last one did. */
+      get sameReading() { return sameReading; },
+      /** The new paint shows complete task detail. */
+      get complete() { return complete; },
+      /** The reading this paint shows; true when it is not the one shown before, whose state is gone then. */
+      open(target: { key: string; plan: string } | null) {
+        sameReading = reading !== null && reading.key === (target?.key ?? null);
+        if (sameReading) return false;
+        if (reading || target) retireReadingUi();
+        reading = target ? { key: target.key, plan: target.plan, state: { status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, state: null, order: 'attention', doneOpen: false, skippedOpen: false }, open: new Map(), anchor: null, parked: null, parkedControl: null, then: [] } : null;
+        return true;
+      },
+      /** `positionId`: what the page offsets belong to within a reading; another capture or archive state starts at the top. */
+      position(positionId: string | undefined) {
+        samePosition = sameReading && reading?.positionId === positionId;
+        if (reading && !samePosition) {
+          reading.positionId = positionId;
+          reading.anchor = null; reading.pagePositions = undefined; reading.documentPosition = undefined;
+        }
+        // Only take follow-ups whose state is reflected in this paint. A reveal requested
+        // by afterPaint can clear filters, but its callback must wait for the next List.
+        readingFollowUps = reading?.then.splice(0) ?? [];
+      },
+      /** Disclosures and typed values, before the new content is attached. `translating`: only the language changed. */
+      restoreContent(painted: HTMLElement, translating: boolean) {
+        article = reading ? painted.querySelector<HTMLElement>(READING) : null;
+        list = article?.querySelector<HTMLElement>('ul.ap-items') ?? null;
+        complete = !!article?.querySelector(COMPLETE_TASKS);
+        nextMode = painted.dataset.readingMode ?? painted.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
+        for (const d of painted.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) {
+          const was = d.closest(READING) ? reading?.open.get(d.dataset.testid!) : open.get(d.dataset.testid!);
+          if (was !== undefined && was !== d.open) {
+            if (translating && d.classList.contains('ap-doc')) d.dataset.languageRestore = 'true';
+            d.open = was; d.dispatchEvent(new Event('toggle'));
+          }
+        }
+        // Complete detail (even with no task rows) is authoritative about which disclosures still exist.
+        if (reading && complete) {
+          const present = new Set([...article!.querySelectorAll<HTMLElement>('details[data-testid]')].map((d) => d.dataset.testid!));
+          for (const id of reading.open.keys()) if (!present.has(id)) reading.open.delete(id);
+          // Done and Skipped folds use reading state, not the ID-keyed disclosure cache.
+          if (!list) reading.state = { ...reading.state, doneOpen: false, skippedOpen: false };
+        }
+        for (const n of painted.querySelectorAll<HTMLInputElement>('input[data-keep]')) {
+          const v = values.get(n.dataset.keep!);
+          if (v !== undefined && n.value !== v && !n.dataset.fixed) n.value = v;
+        }
+      },
+      restoreScroll(painted: HTMLElement) {
+        for (const n of painted.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
+          const position = samePosition ? reading?.documentPosition : undefined;
+          const scroll = scrolls.get(n.dataset.scrollKey!);
+          const top = n.closest('.ap-document-view') ? (position?.key === n.dataset.scrollKey ? position?.top : undefined)
+            : n.hasAttribute('data-scroll-transient') ? scroll?.top : scroll?.beforeGap;
+          if (top) n.scrollTop = top;
+        }
+        if (document.scrollingElement) {
+          // Keep ordinary repaint scroll; changing views resumes only the current reading's actual positions.
+          document.scrollingElement.scrollTop = nextMode && (!samePosition || oldMode !== nextMode)
+            ? (samePosition ? reading?.pagePositions?.get(nextMode) ?? 0 : 0) : pageScroll;
+        }
+      },
+      restoreFocus(painted: HTMLElement) {
+        // Logical task focus: restored without scrolling, parked at Tasks across a loading gap and
+        // brought back only while focus is still parked there.
+        let restored = false;
+        let back = focus;
+        /** Where a parked control goes when its entry is gone from the complete paint: this paint's Tasks heading. */
+        let backFallback: HTMLElement | null = null;
+        if (sameReading && reading && article) {
+          const want = logical ?? (onFallback ? reading.parked : null);
+          const toTasks = () => { restored = true; const target = article!.querySelector<HTMLElement>(TASKS_HEADING); if (target) giveFocus(target); };
+          if (!complete) {
+            // Loading or failed: task rows and controls are absent; the List filter is outside the article but waits at Tasks too.
+            if (want) { reading.parked = want; toTasks(); }
+            else if (focus && (taskControl || focus.id === LIST_FILTER)) { reading.parkedControl = focus; toTasks(); }
+            else if (onFallback) toTasks();
+          } else if (want && list) { reading.parked = null; restored = true; restoreLogical(article, list, want, deps.language(), giveFocus); }
+          // An empty complete paint has no task list, but can still have the List filter.
+          else if (onFallback && reading.parkedControl && (list || reading.parkedControl.id === LIST_FILTER)) {
+            back = reading.parkedControl; reading.parkedControl = null; backFallback = article.querySelector<HTMLElement>(TASKS_HEADING);
+          } else if (want || onFallback || (taskControl && !list)) {
+            // Complete detail without the remembered target (e.g. no task rows): nothing stays parked;
+            // focus stays at the Tasks heading, the nearby fallback.
+            reading.parked = null; reading.parkedControl = null; toTasks();
+          }
+        }
+        if (back && !restored && !(back.reading && !sameReading)) {
+          // Focus inside a plan returns only to that same plan (source + ID), never a same-ID item elsewhere.
+          const f = back;
+          const owner = focusOwner(painted, f);
+          const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
+          if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
+            backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
+          }
+          if (!target && !backFallback && sameReading) backFallback = deps.missingFocus?.(painted, f.id) ?? null;
+          const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(painted, coverage) : null);
+          if (landing) giveFocus(landing);
+        }
+      },
+      /** After focus restoration and its notices (which change layout above the rows), never before. */
+      restoreAnchor() {
+        if (sameReading && reading && complete && reading.anchor) { if (list) applyAnchor(list, reading.anchor); reading.anchor = null; }
+      },
+      restoreSelections(painted: HTMLElement) {
+        const nextText = painted.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
+        const nextSupport = painted.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
+        if(nextSupport && supportSelection && nextSupport.dataset.observation===supportSelection.observation && nextSupport.value===supportSelection.value){nextSupport.setSelectionRange(supportSelection.start,supportSelection.end,supportSelection.direction);nextSupport.scrollTop=supportSelection.top;}
+        if (nextText && textSelection) { nextText.setSelectionRange(textSelection.start, textSelection.end, textSelection.direction); nextText.scrollTop = textSelection.top; }
+        const nextTask = painted.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
+        if (sameReading && taskSelection?.reading === reading && nextTask && nextTask.dataset.testid === taskSelection.item && nextTask.dataset.taskCopyGeneration === taskSelection.generation && nextTask.value === taskSelection.value) {
+          nextTask.setSelectionRange(taskSelection.start, taskSelection.end, taskSelection.direction);
+          nextTask.scrollTop = taskSelection.top;
+        }
+        if (!sameReading || complete) taskSelection = null;
+      },
+      /** Last: the paint stands, so what waited for it runs. */
+      finish(painted: HTMLElement) {
+        paintedReading = reading;
+        for (const then of readingFollowUps) then(painted);
+      },
+    };
+  }
+
+  /** Drops the task-reading state and any focus waiting to return. */
+  const clear = () => { deferredFocus = null; retireReadingUi(); reading = null; paintedReading = null; };
+  return {
+    capture, view, clear, returnFocus,
+    /** The current reading; a new object once it was left, even for the same plan. */
+    get current(): { readonly plan: string } | null { return reading; },
+    dropFocus() { deferredFocus = null; },
+    dispose() { disposed = true; focusReturn.abort(); clear(); },
+  };
+}
+
+export function startView<U>(spec: ViewSpec<U>) {
+  const host = connectHost();
+  const mount = document.getElementById('root');
+  if (!mount) throw new Error('Missing #root');
+  const hold = createPaintHold(mount, () => schedule());
+
+  const locale = () => language.snapshot().language;
+  const continuity = createReadingContinuity({
+    root: mount, language: locale, previewShown: generation => previews.shows(generation), missingFocus: spec.missingFocus,
+    repaint: () => { versions.ui++; schedule(); },
+  });
+  const handoffs = createFocusHandoff(mount, locale);
 
   let ctx: HostReadyContext | null = null;
   let session: SessionSnapshot | null = null;
@@ -416,7 +747,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     list: () => ({ read, health, identity, serial: listReads, refresh: gate.current }),
     shown: () => spec.wantDetails(context()),
     opened: () => spec.refreshDetails?.(context()) ?? [],
-    reading: () => ({ key: JSON.stringify(spec.reading?.(context()) ?? null), visit: reading }),
+    reading: () => ({ key: JSON.stringify(spec.reading?.(context()) ?? null), visit: continuity.current }),
     adoptToken: (row, delegationToken) => { if (read) read = { ...read, plans: read.plans.map(n => n === row ? { ...n, delegationToken } : n) }; },
     changed: () => bump(),
   });
@@ -438,9 +769,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     review: (target, listed) => digestIdentity({ sourceId: target.request.source, id: target.request.plan }, { storeId: target.request.storeId, binding: listed.binding }),
     forgetReview: review => { if (digests) digests.forget(review); else void new CheckpointStore(host.storage, () => ctx?.features?.deviceStorage === true).forget(review); },
   });
-  let handoff: (Handoff & { from: FocusKey }) | null = null;
-  /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
-  let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
   let digests: DigestController | null = null;
   let returnSummary: ReturnSummaryController | null = null;
   let returnScopeFresh = false;
@@ -530,34 +858,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     repaint: () => { versions.ui++; schedule(); },
     announce: (text, current) => announceStatus(text, current),
   });
-  /**
-   * Task-reading state of the current reading identity (spec.reading). Replaced, never carried
-   * over, when the identity changes; cleared with the caches on authority resets and disposal.
-   */
-  /** `parked`/`parkedControl`: a task row or a task-view control whose focus waits at Tasks during a loading paint. */
-  type Reading = { key: string; plan: string; state: ReadingState; open: Map<string, boolean>; anchor: Anchor | null; parked: Logical | null; parkedControl: FocusKey | null; then: ((root: HTMLElement) => void)[];
-    positionId?: string; pagePositions?: Map<string, number>; documentPosition?: { key: string; top: number };
-  };
-  let reading: Reading | null = null;
-  /** The reading the current DOM was painted under: only its own paint is harvested. */
-  let paintedReading: Reading | null = null;
-  const clearReading = () => { deferredFocus = null; retireReadingUi(); reading = null; paintedReading = null; };
-  function readingView(): ReadingView | null {
-    const bound = reading;
-    if (!bound) return null;
-    const live = () => !disposed && reading === bound;
-    return {
-      ...bound.state,
-      current: () => (live() ? bound.state : null),
-      set: (patch, then) => {
-        if (!live()) return;
-        bound.state = { ...bound.state, ...patch };
-        if (then) bound.then.push(then);
-        versions.ui++; schedule();
-      },
-      remember: (patch) => { if (live()) bound.state = { ...bound.state, ...patch }; },
-    };
-  }
   const memory = new RecentMemory<{ read: StoreRead; sig: string; health: HealthView; at: number }>(RECENT_SCOPES);
   // Authority of a remembered read: this frame's integration account and the service's store + binding.
   // (A frame document belongs to one host server; a runtime switch reloads the frame.)
@@ -622,7 +922,7 @@ export function startView<U>(spec: ViewSpec<U>) {
    */
   /** Callers choose how the change repaints: an explicit action or refresh bumps `versions.ui`, a run's own end `versions.data`. */
   const forgetPlans = (keys: Set<string>, confirmed?: ReadonlyMap<string, number>, returned?: ReadonlySet<string>) => {
-    if (reading && keys.has(reading.plan)) clearReading();
+    if (continuity.current && keys.has(continuity.current.plan)) continuity.clear();
     if (keys.size && spec.forgetPlans) ui = { ...ui, ...spec.forgetPlans(keys, ui, context(), confirmed, returned) };
   };
 
@@ -666,7 +966,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (sig !== liveSig) {
       liveSig = sig; versions.live++;
       if (ctx && sessionAction() && scopeMoved()) {
-        contextGeneration++; versions.ctx++; clearReading(); spec.onContext?.(context()); retry();
+        contextGeneration++; versions.ctx++; continuity.clear(); spec.onContext?.(context()); retry();
       }
       schedule();
     }
@@ -838,7 +1138,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     // Action reads never retain old data as an alternative to denied/incomplete context.
     if (item.kind !== 'ordinary' && !result.ok) {
-      resetCaches(); clearReading(); read = null; readScope = ''; readSig = ''; lastGoodAt = null;
+      resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; lastGoodAt = null;
     }
     if (result.ok && !result.health.ready && read) {
       // The service no longer finds its setup, but this frame showed data from it: keep that
@@ -864,7 +1164,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) { setup = null; setupSerial++; }
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); openspec?.retire(); cleanup.reset(); handoff = null; handoffNote = null; live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -1008,7 +1308,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     settled: result => {
       void host.toast({ kind: result === 'success' ? 'success' : 'error', message: cancelCopy(language.snapshot().language)[result] }).catch(() => {});
       if (result !== 'success') return;
-      gate.retire(); resetCaches(); clearReading();
+      gate.retire(); resetCaches(); continuity.clear();
       read = null; readScope = ''; readSig = ''; failure = null;
       versions.data++; schedule(); retry();
     },
@@ -1132,7 +1432,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       updateUi: (fn) => applyUi(fn(ui)),
       retry, retryInbox, currentContext, announce: (text, current) => announceStatus(() => text(language.snapshot().language), () => currentContext() && current()),
       sessionSubscriptions: live.sessionSubscriptionCount,
-      handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
+      handoff: handoffs.request,
       detail: details.value,
       document: documents.documentOf,
       requestDocument: (p) => { if (canReadPart() && read) documents.requestDocument(p, read, languagePaint); },
@@ -1156,7 +1456,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           if (!disposed) { setupNeedsRefresh=true; if(document.visibilityState !== 'hidden') loadSetup(); }
           return retired;
         }
-        if (r.ok && action !== 'inspect' && action !== 'managed-inspect') { ++setupSerial; setup = { state: 'ready', value: r.setup }; resetCaches(); clearReading(); retry(); }
+        if (r.ok && action !== 'inspect' && action !== 'managed-inspect') { ++setupSerial; setup = { state: 'ready', value: r.setup }; resetCaches(); continuity.clear(); retry(); }
         // A refused action may mean the installation changed: re-read setup once, so the update
         // notice reflects the service again rather than the read the action started from.
         if (!r.ok) loadSetup();
@@ -1166,7 +1466,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       storage: host.storage,
       identity,
       ...cleanup.controls(actionContext),
-      reading: readingView(),
+      reading: continuity.view(),
       summary: previews.view,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;
@@ -1239,9 +1539,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     return view;
   }
 
-  // A detail refresh may paint a loading gap before rebuilding the same task preview.
-  let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
-  let scrolls = new Map<string, { top: number; beforeGap: number }>();
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -1258,7 +1555,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // activation: honor the existing open-picker boundary before applying it.
     const presentation = spec.prepareUi?.(context());
     if (presentation) { const next = { ...ui, ...presentation }; spec.beforeUiChange?.(ui, next); ui = next; versions.ui++; }
-    const retainDeferredFocus = contextGeneration === paintedContextGeneration && identity === paintedFocusIdentity;
+    const sameContext = contextGeneration === paintedContextGeneration && identity === paintedFocusIdentity;
     paintedFocusIdentity = identity;
     paintedKey = `${versions.data}|${versions.live}|${versions.ui}|${versions.ctx}`;
     paintedUi = versions.ui;
@@ -1268,79 +1565,15 @@ export function startView<U>(spec: ViewSpec<U>) {
     let vc = context();
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
-    const ownsFocus = document.hasFocus?.() ?? true;
-    const previousFocus = ownsFocus ? document.activeElement : null;
-    const active = !ownsFocus && !retainDeferredFocus ? null : deferredFocus && emptyFocus(document.activeElement) ? deferredFocus : document.activeElement as HTMLElement | null;
-    const applyCleanupFocus = cleanup.captureFocus(active);
-    const focus = focusKey(mount!, active);
-    const coverage = coverageFocus(mount!, active);
-    deferredFocus = null;
-    const restoreFocus = (target: HTMLElement) => {
-      if (ownsFocus) target.focus({ preventScroll: true });
-      else deferredFocus = target;
-    };
-    const supportText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
-    const supportSelection = supportText ? {value:supportText.value,observation:supportText.dataset.observation,start:supportText.selectionStart,end:supportText.selectionEnd,direction:supportText.selectionDirection,top:supportText.scrollTop} : null;
-    const oldText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
-    const textSelection = oldText && previews.shows(oldText.dataset.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
-    const taskText = mount!.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-    if (taskText) taskSelection = { reading: paintedReading, item: taskText.dataset.testid, generation: taskText.dataset.taskCopyGeneration, value: taskText.value, start: taskText.selectionStart, end: taskText.selectionEnd, direction: taskText.selectionDirection, top: taskText.scrollTop };
-    // Plan-reading disclosures, logical focus and anchor belong to the reading they were painted
-    // under; a loading paint without the task list keeps what an earlier paint recorded.
-    let logical: Logical | null = null;
-    let onFallback = false;
-    /** Focus on a task-view or readiness control (outside the task list) of the plan being read. */
-    let taskControl = false;
-    const oldArticle = mount!.querySelector<HTMLElement>(READING);
-    if (reading && paintedReading === reading && oldArticle) {
-      for (const d of oldArticle.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) reading.open.set(d.dataset.testid!, d.open);
-      const list = oldArticle.querySelector('ul.ap-items');
-      // A painted list is authoritative about what is in view; only a loading paint keeps an earlier
-      // anchor. With no task row in view (reading Readiness above them), keep the page offset itself.
-      if (list) { const top = document.scrollingElement?.scrollTop ?? 0; reading.anchor = anchorOf(list) ?? (top ? { scroll: top } : null); logical = active ? logicalOf(active, list) : null; }
-      onFallback = !!active?.matches(TASKS_HEADING) && oldArticle.contains(active);
-      // Readiness (Needs you) controls exist only with complete detail too, so they park the same way.
-      taskControl = !logical && !onFallback && !!active?.closest('.ap-tasks,[data-testid="focus-controls"],[data-testid="readiness"]') && oldArticle.contains(active);
-      if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
-    }
-    const open = new Map([...mount!.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));
-    // A shortened paint can clamp the scroll offset. Keep the last full offset only
-    // while the same keyed region is still at that bottom, not after the reader moves away.
-    const previousScrolls = scrolls;
-    scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
-      const key = n.dataset.scrollKey!, top = n.scrollTop;
-      const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
-      const beforeGap = held ? Math.max(top, previousScrolls.get(key)?.beforeGap ?? top) : top;
-      return [key, { top, beforeGap }];
-    }));
-    const pageScroll = document.scrollingElement?.scrollTop ?? 0;
-    const oldMode = mount!.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
-    if (reading && oldMode && oldMode !== 'history' && (oldMode !== 'progress' || oldArticle?.querySelector(COMPLETE_TASKS))) {
-      (reading.pagePositions ??= new Map()).set(oldMode, pageScroll);
-      const capture = mount!.querySelector<HTMLElement>('.ap-document-view [data-testid="document-text"]');
-      if (oldMode === 'document' && capture?.dataset.scrollKey) reading.documentPosition = { key: capture.dataset.scrollKey, top: capture.scrollTop };
-    }
-    const values = new Map([...mount!.querySelectorAll<HTMLInputElement>('input[data-keep]')].map((n) => [n.dataset.keep!, n.value]));
+    const place = continuity.capture(sameContext);
+    // What had focus is judged before the root is replaced: a rebuilt control is detached afterwards, and that must not read as "no focus".
+    const applyCleanupFocus = cleanup.captureFocus(place.active);
 
     // Equal plan and item IDs never carry reading state into another integration account, store, binding or scope.
-    const target = spec.reading?.(vc) ?? null;
-    const readingKey = target ? JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, target.plan]) : null;
-    const sameReading = reading !== null && reading.key === readingKey;
-    if (!sameReading) {
-      if (reading || readingKey) retireReadingUi();
-      reading = target && readingKey ? { key: readingKey, plan: target.plan, state: { status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, state: null, order: 'attention', doneOpen: false, skippedOpen: false }, open: new Map(), anchor: null, parked: null, parkedControl: null, then: [] } : null;
-      vc.reading = readingView();
-    }
-    const positionPlan = reading && spec.actionPlan?.(vc);
-    const positionId = positionPlan ? JSON.stringify([positionPlan.cleanup?.state, positionPlan.cleanup?.revision ?? 0, positionPlan.document?.captureId]) : undefined;
-    const samePosition = sameReading && reading?.positionId === positionId;
-    if (reading && !samePosition) {
-      reading.positionId = positionId;
-      reading.anchor = null; reading.pagePositions = undefined; reading.documentPosition = undefined;
-    }
-    // Only take follow-ups whose state is reflected in this paint. A reveal requested
-    // by afterPaint can clear filters, but its callback must wait for the next List.
-    const readingFollowUps = reading?.then.splice(0) ?? [];
+    const target = spec.reading?.(vc);
+    if (place.open(target ? { key: JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, target.plan]), plan: target.plan } : null)) vc.reading = continuity.view();
+    const positionPlan = continuity.current && spec.actionPlan?.(vc);
+    place.position(positionPlan ? JSON.stringify([positionPlan.cleanup?.state, positionPlan.cleanup?.revision ?? 0, positionPlan.document?.captureId]) : undefined);
 
     let root = el('main', 'ap');
     root.dataset.surface = spec.surface;
@@ -1378,33 +1611,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (returnSave !== paintedReturnSave && paintedReturnSave === null) returnAnnouncement++;
     returnSave = paintedReturnSave;
     refreshReturnSummary();
-    const article = reading ? root.querySelector<HTMLElement>(READING) : null;
-    const list = article?.querySelector<HTMLElement>('ul.ap-items') ?? null;
-    const complete = !!article?.querySelector(COMPLETE_TASKS);
-    const nextMode = root.dataset.readingMode ?? root.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
-    for (const d of root.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) {
-      const was = d.closest(READING) ? reading?.open.get(d.dataset.testid!) : open.get(d.dataset.testid!);
-      if (was !== undefined && was !== d.open) {
-        if (languagePaint && d.classList.contains('ap-doc')) d.dataset.languageRestore = 'true';
-        d.open = was; d.dispatchEvent(new Event('toggle'));
-      }
-    }
-    // Complete detail (even with no task rows) is authoritative about which disclosures still exist.
-    if (reading && complete) {
-      const present = new Set([...article!.querySelectorAll<HTMLElement>('details[data-testid]')].map((d) => d.dataset.testid!));
-      for (const id of reading.open.keys()) if (!present.has(id)) reading.open.delete(id);
-      // Done and Skipped folds use reading state, not the ID-keyed disclosure cache.
-      if (!list) reading.state = { ...reading.state, doneOpen: false, skippedOpen: false };
-    }
-    for (const n of root.querySelectorAll<HTMLInputElement>('input[data-keep]')) {
-      const v = values.get(n.dataset.keep!);
-      if (v !== undefined && n.value !== v && !n.dataset.fixed) n.value = v;
-    }
+    place.restoreContent(root, languagePaint);
     // Disclosure handles belong to this logical paint even if a view keeps the
     // physical root and moves the new regions into it.
     const infoRoot = root;
     const nativeMoves = 'moveBefore' in root && typeof root.moveBefore === 'function';
-    if (spec.reconcilePaint || ((spec.preserveFocus || sameReading) && nativeMoves)) {
+    if (spec.reconcilePaint || ((spec.preserveFocus || place.sameReading) && nativeMoves)) {
       // State-preserving moves require connected source AND destination. Connect the
       // new tree before removing the old one; no frame is displayed between these steps.
       const previous = mount!.firstElementChild as HTMLElement | null;
@@ -1412,7 +1624,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (previous) {
         if (nativeMoves) {
           spec.preserveFocus?.(previous, root);
-          if (sameReading && complete) preserveFocusedTaskRow(previous, root);
+          if (place.sameReading && place.complete) preserveFocusedTaskRow(previous, root);
         }
         root = spec.reconcilePaint?.(previous, root) ?? root;
       }
@@ -1420,83 +1632,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     } else mount!.replaceChildren(root);
     commitInfoPaint(infoRoot);
     alignMotion(root);
-    for (const n of root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
-      const position = samePosition ? reading?.documentPosition : undefined;
-      const scroll = scrolls.get(n.dataset.scrollKey!);
-      const top = n.closest('.ap-document-view') ? (position?.key === n.dataset.scrollKey ? position?.top : undefined)
-        : n.hasAttribute('data-scroll-transient') ? scroll?.top : scroll?.beforeGap;
-      if (top) n.scrollTop = top;
-    }
-    if (document.scrollingElement) {
-      // Keep ordinary repaint scroll; changing views resumes only the current reading's actual positions.
-      document.scrollingElement.scrollTop = nextMode && (!samePosition || oldMode !== nextMode)
-        ? (samePosition ? reading?.pagePositions?.get(nextMode) ?? 0 : 0) : pageScroll;
-    }
-    // Logical task focus: restored without scrolling, parked at Tasks across a loading gap and
-    // brought back only while focus is still parked there.
-    let restored = false;
-    let back = focus;
-    /** Where a parked control goes when its entry is gone from the complete paint: this paint's Tasks heading. */
-    let backFallback: HTMLElement | null = null;
-    if (sameReading && reading && article) {
-      const want = logical ?? (onFallback ? reading.parked : null);
-      const toTasks = () => { restored = true; const target = article.querySelector<HTMLElement>(TASKS_HEADING); if (target) restoreFocus(target); };
-      if (!complete) {
-        // Loading or failed: task rows and controls are absent; the List filter is outside the article but waits at Tasks too.
-        if (want) { reading.parked = want; toTasks(); }
-        else if (focus && (taskControl || focus.id === LIST_FILTER)) { reading.parkedControl = focus; toTasks(); }
-        else if (onFallback) toTasks();
-      } else if (want && list) { reading.parked = null; restored = true; restoreLogical(article, list, want, language.snapshot().language, restoreFocus); }
-      // An empty complete paint has no task list, but can still have the List filter.
-      else if (onFallback && reading.parkedControl && (list || reading.parkedControl.id === LIST_FILTER)) {
-        back = reading.parkedControl; reading.parkedControl = null; backFallback = article.querySelector<HTMLElement>(TASKS_HEADING);
-      } else if (want || onFallback || (taskControl && !list)) {
-        // Complete detail without the remembered target (e.g. no task rows): nothing stays parked;
-        // focus stays at the Tasks heading, the nearby fallback.
-        reading.parked = null; reading.parkedControl = null; toTasks();
-      }
-    }
-    if (back && !restored && !(back.reading && !sameReading)) {
-      // Focus inside a plan returns only to that same plan (source + ID), never a same-ID item elsewhere.
-      const f = back;
-      const owner = focusOwner(root, f);
-      const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
-      if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
-        backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
-      }
-      if (!target && !backFallback && sameReading) backFallback = spec.missingFocus?.(root, f.id) ?? null;
-      const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
-      if (landing) restoreFocus(landing);
-    }
-    const revealHeading = handoff ? resolveHandoff(root, focus) : null;
-    if (handoffNote) {
-      const at = document.activeElement as HTMLElement | null;
-      if (at && root.contains(at) && at.dataset.testid === handoffNote.hook) {
-        const note = document.createElement('p');
-        note.className = 'ap-note ap-handoff-notice';
-        note.dataset.testid = 'focus-handoff-notice';
-        if (!handoffNote.quiet) note.setAttribute('role', 'status');
-        const locale = language.snapshot().language;
-        const text = typeof handoffNote.notice === 'function' ? handoffNote.notice(at, locale) : handoffNote.notice;
-        const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
-        note.textContent = APP_COPY[locale].focusSuffix(text, name);
-        (at.parentElement?.matches('.ap-row,.ap-status-row') ? at.parentElement : at).after(note);
-      } else handoffNote = null;
-    }
-    // After focus restoration and its notices (which change layout above the rows), never before.
-    if (sameReading && reading && complete && reading.anchor) { if (list) applyAnchor(list, reading.anchor); reading.anchor = null; }
+    place.restoreScroll(root);
+    place.restoreFocus(root);
+    const revealHeading = handoffs.resolve(root, place.focus);
+    handoffs.showNote(root);
+    place.restoreAnchor();
     if (revealHeading) { const r = revealHeading.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) revealHeading.scrollIntoView({ block: 'nearest' }); }
     applyCleanupFocus(root, !!vc.read && !vc.failure && !vc.cleanup.pending);
-    const nextText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
-    const nextSupport = root.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
-    if(nextSupport && supportSelection && nextSupport.dataset.observation===supportSelection.observation && nextSupport.value===supportSelection.value){nextSupport.setSelectionRange(supportSelection.start,supportSelection.end,supportSelection.direction);nextSupport.scrollTop=supportSelection.top;}
-    if (nextText && textSelection) { nextText.setSelectionRange(textSelection.start, textSelection.end, textSelection.direction); nextText.scrollTop = textSelection.top; }
-    const nextTask = root.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-    if (sameReading && taskSelection?.reading === reading && nextTask && nextTask.dataset.testid === taskSelection.item && nextTask.dataset.taskCopyGeneration === taskSelection.generation && nextTask.value === taskSelection.value) {
-      nextTask.setSelectionRange(taskSelection.start, taskSelection.end, taskSelection.direction);
-      nextTask.scrollTop = taskSelection.top;
-    }
-    if (!sameReading || complete) taskSelection = null;
+    place.restoreSelections(root);
     previews.applyFocus(root);
     if (languageFocus && !vc.language.pending) {
       const active = document.activeElement;
@@ -1512,63 +1655,25 @@ export function startView<U>(spec: ViewSpec<U>) {
     const keep = spec.retainParts?.(vc);
     if (keep) { details.retain(keep); documents.retain(keep); }
     if (vc.read) details.trim([...spec.wantDetails(vc), ...spec.refreshDetails?.(vc) ?? []]);
-    spec.afterPaint?.(root, vc, pageScroll, previousFocus);
+    spec.afterPaint?.(root, vc, place.pageScroll, place.previousFocus);
     openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
     overlay.commit(root);
-    paintedReading = reading;
-    for (const then of readingFollowUps) then(root);
+    place.finish(root);
     planLabels();
     paintedLanguage = language.snapshot().language;
     paintedLanguageSignature = languageSignature;
     languagePaint = false;
   }
 
-  /**
-   * Applies a pending hand-off to this paint. Returns a heading that took focus (to bring into view
-   * after the reading anchor), else null.
-   */
-  function resolveHandoff(root: HTMLElement, before: FocusKey | null): HTMLElement | null {
-    const h = handoff!;
-    if (h.current && !h.current()) { handoff = null; return null; }
-    const owns = document.hasFocus();
-    const active = document.activeElement as HTMLElement | null;
-    const lost = owns && (!active || active === document.body || !active.isConnected);
-    // The user moved on (another control, another frame) before the action's result painted.
-    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
-    const hook = (id: string) => { const owner = root.querySelector<HTMLElement>(`[data-testid="${CSS_ESCAPE(id)}"]`); return owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button') ?? owner ?? null; };
-    const fromPainted = focusOwner(root, h.from);
-    const to = h.to ? hook(h.to) : null;
-    if (to && (lost || fromPainted?.contains(active))) {
-      to.focus({ preventScroll: true }); handoff = null; return null;
-    }
-    if (fromPainted) {
-      // Not finished, or finished without removing it (e.g. a refused action): a control that was
-      // disabled while busy lost focus to body; give it back once it is usable again.
-      const again = (h.from.index < 0 ? fromPainted : fromPainted.querySelectorAll<HTMLElement>(FOCUSABLE)[h.from.index]) as HTMLButtonElement | undefined;
-      if (lost && again && !again.disabled) again.focus({ preventScroll: true });
-      return null;
-    }
-    if (!lost) { handoff = null; return null; }
-    const heading = h.heading?.(root) ?? null;
-    if (!heading) { if (!h.heading) handoff = null; return null; } // wait for the resulting state's heading
-    handoff = null;
-    // Owning headings carry a stable hook and tabindex=-1 in their components, so a later repaint
-    // keeps focus on them; the notice is drawn by the caller's notice step.
-    heading.focus({ preventScroll: true });
-    const notice = typeof h.notice === 'function' ? h.notice(heading, language.snapshot().language) : h.notice;
-    handoffNote = notice && heading.dataset.testid && h.notice ? { hook: heading.dataset.testid, notice: h.notice, quiet: h.quiet } : null;
-    return heading;
-  }
-
   const contextChanged = () => {
     // Session/directory events can precede ready. Retain their values, but do not
     // start consumers (notably summary reconciliation) without host authority.
     if (!ctx || disposed) return;
-    deferredFocus = null;
+    continuity.dropFocus();
     contextGeneration++;
     versions.ctx++;
-    cleanup.contextChanged(); handoff = null; handoffNote = null;
+    cleanup.contextChanged(); handoffs.cancel();
     live.restart();
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
@@ -1609,13 +1714,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     resetItem = pinned;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.
-    const requested = handoff;
-    changeItem();
-    handoff = requested;
+    handoffs.keepThrough(changeItem);
   };
   const changeItem = () => {
     // Even ordinary → action for the same ID is a new authority/selection boundary.
-    gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi();
+    gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi();
     read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null;
     contextGeneration++; versions.ctx++;
     applyEffectiveContext();
@@ -1633,7 +1736,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyItem(value);
   });
   const revalidateAction = () => {
-    gate.retire(); resetCaches(); clearReading(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
+    gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null;
     contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
@@ -1680,9 +1783,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     const nextDirectory = item.kind === 'target' ? item.target.directory : item.kind === 'invalid' ? null : hostDirectory;
     if (integrationAccountChanged) {
       contextGeneration++;
-      gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
+      gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
       failure = null; lastGoodAt = null; mentionDetail = null;
-      cleanup.reset(); cleanup.askFocus(null); handoff = null; handoffNote = null;
+      cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
       versions.ctx++; live.restart(); spec.onContext?.(context()); gate.request();
@@ -1749,9 +1852,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
   // Focus return re-reads only the shared review checkpoint of an open digest (coalesced).
-  window.addEventListener('focus', () => { returnFocus(); language.refresh(); digests?.focus(); });
+  window.addEventListener('focus', () => { continuity.returnFocus(); language.refresh(); digests?.focus(); });
   window.addEventListener('pagehide', () => {
-    hold.dispose(); focusReturn.abort();
+    hold.dispose();
     disposed = true;
     details.dispose(); documents.dispose(); cleanup.dispose();
     activity = null;
@@ -1771,7 +1874,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     planLabels();
     live.dispose();
     memory.clear();
-    clearReading();
+    continuity.dispose();
     previews.dispose();
     overlay.dispose();
   });
