@@ -2,21 +2,18 @@
 // in an isolated headless Chromium: 390 px rail column and 190 px Work Status card, en/ru/zh-CN,
 // light and dark, real keyboard and touch input. No service, host, panel/status wiring or storage:
 // it does not certify the owner's acknowledgement, a native host or screen-reader speech.
-// node --experimental-strip-types tests/browser/return-summary-view-qa.ts <artifact-directory>
+// Usage: node --experimental-strip-types tests/browser/return-summary-view-qa.ts --chromium <path> --artifacts <dir>
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { artifactDirectory, option } from './driver-options.ts';
+import { chromiumPath } from './phone-cdp.ts';
 
-const output = process.argv[2];
-if (!output) throw Error('Pass an artifact directory.');
-mkdirSync(output, { recursive: true });
-const cache = join(homedir(), '.cache/ms-playwright');
-const candidates = [process.env.CHROMIUM_PATH ?? '', ...(existsSync(cache) ? readdirSync(cache).filter(n => /^chromium-\d+$/.test(n)).sort().reverse().map(n => join(cache, n, 'chrome-linux64/chrome')) : []), '/usr/bin/chromium', '/usr/bin/google-chrome'];
-const executable = candidates.find(p => p && existsSync(p));
-if (!executable) throw Error('No installed Chromium; this test never downloads a browser.');
+const output = artifactDirectory('return-summary-view-qa.ts --chromium <path> --artifacts <dir>');
+const executable = chromiumPath(option('--chromium'));
 const work = mkdtempSync(join(tmpdir(), 'return-summary-view-qa-'));
 execFileSync('bun', ['node_modules/@openchamber/sdk/scripts/bundle-guest.ts', 'tests/browser/return-summary-view-guest.ts', join(work, 'main.js')], { stdio: 'pipe' });
 const bundle = readFileSync(join(work, 'main.js'));
