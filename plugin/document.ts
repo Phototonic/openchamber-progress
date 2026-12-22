@@ -2,7 +2,7 @@ import { constants, realpathSync, openSync, closeSync, fstatSync, lstatSync, rea
 import path from 'node:path';
 import { LIMITS, type Capture, type DocumentRef } from '../shared/progress.ts';
 import { digest } from '../shared/store.ts';
-import { windowsPath } from '../shared/platform.ts';
+import { isStoreFile, windowsPath } from '../shared/platform.ts';
 import type { BigIntStats } from 'node:fs';
 
 /** Caller authorization is mandatory and happens before any document-byte read. */
@@ -17,6 +17,7 @@ export async function captureDocument(reference: string, directory: string, auth
     const canonicalPath = realpathSync(requested);
     await authorize(canonicalPath);
     if (previous?.canonicalPath && canonicalPath !== previous.canonicalPath) return result('moved',canonicalPath);
+    if (isStoreFile(canonicalPath)) return result('non-text',canonicalPath);
     fd = openSync(canonicalPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     // OpenCode has an authorization API, not a mediated file reader. Check the
     // actual opened target before bytes; unsupported platforms fail closed.
@@ -62,6 +63,7 @@ async function captureWindowsDocument(reference:string,directory:string,authoriz
     const canonicalPath=(windowsPath(raw,true));
     await authorize(canonicalPath);
     if(previous?.canonicalPath&&canonicalPath!==previous.canonicalPath)return result('moved',canonicalPath);
+    if(isStoreFile(canonicalPath))return result('non-text',canonicalPath);
     const bound=lstatSync(canonicalPath,{bigint:true});
     if((windowsPath(raw))!==canonicalPath)return result('changed-during-read');
     if(!bound.isFile()||bound.isSymbolicLink())return result('non-text',canonicalPath);
