@@ -277,6 +277,9 @@ try {
   let legacyVersionFailure = false;
   /** One part's reads are refused, and held until `release` is called. */
   let part: { matches: (path: string, body: string) => boolean; refused: boolean; held: Promise<void> } | null = null;
+  /** Lists end with Show more: the last change waits behind a cursor. The real pages need more changes than a reader could follow here. */
+  let shortPages = false;
+  const LAST_PAGE = 'last-page';
   const EVERY_PLAN = '*';
   const service = (async (q) => {
     const broken = part?.matches(q.path, String(q.body ?? '')) ? part : null;
@@ -287,7 +290,8 @@ try {
     const route = world.routes.get(currentRoute === 'untested-legacy' ? 'untested' : currentRoute)!;
     const url = new URL(q.path, route.base);
     if (q.query) url.search = new URLSearchParams(q.query).toString();
-    const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
+    const { cursor, ...whole } = shortPages && q.path === '/v1/openspec/changes' ? JSON.parse(String(q.body)) : {} as { cursor?: string };
+    const res = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : cursor === LAST_PAGE ? JSON.stringify(whole) : q.body, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, signal: AbortSignal.timeout(60_000) });
     const body = await res.text();
     // Reproduce the old service's bare refusal for the before image, using the same root and guest.
     if (legacyVersionFailure && q.path === '/v1/openspec/changes') return { status: 503, body: '{"error":"unavailable"}' };
@@ -315,6 +319,11 @@ try {
         reply.completeness = { complete: false, reasons: ['budget-reached'] };
         return { status: res.status, body: JSON.stringify(reply) };
       }
+    }
+    if (shortPages && q.path === '/v1/openspec/changes' && res.ok) {
+      const reply = JSON.parse(body) as { changes: unknown[]; next: string | null };
+      const last = cursor === LAST_PAGE;
+      return { status: res.status, body: JSON.stringify({ ...reply, changes: last ? reply.changes.slice(-1) : reply.changes.slice(0, -1), next: last ? null : LAST_PAGE }) };
     }
     if (hideFromList && q.path === '/v1/plans' && res.ok) {
       const reply = JSON.parse(body) as { data?: { id: string }[] };
@@ -1172,10 +1181,14 @@ try {
     WORKSPACE.projects = [{ id: 'sample', name: 'Sample', directory: main.realRoot }];
     WORKSPACE.worktrees = {};
     const change = async (view_?: 'map' | 'list' | 'document' | 'history') => { await openEntry(); await openFromBoard('add-export'); if (view_) await view(view_); };
-    const PARTS: { id: string; retry: string; resting: string; heading: string | null; matches: (path: string, body: string) => boolean; open: () => Promise<unknown>; before?: () => Promise<unknown> }[] = [
+    const PARTS: { id: string; retry: string; resting: string; heading: string | null; matches: (path: string, body: string) => boolean; open: () => Promise<unknown>; before?: () => Promise<unknown>; paged?: boolean }[] = [
       { id: 'list', retry: 'openspec-retry', resting: 'state-loading', heading: null, matches: path => path === '/v1/openspec/changes', open: openEntry },
       { id: 'archived', retry: 'openspec-archived-retry', resting: 'state-loading', heading: 'openspec-archived-toggle', matches: (path, body) => path === '/v1/openspec/changes' && /"archived":true/.test(body),
         open: async () => { await openEntry(); await click(hook('openspec-archived-toggle')); } },
+      { id: 'more', retry: 'openspec-more-retry', resting: 'state-loading', heading: null, paged: true, matches: (path, body) => path === '/v1/openspec/changes' && /"cursor"/.test(body) && !/"archived":true/.test(body),
+        open: async () => { await openEntry(); await click(`${hook('openspec-more')} button`); } },
+      { id: 'archived more', retry: 'openspec-archived-more-retry', resting: 'state-loading', heading: 'openspec-archived-toggle', paged: true, matches: (path, body) => path === '/v1/openspec/changes' && /"cursor"/.test(body) && /"archived":true/.test(body),
+        open: async () => { await openEntry(); await click(hook('openspec-archived-toggle')); await click(`${hook('openspec-archived-more')} button`); } },
       { id: 'map', retry: 'openspec-map-retry', resting: 'state-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/change', open: () => change('map') },
       { id: 'tasks', retry: 'openspec-change-failed-retry', resting: 'openspec-change-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/change', open: () => change('list') },
       { id: 'document', retry: 'openspec-document-failed-retry', resting: 'openspec-document-loading', heading: 'openspec-change-name', matches: path => path === '/v1/openspec/document', open: () => change('document') },
@@ -1192,6 +1205,7 @@ try {
       const hold = (refused: boolean) => { part = { matches: p.matches, refused, held: new Promise(resolve => { release = resolve; }) }; };
       try {
         part = { matches: p.matches, refused: true, held: Promise.resolve() };
+        shortPages = !!p.paged;
         await fresh(cs, { directory: main.realRoot });
         await p.open();
         await exists(`${hook(p.retry)} button`);
@@ -1224,7 +1238,7 @@ try {
           release(); await gone(hook(p.resting)); await expect('plan-view-list', 'after the reader moved on');
         }
         if (!missed.some(m => m.startsWith(`${phase}:`))) checks.push(`${phase}: focus rests, returns and lands`);
-      } finally { release(); part = null; }
+      } finally { release(); part = null; shortPages = false; }
     }
     assert.deepEqual(missed, []);
   }

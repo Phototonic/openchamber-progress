@@ -43,9 +43,9 @@ function section(features: Record<string, true> = { statusSummary: true }) {
   };
   return { state, calls, send, get text() { return text; }, refresh: async () => { page.document.fire('visibilitychange'); await settle(); }, stop: () => page.window.fire('pagehide') };
 }
-const clock = /^4 of 9 done · \d{1,2}:\d{2}\s[AP]M$/u;
+const clock = /^4\/9 · [A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}\s[AP]M$/u;
 
-test('it says the count and when it was read, and follows the session', async () => {
+test('it says the count and the date and time it was read, and follows the session', async () => {
   const f = section();
   try {
     await f.send(); assert.match(f.text!, clock);
@@ -122,10 +122,10 @@ test('the text in each language, in the host\'s time format, within the host\'s 
   const { exports: { foldedText } } = loadUi('ui/status/folded-summary.ts');
   const at = new Date(2026, 4, 4, 14, 5).getTime();
   const read = (locale: string, counts = { done: 4, total: 9 }, extra = {}) => foldedText(viewContext({ read: { binding: { verified: true } }, lastGoodAt: at, env: { locale, boundSource: SRC }, ...extra }), { sourceId: SRC, counts, working: ['t4'] });
-  assert.equal(read('en').replace(/\s/gu, ' '), '4 of 9 done · 2:05 PM');
-  assert.equal(read('en-GB'), '4 of 9 done · 14:05');
-  assert.equal(read('ru'), 'Готово 4/9 · 14:05');
-  assert.equal(read('zh-CN'), '已完成 4/9 · 14:05');
+  assert.equal(read('en').replace(/\s/gu, ' '), '4/9 · May 4 2:05 PM');
+  assert.equal(read('en-GB'), '4/9 · 4 May 14:05');
+  assert.equal(read('ru'), '4/9 · 4 мая 14:05');
+  assert.equal(read('zh-CN'), '4/9 · 5月4日 14:05');
   for (const locale of ['en', 'ru', 'zh-CN']) assert.ok(read(locale, { done: 99_999, total: 99_999 }).length <= 60);
   assert.equal(read('en', { done: 0, total: 0 }), null, 'nothing to count');
   assert.equal(read('en', undefined, { lastGoodAt: null }), null);

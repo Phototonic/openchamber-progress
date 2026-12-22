@@ -78,6 +78,12 @@ const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;
 const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
+/** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
+function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
+  if (plan) return false;
+  const scope = contextScope(vc.read?.plans ?? [], vc.session?.id, vc.directory);
+  return scope.kind === 'none' || !scope.plans.length;
+}
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, pick?: HTMLElement | null) {
   const claim = () => reporting.claim({ key: JSON.stringify([vc.identity, vc.session?.id, plan?.key, plan?.revision, vc.read?.captureEnabled, !!vc.failure]), read: vc.read, plan, stale: !!vc.failure, counts: vc.countFacts });
   // The chooser line: the plan chooser and the shell's one More menu, which holds the plan's
@@ -94,7 +100,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
   if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
-    railActions: chooser, origin: plan ? origin : null,
+    railActions: chooser, origin: plan ? origin : null, awaiting: awaitingPlans(vc, plan),
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
@@ -395,7 +401,7 @@ startView<Ui>({
     const scope = contextScope(read?.plans ?? [], vc.session?.id, vc.directory);
     const choices = scope.kind === 'none' ? [] : visibleChoices(scope.plans, vc);
     const shown = shownPlan(choices, vc.ui.selected), session = vc.session?.id;
-    shell.reconcile(vc, shown);
+    shell.reconcile(vc, shown, { awaiting: awaitingPlans(vc, shown) });
     if (footerVisit?.reading !== vc.overlay.reading) footerVisit = { reading: vc.overlay.reading, attempts: new Map() };
     const mapShown = vc.ui.presentation === 'map' && !!shown && !!session && !shell.activePanel;
     railMap.sync(vc, shown && session ? shown : null, `rail:${session}`, mapShown);

@@ -100,7 +100,7 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
       if (!text) { handoffNote = null; return; }
       const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
       note.textContent = HANDOFF_COPY[locale].focusSuffix(text, name);
-      (at.parentElement?.matches('.ap-row,.ap-status-row') ? at.parentElement : at).after(note);
+      (at.parentElement?.matches('.ap-row,.ap-status-row,.ap-activity>h3') ? at.parentElement : at).after(note);
     } else handoffNote = null;
   }
 

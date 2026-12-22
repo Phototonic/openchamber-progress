@@ -184,7 +184,11 @@ await w.run(async () => {
   await wait(`d.querySelectorAll(${js(group('ready'))}).length===30`);
   assert.equal(await w.guest(`return d.activeElement.querySelector('.ap-knowledge-text')?.textContent`), 'To-do 20', 'the reader goes on at the first added entry');
   assert.equal(await w.evaluate(`Math.max(...qa.knowledgeLists.map(q=>q.plansOffset))`), 800, 'five pages at most');
-  w.checks.push('long lists are cut with a way to the rest, and an incomplete one says so');
+  // Read to its end, but the host never vouches for a list of several pages.
+  await w.open({ surface: 'page', width: 1280, books: { ...books, path_alpha: many(250) } });
+  await openView(); await stateIs('Every entry OpenChamber reported is here. It doesn’t confirm that a list this long is complete.');
+  await w.shot('page-long');
+  w.checks.push('long lists are cut with a way to the rest, and an incomplete one says so, apart from one read to its end');
 
   w.phase('opened while plans are being selected');
   await w.open({ surface: 'page', width: 700, books });
