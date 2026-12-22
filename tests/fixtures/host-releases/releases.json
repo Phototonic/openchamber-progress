@@ -1,10 +1,10 @@
 {
   "minimum": {
     "openchamber": {
-      "version": "2.8.2",
-      "released": "2026-11-30",
-      "url": "https://github.com/openchamber/openchamber/releases/download/v2.8.2/openchamber-web-2.8.2.tgz",
-      "sha256": "737df11f29abfa045fa981ddbf4569952f6b91a957728829337a1616ed28ec53"
+      "version": "2.10.2",
+      "released": "2026-12-16",
+      "url": "https://github.com/openchamber/openchamber/releases/download/v2.10.2/openchamber-web-2.10.2.tgz",
+      "sha256": "0f5016cc947fca279423bb2b4f8ce32d30057bf2fc17aaeb5cd3d16168b7cd0d"
     },
     "opencode": {
       "version": "2.2.4",
@@ -15,16 +15,16 @@
   },
   "newer": {
     "openchamber": {
-      "version": "2.9.0",
-      "released": "2026-12-05",
-      "url": "https://github.com/openchamber/openchamber/releases/download/v2.9.0/openchamber-web-2.9.0.tgz",
-      "sha256": "b7701b4ef4ce70f7ac4e95c0f2c1347279cd1a39ebcfd8fd0551493e2d95683e"
+      "version": "2.11.1",
+      "released": "2026-12-20",
+      "url": "https://github.com/openchamber/openchamber/releases/download/v2.11.1/openchamber-web-2.11.1.tgz",
+      "sha256": "8ed3563b9302a8b27b68b686840d18b2b5c78782dbd6b1410da9fa17fd71c627"
     },
     "opencode": {
-      "version": "2.4.5",
-      "released": "2026-12-04",
-      "url": "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64.tar.gz",
-      "sha256": "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff"
+      "version": "2.6.6",
+      "released": "2026-12-20",
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.6/opencode-linux-x64.tar.gz",
+      "sha256": "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e"
     }
   }
 }
