@@ -1,7 +1,8 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
-import { startView, type ViewContext } from '../shared/app.ts';
+import { startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansLink, projectPlansOffered, projectPlansProject, projectPlansView, showingProjectPlans } from './project-plans.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';

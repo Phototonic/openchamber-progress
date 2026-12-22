@@ -432,9 +432,9 @@ rules. There is no independently selected normal-path companion version or
 per-companion-update confirmation. Use **Settings → Extensions → Check for updates**
 (the icon is labelled **Check installed extensions for updates**), then the
 extension's **Update** action when **Update available** appears. Checking alone
-does not install. On tested web 2.7.1, reopening Settings reuses a cached successful
-check; an explicit check fetches again. The one-hour cache boundary was verified
-with the host's module-clock input, not an hour-long browser wait.
+does not install. Reopening Settings reuses a successful check for up to one hour;
+an explicit check fetches again (`packages/web/server/lib/guests/updates.ts:20,326`
+at OpenChamber tag `v2.8.2`).
 
 The ordinary unchanged-permission Git update needed no new approval and retained
 grants, scopes, installation storage, device language, private binding and history.
@@ -445,11 +445,12 @@ An update that asks for more needs one new approval, described next.
 
 ### Approve new permissions after an update
 
-Version 1.13.0 asks for two more permissions: **Read project plans and todos** and
+Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
 **See workflow runs**. An update from a version before OpenSpec reading also adds the
 [programs the service may start](#openspec-changes-command-permission-and-runtime-folder).
 OpenChamber approves an extension as a whole, so **after the update Agent Progress is
-off until you approve it again**:
+off until you approve it again**. When you press **Update** in Settings, OpenChamber
+opens the review straight away. If you closed it, or updated another way:
 
 1. Open **Settings → Extensions**. The **Agent progress** card says **Needs approval**.
 2. Open the card and choose **Review permissions**.
@@ -462,8 +463,12 @@ Agents cannot report, and what they do meanwhile is not recorded, so update when
 is in the middle of a plan. **Not now** changes nothing else: the new version stays
 installed, the old one does not come back, and your progress history stays on disk.
 
-Update OpenChamber to 2.10.2 or later **first**. An older OpenChamber refuses the new
-version and keeps the installed one working.
+**Update OpenChamber to 2.10.2 or later first.** An older OpenChamber refuses the new
+version. OpenChamber 2.9.0 and later say which version is needed. OpenChamber 2.8.2 does
+not: its answer is only a list of permissions, starting with `contributes.capabilities may
+list`. Both mean the same: update OpenChamber, then try again. Until you do, the Agent
+Progress version you already have keeps working. The exception is a folder that you replace
+in place: change its files only after OpenChamber is updated.
 
 Agent Progress does not fetch version metadata or display its own update notice.
 The temporary update endpoint is no longer served. An older frame treats the 404
@@ -475,7 +480,8 @@ separate.
 Package versions are independent of protocol/schema 2. A development checkout can
 share a version label with a release; labels alone do not prove identical bytes.
 
-In the isolated web 2.7.1 Git journey, replacement stopped the old service process;
+In an isolated web Git journey, run on a host older than today's floor and not repeated
+on 2.8.2, replacement stopped the old service process;
 subsequent access started a new one with retained progress. The continuously open
 board got a new package execution context; rail and Work Status were checked on
 subsequent access with matching counts. This is not proof that every session or
@@ -794,10 +800,10 @@ is accepted as it is.
 Managed service construction and health do no legacy payload/Store preflight.
 Every request and every mutation boundary repeats its path and object checks; no
 result survives a request. The host's liveness deadline is separate from the
-setup deadlines. OpenChamber 2.7.1 also limits both the guest bridge and service
-proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:499`,
-`host.ts:607-618`, and `packages/web/server/lib/guests/service.js:725,832,855-856`
-at tag `v2.7.1`). Migration and fresh setup run as separate inspection pages and
+setup deadlines. OpenChamber also limits both the guest bridge and service
+proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:380`,
+`host.ts:521-534`, and `packages/web/server/lib/guests/service.ts:574,667`
+at tag `v2.8.2`). Migration and fresh setup run as separate inspection pages and
 confirmed steps. The 17-second work and 18-second response deadlines sit below the
 host limit; the undelayed runner gates each request at eight seconds. The native
 suite also exercises pause/reopen/resume, and an independent observer asserts

@@ -1,6 +1,6 @@
 // "Plans & to-dos" on the board: one project's own OpenChamber plans and to-dos, read-only, beside the reported plans.
 // Nothing here is task evidence, and nothing here is written, stored or sent. State lives in this frame only.
-import type { ViewContext } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { button, el, testid } from '../shared/components.ts';
 import { baseName, formatCount } from '../shared/format.ts';
 import { provenEmpty, type KnowledgeData, type KnowledgePlan, type KnowledgeTodo } from '../shared/host-reads.ts';

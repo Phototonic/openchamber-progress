@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import type { PlanView } from '../../ui/shared/model.ts';
 import { contextScope } from '../../ui/shared/scope.ts';

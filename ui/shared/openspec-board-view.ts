@@ -65,6 +65,7 @@ export const boardViewStrings = {
   whyVersionMismatchUnknown: t('openspec and its package give different version numbers', 'openspec и его пакет указывают разные версии', 'openspec 报告的版本与安装包中的版本不一致'),
   whyFolder: t('openspec cannot be used for this folder', 'openspec нельзя использовать для этой папки', '无法对此文件夹使用 openspec'),
   whyFailed: t('openspec stopped with an error', 'openspec завершился с ошибкой', 'openspec 运行出错'),
+  whyNotStarted: t('openspec was not started because of a file it would read', 'openspec не запускался из-за файла, который он стал бы читать', '由于 openspec 会读取的某个文件，未启动 openspec'),
   whyVersionFailed: t('the openspec version check failed', 'не удалось проверить версию openspec', 'openspec 版本检查失败'),
   whyVersionTimedOut: t('the openspec version check timed out', 'истекло время ожидания проверки версии openspec', 'openspec 版本检查超时'),
   whyVersionOverflow: t('the openspec version check returned too much data', 'проверка версии openspec вернула слишком много данных', 'openspec 版本检查返回的数据过多'),
@@ -139,8 +140,12 @@ export function routeSentence(route: RouteInfo, locale: InterfaceLanguage, reaso
   if (route.kind === 'command' && !route.limitedToDefaultSchema && route.version !== null) return say('byCommand', locale, { v: route.version });
   if (reasons.includes('archived-from-files')) return say('byFilesArchived', locale);
   const files = say('byFiles', locale);
-  // A command that was used and stopped with an error: what the files gave is shown beside it.
-  if (route.kind === 'command') return `${files}${reasonJoin(locale)}${say('whyFailed', locale)}`;
+  if (route.kind === 'command') {
+    // Its own failure comes first: the files read in its place can add their own reasons. Without one it never started,
+    // because a file it would read was refused, or its name is one the command never receives.
+    const why = reasons.some(r => isVersionCheckFailure(r) || r === 'request-timed-out') ? 'whyFailed' : reasons.some(r => FILE_REASONS.includes(r)) ? 'whyNotStarted' : null;
+    return why === null ? files : `${files}${reasonJoin(locale)}${say(why, locale)}`;
+  }
   if (route.reason === 'version-check-failed') {
     const cause = reasons.find(isVersionCheckFailure);
     return `${files}${reasonJoin(locale)}${say(cause ? VERSION_FAILURE_WORDS[cause] : 'whyVersionFailed', locale)}`;

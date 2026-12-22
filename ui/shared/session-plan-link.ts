@@ -1,5 +1,5 @@
 // "From plan: …": the OpenChamber plans a session was started from, and opening one in OpenChamber's own panel.
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import type { KnowledgePlan, OpenResult } from './host-reads.ts';
 import { formatCount } from './format.ts';

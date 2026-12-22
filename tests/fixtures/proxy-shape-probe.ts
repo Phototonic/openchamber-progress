@@ -66,7 +66,8 @@ if (process.argv[2] !== '--driver') {
   const host = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', '18765'], { cwd: `${root}/project`, env, stdio: 'ignore' });
   const client = OpenCode.make({ baseUrl: 'http://127.0.0.1:18765', headers: { authorization: `Basic ${Buffer.from('opencode:synthetic-local-only').toString('base64')}` } });
   const location = { directory: `${root}/project` };
-  const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : [];
+  // The host may be in the middle of appending the last line; only lines that already end are read.
+  const records = (): any[] => fs.existsSync(`${root}/events.jsonl`) ? fs.readFileSync(`${root}/events.jsonl`, 'utf8').split('\n').slice(0, -1).filter(Boolean).map(s => JSON.parse(s)) : [];
   const wait = async (condition: () => Promise<boolean> | boolean, label: string) => { const end = Date.now() + 15000; while (Date.now() < end) { if (await condition()) return; await new Promise(r => setTimeout(r, 25)); } throw new Error(label); };
   const jobs: any = {};
   try {

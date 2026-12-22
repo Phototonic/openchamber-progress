@@ -37,7 +37,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
   </tr>
   <tr>
     <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail in dark theme: the plan title with its picker and More, the Waiting for you state word with the 3/13 bar, the Map, List, Document and History switch with its filter menu, the List with Now, Blocked and Up next tasks, and a footer bar with Nothing running now and Needs you" width="390"></td>
-    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the In progress state word with the 3/8 count and bar, the running count and Open progress" width="322"></td>
+    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the Waiting for you state word with the 3/7 count and bar, the running and Needs you counts and Open progress" width="322"></td>
   </tr>
   <tr>
     <td>The current session's plan, right beside your chat.</td>
@@ -71,7 +71,7 @@ No build step or dependency install is needed. Prefer a download? Each version i
 
 **Updating:** Git installs use **Settings → Extensions → Check for updates → Update**. The URL above follows the remote default branch (`main` here); append `#main` to select it explicitly, or a published tag such as `#v1.1.1` to stay on that tag. A fixed tag does not follow later releases. `dev` is source only and not installable. Existing `#dev` installations keep their files when an update lacks built entries; replace them with a default-branch or tagged installation. Offers depend on a higher package version, not just a new commit: same-version changes produce no offer. Folder and ZIP installs need manual replacement, not Git update checks. See [update and approval details](docs/setup.md#updates-observations-and-integrity).
 
-**Updating to 1.13.0 or later:** update OpenChamber to 2.10.2 or later first. After the update, Agent Progress disappears until you approve its new permissions: open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**. Your progress history is kept, but agents cannot report until then. See [what to expect](docs/setup.md#approve-new-permissions-after-an-update).
+**Updating to 1.13.0 or later:** update OpenChamber to 2.10.2 or later first; an older one refuses the update, and 2.8.2 does not say why. After the update, Agent Progress disappears until you approve its new permissions: open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**. Your progress history is kept, but agents cannot report until then. See [what to expect](docs/setup.md#approve-new-permissions-after-an-update).
 
 **Requires:** OpenChamber 2.10.2 or later. If you cannot update OpenChamber, use an earlier Agent Progress release supported by your host. The checks on Linux and Windows have different scopes and do not certify every host or platform. See [tested configurations](docs/compatibility.md).
 
