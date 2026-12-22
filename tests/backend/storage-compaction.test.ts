@@ -166,8 +166,8 @@ test('busy, low space, a full disk, permissions, another Store and another journ
 
 test('a small disk that really fills up leaves the Store as it was', { skip: process.platform !== 'linux' }, t => {
   const f = fixture(t, 20), before = open(f.database, contents);
-  // RLIMIT_FSIZE stops the journal or the copy part-way, inside SQLite.
-  const run = spawnSync('bash', ['-c', `trap '' XFSZ; ulimit -f 1024; exec "$0" --no-warnings --experimental-strip-types "$@"`, process.execPath, COMPACTION_PROCESS, 'compact', f.database, f.storeId], { encoding: 'utf8' });
+  // RLIMIT_FSIZE stops the journal or the copy part-way, inside SQLite. Node ignores the signal, so the write fails instead.
+  const run = spawnSync('prlimit', [`--fsize=${1024 * 1024}`, process.execPath, '--no-warnings', '--experimental-strip-types', COMPACTION_PROCESS, 'compact', f.database, f.storeId], { encoding: 'utf8' });
   assert.notEqual(run.status, 0); assert.match(run.stdout, /compacting/); assert.match(run.stderr, /CompactionRefusal|code: '(storage|space)'/);
   assert.deepEqual(open(f.database, contents), before);
   assert.equal(fs.existsSync(`${f.database}-journal`), false);
