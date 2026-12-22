@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { configureFreshSetup } from './fresh-setup-fixture.ts';
+import { frameVisible } from './frame-visible.ts';
 
 export async function ensureManagedRailOpen(io:{
   hostOpen:()=>Promise<boolean>;
@@ -16,7 +17,10 @@ export async function ensureManagedRailOpen(io:{
 
 export async function managedBrowser(options:{chromium:string;root:string;artifacts:string;url:string}) {
   const {root,artifacts,url}=options,profile=`${root}/browser`;
-  const browser=spawn(options.chromium,['--headless=new','--no-sandbox','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--user-data-dir=${profile}`,'--no-first-run','--disable-background-networking','--disable-sync','--disable-extensions','--window-size=1440,1100','about:blank'],{stdio:'ignore'});
+  // Headless builds disagree on whether this machine has a mouse, and below 768 px the host shows touch devices its phone
+  // layout instead of this one. Every build is told it has a mouse and no touch.
+  const mouse='--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
+  const browser=spawn(options.chromium,['--headless=new',mouse,'--no-sandbox','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--user-data-dir=${profile}`,'--no-first-run','--disable-background-networking','--disable-sync','--disable-extensions','--window-size=1440,1100','about:blank'],{stdio:'ignore'});
   let ws:WebSocket|undefined;
   const wait=async<T>(fn:()=>Promise<T>,ok:(v:T)=>boolean,label:string,ms=20000)=>{for(const end=Date.now()+ms;;){const v=await fn();if(ok(v))return v;assert.ok(Date.now()<end,label);await new Promise(r=>setTimeout(r,50));}};
   const stop=async()=>{ws?.close();if(browser.exitCode===null&&!browser.signalCode){const done=once(browser,'exit');browser.kill('SIGTERM');const timer=setTimeout(()=>browser.kill('SIGKILL'),3000);try{await done;}finally{clearTimeout(timer);}}};
@@ -25,10 +29,15 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
     const targets=await wait<any[]>(async()=>(await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as any[],v=>v.some(t=>t.type==='page'),'browser page target');
     ws=new WebSocket(targets.find(t=>t.type==='page').webSocketDebuggerUrl);
     await new Promise<void>((r,j)=>{ws!.onopen=()=>r();ws!.onerror=()=>j(new Error('browser connection'));});
-    let next=0;const pending=new Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void}>(),events:any[]=[];
+    let next=0;const pending=new Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void;sessionId?:string}>(),events:any[]=[];
+    // A frame the browser runs in a process of its own is reached through its own session, and so are the frames below it.
+    const autoAttach={autoAttach:true,waitForDebuggerOnStart:false,flatten:true},processes=new Map<string,{frame:string;parent?:string}>();
     let servicePause:((event:any)=>void)|undefined;
-    const send=(method:string,params:object={},sessionId?:string)=>new Promise<any>((r,j)=>{const id=++next;pending.set(id,{resolve:r,reject:j});ws!.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
-    ws.onmessage=e=>{const m=JSON.parse(String(e.data)),p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);}else{events.push(m);if(m.method==='Fetch.requestPaused')servicePause?.(m);if(m.method==='Target.attachedToTarget')void send('Runtime.enable',{},m.params.sessionId).catch(()=>{});}};
+    const send=(method:string,params:object={},sessionId?:string)=>new Promise<any>((r,j)=>{const id=++next;pending.set(id,{resolve:r,reject:j,sessionId});ws!.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
+    // The browser never answers a command whose guest process has gone, so its caller would wait for ever.
+    const abandon=(gone:(sessionId?:string)=>boolean)=>{for(const [id,p] of pending)if(gone(p.sessionId)){pending.delete(id);p.reject(new Error('browser target gone'));}};
+    ws.onclose=()=>abandon(()=>true);
+    ws.onmessage=e=>{const m=JSON.parse(String(e.data)),p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(new Error(m.error.message)):p.resolve(m.result);}else{events.push(m);if(m.method==='Fetch.requestPaused')servicePause?.(m);if(m.method==='Target.attachedToTarget'){processes.set(m.params.sessionId,{frame:m.params.targetInfo.targetId,parent:m.sessionId});for(const [method,params] of [['Runtime.enable',{}],['Target.setAutoAttach',autoAttach]] as const)void send(method,params,m.params.sessionId).catch(()=>{});}if(m.method==='Target.detachedFromTarget')abandon(session=>session===m.params.sessionId);}};
     const evaluate=async<T=any>(expression:string,contextId?:number,sessionId?:string):Promise<T>=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,...(contextId?{contextId}:{})},sessionId);if(r.exceptionDetails)throw new Error('browser evaluation failed');return r.result.value;};
     const screenshots:string[]=[];
     const shot=async(name:string)=>{const r=await send('Page.captureScreenshot',{format:'png'});writeFileSync(`${artifacts}/${name}.png`,Buffer.from(r.data,'base64'));screenshots.push(`${name}.png`);};
@@ -43,19 +52,54 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       p=await wait<any>(async()=>{await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');const point=await locate(),current=JSON.stringify(point),stable=point&&current===previous;previous=current;return stable?point:null;},Boolean,'settled host control: '+expression);await pointer(p.x,p.y);
     };
     const text=(value:string)=>`[...document.querySelectorAll('button,[role="tab"],[role="menuitem"],label,span')].find(e=>e.checkVisibility()&&(e.textContent.trim()===${literal(value)}||e.getAttribute('aria-label')===${literal(value)}||e.getAttribute('title')===${literal(value)}))`;
+    const topFrame:string=targets.find(t=>t.type==='page').id;
+    /** The element that holds a frame, in the session that can reach it. */
+    const frameOwner=async(frame:string,session?:string)=>{
+      const own=session===undefined?undefined:processes.get(session),holder=own?.frame===frame?own.parent:session;
+      return {node:(await send('DOM.getFrameOwner',{frameId:frame},holder)).backendNodeId as number,session:holder};
+    };
+    let walks=0;
+    /** OpenChamber 2.8.2 holds the guest's frame itself; 2.10.2 and later put a frame of their own between them. A
+     * person sees the guest only if every frame around it is visible in the page that holds it. */
+    const frameShown=async(frame:string,session?:string)=>{
+      const objectGroup=`visible-guest-${++walks}`; // Several guests may be looked for at once.
+      while(frame!==topFrame){
+        const owner=await frameOwner(frame,session);
+        const on=async(objectId:string,fn:unknown,returnByValue:boolean)=>(await send('Runtime.callFunctionOn',{objectId,functionDeclaration:String(fn),returnByValue,objectGroup},owner.session)).result;
+        try{
+          const {object}=await send('DOM.resolveNode',{backendNodeId:owner.node,objectGroup},owner.session);
+          if(!(await on(object.objectId,frameVisible,true))?.value)return false;
+          // A document's root element carries the id of the frame it is shown in.
+          const page=await on(object.objectId,'function(){return this.ownerDocument.documentElement;}',false);
+          frame=(await send('DOM.describeNode',{objectId:page.objectId},owner.session)).node.frameId;session=owner.session;
+        }finally{await send('Runtime.releaseObjectGroup',{objectGroup},owner.session);}
+      }
+      return true;
+    };
+    /** Where a frame starts in the window. A session measures from the corner of its own outermost frame. */
+    const frameOrigin=async(frame:string,session?:string)=>{
+      let x=0,y=0;
+      for(;;){
+        const owner=await frameOwner(frame,session),{model}=await send('DOM.getBoxModel',{backendNodeId:owner.node},owner.session);
+        x+=model.content[0];y+=model.content[1];
+        if(owner.session===undefined)return {x,y};
+        session=owner.session;frame=processes.get(session)!.frame;
+      }
+    };
     const guestContext=async(surface:string)=>{
       for(const event of events.filter(e=>e.method==='Runtime.executionContextCreated'&&e.params.context.auxData?.isDefault).toReversed()) {
         try{
           if(!await evaluate(`document.querySelector('[data-surface]')?.getAttribute('data-surface')===${literal(surface)}&&!document.documentElement.hasAttribute('data-ap-hidden')`,event.params.context.id,event.sessionId))continue;
-          const frame=event.params.context.auxData.frameId,owner=await send('DOM.getFrameOwner',{frameId:frame});
-          const node=await send('DOM.resolveNode',{backendNodeId:owner.backendNodeId,objectGroup:'visible-guest'});
-          const visible=await send('Runtime.callFunctionOn',{objectId:node.object.objectId,functionDeclaration:'function(){const r=this.getBoundingClientRect();return this.checkVisibility()&&r.width>0&&r.height>0&&document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===this;}',returnByValue:true});
-          await send('Runtime.releaseObjectGroup',{objectGroup:'visible-guest'});if(!visible.result?.value)continue;
+          const frame=event.params.context.auxData.frameId;
+          if(!await frameShown(frame,event.sessionId))continue;
           return {id:event.params.context.id,frame,sessionId:event.sessionId};
         }catch{}
       }return null;
     };
-    const guest=async<T=any>(surface:string,expression:string):Promise<T|null>=>{const context=await guestContext(surface);return context?evaluate<T>(expression,context.id,context.sessionId):null;};
+    const guest=async<T=any>(surface:string,expression:string):Promise<T|null>=>{const context=await guestContext(surface);if(!context)return null;
+      try{return await evaluate<T>(expression,context.id,context.sessionId);}
+      catch(e){if(e instanceof Error&&e.message==='browser target gone')return null;throw e;}
+    };
     const serviceRequest=(m:any):{path?:string;method?:string}|undefined=>{
       try{return JSON.parse(m.params.request.postData??'{}');}catch{return undefined;}
     };
@@ -114,9 +158,9 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       // Center controls so a long Setup review cannot leave its checkbox at a clipped edge.
       const found=await wait<any>(async()=>{if(beforeProbe)await beforeProbe();const context=await guestContext(surface);if(!context)return null;await evaluate(`document.querySelector(${literal(selector)})?.scrollIntoView({block:'center',behavior:'instant'})`,context.id,context.sessionId);await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');const local=await evaluate<any>(`(()=>{const e=document.querySelector(${literal(selector)});if(!e||!e.checkVisibility())return null;const r=e.getBoundingClientRect(),p={x:r.x+r.width/2,y:r.y+r.height/2},hit=document.elementFromPoint(p.x,p.y);return hit&&(hit===e||e.contains(hit))?p:null})()`,context.id,context.sessionId);return local?{context,local}:null;},Boolean,`visible actionable guest control: ${surface} ${selector}`);
       const {context,local}=found;
-      const owner=await send('DOM.getFrameOwner',{frameId:context.frame});const box=await send('DOM.getBoxModel',{backendNodeId:owner.backendNodeId});await pointer(local.x+box.model.content[0],local.y+box.model.content[1]);
+      const origin=await frameOrigin(context.frame,context.sessionId);await pointer(local.x+origin.x,local.y+origin.y);
     };
-    await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});
+    await send('Page.enable');await send('Runtime.enable');await send('Network.enable');await send('Target.setAutoAttach',autoAttach);
     await send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     await send('Page.navigate',{url});await wait(()=>evaluate('document.readyState'),v=>v==='complete','actual web UI');
     const install=async(extension:string)=>{
@@ -220,15 +264,29 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
         for(let n=0;n<3;n++){const at=text.indexOf(prefix);if(at>=0){const suffix=text.slice(at+prefix.length).match(/^\d{4}-\d{2}-\d{2}\/session-[a-f0-9-]+/);if(suffix)paths.add(prefix+suffix[0]);}try{text=decodeURIComponent(text);}catch{break;}}
       }return [...paths];
     };
+    const theme=(value:'light'|'dark')=>send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'},{name:'prefers-color-scheme',value}]});
+    /** Opens one surface from the chat, waits until it shows the plan, and takes a picture of the whole window. */
+    const view=async(surface:'panel'|'status'|'page',done:number,total:number,revision:number,picture:string,inTheme?:'light'|'dark')=>{
+      const label={panel:'rail',status:'Work Status',page:'board'}[surface];
+      const matches=(v:any)=>v?.title==='Managed acceptance plan'&&v.done===String(done)&&v.total===String(total)&&v.revision===String(revision)&&!v.loading;
+      const reading=()=>guest(surface,`(()=>{const root=document.querySelector('[data-surface]'),counts=root?.querySelector('[data-testid="counts"]');return {title:root?.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,revision:root?.querySelector('[data-testid="plan-P-managed"]')?.getAttribute('data-revision'),done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),loading:!!root?.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]')}})()`);
+      if(surface==='panel')await openRail();
+      else if(surface==='page')await openBoard();
+      else {
+        if(await guestContext('panel'))await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
+        if(!await evaluate(`document.querySelector('button[aria-label="Toggle work-status panel"]')?.getAttribute('aria-pressed')==='true'`))await click(`document.querySelector('button[aria-label="Toggle work-status panel"]')`);
+      }
+      const shown=await wait(reading,matches,`${label} revision counts`);
+      if(inTheme)await wait(()=>guest(surface,'document.documentElement.getAttribute("data-oc-theme")'),v=>v===inTheme,`${label} in the ${inTheme} theme`);
+      // The host fades a view in even with reduced motion; a picture taken halfway shows washed-out colours.
+      await wait(()=>evaluate(`!document.getAnimations().some(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))&&
+        [...document.querySelectorAll('iframe')].filter(e=>e.checkVisibility({opacityProperty:true})).every(e=>{for(let p=e;p;p=p.parentElement)if(getComputedStyle(p).opacity!=='1')return false;return true;})`),Boolean,`${label} settled`);
+      await shot(picture);return shown;
+    };
     const views=async(done:number,total:number,revision:number)=>{
       await selectSession('Managed acceptance');
-      const matches=(v:any)=>v?.title==='Managed acceptance plan'&&v.done===String(done)&&v.total===String(total)&&v.revision===String(revision)&&!v.loading;
-      const reading=(surface:string)=>guest(surface,`(()=>{const root=document.querySelector('[data-surface]'),counts=root?.querySelector('[data-testid="counts"]');return {title:root?.querySelector('[data-testid="plan-title"],[data-testid="status-plan-title"]')?.textContent,revision:root?.querySelector('[data-testid="plan-P-managed"]')?.getAttribute('data-revision'),done:counts?.getAttribute('data-done'),total:counts?.getAttribute('data-total'),loading:!!root?.querySelector('[data-testid="state-loading"],[data-testid="detail-loading"]')}})()`);
-      await openRail();const panel=await wait(()=>reading('panel'),matches,'rail revision counts');await shot(`rail-r${revision}`);
-      await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
-      if(!await evaluate(`document.querySelector('button[aria-label="Toggle work-status panel"]')?.getAttribute('aria-pressed')==='true'`))await click(`document.querySelector('button[aria-label="Toggle work-status panel"]')`);
-      const status=await wait(()=>reading('status'),matches,'Work Status revision counts');await shot(`status-r${revision}`);await openBoard();
-      const page=await wait(()=>reading('page'),matches,'board revision counts');await shot(`board-r${revision}`);return {panel,status,page};
+      return {panel:await view('panel',done,total,revision,`rail-r${revision}`),status:await view('status',done,total,revision,`status-r${revision}`),
+        page:await view('page',done,total,revision,`board-r${revision}`)};
     };
     const failure=async()=>{await shot('failure').catch(()=>{});writeFileSync(`${artifacts}/failure-dom.json`,JSON.stringify(await evaluate('({text:document.body.innerText,buttons:[...document.querySelectorAll("button")].map(e=>({text:e.innerText,label:e.getAttribute("aria-label"),title:e.title})),inputs:[...document.querySelectorAll("input")].map(e=>({placeholder:e.placeholder,type:e.type}))})').catch(()=>null),null,2));};
     // One scripted tool part per native assistant message. Resolve by that actual
@@ -294,7 +352,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});await shot('narrow');
       await send('Emulation.clearDeviceMetricsOverride');return {width:390,headerWidth:row.width,literalOutput:true,keyboardDisclosure:true};
     };
-    return {install,configure,views,park,setupShot,observedChatDirectories,selectSession,shot,stop,failure,guest,language,reportRow,rowShot,rowToggle,genericRow,reloadChat,narrow,screenshots:()=>screenshots,console:()=>({exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown').length}),
+    return {install,configure,views,view,theme,park,setupShot,observedChatDirectories,selectSession,shot,stop,failure,guest,language,reportRow,rowShot,rowToggle,genericRow,reloadChat,narrow,screenshots:()=>screenshots,console:()=>({exceptions:events.filter(e=>e.method==='Runtime.exceptionThrown').length}),
       nativeControls:{send,evaluate,click,text,wait,key,openRail,openBoard,openSetup,moreItem,guestContext,guestClick,holdNextServiceReply,setupStatusBarrier,events}};
   }catch(e){await stop();throw e;}
 }

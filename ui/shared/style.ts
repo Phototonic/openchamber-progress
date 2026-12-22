@@ -288,7 +288,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 :is(.ap-sub-part[data-kind="finished"],.ap-sub-chip[data-state="finished"]) .ap-obs-mark{background:color-mix(in srgb,var(--oc-muted) 70%,transparent);border-color:transparent}
 :is(.ap-sub-part[data-kind="failed"],.ap-sub-chip[data-state="failed"]) .ap-obs-mark{border-radius:2px;border-color:var(--oc-error);background:var(--oc-error)}
 :is(.ap-sub-part[data-kind="interrupted"],.ap-sub-chip[data-state="interrupted"]) .ap-obs-mark{border-radius:2px;border-color:var(--oc-warning)}
-:is(.ap-sub-part[data-kind="unknown"],.ap-sub-chip[data-state="unknown"],.ap-sub-chip[data-state="unconfirmed"]) .ap-obs-mark{border-style:dashed}
+:is(.ap-sub-part[data-kind="unknown"],.ap-sub-chip[data-state="unknown"],.ap-sub-chip:is([data-state="unconfirmed"],[data-state="replaced"])) .ap-obs-mark{border-style:dashed}
 .ap-sub-part[data-kind="unknown"]{color:var(--oc-muted)}
 .ap-sub-part[data-kind="none"]{color:var(--oc-muted)}
 /* One card per sub-agent; finished and unknown records are divided rows in the quiet group's one
@@ -313,7 +313,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-chip[data-state="running"]{color:var(--oc-info-text,var(--oc-info));background:color-mix(in srgb,var(--oc-info) 11%,transparent);border-color:color-mix(in srgb,var(--oc-info) 30%,transparent)}
 .ap-sub-chip[data-state="failed"]{color:var(--oc-error-text,var(--oc-error));background:color-mix(in srgb,var(--oc-error) 11%,transparent);border-color:color-mix(in srgb,var(--oc-error) 35%,transparent);font-weight:600}
 .ap-sub-chip[data-state="interrupted"]{color:var(--oc-fg);border-color:color-mix(in srgb,var(--oc-warning) 45%,transparent)}
-.ap-sub-chip:is([data-state="unknown"],[data-state="unconfirmed"]){border-style:dashed}
+.ap-sub-chip:is([data-state="unknown"],[data-state="unconfirmed"],[data-state="replaced"]){border-style:dashed}
 .ap-sub-card-meta{grid-column:2/4;grid-row:2;min-width:0;font-size:11.5px;color:var(--oc-muted)}
 /* Each item wraps whole and keeps its trailing separator, so no line starts with one. */
 .ap-sub-meta-item{display:inline-block;max-width:100%;overflow-wrap:anywhere}
