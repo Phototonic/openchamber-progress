@@ -18,6 +18,7 @@ import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, rosterFor, ranOf,
 import { earlierPager, inSubagentGroup, separateNote, subagentCards, subagentEntryText } from '../../ui/shared/census-view.ts';
 import type { DismissLossReply, DismissLossRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { seedRunReadFixture } from '../fixtures/subagent-activity-runs.ts';
+import { createPage } from './fake-page.ts';
 import { at, planPage, plansPage, summary } from './fixtures.ts';
 
 const alpha = { id: 'proj-alpha', name: 'Alpha', directory: '/fixture/Alpha' };
@@ -209,11 +210,12 @@ test('defect B: a steady Running child stays Running past 60 s through reloads, 
 });
 
 test('defect B: the label ticker moves time text only; a Running label is never rewritten by elapsed time', () => {
-  // The smallest DOM refreshLabels reads: a ran label and its real start time.
-  const label = { textContent: 'Running', dataset: { state: 'active' } };
-  const started = Date.parse(at(3));
-  const time = { dateTime: new Date(started).toISOString(), dataset: { age: ' · started ' } as Record<string, string>, textContent: ' · started 3 minutes ago' };
-  const root = { querySelectorAll: (sel: string) => (sel === 'time[data-age]' ? [time] : sel.includes('[data-expires]') ? [label] : []) } as unknown as ParentNode;
+  // A ran label and its real start time.
+  const { el } = createPage(), page = el('div'), label = el('span', '', 'Running'), time = el('time', '', ' · started 3 minutes ago');
+  label.dataset.state = 'active'; label.dataset.expires = '';
+  time.dateTime = new Date(Date.parse(at(3))).toISOString(); time.dataset.age = ' · started ';
+  page.append(label, time);
+  const root = page as unknown as ParentNode, started = Date.parse(at(3));
   for (const later of [59_999, 60_000, 180_000]) {
     refreshLabels(root, 'en', started + 180_000 + later, 1_000 + later);
     assert.equal(label.textContent, 'Running');

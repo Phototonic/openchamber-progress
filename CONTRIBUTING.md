@@ -70,6 +70,15 @@ node --experimental-strip-types --test tests/browser/*.test.ts
 node --experimental-strip-types --test tests/automation/*.test.ts
 ```
 
+UI tests (`tests/browser/*.test.ts`) run the real interface source on one shared fake page:
+
+- Load a module with `loadUi('ui/shared/x.ts')`, a surface with `loadSurface('page')`, or a view under the real frame controller with `startGuest(spec)`.
+- Imports are real by default. Stub only what the test must control: `stubs: { 'ui/shared/live.ts': real => ({ … }) }` replaces just those names.
+- Reach an unexported function or state through `internals.name`, which finds it in whichever module declares it.
+- Do not write your own element class or transpile source in a test. If the fake page lacks something, add it to `fake-page.ts`.
+- Compare fake page nodes freely, but never your own objects that link to each other: a failed comparison prints everything they reach.
+- Layout, painting and real input belong in the `*-qa.ts` drivers.
+
 Some backend runtime tests require an independent OpenCode **2.x >= 2.2.2** binary and Linux isolation tools (`unshare -Urn` and `ip`). OpenCode 2.2.2 is the tested baseline; later 2.x releases are accepted but not separately certified. See the [compatibility guide](docs/compatibility.md#progress-resume-capsule-verification) and the relevant test's prerequisites before running them. Never use a live profile, copy authentication, restart a real instance, or call a paid model just to run a test. Report unavailable prerequisites and skipped checks honestly.
 
 ### Portable CI — fresh disposable checkout only

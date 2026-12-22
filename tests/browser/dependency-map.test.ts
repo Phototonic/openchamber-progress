@@ -1,22 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { createProgressServer } from '../../service/server.ts';
 import { readDetail, type CompleteDetailResult, type ServiceHost } from '../../ui/shared/source.ts';
 import { DependencyMap, type MapClaim } from '../../ui/shared/dependency-map.ts';
 import { searchFixture } from '../fixtures/plan-task-search.ts';
 import { seedMapFixture, MAP_FIXTURE_VERSION } from '../fixtures/dependency-map.ts';
-import * as scope from '../../ui/shared/scope.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as defaultView from '../../ui/shared/default-view.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as model from '../../ui/shared/model.ts';
-import * as planSelection from '../../ui/shared/plan-selection.ts';
-import * as quiet from '../../ui/shared/quiet-plans.ts';
+import { loadSurface, viewContext } from './guest.ts';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 async function until(predicate: () => boolean) {
@@ -150,49 +142,19 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     hold = null; releaseGraphs(); await until(() => bounded.value.current);
     assert.equal(graphCalls(), baseCount + 3, 'only the last queued reading starts'); bounded.dispose();
     records.push('two-inflight-transports-single-latest-candidate');
-    // Execute the existing rail's real scope/preference owner, with only SDK/DOM mounts stubbed.
-    // No map UI or alternate preference owner is introduced for this test.
-    let railSpec: any, choosePlan: (key: string) => void = () => {}, preferenceReads = 0;
+    // The rail's own scope and preference owner. Complete map pairing and retirement is exercised above.
+    let preferenceReads = 0, choosePlan: (key: string) => void = () => {};
     const preferences: ((value: string) => void)[] = [];
-    const node = () => ({ dataset: {}, append() {}, prepend() {}, after() {} });
-    const components = new Proxy({}, { get: (_target, name) => name === 'ProgressShell' ? class { paint() { return false; } reconcile() {} reset() {} settingsButton() { return node(); } switchView() { return node(); } } : name === 'planPicker' ? (options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; return node(); } : name === 'testid' ? (n: unknown) => n : name === 'failureFacts' ? () => [] : () => node() });
-    runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText, { exports: {}, require: (name: string) => {
-      if (name === '@openchamber/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
-      if (name.endsWith('/app.ts')) return { startView: (spec: unknown) => { railSpec = spec; } };
-      if (name.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
-      if (name.endsWith('/task-history-reading.ts')) return { taskHistoryReading: () => ({ taskPicker: () => null }) };
-      if (name.endsWith('/scope.ts')) return scope;
-      if (name.endsWith('/plan-selection.ts')) return planSelection;
-      if (name.endsWith('/quiet-plans.ts')) return quiet;
-      if (name.endsWith('/refresh.ts')) return refresh;
-      if (name.endsWith('/default-view.ts')) return defaultView;
-      if (name.endsWith('/reporting-health.ts')) return { ReportingHealth: class {} };
-      if (name.endsWith('/inbox-view.ts')) return { CompactInbox: class {}, hiddenInboxAction: () => [] };
-      if (name.endsWith('/i18n.ts')) return i18n;
-      if (name.endsWith('/components.ts')) return components;
-      // S5 wires the shared map into the production rail. This preference-owner test stubs only
-      // that presentation boundary; complete map pairing/retirement is exercised above.
-      if (name.endsWith('/dependency-map-view.ts')) return { planViewSwitch: node, createMapFrame: () => ({
-        sync() {}, resetReading() {}, listTargets() {}, retire() {}, afterPaint() {}, enter() {}, leave() {},
-      }) };
-      if (name.endsWith('/census-view.ts')) return { runClaim: () => null };
-      if (name.endsWith('/setup.ts')) return { initialSetupUi: () => ({}), reloadNote: () => null };
-      if (name.endsWith('/cleanup-view.ts')) return { cleanupNotice: () => null, cleanupBlock: () => null };
-      if (name.endsWith('/model.ts')) return model;
-      if (name.endsWith('/live.ts')) return { sessionLabel: () => 'Host target' };
-      return {};
-    } });
+    const { page, hooks: railSpec, internals } = loadSurface('panel'), { planPicker } = internals;
+    internals.planPicker = (options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; return planPicker(options); };
     const otherPlan = { ...c.plan, id: 'P-map-none', key: `${f.alpha.id}/P-map-none` };
-    const vc: any = { identity: 'synthetic-identity', session: { id: 'M' }, directory: '/fixture/main',
-      ui: { selected: null }, read: { plans: [c.plan, otherPlan], binding: { verified: false }, captureEnabled: true },
-      env: { boundSource: null, now: Date.now() }, quiet: { hide: true },
-      planActivity: () => null, returnSummary: () => null,
+    const vc = viewContext({ identity: 'synthetic-identity', session: { id: 'M' }, directory: '/fixture/main',
+      ui: railSpec.initialUi(), read: { plans: [c.plan, otherPlan], binding: { verified: false }, captureEnabled: true },
+      env: { now: Date.now() },
       storage: { get: () => { preferenceReads++; return new Promise<string>(resolve => preferences.push(resolve)); }, set: async () => {} },
-      setUi: (patch: unknown) => { vc.ui = { ...vc.ui, ...patch as object }; }, detail: () => null, summary: () => null, document: () => null,
-      overlay: { reading: null, current: () => null, close: () => false } };
-    railSpec.onContext(vc); railSpec.paint(node(), vc); choosePlan(otherPlan.key);
+    });
+    const paint = () => { const root = page.el('main'); page.body.replaceChildren(root); railSpec.paint(root, vc); };
+    railSpec.onContext(vc); paint(); choosePlan(otherPlan.key);
     preferences.shift()!(c.plan.key); await tick(); assert.equal(vc.ui.selected, otherPlan.key, 'late preference cannot override manual choice');
     vc.directory = '/fixture/enriched'; railSpec.onContext(vc); assert.equal(preferenceReads, 1); assert.equal(vc.ui.selected, otherPlan.key);
     vc.session = { id: 'B' }; railSpec.onContext(vc); vc.session = { id: 'M' }; railSpec.onContext(vc);
@@ -204,7 +166,7 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     vc.progressAction = true; vc.session = { id: 'M' }; vc.env.locale = 'en';
     railSpec.onContext(vc); preferences.shift()!(otherPlan.key); await tick();
     assert.equal(railSpec.actionPlan(vc).key, otherPlan.key, 'action reuses a valid saved source-qualified choice');
-    railSpec.paint(node(), vc); choosePlan(c.plan.key);
+    paint(); choosePlan(c.plan.key);
     const beforeOrdinary = preferenceReads;
     vc.progressAction = false; railSpec.onContext(vc);
     assert.equal(preferenceReads, beforeOrdinary + 1, 'ordinary opening of the same session restores normal preferences');

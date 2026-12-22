@@ -6,12 +6,12 @@ import {createHash} from 'node:crypto';
 import {readdirSync, readFileSync} from 'node:fs';
 import * as copy from '../../ui/shared/managed-copy.ts';
 import {supportSummary} from '../../ui/shared/reporting-health.ts';
-import {renderSetup, type Observation} from './setup-render-harness.ts';
+import {lines, nodes, renderSetup, texts, type Observation} from './setup-render-harness.ts';
 
 const LOCALES = ['en', 'ru', 'zh-CN'] as const;
 const GUIDE = 'https://github.com/Phototonic/openchamber-progress/blob/main/docs/setup.md';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const detailsLines = (shown: ReturnType<typeof renderSetup>) => shown.nodes(shown.node('setup-details')).filter(n => n.tag === 'p' || n.tag === 'button').map(n => n.text);
+const detailsLines = (shown: ReturnType<typeof renderSetup>) => nodes(shown.node('setup-details')).filter(n => n.tagName === 'P' || n.tagName === 'BUTTON').map(n => n.ownText);
 const OBSERVATIONS: Observation[] = ['unknown', 'not-observed', 'matching', 'different'];
 
 for (const locale of LOCALES) for (const observation of OBSERVATIONS) test(`configured ${locale}/${observation}: status lines, full-access sentence, conditional lines, guide link, nothing else`, () => {
@@ -19,17 +19,17 @@ for (const locale of LOCALES) for (const observation of OBSERVATIONS) test(`conf
   const shown = renderSetup({locale, observation, open: () => {}});
   const store = words.configured;
   const load = {unknown: words.unknown, 'not-observed': words.missing, matching: words.matching, different: null}[observation];
-  const lines = detailsLines(shown);
+  const details = detailsLines(shown);
   // The delivery mode is always reported as unknown by the service, so the restart line is present;
   // the reload caveat is present unless the observation matches.
   const expected = [store, ...(load ? [load] : []), STATUS[locale].fullAccess, STATUS[locale].restart, ...(observation === 'matching' ? [] : [STATUS[locale].reload]), STATUS[locale].guide];
-  assert.deepEqual(lines, expected);
+  assert.deepEqual(details, expected);
   for (const gone of [words.observation, words.privilege, words.lifecycle, words.reach]) assert.ok(!shown.text.includes(gone));
   if (observation === 'different') {
     // The differing-bytes warning stays visible outside the closed disclosure and stays warning-only.
     const warning = shown.node('managed-integrity-warning');
-    assert.ok(warning && !shown.nodes(shown.node('setup-details')).includes(warning));
-    assert.ok(shown.nodes(warning).some(n => n.text === words.warning));
+    assert.ok(warning && !nodes(shown.node('setup-details')).includes(warning));
+    assert.ok(texts(warning).includes(words.warning));
     assert.ok(shown.has('setup-disable'), 'the warning does not remove the control');
   }
 });
@@ -48,9 +48,9 @@ test('the full-access sentence is the first sentence of the shared privilege par
 test('the guide link is withheld when the host offers no opener, and it is a button, not an address', () => {
   assert.ok(!renderSetup({}).has('setup-guide-link'));
   const link = renderSetup({open: () => {}}).node('setup-guide-link');
-  assert.equal(link.tag, 'button');
+  assert.equal(link.tagName, 'BUTTON');
   assert.equal(link.type, 'button');
-  assert.equal(link.attrs.href, undefined);
+  assert.equal(link.getAttribute('href'), null);
 });
 
 test('the guide link asks the host opener once, only on activation, with the fixed address', () => {
@@ -95,11 +95,11 @@ for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as
   const shown = renderSetup({locale, review: action, open: () => {}});
   const card = shown.node('setup-review');
   assert.ok(card);
-  const text = shown.nodes(card).filter(n => n.tag === 'p' || n.tag === 'h3').map(n => n.text);
+  const text = nodes(card).filter(n => n.tagName === 'P' || n.tagName === 'H3').map(n => n.ownText);
   const title = action === 'managed-migrate' ? words.migrate : action === 'managed-enable' ? words.enable : words.disable;
   const effect = action === 'managed-migrate' ? words.switchEffect : words.controlEffect;
   assert.deepEqual(text, [title, words.privilege, words.lifecycle, words.reach, effect]);
-  assert.ok(!shown.nodes(card).some(n => n.dataset.testid === 'setup-guide-link'));
+  assert.ok(!card.hook('setup-guide-link'));
 });
 
 // Surfaces that reuse the shared copy: the catalogs and the support summary are pinned to their text
@@ -136,8 +136,7 @@ const CARD_PINS: Record<string, string> = {
 for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} reads byte-for-byte as before`, () => {
   const shown = renderSetup({locale, review: action, open: () => {}});
   const card = shown.node('setup-review');
-  const lines = shown.nodes(card).filter(n => n.text).map(n => `${n.dataset.testid ?? n.tag}: ${n.text}`).join('\n');
-  const digest = createHash('sha256').update(lines).digest('hex');
+  const digest = createHash('sha256').update(lines(card)).digest('hex');
   assert.equal(digest, CARD_PINS[`${action}/${locale}`]);
 });
 

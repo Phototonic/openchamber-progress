@@ -1,18 +1,9 @@
 // Actual startView controller, with held service receipts and explicitly driven context events.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import * as source from '../../ui/shared/source.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as language from '../../ui/shared/language.ts';
 import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
 import * as checkpoints from '../../ui/shared/change-digest-checkpoint.ts';
 import * as liveModule from '../../ui/shared/live.ts';
 import type { LiveProject, LiveSession } from '../../ui/shared/live.ts';
@@ -21,9 +12,9 @@ import { inPlace, scopeAvailability } from '../../ui/shared/search.ts';
 import type { PlanSummary } from '../../shared/progress.ts';
 const { EMPTY_LIVE } = liveModule;
 import { HEALTH, plansPage, summary, S } from './fixtures.ts';
-import { pageHook, pageFunction, pageQuietFilter } from './page-hooks.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadSurface, startGuest, surfacePage } from './guest.ts';
 
-const APP = ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const drain = async () => { for (let n = 0; n < 40; n++) await new Promise<void>(r => setImmediate(r)); };
 async function until(check: () => boolean) {
   for (let n = 0; n < 100; n++) { if (check()) return; await drain(); }
@@ -49,31 +40,21 @@ function liveFeed(config: { projects: LiveProject[]; sessions: LiveSession[]; wo
 const liveSession = (id: string, projectId = 'proj', directory = '/fixture/proj'): LiveSession => ({ id, title: id, projectId, directory, parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null });
 type Opts = { plans?: PlanSummary[]; item?: unknown; search?: boolean; /** Serve the list in cursor pages of this many plans; one page without it. */ pageSize?: number; live?: { projects: LiveProject[]; sessions: LiveSession[]; worktrees?: { directory: string; name: string; branch: string; status: 'ready' }[] } };
 function frame(surface: 'page' | 'panel', scan = false, active = false, activeCapability = true, extra: Partial<ViewSpec<any>> = {}, opts: Opts = {}) {
-  const listeners: Record<string, (v?: any) => void> = {};
-  const focusables = new Map<string, { focused: number; tagName: string; focus(): void; querySelector(): null }>();
-  let focused: unknown = null;
-  let ownsFrame = true;
-  class Node {
-    dataset: Record<string, string> = {}; children: Node[] = [];
-    get firstElementChild() { return this.children[0] ?? null; }
-    contains(n: unknown): boolean { return n === this || this.children.some(c => c.contains(n)); }
-    querySelectorAll() { return []; } querySelector(selector?: string) { return (selector && focusables.get(selector)) || null; } closest() { return null; }
-    focus() {} getAnimations() { return []; } setAttribute() {}
-    append(...nodes: Node[]) { this.children.push(...nodes); }
-    replaceChildren(node: Node) { this.children = [node]; }
-  }
-  const mount = new Node();
-  let popupOpen = false;
-  const nativeQueryAll = mount.querySelectorAll.bind(mount);
-  mount.querySelectorAll = ((selector?: string) => popupOpen && selector?.includes('aria-haspopup') ? [{ closest: () => null }] : nativeQueryAll()) as typeof mount.querySelectorAll;
-  const frames: (() => void)[] = [];
-  const document = { documentElement: new Node(), head: new Node(), body: new Node(), visibilityState: 'visible', get activeElement() { return focused; }, hasFocus: () => ownsFrame, scrollingElement: { scrollTop: 0 }, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener(type: string, fn: (e: unknown) => void) { docListeners[type] = fn; } };
+  const page = surfacePage(), { root } = page;
+  // The painted view: a control to press, a menu's trigger, and the named controls a test asks for.
+  const pressed = page.el('button'), picker = page.el('button'), painted = new Set<string>();
+  picker.setAttribute('aria-haspopup', 'menu');
+  const paintControl = (into: FakeElement, id: string) => {
+    const n = page.el('button'), panel = page.el('section');
+    n.dataset.testid = id;
+    if (id.startsWith('tidy-')) { panel.dataset.testid = 'tidy-actions'; panel.append(n); into.append(panel); } else into.append(n);
+    return n;
+  };
   const plans = opts.plans ?? [summary('one', [], { lifecycle: active ? 'active' : 'finished' }), summary('two', [], { lifecycle: 'cancelled' })];
   const feed = opts.live ? liveFeed(opts.live) : null;
   let capability = true;
   let setupLost = false;
   let plansFail = false;
-  const docListeners: Record<string, (e: unknown) => void> = {};
   const posts: string[] = [];
   const bodies: any[] = [];
   // Held cleanup requests answer in the order they are released; a held health reply waits for `releaseHealth`.
@@ -116,24 +97,8 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     },
     storage: { get: async (key: string) => markers.get(key), set: async (key: string, value: unknown) => { markers.set(key, value); },
       keys: async () => [...markers.keys()], delete: async (key: string) => { markers.delete(key); } },
-    onReady(fn: any) { listeners.ready = fn; }, onSession(fn: any) { listeners.session = fn; },
-    onDirectory(fn: any) { listeners.directory = fn; }, onItem() {}, onConnection(fn: any) { listeners.connection = fn; }, ...feed?.host,
+    ...feed?.host,
   };
-  const exports: any = {};
-  runInNewContext(APP, {
-    exports, document, AbortController, crypto: globalThis.crypto, queueMicrotask, performance, console,
-    setTimeout: () => 1, clearTimeout() {}, requestAnimationFrame: (fn: () => void) => frames.push(fn),
-    window: { addEventListener: (key: string, fn: any) => { listeners[key] = fn; } },
-    require: (name: string) => ({
-      ...appCountsModules,
-      '@openchamber/sdk': { connectHost: () => host }, '@openchamber/sdk/ui': { applyHostReady() {} },
-       './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path, './overlay.ts': overlay,
-       './change-digest-checkpoint.ts': checkpoints,
-      './phone-layout.ts': { applyDeviceHooks() {} }, './setup.ts': { retireSetupSteps() {} },
-      './components.ts': { el: () => new Node(), refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} },
-      './live.ts': feed ? liveModule : { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } },
-    } as Record<string, unknown>)[name] ?? {},
-  });
   const spec: ViewSpec<{ filter: string }> = {
     surface, maxSessionSubscriptions: feed ? 4 : 0, initialUi: () => ({ filter: 'all' }),
     scope: c => surface === 'page' ? {} : { session: c.session?.id },
@@ -144,39 +109,42 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
        return { plans: offset === 0 ? c.read!.plans.slice(0, 1) : offset === 2000 ? c.read!.plans.slice(1) : [],
          visited: 50, nextCursor: offset === 2000 ? null : String(offset + 50) };
      }) : undefined,
-    wantProjects: () => [], wantDetails: () => [], ...extra, paint: (root, c) => {
-      vc = c; (extra as any).paint?.(root, c);
-      // A rebuilt control is replaced by a new node that takes focus back; the old one is detached, as in the browser.
-      const before = focused as { isConnected: boolean; rebuild?: () => unknown } | null;
-      if (before?.rebuild) { before.isConnected = false; focused = before.rebuild(); }
+    wantProjects: () => [], wantDetails: () => [], ...extra, paint: (view, c) => {
+      vc = c; (extra as any).paint?.(view, c);
+      const into = view as unknown as FakeElement;
+      into.append(pressed, picker);
+      // As on the board, Stop is there only while a run is.
+      for (const id of painted) if (id !== 'tidy-stop' || c.cleanup.pending) paintControl(into, id);
     },
   };
-  exports.startView(spec);
-  listeners.ready({ session: { id: S.M }, directory: '/fixture', connection: { connected: true, account: 'example' }, features: { deviceStorage: true }, locale: 'en', surface, settings: {}, item: opts.item ?? null, theme: {} });
+  const guest = startGuest(spec, { page, host, hostLive: !!feed });
+  guest.ready({ session: { id: S.M }, directory: '/fixture', connection: { connected: true, account: 'example' }, item: opts.item ?? null });
   return {
     get vc() { return vc; }, posts, markers, bodies, live: feed,
     capability(on: boolean) { capability = on; },
     setup(lost: boolean) { setupLost = lost; },
     failPlans(on: boolean) { plansFail = on; },
-    press(target: unknown) { docListeners.pointerdown({ button: 0, target }); },
+    press() { pressed.fire('pointerdown'); },
     refuse(plan: string) { refused = plan; },
     loseReply(plan: string) { lostReply = plan; },
     addPlan(plan: (typeof plans)[number]) { plans.push(plan); },
     /** Another frame removed the plan from this view: the next list read no longer carries it. */
     dropPlan(id: string) { const at = plans.findIndex(p => p.id === id); if (at >= 0) plans.splice(at, 1); },
-    /** The control painted with this test id; counts the times the controller moved focus to it. */
-    focusable(id: string) {
-      const node = { focused: 0, tagName: 'BUTTON', focus() { node.focused++; }, querySelector: () => null };
-      focusables.set(`[data-testid="${id}"]`, node); return node;
+    /** Every paint from the next one on has these controls. */
+    controls(...ids: string[]) { for (const id of ids) painted.add(id); },
+    absent(id: string) { painted.delete(id); },
+    /** The test id of the control that has focus, or '' when none does. */
+    get focused() { return page.document.activeElement.dataset.testid ?? ''; },
+    /** A person moves focus to a control (painted from now on), or, with null, off every control. */
+    focusAt(id: string | null) {
+      if (id === null) { page.document.activeElement.blur(); return; }
+      painted.add(id); (root.hook(id) ?? paintControl(root.firstElementChild!, id)).focus();
     },
-    /** The control is no longer painted: its marker is gone, so a focus request for it finds nothing. */
-    absent(id: string) { focusables.delete(`[data-testid="${id}"]`); },
-    focusAt(element: unknown) { focused = element; },
     /** The pointer is lifted: the press ends and the paint it held can run. */
-    releasePress() { docListeners.pointercancel({ type: 'pointercancel' }); for (const next of frames.splice(0)) next(); },
+    releasePress() { pressed.fire('pointercancel'); page.flushFrames(); },
     /** A picker is open (or closed): background paints wait for it. */
-    popup(on: boolean) { popupOpen = on; },
-    ownsFocus(on: boolean) { ownsFrame = on; },
+    popup(on: boolean) { picker.setAttribute('aria-expanded', on); },
+    ownsFocus(on: boolean) { page.document.frameFocused = on; },
     normalizeScope(value: string) { effectiveScope = value; },
     hold() { holds++; },
     release(index = 0) { const answer = waiting.splice(index, 1)[0]; assert.ok(answer, 'a held request is waiting'); answer(); },
@@ -185,11 +153,11 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     /** The store the service reports from the next list reply on. */
     store(id: string) { storeId = id; },
     get lists() { return lists; },
-    session(id: string) { listeners.session({ id }); },
-    account(name = 'other-account') { listeners.ready({ ...vc.ctx, connection: { connected: true, account: name } }); },
+    session(id: string) { guest.send('session', { id }); },
+    account(name = 'other-account') { guest.send('ready', { ...vc.ctx, connection: { connected: true, account: name } }); },
     /** The host announces another integration account (action panes only). */
-    connection(name: string) { listeners.connection({ connected: true, account: name }); },
-    stop() { listeners.pagehide(); },
+    connection(name: string) { guest.send('connection', { connected: true, account: name }); },
+    stop: guest.stop,
   };
 }
 
@@ -403,9 +371,9 @@ test('Delete requires its own step; archive cannot confirm it, and Stop ends aft
 // The board page's own scope hooks, with the effective filters the board displays under test control.
 function effectiveScope() {
   const state = { filters: { project: 'all', worktree: 'all', session: 'all' }, selectionEpoch: 0 };
-  const globals: Record<string, unknown> = { derivedBoard: () => ({ filters: state.filters }), isSearching: () => false, selectionEpoch: 0, tidyEffective: '', tidyFilters: null };
-  pageQuietFilter(globals);
-  return { state, extra: { tidyScope: pageHook('tidyScope', globals) } as Partial<ViewSpec<{ filter: string }>> };
+  const globals: Record<string, unknown> = { derivedBoard: () => ({ filters: state.filters }), isSearching: () => false };
+  const { hooks } = loadSurface('page', { state: globals });
+  return { state, extra: { tidyScope: hooks.tidyScope } as Partial<ViewSpec<{ filter: string }>> };
 }
 for (const [name, open] of [
   ['Tidy', (f: ReturnType<typeof frame>) => f.vc.requestTidy()],
@@ -449,10 +417,9 @@ test('a run keeps its own result when its reconciliation reshapes the effective 
   const state: { first?: unknown } = {};
   const globals: Record<string, unknown> = {
     derivedBoard: (c: { read: unknown }) => { state.first ??= c.read; return { filters: { project: c.read === state.first ? 'p:one' : 'all', worktree: 'all', session: 'all' } }; },
-    isSearching: () => false, selectionEpoch: 0, tidyEffective: '', tidyFilters: null,
+    isSearching: () => false,
   };
-  pageQuietFilter(globals);
-  const f = frame('page', false, false, true, { tidyScope: pageHook('tidyScope', globals) });
+  const f = frame('page', false, false, true, { tidyScope: loadSurface('page', { state: globals }).hooks.tidyScope });
   try {
     await until(() => !!f.vc?.read);
     f.vc.requestTidy(); await until(() => !!f.vc.cleanup.tidy?.confirmation);
@@ -468,8 +435,7 @@ test('a run keeps its own result when its reconciliation reshapes the effective 
 
 test('only receipt-confirmed plans leave a selection held across a truncated library', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
-  const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
+  const f = frame('page', false, false, true, { forgetPlans: loadSurface('page', { state: { selection } }).hooks.forgetPlans });
   try {
     await until(() => !!f.vc?.read);
     const plans = f.vc.read!.plans;
@@ -493,17 +459,16 @@ const placed = (extra: Record<string, unknown> = {}) => {
   const board = new BoardDerivation();
   const globals: Record<string, unknown> = {
     derivedBoard: (c: any) => board.get({ plans: c.read?.plans ?? [], live: c.env.live, filters: c.ui.filters, bound: c.env.boundSource, locale: 'en', archived: c.ui.archived, reading: 'fixture' }),
-    isSearching: () => false, inPlace, scopeAvailability, NO_FILTERS, selectionEpoch: 0, tidyEffective: '', tidyFilters: null, ...extra,
+    isSearching: () => false, ...extra,
   };
-  pageQuietFilter(globals); pageFunction('scopeAdmits', globals);
-  return { globals, extra: { tidyScope: pageHook('tidyScope', globals), tidyMember: pageHook('tidyMember', globals),
+  const { hooks, internals } = loadSurface('page', { state: globals });
+  return { globals: internals, extra: { tidyScope: hooks.tidyScope, tidyMember: hooks.tidyMember,
     initialUi: () => ({ filter: 'all', filters: { ...NO_FILTERS }, archived: false, search: null }), wantProjects: () => ['proj'] } as Partial<ViewSpec<any>> };
 };
 const liveReady = (f: ReturnType<typeof frame>) => until(() => !!f.vc?.read && f.vc.live.projectsState === 'ready' && f.vc.live.sessions.get('proj')?.state === 'ready');
 
 for (const search of [true, false]) test(`a mixed selection result survives its own reconciliation (${search ? 'search' : 'browse with a quiet plan'})`, async () => {
   const p = placed({ ownerOf: () => 'fixture', search: { key: 'search', quietRefreshRequired: false } });
-  pageFunction('isSearching', p.globals);
   const targets = ['confirmed', 'refused', 'unconfirmed'].map(id => summary(id, [], { lifecycle: 'finished' }));
   // An unrelated quiet plan also makes the browse scope depend on the loaded list.
   const plans = search ? targets : [...targets, summary('quiet', [], { lifecycle: 'active', reportedAt: '2000-01-01T00:00:00.000Z' })];
@@ -766,7 +731,7 @@ test('an explicit selection names its plans to the scan; Select all does not', a
 });
 
 for (const [name, focus, restored] of [
-  ['another control keeps focus', { closest: () => null }, false],
+  ['another control keeps focus', 'search', false],
   ['a removed control hands focus back to Cancel', null, true],
 ] as const) test(`background counting finishing: ${name}`, async () => {
   let open!: () => void;
@@ -776,15 +741,14 @@ for (const [name, focus, restored] of [
   const f = frame('page', false, false, true, { tidyScan });
   try {
     await until(() => !!f.vc?.read);
-    const cancel = f.focusable('tidy-cancel');
+    f.controls('tidy-cancel');
     f.vc.requestTidy(); await drain();
-    const opened = cancel.focused;
-    assert.ok(opened >= 1, 'Cancel takes focus when the panel opens');
+    assert.equal(f.focused, 'tidy-cancel', 'Cancel takes focus when the panel opens');
     f.focusAt(focus);
     open();
     await until(() => !!f.vc.cleanup.tidy?.confirmation);
     await drain();
-    assert.equal(cancel.focused > opened, restored);
+    assert.equal(f.focused, restored ? 'tidy-cancel' : 'search');
   } finally { f.stop(); }
 });
 
@@ -808,10 +772,9 @@ test('a failed list read after cleanup support was lost still retires an open De
 
 test('ending Select mode without cleanup support keeps the finished archive result through later paints', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals: Record<string, unknown> = { selection, selectionEpoch: 0, derivedBoard: () => ({ filters: NO_FILTERS }), isSearching: () => false, tidyEffective: '', tidyFilters: null };
-  pageQuietFilter(globals);
-  pageFunction('endSelectionWithoutCleanup', globals);
-  const f = frame('page', false, false, true, { tidyScope: pageHook('tidyScope', globals), paint: (_r: unknown, c: unknown) => (globals.endSelectionWithoutCleanup as (c: unknown) => void)(c) });
+  const globals: Record<string, unknown> = { selection, derivedBoard: () => ({ filters: NO_FILTERS }), isSearching: () => false };
+  const { hooks, internals } = loadSurface('page', { state: globals });
+  const f = frame('page', false, false, true, { tidyScope: hooks.tidyScope, paint: (_r: unknown, c: unknown) => internals.endSelectionWithoutCleanup(c) });
   try {
     await until(() => !!f.vc?.read);
     selection.reconcile('scope', f.vc.read!.plans, false); selection.mode = true; selection.selectAll();
@@ -829,8 +792,7 @@ test('ending Select mode without cleanup support keeps the finished archive resu
 
 test('Undo of a Select all archive puts plans back under the rule, keeping explicit exclusions', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
-  const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
+  const f = frame('page', false, false, true, { forgetPlans: loadSurface('page', { state: { selection } }).hooks.forgetPlans });
   try {
     await until(() => !!f.vc?.read);
     const plans = f.vc.read!.plans;
@@ -852,7 +814,7 @@ test('losing setup while a confirmation is open leaves an unrelated press to com
     await until(() => !!f.vc?.read);
     f.vc.requestTidy(); await until(() => !!f.vc.cleanup.tidy?.confirmation);
     await drain();
-    f.press({ closest: () => ({}), isConnected: true, setPointerCapture() {} });
+    f.press();
     const before = paints;
     f.setup(true); f.vc.retry(); await drain();
     assert.equal(paints, before, 'the background retirement waits for the press to finish');
@@ -890,25 +852,23 @@ test('a held count finishing after focus left the frame does not take focus back
   });
   try {
     await until(() => !!f.vc?.read);
-    const cancel = f.focusable('tidy-cancel');
+    f.controls('tidy-cancel');
     f.vc.requestTidy(); await drain();
-    assert.ok(cancel.focused >= 1, 'opening the panel from this frame takes focus');
-    const opened = cancel.focused;
-    // Focus moved to the host or a sibling frame; this document still reports Cancel as its active element.
-    f.ownsFocus(false); f.focusAt({ closest: (s: string) => s.includes('tidy-actions') ? {} : null });
+    assert.equal(f.focused, 'tidy-cancel', 'opening the panel from this frame takes focus');
+    // Focus moved to the host or a sibling frame, and no control here kept it.
+    f.focusAt(null); f.ownsFocus(false);
     release(); await until(() => !!f.vc.cleanup.tidy?.confirmation); await drain();
-    assert.equal(cancel.focused, opened, 'the frame does not call focus() without owning focus');
+    assert.equal(f.focused, '', 'the frame does not call focus() without owning focus');
     // Back in this frame, a later repaint must not run the request that was denied earlier.
-    f.ownsFocus(true); f.focusAt(null);
+    f.ownsFocus(true);
     f.vc.invalidate(); await drain();
-    assert.equal(cancel.focused, opened, 'a denied request is dropped, not kept for later');
+    assert.equal(f.focused, '', 'a denied request is dropped, not kept for later');
   } finally { f.stop(); }
 });
 
 test('retrying a partial Undo returns the restored plans to the Select all rule', async () => {
   const selection = new cleanup.PlanSelection();
-  const globals = { selection, linked: null, captures: { retire() {} }, reporting: { retire() {} }, search: { select() {} } };
-  const f = frame('page', false, false, true, { forgetPlans: pageHook('forgetPlans', globals) });
+  const f = frame('page', false, false, true, { forgetPlans: loadSurface('page', { state: { selection } }).hooks.forgetPlans });
   try {
     await until(() => !!f.vc?.read);
     const plans = f.vc.read!.plans;
@@ -1275,20 +1235,6 @@ test('a later equal list read replaces the facts a failed read granted, after a 
 
 // Background cleanup updates and deferred focus moves. A press is simulated with `press` and ended with `releasePress`;
 // a paint is counted through the spec's paint hook, so "the control is not replaced" is "no paint ran".
-/**
- * The focused element as the controller reads it: the test id of its owner and whether it sits in the cleanup panel.
- * `rebuilt`: a control every paint replaces (Search, Undo): the old node is detached and a new one holds focus.
- */
-const control = (id: string, rebuilt = true) => {
-  const node: { isConnected: boolean; closest: (selector: string) => unknown; rebuild?: () => unknown } = {
-    isConnected: true,
-    closest: (selector: string) => selector === '[data-testid]' ? { dataset: { testid: id } }
-      : selector === `[data-testid="${id}"]` || selector === '[data-testid="tidy-actions"]' && id.startsWith('tidy-') ? {} : null,
-  };
-  if (rebuilt) node.rebuild = () => control(id);
-  return node;
-};
-const pressing = () => ({ closest: () => ({}), isConnected: true, setPointerCapture() {} });
 const threePlans = () => [summary('one', [], { lifecycle: 'finished' }), summary('two', [], { lifecycle: 'cancelled' }), summary('three', [], { lifecycle: 'finished' })];
 function countedScan() {
   let release!: () => void;
@@ -1307,7 +1253,7 @@ test('a count that finishes during a press does not replace the pressed control'
   try {
     await until(() => !!f.vc?.read);
     f.vc.requestTidy(); await drain();
-    f.press(pressing());
+    f.press();
     const before = scan.paints.n;
     scan.release(); await drain();
     assert.equal(scan.paints.n, before, 'the finished count waits for the press');
@@ -1328,7 +1274,7 @@ test('a count that fails during a press waits for it too, and pressing Cancel wh
   try {
     await until(() => !!f.vc?.read);
     f.vc.requestTidy(); await drain();
-    f.press(pressing());
+    f.press();
     const before = paints.n;
     fail(); await drain();
     assert.equal(paints.n, before, 'the failed count waits for the press');
@@ -1344,7 +1290,7 @@ test('Cancel while a count is running repaints at once, with another control pre
   try {
     await until(() => !!f.vc?.read);
     f.vc.requestTidy(); await drain();
-    f.press(pressing());
+    f.press();
     const before = scan.paints.n;
     f.vc.cancelTidy(); await drain();
     assert.ok(scan.paints.n > before, 'an explicit action is not held');
@@ -1359,7 +1305,7 @@ test('a receipt arriving during a press on Stop does not replace Stop, and the r
     f.vc.requestTidy(); await drain(); f.hold(); f.hold(); f.vc.confirmTidy();
     await until(() => f.posts.length === 1); await drain();
     const stop = f.vc.stopTidy;
-    f.press(pressing());
+    f.press();
     const before = paints.n;
     f.release(); await until(() => f.posts.length === 2); await drain();
     assert.equal(paints.n, before, 'the progress update waits for the press');
@@ -1385,7 +1331,7 @@ test('the last reply of a run arriving during a press leaves the pressed control
   const f = frame('page', false, false, true, { ...boardSpy().extra, paint: () => { paints.n++; } });
   try {
     let before = 0;
-    await lastReplyHeld(f, () => { f.press(pressing()); before = paints.n; });
+    await lastReplyHeld(f, () => { f.press(); before = paints.n; });
     await drain();
     assert.equal(paints.n, before, 'the run end waits for the press');
     assert.equal(f.vc.cleanup.pending, true, 'the painted state is still the one before the run ended');
@@ -1401,7 +1347,7 @@ for (const hold of ['press', 'picker'] as const) test(`a hold that lasts past th
   const f = frame('page', false, false, true, { ...boardSpy().extra, paint: () => { paints.n++; } });
   try {
     let before = 0;
-    await lastReplyHeld(f, () => { if (hold === 'press') f.press(pressing()); else f.popup(true); before = paints.n; });
+    await lastReplyHeld(f, () => { if (hold === 'press') f.press(); else f.popup(true); before = paints.n; });
     await drain();
     f.vc.retry(); await drain();
     f.vc.retry(); await drain();
@@ -1418,12 +1364,12 @@ test('cancelling Tidy moves focus to the Plans menu trigger, not to a Tidy butto
   const f = frame('page');
   try {
     await until(() => !!f.vc?.read);
-    const trigger = f.focusable('plans-trigger'), retired = f.focusable('tidy-open');
+    f.controls('plans-trigger', 'tidy-open', 'tidy-cancel');
     f.vc.requestTidy(); await drain();
-    assert.equal(trigger.focused, 0, 'opening Tidy sends focus to its own Cancel, not back to the menu');
+    assert.equal(f.focused, 'tidy-cancel', 'opening Tidy sends focus to its own Cancel, not back to the menu');
+    f.absent('tidy-cancel');
     f.vc.cancelTidy(); await drain();
-    assert.equal(trigger.focused, 1);
-    assert.equal(retired.focused, 0);
+    assert.equal(f.focused, 'plans-trigger');
   } finally { f.stop(); }
 });
 
@@ -1434,9 +1380,9 @@ test('a queued move to the Plans menu trigger is dropped when a settled paint ha
     f.vc.requestTidy(); await drain();
     f.vc.cancelTidy(); await drain();   // no trigger mounted: the request has nowhere to land
     f.vc.invalidate(); await drain();
-    const late = f.focusable('plans-trigger');
+    f.controls('plans-trigger');
     f.vc.invalidate(); await drain();
-    assert.equal(late.focused, 0, 'a trigger that appears later is not focused by a stale request');
+    assert.equal(f.focused, '', 'a trigger that appears later is not focused by a stale request');
   } finally { f.stop(); }
 });
 
@@ -1444,12 +1390,11 @@ test('cancelling a selection action still returns to the action that opened it',
   const f = frame('page');
   try {
     await until(() => !!f.vc?.read);
-    const trigger = f.focusable('plans-trigger'), archive = f.focusable('selection-archive');
+    f.controls('plans-trigger', 'selection-archive');
     f.vc.requestSelection('archive', { all: false, plans: f.vc.read!.plans.slice(0, 1), includes: () => true });
     await until(() => !!f.vc.cleanup.tidy?.confirmation);
     f.vc.cancelTidy(); await drain();
-    assert.equal(archive.focused, 1);
-    assert.equal(trigger.focused, 0);
+    assert.equal(f.focused, 'selection-archive');
   } finally { f.stop(); }
 });
 
@@ -1458,7 +1403,7 @@ async function endedOnStop(f: Held) {
   await until(() => !!f.vc?.read);
   f.vc.requestTidy(); await drain(); f.hold(); f.vc.confirmTidy();
   await until(() => f.posts.length === 1);
-  f.focusAt(control('tidy-stop', false));
+  f.focusAt('tidy-stop');
   f.holdHealth(); f.release();
   await until(() => f.vc.cleanup.tidy?.result !== undefined && !f.vc.cleanup.pending);
   await drain();
@@ -1469,10 +1414,10 @@ test('focus left on Stop moves to the Plans menu trigger when the menu reappears
   const f = frame('page');
   try {
     await endedOnStop(f);
-    f.focusAt(null); // the removed Stop took focus with it
-    const tidy = f.focusable('plans-trigger');
+    assert.equal(f.focused, '', 'the removed Stop took focus with it');
+    f.controls('plans-trigger');
     await finishRead(f);
-    assert.equal(tidy.focused, 1);
+    assert.equal(f.focused, 'plans-trigger');
   } finally { f.stop(); }
 });
 
@@ -1480,11 +1425,11 @@ test('focus moved elsewhere before the Plans menu trigger returns stays there', 
   const f = frame('page');
   try {
     await endedOnStop(f);
-    f.focusAt(control('search'));
-    const tidy = f.focusable('plans-trigger');
+    f.focusAt('search');
+    f.controls('plans-trigger');
     await finishRead(f);
     f.vc.invalidate(); await drain();
-    assert.equal(tidy.focused, 0, 'neither the paint that brings the button back nor a later one takes focus');
+    assert.equal(f.focused, 'search', 'neither the paint that brings the button back nor a later one takes focus');
   } finally { f.stop(); }
 });
 
@@ -1492,14 +1437,15 @@ test('focus moved to Undo before the Plans menu trigger returns stays there, als
   const f = frame('page');
   try {
     await endedOnStop(f);
-    f.focusAt(control('tidy-undo')); // inside the cleanup panel, but not the control the move was queued from
-    const tidy = f.focusable('plans-trigger');
+    f.focusAt('tidy-undo'); // inside the cleanup panel, but not the control the move was queued from
+    f.controls('plans-trigger');
     await finishRead(f);
-    assert.equal(tidy.focused, 0);
+    assert.equal(f.focused, 'tidy-undo');
+    f.absent('tidy-undo');
     f.vc.retry(); await drain();
     assert.equal(f.vc.cleanup.tidy, undefined, 'the result has expired');
     f.vc.invalidate(); await drain();
-    assert.equal(tidy.focused, 0, 'the dropped move is not applied after Undo is gone');
+    assert.equal(f.focused, '', 'the dropped move is not applied after Undo is gone');
   } finally { f.stop(); }
 });
 
@@ -1508,15 +1454,14 @@ for (const moved of [false, true]) test(`a count delayed by a held control ${mov
   const f = frame('page', false, false, true, scan.extra);
   try {
     await until(() => !!f.vc?.read);
-    const cancel = f.focusable('tidy-cancel');
+    f.controls('tidy-cancel');
     f.vc.requestTidy(); await drain();
-    f.focusAt(control('tidy-cancel'));
-    const opened = cancel.focused;
-    f.press(pressing());
+    assert.equal(f.focused, 'tidy-cancel');
+    f.press();
     scan.release(); await drain();
-    if (moved) f.focusAt(control('search'));
+    if (moved) f.focusAt('search');
     f.releasePress(); await drain();
-    assert.equal(cancel.focused, opened + (moved ? 0 : 1));
+    assert.equal(f.focused, moved ? 'search' : 'tidy-cancel');
   } finally { f.stop(); }
 });
 

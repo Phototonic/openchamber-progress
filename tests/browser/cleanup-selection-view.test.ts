@@ -1,25 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
 import * as cleanup from '../../ui/shared/cleanup.ts';
-import { resolveLanguage } from '../../ui/shared/i18n.ts';
+import { loadUi } from './ui-modules.ts';
 
-const code = ts.transpileModule(readFileSync(new URL('../../ui/shared/cleanup-view.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 function panel() {
-  const buttons: { id: string; run: () => void }[] = [];
-  const texts: string[] = [];
-  const byId: Record<string, { textContent: string }> = {};
-  const node = () => ({ dataset: {}, textContent: '', setAttribute() {}, append() {}, addEventListener() {} });
-  const exports: any = {};
-  runInNewContext(code, { exports, requestAnimationFrame() {}, require: (name: string) => ({
-    './cleanup.ts': cleanup, './i18n.ts': { resolveLanguage },
-    './components.ts': { el: (_tag: string, _cls?: string, text?: string) => { if (text !== undefined) texts.push(text); return node(); }, testid: (n: any, id: string) => { n.dataset.testid = id; byId[id] = n; return n; },
-      button: (_parent: any, id: string, _text: string, run: () => void) => buttons.push({ id, run }) },
-  } as Record<string, unknown>)[name] });
-  return { render: exports.tidyPanel as (state: cleanup.TidyState, locale: string, controls: any) => void, buttons, texts, byId };
+  const { page, exports } = loadUi('ui/shared/cleanup-view.ts');
+  return {
+    render(state: cleanup.TidyState, locale: string, controls: Record<string, () => void>) { page.body.replaceChildren(exports.tidyPanel(state, locale, controls)); },
+    /** The test id of each action, in order. */
+    get buttons() { return page.body.querySelectorAll('[data-testid] > button').map(b => ({ id: b.parentElement!.dataset.testid, run: () => b.click() })); },
+    get texts() { return page.body.descendants().map(n => n.textContent); },
+    text: (id: string) => page.body.hook(id)!.textContent,
+  };
 }
 
 test('a bounded selection Delete confirmation can Check more before its explicit final action', () => {
@@ -88,23 +80,23 @@ const expected = {
 for (const locale of ['en', 'ru', 'zh-CN'] as const) test(`the result line separates skipped from unconfirmed plans, with Undo and Try again offered (${locale})`, () => {
   const show = (s: cleanup.TidyState) => { const h = panel(); let called = ''; h.render(s, locale, { undo: () => { called = 'undo'; }, retry: () => { called = 'retry'; } }); return { h, called: () => called }; };
   const both = show(resultState({ unconfirmed: 1 }));
-  assert.equal(both.h.byId['tidy-result'].textContent, expected[locale].both);
+  assert.equal(both.h.text('tidy-result'), expected[locale].both);
   assert.deepEqual(both.h.buttons.map(b => b.id), ['tidy-undo', 'tidy-retry'], 'Undo and Try again are both offered');
   both.h.buttons.find(b => b.id === 'tidy-retry')!.run();
   assert.equal(both.called(), 'retry', 'after an archive Try again recounts');
   both.h.buttons.find(b => b.id === 'tidy-undo')!.run();
   assert.equal(both.called(), 'undo');
   const unconfirmedOnly = show(resultState({ succeeded: [a, b], remaining: [c], unconfirmed: 1 }));
-  assert.equal(unconfirmedOnly.h.byId['tidy-result'].textContent, expected[locale].unconfirmed);
+  assert.equal(unconfirmedOnly.h.text('tidy-result'), expected[locale].unconfirmed);
   const skippedOnly = show(resultState({ succeeded: [a, b], remaining: [c] }));
-  assert.equal(skippedOnly.h.byId['tidy-result'].textContent, expected[locale].skipped);
+  assert.equal(skippedOnly.h.text('tidy-result'), expected[locale].skipped);
 });
 
 test('after a partial Undo, Try again is the receipt-bound restore, whether the remaining plans were skipped or unconfirmed', () => {
   for (const selection of [undefined, 'restore' as const]) {
     const h = panel(); let called = '';
     h.render(resultState({ action: 'restore', unconfirmed: 1, returned: true }, selection), 'en', { undo: () => { called = 'undo'; }, retry: () => { called = 'retry'; } });
-    assert.match(h.byId['tidy-result'].textContent, /could not be confirmed and may have been restored/);
+    assert.match(h.text('tidy-result'), /could not be confirmed and may have been restored/);
     assert.equal(h.buttons.some(b => b.id === 'tidy-undo'), false, 'a restore result offers no Undo');
     h.buttons.find(b => b.id === 'tidy-retry')!.run();
     assert.equal(called, selection === 'restore' ? 'retry' : 'undo', 'Undo\'s retry resends the restore bound to the receipts; a selection Restore recounts');

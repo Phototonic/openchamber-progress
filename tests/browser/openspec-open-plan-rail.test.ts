@@ -2,10 +2,7 @@
 // selected session, and otherwise says why, so the reader is never closed out of OpenSpec with nothing opened.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { admitsQuiet } from '../../ui/shared/quiet-plans.ts';
-import { automaticPlanForChoices } from '../../ui/shared/plan-selection.ts';
-import { contextScope } from '../../ui/shared/scope.ts';
-import { panelFunction } from './page-hooks.ts';
+import { loadSurface, viewContext } from './guest.ts';
 
 const NOW = Date.parse('2026-06-30T00:00:00.000Z');
 const plan = (key: string, owner: string, reportedAt = '2026-06-29T00:00:00.000Z') => ({ key, sourceId: key.split('/')[0], id: key.split('/')[1], ownerSessionId: owner, lifecycle: 'active', reportedAt });
@@ -13,9 +10,8 @@ const plan = (key: string, owner: string, reportedAt = '2026-06-29T00:00:00.000Z
 function railFixture(options: { plans?: ReturnType<typeof plan>[]; hide?: boolean; session?: string | null; read?: boolean } = {}) {
   const ui: Record<string, unknown>[] = [];
   const plans = options.plans ?? [plan('src/plan-a', 's1'), plan('src/helped', 's2')];
-  const sandbox: Record<string, unknown> = { contextScope, admitsQuiet, automaticPlanForChoices };
-  for (const name of ['visibleChoices', 'shownPlan', 'openPlanFromOpenSpec']) panelFunction(name, sandbox);
-  const vc = {
+  const { internals } = loadSurface('panel');
+  const vc = viewContext({
     read: options.read === false ? null : { plans },
     session: options.session === null ? null : { id: options.session ?? 's1' },
     directory: '/work',
@@ -23,8 +19,8 @@ function railFixture(options: { plans?: ReturnType<typeof plan>[]; hide?: boolea
     env: { now: NOW },
     ui: { selected: null as string | null, presentation: 'map' },
     setUi: (patch: Record<string, unknown>) => { ui.push(patch); },
-  };
-  return { open: (key = 'src/plan-a') => (sandbox.openPlanFromOpenSpec as (vc: unknown, ref: { source: string; plan: string }) => unknown)(vc, { source: key.split('/')[0]!, plan: key.split('/')[1]! }), ui };
+  });
+  return { open: (key = 'src/plan-a') => internals.openPlanFromOpenSpec(vc, { source: key.split('/')[0]!, plan: key.split('/')[1]! }), ui };
 }
 
 test('a plan the session lists is the rail\'s selection, shown in List', () => {

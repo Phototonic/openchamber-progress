@@ -5,24 +5,12 @@
 // session-context harness; DOM/layout belong to current-bundle browser QA.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
-import { childPlanProgressModules } from './child-plan-progress-modules.ts';
+import { startGuest } from './guest.ts';
+import { loadUi } from './ui-modules.ts';
 import * as source from '../../ui/shared/source.ts';
-import * as checkpoint from '../../ui/shared/change-digest-checkpoint.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { contextListScope } from '../../ui/shared/scope.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { GUEST_REQUEST_TIMEOUT_MS } from '@openchamber/sdk';
 import type { ReadFailure } from '../../ui/shared/source.ts';
 import { HEALTH, HEALTH_UNCONFIGURED, plansPage, planPage, setupRead, envelope, docRef, summary } from './fixtures.ts';
@@ -281,15 +269,7 @@ test('readList classifies a configured binding failure as unavailable with ident
 });
 
 test('schema diagnostics and 503 replies render incompatible copy; host failure stays unavailable', async () => {
-  let banner: {title:string;body:string}|undefined;
-  const components:any={};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/components.ts',import.meta.url),'utf8'),{
-    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
-  }).outputText,{
-    exports:components,
-    document:{createElement:()=>({dataset:{},setAttribute(){}})},
-    require:(name:string)=>name==='@openchamber/sdk/ui'?{mountBanner:(_slot:unknown,value:typeof banner)=>{banner=value;}}:name==='./i18n.ts'?i18n:childPlanProgressModules[name]??{},
-  });
+  const ui=loadUi('ui/shared/components.ts'),components=ui.exports;
   for(const [reply,kind] of [
     [response(failedHealth('schema')),'incompatible'],
     [response({error:'schema'},503),'incompatible'],
@@ -300,10 +280,11 @@ test('schema diagnostics and 503 replies render incompatible copy; host failure 
     assert.equal(result.failure.kind,kind);
     const block=components.failureBlock(result.failure,()=>{});
     assert.equal(block.dataset.testid,`state-${kind}`);
-    assert.equal(banner!.title,components.FAILURE_COPY[kind].title);
-    assert.equal(banner!.body,components.FAILURE_COPY[kind].body);
-    assert.equal(banner!.title,kind==='incompatible'?'Progress data needs an update':'Progress is not responding');
-    assert.equal(banner!.body,kind==='incompatible'?'Update Agent Progress in OpenChamber.':'Try again in a moment.');
+    const copy=components.FAILURE_COPY[kind];
+    assert.ok(block.textContent.includes(copy.title));
+    assert.ok(block.textContent.includes(copy.body));
+    assert.equal(copy.title,kind==='incompatible'?'Progress data needs an update':'Progress is not responding');
+    assert.equal(copy.body,kind==='incompatible'?'Update Agent Progress in OpenChamber.':'Try again in a moment.');
   }
 });
 
@@ -318,18 +299,9 @@ test('readList keeps the unconfigured null read byte-compatible', async () => {
 });
 
 type Ui = { sessionFilter: string; archived: boolean; selected: string | null };
-/** Execute the actual shared controller (session-context harness shape). */
+/** Execute the actual shared controller against a scripted host. */
 function controller() {
-  const listeners: Record<string, (value?: any) => void> = {};
   const requests: GuestRequest[] = [];
-  let expanded = false, disclosure = false;
-  const node = () => ({ dataset: {} as Record<string, string>, firstElementChild: null as any,
-    querySelector: () => null, querySelectorAll: () => [], getAnimations: () => [], setAttribute() {}, append() {},
-    replaceChildren(child: any) { this.firstElementChild = child; expanded = disclosure = false; },
-  });
-  const mount = node();
-  const document = { documentElement: node(), head: node(), visibilityState: 'visible', activeElement: null,
-    getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   let handler = async (q: GuestRequest): Promise<GuestRequestResult> => {
     if (q.path === '/health') return response(HEALTH);
     if (q.path === '/v1/setup') return response(setupRead());
@@ -339,34 +311,6 @@ function controller() {
     if (q.path === '/v1/history') return response({ ...envelope(), data: [], nextCursor: null });
     return response({ error: 'not-found' }, 404);
   };
-  const host = { serviceRequest: (q: GuestRequest) => { requests.push(q); return handler(q); }, storage: { get: async () => undefined, set: async () => {}, delete: async () => {} },
-    onItem() { return () => {}; },
-    onConnection() { return () => {}; },
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; } };
-  const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText, { exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    AbortController, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './change-digest-checkpoint.ts') return checkpoint;
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
   let vc!: ViewContext<Ui>;
   const spec: ViewSpec<Ui> = {
     surface: 'panel', maxSessionSubscriptions: 2,
@@ -376,17 +320,16 @@ function controller() {
     actionPlan: c => c.read?.plans[0] ?? null,
     paint: (_root, value) => { vc = value; },
   };
-  exports.startView(spec);
+  const guest = startGuest(spec, { host: { serviceRequest: (q: GuestRequest) => { requests.push(q); return handler(q); } } });
   return { requests, get vc() { return vc; },
     intercept: (fn: (q: GuestRequest, next: () => Promise<GuestRequestResult>) => Promise<GuestRequestResult>) => { const next = handler; handler = q => fn(q, () => next(q)); },
-    ready: (id: string | null) => listeners.ready({ session: id ? { id } : id, directory: '/fixture/Alpha', connection: { account: 'fixture' }, locale: 'en', surface: spec.surface } as HostReadyContext),
-    session: (id: string) => listeners.session({ id }),
-    stop: () => listeners.pagehide(),
+    ready: (id: string | null) => guest.ready({ session: id ? { id } : id, directory: '/fixture/Alpha' }),
+    session: (id: string) => guest.send('session', { id }),
+    page: guest.page, stop: guest.stop,
   };
 }
 
-test('a failed busy refresh retains last-good data and manual Retry recovers', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('a failed busy refresh retains last-good data and manual Retry recovers', async () => {
   const c = controller();
   let busy = false;
   try {
@@ -396,7 +339,7 @@ test('a failed busy refresh retains last-good data and manual Retry recovers', a
     assert.ok(lastGood);
     let mark = c.requests.length;
     busy = true; c.vc.retry();
-    await settle(); t.mock.timers.tick(100); await settle();
+    await settle(); c.page.advance(100); await settle();
     assert.equal(c.vc.failure?.kind, 'busy');
     assert.equal(c.vc.lastGoodAt, lastGood);
     assert.equal(c.vc.read?.plans[0]?.id, 'P-A');
@@ -407,8 +350,7 @@ test('a failed busy refresh retains last-good data and manual Retry recovers', a
   } finally { c.stop(); }
 });
 
-test('a retired held list refusal cannot retry or populate the new session', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('a retired held list refusal cannot retry or populate the new session', async () => {
   const c = controller();
   let release!: (result: GuestRequestResult) => void;
   const pending = new Promise<GuestRequestResult>(resolve => { release = resolve; });
@@ -419,7 +361,7 @@ test('a retired held list refusal cannot retry or populate the new session', asy
     assert.deepEqual(requests(), ['A']);
     c.session('B'); await settle();
     release(response({ error: 'busy' }, 503));
-    await settle(); t.mock.timers.tick(100); await settle();
+    await settle(); c.page.advance(100); await settle();
     assert.deepEqual(requests(), ['A', 'B']);
     assert.equal(c.vc.failure, null);
     assert.deepEqual(c.vc.read?.plans, []);
