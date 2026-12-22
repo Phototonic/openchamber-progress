@@ -152,9 +152,9 @@ const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' 
   const hint: unknown = device?.pointer;
   return hint === 'coarse' || hint === 'fine' ? hint : null;
 };
-/** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 /** Controls on the canvas: a press on one is never a background press. */
 const MAP_CONTROL = 'button,a,select,input,textarea,summary';
+/** Smallest rail canvas kept when the room above the footer bar is smaller still. */
 const RAIL_MAP_FLOOR = 96;
 const MAP_FRAME_PADDING = 32;
 const railRoom = (occupied: string, footerFallback = '-100dvh') =>
