@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { expectedHost, expectedOpenCode, fetchRelease, hostReleases, hostSelection } from '../../scripts/host-releases.ts';
+import { expectedHost, expectedOpenCode, fetchRelease, hostReleases, hostSelection, pinProblem, type Release } from '../../scripts/host-releases.ts';
 import { offlineEnvironment, offlineSupported, runOffline } from '../../scripts/offline.ts';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 
@@ -26,11 +26,23 @@ test('host pins name official releases, start at the supported floor and are not
     assert.equal(opencode.url, `https://github.com/anomalyco/opencode/releases/download/v${opencode.version}/opencode-linux-x64.tar.gz`);
     for (const release of [openchamber, opencode]) {
       assert.match(release.sha256, /^[0-9a-f]{64}$/);
-      assert.ok(Date.now() - Date.parse(release.released) >= 14 * 86_400_000, `${name}: released at least two weeks ago`);
+      assert.equal(pinProblem(release), undefined, `${name}: ${release.url}`);
     }
   }
   for (const program of ['openchamber', 'opencode'] as const)
     assert.notEqual(hostReleases.newer[program].version, hostReleases.minimum[program].version);
+});
+
+test('a pin waits two weeks unless it carries a written reason of its own', () => {
+  const now = Date.parse('2026-06-15T12:00:00Z');
+  const pin = (released: string, more: object = {}) => ({ version: '1.0.0', url: '', sha256: '', released, ...more }) as Release;
+  assert.equal(pinProblem(pin('2026-06-01'), now), undefined);
+  assert.match(pinProblem(pin('2026-06-02'), now)!, /less than two weeks/);
+  assert.equal(pinProblem(pin('2026-06-14', { earlyReason: 'Fixes a security problem in the pinned release' }), now), undefined);
+  for (const earlyReason of ['', '  ', null, true]) for (const released of ['2026-06-14', '2026-01-01'])
+    assert.match(pinProblem(pin(released, { earlyReason }), now)!, /written reason/);
+  for (const released of ['', 'soon', '2026-06-16']) for (const more of [{}, { earlyReason: 'A reason' }])
+    assert.match(pinProblem(pin(released, more), now)!, /the day it was released/);
 });
 
 test('host dependencies are pinned by digest and come from the npm registry or the verified archive', () => {

@@ -11,13 +11,23 @@ import { fileURLToPath } from 'node:url';
 import { hostPackageVersion } from './host-package-version.ts';
 import { MINIMUM_HOST } from './supported-versions.ts';
 
-export type Release = { version: string; released: string; url: string; sha256: string };
+/** `earlyReason` is the maintainer's written decision to pin this one release before it is two weeks old. */
+export type Release = { version: string; released: string; url: string; sha256: string; earlyReason?: string };
 export type PairName = 'minimum' | 'newer';
 export type Pair = { openchamber: Release; opencode: Release };
 export type Provisioned = { hostModule: string; opencode: string };
 
 const folder = fileURLToPath(new URL('../tests/fixtures/host-releases/', import.meta.url));
 export const hostReleases: Record<PairName, Pair> = JSON.parse(readFileSync(path.join(folder, 'releases.json'), 'utf8'));
+
+/** Why a release may not be pinned yet, or undefined. Two weeks leave time for a bad release to be noticed. */
+export function pinProblem(release: Release, now = Date.now()): string | undefined {
+  const age = now - Date.parse(release.released);
+  if (!(age >= 0)) return 'needs the day it was released';
+  if (release.earlyReason !== undefined)
+    return typeof release.earlyReason === 'string' && release.earlyReason.trim() ? undefined : 'earlyReason needs a written reason';
+  return age >= 14 * 86_400_000 ? undefined : 'was released less than two weeks ago';
+}
 
 /** A gate runs against the oldest supported host unless the host release checks select another pinned one. */
 export function expectedHost(): string {

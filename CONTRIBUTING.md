@@ -373,6 +373,19 @@ a network, with a synthetic home, and with this account's own application folder
 (`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
 verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
 
+**The two-week wait.** An automated check refuses a pin younger than 14 days, so that a bad release is
+noticed before Agent Progress vouches for it. The wait gates merging and releasing, not development:
+build and test against a newer host as early as you like, for example with the check below. Only the
+maintainer may decide to skip the wait. That decision is written into the one pin it is for, beside
+`released`, and applies to nothing else:
+
+```json
+"earlyReason": "Fixes a security problem in the release it replaces"
+```
+
+An empty reason fails the check. Contributors and coding agents propose an early pin; they do not add
+the field themselves. Remove it when the pin next moves.
+
 It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
 third-party plugin profiles of the sub-agent test, or access to a real Git server.
 
