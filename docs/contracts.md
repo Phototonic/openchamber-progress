@@ -2917,7 +2917,8 @@ the current file remains unverified. Age alone does not establish a mismatch.
 - directory/projectId are last reported metadata, not live SDK project labels.
 - Production panel ID intentionally STAYS `agent-progress-probe`; no change to
   ui/shared/config.ts is needed. Manifest titles are Agent progress. Companion
-  plugin/skill ID is agent-progress; those IDs are independent of the panel ID.
+  plugin ID and first skill ID are agent-progress, the second skill is
+  agent-progress-coordination; those IDs are independent of the panel ID.
 
 ## Frozen setup/control routes
 
@@ -3413,14 +3414,36 @@ counts/documentState/detailPageSize without items; explicit 0-based page returns
 paged PlanRead+Envelope.
 Caller/source/time are supplied by plugin, never trusted from model input.
 
-The report description, context section and inline/packaged skill open with the
+The report description, context section and reporting skill open with the
 same four-step checklist: `start` when a plan is ready with real tasks and
 prerequisites; `delegate`/`link` sub-agent tasks; `change` actual work to working;
-`finish` explicitly (finished, cancelled or failed). The listing line asks agents
-to load the skill when writing, receiving or coordinating plans and before
-dispatching sub-agents. The description is at most 4,096 characters, with the
-checklist and executable prerequisite start example inside the first 2,048.
-Operation details remain in the skill. The skill and the inline guidance also say that when work moves back to the prerequisites of a task that is working, that task is marked blocked with a `blocker:{category:"dependency",reason}` payload (an Also blocked entry, never Needs you; the map shows beads into it from working prerequisites), or set back to pending if none of its own work was done; that a task that is already blocked is left as it is, so its decision, review, external or other blocker is never replaced; and that the block is cleared against the plan's current prerequisites: before a handoff, and when a prerequisite finishes, the agent reads the current plan, and once every prerequisite the task still lists is done the task blocked this way is set back to working or pending, because an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds the task, and a skipped prerequisite that is still listed counts as unfinished. This guidance is advisory; the store is unchanged and a structural revision keeps an explicit blocked status. The following conditional rule still applies:
+`finish` explicitly (finished, cancelled or failed).
+
+All of these words live in `plugin/guidance.ts`, sized by how often a model reads them:
+
+| Text | Read | At most |
+| --- | --- | --- |
+| Context section | in every request | 1,500 characters |
+| Tool description, with an executable prerequisite start example | in every request | 2,048 characters |
+| Skill `agent-progress` | before the first report | 3,999 characters |
+| Skill `agent-progress-coordination` | before delegating, staging, relating, a handoff claim or reopening | 6,000 characters |
+
+The section, the description and the input schema together stay within 9,000 characters.
+The packaged `SKILL.md` is the two skills one after the other, written by
+`scripts/guidance.ts`. `tests/backend/guidance.test.ts` holds the sizes, that copy, the
+examples and the safety rules. A rule is moved between the texts, never dropped to fit:
+fresh `oid` and expected `rev`, no automatic replay, no reports on another session's
+tasks, and no secrets or transcripts in a report are in the reporting skill.
+
+When work follows an OpenSpec change, the section, the description, the dispatch hint
+and the reporting skill ask the agent to build the plan from that change's `tasks.md`:
+a group per section, a task per checkbox with the same order and wording, ticked ones
+done, and that file as `source`. The source is what links the plan to the change in the
+interface; matching wording is what pairs tasks in its History. It is advice: another
+layout the user asks for keeps the `source`, and without a change nothing about OpenSpec
+is asked. No text makes an agent create an OpenSpec change.
+
+The reporting skill also says that when work moves back to the prerequisites of a task that is working, that task is marked blocked with category `dependency` (an Also blocked entry, never Needs you; the map shows beads into it from working prerequisites), or set back to pending if none of its own work was done; that a task that is already blocked is left as it is, so its decision, review, external or other blocker is never replaced; and that the block is cleared against the plan's current prerequisites: before a handoff, and when a prerequisite finishes, the agent reads the current plan, and once every prerequisite the task still lists is done the task blocked this way is set back to working or pending, because an explicit blocked task never becomes Ready. A prerequisite the plan no longer lists no longer holds the task, and a skipped prerequisite that is still listed counts as unfinished. This guidance is advisory; the store is unchanged and a structural revision keeps an explicit blocked status. The following conditional rule still applies:
 tracker updates are not Agent Progress reports; explicitly mirror
 meaningful unreported canonical state at PLAN_READY handoff, review approval,
 owner approval and actual work start, not again when already current. These are
@@ -3436,11 +3459,11 @@ provider's prompt cache. Clients can still omit/truncate descriptions
 below the supported budget; delivery does not
 guarantee reporting or model compliance.
 
-The inline and packaged skill explain that `closed` while a reported plan was
+The reporting skill explains that `closed` while a reported plan was
 in progress or on a reopen, or `not-found` for a plan the agent started, may mean
 the user cancelled, archived or deleted it: stop reporting, and do not retry,
-reopen or recreate it (including under another identifier) unless the user specifically asks. A
-reopen answered `conflict` (stale revision) or `stage-incomplete` is recoverable
+reopen or recreate it (including under another identifier) unless the user specifically asks. The
+coordination skill adds that a reopen answered `conflict` (stale revision) or `stage-incomplete` is recoverable
 and is not user cleanup: read the plan and retry at its current revision. A
 commit reads only its own upload ID and needs exactly the intended chunk set at the current revision:
 if every chunk already staged is valid for the current revision and intended layout,

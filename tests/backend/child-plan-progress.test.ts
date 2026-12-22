@@ -1,3 +1,4 @@
+import { COORDINATION } from '../../plugin/guidance.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -107,7 +108,7 @@ test('registered tool verifies the exact target owner; child updates refresh aut
     assert.deepEqual(await call({ op:'finish',plan:'release',oid:'done',rev:2,outcome:'finished',changes:[{ id:'checks',status:'done' }] }),
       { plan:'release',rev:3,structuralRev:1,changed:['checks'],title:'Verification',done:'1/1' });
     assert.deepEqual(store.get(source,'verification'),childBefore,'finish remains local while the child is unfinished');
-    for (const text of [tool.description, skill.content, readFileSync('plugin/SKILL.md','utf8')]) {
+    for (const text of [COORDINATION, readFileSync('plugin/SKILL.md','utf8')]) {
       const sample = text.match(/\{"op":"relate","plan":"release"[^`\n]+?\}\}/)?.[0];
       assert.deepEqual(JSON.parse(sample ?? 'null'), link('release','verification',2,3));
       assert.match(text, /unsupported/i);

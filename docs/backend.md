@@ -30,7 +30,8 @@ them must keep.
 
 | Part | Owns |
 | --- | --- |
-| `plugin/index.ts` | The one report tool (`codemode:false`) and the inline skill. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/index.ts` | The one report tool (`codemode:false`) and the two inline skills. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/guidance.ts` | Every word an agent is given about reporting: the section, the tool description and the two skills. `scripts/guidance.ts` writes `plugin/SKILL.md` from it |
 | `plugin/activation.ts` | Advisory guidance, hints and the resume capsule |
 | `plugin/delegation.ts`, `plugin/subagent-runs.ts` | Dispatch hooks, declared delegation and run observations |
 | `plugin/document.ts` | Reading the bound plan document |
@@ -44,7 +45,7 @@ them must keep.
   returned.
 - The service has read-only OpenCode access. That gives it no plugin inventory and no RPC authority.
 - The panel ID stays `agent-progress-probe`, because hosts open that surface by name. The companion
-  and skill ID is `agent-progress`.
+  ID is `agent-progress`, and its skill IDs are `agent-progress` and `agent-progress-coordination`.
 - The runtime starts no process except while answering an OpenSpec read or a Beads read. See [Processes](#processes).
 - Capture and service need the same host, account and local files. Cross-host, container and network
   file system use is not supported.
@@ -833,8 +834,8 @@ wording rules and limits.
   worktree from the host's own list, which is asked for once, for at most a second.
 - **What counts as a dispatch or tracker update.** An exact tool name and a complete typed result. Text,
   wrappers, submitted IDs and unknown shapes never count. Titles and bodies are never read as progress.
-- **Text budgets.** The report tool's description is at most 4,096 characters, and the checklist and
-  first example fit in the first 2,048. The section, the description and the skill share one checklist.
+- **Text budgets.** They are in the [contract](contracts.md), and `tests/backend/guidance.test.ts` holds them.
+  The section, the description and the reporting skill share one checklist.
 - Setup failures undo partial registrations and close the Store. Disposal clears memory before it
   unregisters.
 

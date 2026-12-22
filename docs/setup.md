@@ -8,7 +8,7 @@ OpenChamber. Install Agent Progress through **Settings →
 Extensions**, using the repository Git URL or a release ZIP. No consumer build,
 dependency installation or permanent global plugin is needed. Git installs execute
 the committed JavaScript. The extension contributes `build/companion`, including
-the existing report tool, inline skill and native guidance.
+the existing report tool, inline skills and native guidance.
 
 OpenChamber lists every permission in one dialog; **Allow and enable** approves all
 of them, and without it nothing of the extension runs. The dialog includes **Read

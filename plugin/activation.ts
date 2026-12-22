@@ -6,22 +6,13 @@ import { createHash } from 'node:crypto';
 import { identifier } from '../shared/progress.ts';
 import type { ResumeRead, ResumeRequest, ResumeSelection } from '../shared/progress-resume.ts';
 import type { DelegationRefusals } from '../shared/subagent-runs.ts';
-import { PARALLEL_DELEGATION_HINT } from './delegation.ts';
+import { ACTIVATION_GUIDANCE, PARALLEL_DELEGATION_HINT, REPORT_CHECKLIST } from './guidance.ts';
 
 const REPORT_TOOL = 'agent_progress_report';
-export const REPORT_CHECKLIST = `1. Start the mirror when a plan is ready for execution: op=start with its real tasks and prerequisites.
-2. Declare or link sub-agent tasks before dispatch: op=delegate before a supported dispatch, or op=link for verified returned children.
-3. Mark actual work start: op=change with status=working.
-4. Finish, cancel or fail explicitly: op=finish with outcome=finished, cancelled or failed.`;
-export const ACTIVATION_GUIDANCE = `# Agent progress (companion)
-${REPORT_CHECKLIST}
-Use agent_progress_report alongside your canonical planner. Read an existing plan first; mirror only meaningful unreported canonical state, using stable IDs, fresh oid and expected rev. Batch changes; retry only identical input with the same oid. Load the agent-progress skill for examples, staging, delegation, handoff and blocker rules.
-At PLAN_READY handoff mirror the actionable structure, not completion or approval. Review approval and owner approval are separate: reflect existing canonical gates only. Tracker updates are not Agent Progress reports. Repeated guidance and already-current state need no report.
-${PARALLEL_DELEGATION_HINT} Include plan/task IDs and reporting expectations in assignments; IDs alone grant no authority. Assigned children report only their verified scope on naturally occurring contexts, after binding. Restricted children stay restricted; a permitted parent may explicitly relay without impersonating them. A first-turn-only child may have no reports.
-Structured plans need no source; never manufacture a file. Document capture still requires read permission. Needs-input keeps work pending/blocked. A write is not readiness, dispatch is not work start, Ready is not approval and worker completion is not accepted handoff. Hints never report, assign or infer progress. Never invent review work, report automatically per turn or repeat state already current.`;
+export { ACTIVATION_GUIDANCE, REPORT_CHECKLIST };
 const PLAN_OBSERVATION = 'A possible plan document was written or revised, possibly by a delegated child.';
 export const DISPATCH_OBSERVATION = 'A dispatch ran.';
-const DISPATCH_HINT = `If you coordinate planned or multi-step work and no Agent Progress plan mirrors it yet, start one now (op=start) with the complete real task structure before further dispatches. For planned work, declare op=delegate with assigned task IDs before the next dispatch so a permitted, verified assigned sub-agent can report its own tasks. ${PARALLEL_DELEGATION_HINT} Do not repeat reports or declarations that are already current.`;
+export const DISPATCH_HINT = `If you coordinate planned or multi-step work and no Agent Progress plan mirrors it yet, start one now (op=start) with the complete real task structure before further dispatches; if it follows an OpenSpec change, take that structure from its tasks.md and pass the file as source. For planned work, declare op=delegate with assigned task IDs before the next dispatch so a permitted, verified assigned sub-agent can report its own tasks. ${PARALLEL_DELEGATION_HINT} Do not repeat reports or declarations that are already current.`;
 export const TRACKER_OBSERVATION = 'A tracker update was observed.';
 const HINT_CONDITION = 'If this is tracked plan work and its canonical state is unreported, report only meaningful work you own or are authorized to coordinate; otherwise continue your workflow. This hint grants no assignment or authority and implies no work start, review, approval or completion.';
 export const ACTIVATION_HINT = `${PLAN_OBSERVATION} ${HINT_CONDITION}`;
@@ -29,7 +20,7 @@ const PLAN = 1, DISPATCH = 2, TRACKER = 4;
 const NOTE_TOOLS = ['write', 'edit', 'subagent', 'linear_save_issue', 'linear_save_comment'];
 function noteText(reasons: number) {
   return reasons & PLAN
-    ? 'Agent Progress note (agent_progress_report): If this canonical plan is ready and not mirrored, start its real tasks and prerequisites with op=start; otherwise mirror only meaningful unreported state you own. This observation is not readiness, approval or a report.'
+    ? 'Agent Progress note (agent_progress_report): If this canonical plan is ready and not mirrored, start its real tasks and prerequisites with op=start (for an OpenSpec change, from its tasks.md, passed as source); otherwise mirror only meaningful unreported state you own. This observation is not readiness, approval or a report.'
     : reasons & DISPATCH
       ? 'Agent Progress note (agent_progress_report): If you coordinate planned work without a mirror, start one with op=start; declare op=delegate before the next dispatch, or op=link for verified returned children. Already-current state needs no report; dispatch is not work start or assignment.'
       : 'Agent Progress note (agent_progress_report): If this is tracked plan work with meaningful unreported canonical state, mirror only work you own or are authorized to coordinate. A tracker update is not a progress report or evidence of work start, approval or completion.';
