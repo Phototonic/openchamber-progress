@@ -538,6 +538,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!result.identity) {
         if (!failure || failure.kind !== result.failure.kind) versions.data++;
         failure = result.failure;
+        spec.readFailed?.(context());
         schedule(); plan(RETRY_MS);
         return;
       }
@@ -564,6 +565,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (cleanup.supportChanged(health)) versions.data++;
       if (failure?.kind !== 'setup-lost') versions.data++;
       failure = { kind: 'setup-lost', code: result.health.diagnostics.join(',') || 'not-ready', message: 'The progress service reports that it is not set up.' };
+      spec.readFailed?.(context());
       schedule();
       plan(RETRY_MS);
       return;
@@ -648,6 +650,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         }
         if (cleanup.supportChanged(result.health)) versions.data++;
       }
+      if (ctx) spec.readFailed?.(context());
     }
     if (item.kind === 'card') {
       if (!result.ok || result.health.ready) { await openCard(item, generation); return; }
