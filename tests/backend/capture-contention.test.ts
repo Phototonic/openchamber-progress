@@ -14,7 +14,9 @@ const running=async(f:any)=>{await f.before();await f.after('call-1','message-1'
 async function worker(f:any,...args:string[]) {
   const child=fork(new URL('../fixtures/capture-contention-worker.ts',import.meta.url),[f.store.file,...args],{stdio:['ignore','ignore','inherit','ipc']});
   const exited=once(child,'exit');await once(child,'message');
-  return {child,async stop(){if(child.connected)child.send('stop');await exited;},
+  // Told once: a second message would race the exit it caused.
+  let told=false;const release=()=>{if(told)return;told=true;child.send('stop');};
+  return {release,async stop(){release();await exited;},
     async maintain(now:number){child.send(now);return (await once(child,'message'))[0];}};
 }
 
@@ -25,7 +27,7 @@ test('a recovery tick refused by another process\'s lock is retried, never recor
     // The other process finishes right after refusing the tick, so whatever the
     // companion writes next about that refusal does reach the Store.
     t.mock.method(f.store,'maintainRunRecovery',(...args:Parameters<typeof maintain>)=>{
-      try{return maintain.apply(f.store,args);}catch(error){refusals++;writer.child.send('stop');throw error;}
+      try{return maintain.apply(f.store,args);}catch(error){refusals++;writer.release();throw error;}
     });
     try{await f.binding.drainRuns();}finally{await writer.stop();}
     assert.equal(refusals,1);
