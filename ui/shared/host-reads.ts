@@ -151,6 +151,12 @@ export class HostWatch<S, D> {
     this.open({ status: 'loading', data: this.reading.data });
   }
 
+  /** Registers again after a change of account, store or binding: what the previous one showed is gone at once. */
+  reset() {
+    if (this.disposed || this.id === null) return;
+    this.open({ status: 'loading', data: null });
+  }
+
   dispose() {
     this.disposed = true; this.id = null; this.reading = OFF;
     this.release();
@@ -239,7 +245,7 @@ async function readPages<S, D extends { coverage: Coverage }>(isCurrent: () => b
     if (!isCurrent()) return null;
     if (next.status !== 'ready' || !next.data) {
       if (!all || (next.status !== 'failed' && next.status !== 'loading')) return next;
-      return { status: 'ready', data: { ...all, coverage: 'partial' } };
+      return { status: 'failed', data: { ...all, coverage: 'partial' } };
     }
     if (all && !sameTotals(all, next.data)) return { status: 'ready', data: { ...all, coverage: 'partial' } };
     all = all ? join(all, next.data) : next.data;

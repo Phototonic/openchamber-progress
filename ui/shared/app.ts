@@ -369,6 +369,8 @@ export function startView<U>(spec: ViewSpec<U>) {
   const workflows = spec.workflowSession ? new WorkflowRuns(host, () => { versions.live++; schedule(); }) : null;
   /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
   const restartHostReads = () => { live.restart(); knowledge?.restart(); workflows?.restart(); };
+  /** The same for a new account, store or binding, which also ends what was read under the previous one. */
+  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); };
 
   const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
@@ -562,7 +564,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); restartHostReads(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -1079,7 +1081,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null;
-    contextGeneration++; versions.ctx++; restartHostReads(); requestedScope = scopeKey(currentScope()); retry(); schedule();
+    contextGeneration++; versions.ctx++; resetHostReads(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
@@ -1129,7 +1131,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
-      versions.ctx++; restartHostReads(); spec.onContext?.(context()); gate.request();
+      versions.ctx++; resetHostReads(); spec.onContext?.(context()); gate.request();
     }
     if (first) {
       session = nextSession;
