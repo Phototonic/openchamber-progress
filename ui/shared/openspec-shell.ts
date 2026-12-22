@@ -359,6 +359,8 @@ export class OpenSpecReading {
   private opening = 0;
   /** The plan whose change is being looked for, until it is found, refused or no longer wanted. */
   private seeking: { plan: string; live(): boolean } | null = null;
+  /** The list is read once the change opened from a plan was. */
+  private listWaits = false;
   /** The plan the open change was opened from. */
   private origin: { plan: string; change: ChangeState } | null = null;
   /** Moves on every time the reading is dropped (closed, retired or disposed). */
@@ -451,7 +453,8 @@ export class OpenSpecReading {
         return;
       }
       if (this.shownKind !== 'none') this.drop('retire');
-      this.begin(change.directory);
+      // The service reads one thing of a root at a time: the change the reader asked for goes first, its list after it.
+      this.begin(change.directory, true);
       if (this.scopeProblem === null) {
         this.openChange(row.identity, result.reply.root.token);
         this.origin = { plan, change: this.change! };
@@ -527,6 +530,7 @@ export class OpenSpecReading {
     this.change = null;
     this.origin = null;
     this.seeking = null;
+    this.listWaits = false;
     for (const module of this.modules()) module.retire?.(reason);
   }
 
@@ -566,19 +570,27 @@ export class OpenSpecReading {
    */
   show(directory: string | null): void {
     if (this.disposed || !this.available) return;
-    if (this.shownKind === 'change') { this.change = null; this.shownKind = 'stage'; this.hooks.changed(); return; }
+    if (this.shownKind === 'change') { this.change = null; this.shownKind = 'stage'; this.readWaitingList(); this.hooks.changed(); return; }
     if (this.shownKind === 'stage') return;
     this.begin(directory);
     this.hooks.changed();
   }
-  private begin(directory: string | null): void {
+  private begin(directory: string | null, listLater = false): void {
     this.frameDirectory = this.hooks.context().directory;
     this.directory = directory;
     this.store = null;
     this.scopeProblem = null;
     this.settleScope();
     this.shownKind = 'stage';
-    if (this.scopeProblem === null) this.readList(false);
+    if (this.scopeProblem !== null) return;
+    if (listLater) { this.list = { active: { state: 'loading' }, archived: null, returned: null }; this.listWaits = true; }
+    else this.readList(false);
+  }
+  /** Read the list that waited for a change to be read first. */
+  private readWaitingList(): void {
+    if (!this.listWaits) return;
+    this.listWaits = false;
+    if (this.list?.active.state === 'loading') this.readList(false);
   }
 
   /** Back to plans. Everything in flight is retired. Nothing of the plan reading was touched, so it is as it was left. */
@@ -696,6 +708,7 @@ export class OpenSpecReading {
       if (!result.ok && STAGE_REFUSALS.has(result.reason)) this.returnToStage(result);
       else if (!result.ok) held.change = failedRead(result); // a busy service, a failed or malformed read: said in place, nothing taken away
       else { held.change = { state: 'ready', value: result.reply, at: this.now() }; if (this.list) this.list.returned = null; }
+      this.readWaitingList();
       this.hooks.changed();
     });
     this.readEvidence(held);
@@ -769,6 +782,7 @@ export class OpenSpecReading {
   private rereadList(): void {
     const archivedOpen = !!this.list?.archived;
     this.list = null;
+    this.listWaits = false;
     this.readList(false);
     if (archivedOpen) this.readList(true);
   }

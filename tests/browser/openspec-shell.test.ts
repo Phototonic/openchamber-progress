@@ -128,9 +128,13 @@ test('a plan\'s change is found by name before anything moves, then opened with 
   assert.equal(f.reading.seekingFor('src/p'), false);
   assert.equal(f.reading.openFor('src/p'), true);
   same(f.take('change')[0]!.request, { directory: DIR, token: 'root-9', identity: wt('two') });
-  same(f.take('changes')[1]!.request, { directory: DIR });
+  assert.equal(f.take('changes').length, 1, 'the service reads one thing of a root at a time: the list waits');
   f.reading.render('en');
   assert.equal(f.slots.header!.at(-1).fromPlan, true);
+  assert.equal(f.slots.header!.at(-1).stage.active.state, 'loading');
+  f.take('change')[0]!.resolve(ok(changeReply('two')));
+  await f.settle();
+  same(f.take('changes')[1]!.request, { directory: DIR });
   // Another change opened from the list is not this plan's.
   f.take('changes')[1]!.resolve(ok(listReply(['one', 'two'], 'root-9')));
   await f.settle();
@@ -140,6 +144,18 @@ test('a plan\'s change is found by name before anything moves, then opened with 
   assert.equal(f.reading.openFor('src/p'), false);
   f.slots.header!.at(-1).calls.backToPlan();
   assert.equal(f.reading.shown, 'none');
+});
+
+test('a list that waited for the change is read whatever becomes of the change', async () => {
+  for (const [end, settles] of [['not-found', true], ['busy', true], ['left', false]] as const) {
+    const f = shellFixture(); follow(f);
+    f.take('changes')[0]!.resolve(ok(listReply(['two'])));
+    await f.settle();
+    if (settles) f.take('change')[0]!.resolve(failed(end)); else f.reading.show(DIR);
+    await f.settle();
+    same(f.take('changes').map(p => p.request), [{ directory: DIR, named: 'two' }, { directory: DIR }], end);
+    assert.equal(f.reading.shown, end === 'busy' ? 'change' : 'stage', end);
+  }
 });
 
 test('on the rail the plan\'s header stays, so the change\'s own offers no way back', async () => {

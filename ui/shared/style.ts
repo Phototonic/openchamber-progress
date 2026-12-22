@@ -992,6 +992,7 @@ ${PHONE_CSS}
 .ap-surface-view-switch .oc-sdk-btn[aria-pressed="true"]{background:var(--oc-sdk-raised-bg,var(--oc-bg));border-color:var(--oc-border);box-shadow:var(--oc-sdk-raised-lift,none);color:var(--oc-fg);font-weight:600}
 .ap[data-surface="panel"] .ap-surface-view-switch:not(.ap-reading-switch){width:100%}
 .ap-reading-switch{order:3;flex:none;flex-wrap:nowrap;margin-inline-start:auto;padding:1px}
+.ap-plan-top .ap-reading-switch{margin-inline-start:0}
 .ap-reading-switch .oc-sdk-btn[data-size]{min-height:22px;padding-block:0;padding-inline:8px;font-size:11.5px}
 /* Share spare rail width, but wrap whole buttons before squeezing any label. */
 .ap[data-surface="panel"] .ap-surface-view-switch>span{flex:1 0 auto}

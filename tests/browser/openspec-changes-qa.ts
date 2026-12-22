@@ -1015,7 +1015,7 @@ try {
     };
     const showPlan = async (id: string, title: string) => {
       if (placement === 'rail') { if (!(await text(hook('plan-selector')))?.includes(title)) await pick(hook('plan-selector'), title); }
-      else if (placement === 'board') await click(`${hook(`plan-row-${id}`)} button`);
+      else if (placement === 'board') await click(hook(`plan-row-${id}`));
       else await pick(hook('plan-selector'), title);
       await wait(`(${by(hook('plan-title'))}?.textContent||'')===${js(title)}`, `${title} is shown`);
     };
@@ -1043,6 +1043,9 @@ try {
       assert.equal(await guest<boolean>(`return ${pressed('openspec')}`), true);
       await wait(focused('openspec'), 'focus stays on the switch');
       await exists(hook('openspec-map'));
+      for (const bad of ['openspec-change-failed', 'openspec-map-unknown', 'openspec-failed']) assert.equal(await present(hook(bad)), false, `${phase}: ${bad}`);
+      if (placement === 'board') await wait(stageReady, 'the list beside it was read');
+      else await exists(hook('openspec-chooser'));
       await fits('change');
       await shot(`${label}-change`);
 

@@ -55,7 +55,7 @@ const ready = (value: unknown, at = NOW) => ({ state: 'ready', value, at });
 function calls() {
   const log: unknown[][] = [];
   return { log, calls: {
-    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), refresh: () => log.push(['refresh']), refreshList: () => log.push(['refreshList']),
+    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), backToPlan: () => log.push(['backToPlan']), refresh: () => log.push(['refresh']), refreshList: () => log.push(['refreshList']),
     chooseChange: (id: unknown) => log.push(['chooseChange', id]), composeDraft: async () => 'added',
     announce: (text: string) => log.push(['announce', text]), openUrl: () => {}, sessionLabel: (id: string) => id,
   } };
