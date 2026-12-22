@@ -79,7 +79,7 @@ Cancel first owns confirmation focus, if the opener still had focus. Space toggl
 - Hints fill only untouched fields. Order: configured targets, then the person's edits (a deliberate clear counts), then suggestions. An unknown hint never wipes an earlier one. The guest never guesses paths.
 - Nothing is written before review. Install and update need the acknowledgement and send exactly the inspected roots. Disable, enable, remove and update from the configured state send only `{confirmed: true}`, so they cannot change folders silently.
 - Bodies contain only `configRoot`, `dataRoot`, `storeRoot` (all or none) and `confirmed`.
-- Installed files are never presented as active, and nothing is restarted. The reload notice clears only on a matching observed load; the update notice clears only when the selected files are current. Missing comparison data means unknown, never "up to date".
+- Installed files are never presented as active, and nothing is restarted. The reload notice clears only on a matching observed load. Missing comparison data means unknown, never "up to date".
 - A downgrade is named as a switch to an older companion, never as an upgrade.
 - Remove capture before uninstalling the extension: the host has no uninstall hook, so nothing is cleaned up automatically. History is always kept.
 

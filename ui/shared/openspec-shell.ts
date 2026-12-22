@@ -637,6 +637,8 @@ export class OpenSpecReading {
     const existing = held.documents.get(id);
     if (existing && existing.state !== 'failed') return;
     held.documents.set(id, { state: 'loading' });
+    // Asked for the first time from a paint, which shows it being read; asked for again by Try again.
+    if (existing) this.hooks.changed();
     const generation = held.generation;
     const ticket = this.gate.begin(JSON.stringify(['document', held.key, id]));
     const { token, identity } = held, directory = this.directory;
