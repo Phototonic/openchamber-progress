@@ -50,7 +50,10 @@ async function flow() {
     state.world = release(); state.health = {}; state.answer = null;
     await page.fresh(at, false);
     const [trigger, entry] = at.placement === 'rail' ? ['more-trigger', 'more-beads'] : ['plans-trigger', 'board-beads'];
-    if (await page.present(hook(trigger))) { await page.click(hook(trigger), `!!d.querySelector('[role="menu"]')`); assert.equal(await page.present(hook(entry)), false, `${page.phase}: no entry unless the service offers it`); }
+    // A board without entries takes its Plans menu away, at times only after the first paint: open it if it is still there.
+    await page.guest(`const n=d.querySelector(${JSON.stringify(hook(trigger))});(n?.matches('button')?n:n?.querySelector('button'))?.click()`);
+    await page.wait(`!d.querySelector(${JSON.stringify(hook(trigger))})||!!d.querySelector('[role="menu"]')`, 'the menu opens, or there is none');
+    assert.equal(await page.present(hook(entry)), false, `${page.phase}: no entry unless the service offers it`);
 
     state.health = { beadsIssues: 1, openspecChanges: 1 };
     await page.fresh(at);
