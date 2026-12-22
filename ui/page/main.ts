@@ -34,7 +34,8 @@ import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBloc
 import { cleanupBlock, cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
-import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame } from '../shared/dependency-map-frame.ts';
+import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { icon, moreMenu, segmentedBar, statusMark, warningLine, type MarkStatus, type MoreMenuItem } from '../shared/primitives.ts';
 import { CompactInbox, inboxCopy, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';

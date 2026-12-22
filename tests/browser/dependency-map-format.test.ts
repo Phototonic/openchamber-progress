@@ -17,7 +17,7 @@ function harness() {
   return { exports, internals, page, document: page.document, host: page.root,
     /** What the map said since the last `hush`. */
     /** The frame's paint: the next root joins the page, keeps the focused card, and the old one leaves. */
-    replace(before: FakeElement, next: FakeElement) { page.root.append(next); exports.preserveMapFocus(before, next); before.remove(); },
+    replace(before: FakeElement, next: FakeElement) { page.root.append(next); internals.preserveMapFocus(before, next); before.remove(); },
     said, hush: () => { told += said().length; }, flushSpeech: () => page.advance(1000) };
 }
 

@@ -364,7 +364,7 @@ html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
    it. A rail with the bar fills the frame, so the bar (and a sheet anchored above it) starts at the
    bottom edge even under a short plan. Its margin cancels the root's bottom padding except the
    keyboard, so at the end of the reading the bar rests on the keyboard edge without covering the
-   last content. The rail map leaves room for it (dependency-map-view.ts, mapViewportHeight). */
+   last content. The rail map leaves room for it (dependency-map-canvas.ts, mapViewportHeight). */
 .ap[data-surface="panel"]:has(>.ap-rail-footer){min-block-size:100dvh}
 .ap-rail-footer{position:sticky;bottom:var(--ap-keyboard-height,0px);z-index:10;display:flex;flex-direction:column;gap:6px;min-width:0;margin-top:auto;margin-inline:calc(-1 * max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)))) calc(-1 * max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))));margin-bottom:calc(-16px - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)));padding:8px max(14px,var(--ap-safe-right,env(safe-area-inset-right,0px))) calc(8px + var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) max(14px,var(--ap-safe-left,env(safe-area-inset-left,0px)));background:var(--oc-bg);border-top:1px solid var(--oc-border)}
 .ap-footer-alerts{display:flex;flex-direction:column;gap:4px;min-width:0}

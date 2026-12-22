@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { DependencyMapInteraction, fitProjection, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
-import { mapFitLimit, mapFrameInset } from '../../ui/shared/dependency-map-view.ts';
+import { mapFitLimit, mapFrameInset } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
 import { generateLargePlan } from '../fixtures/large-plan.ts';

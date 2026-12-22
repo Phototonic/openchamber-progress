@@ -3,9 +3,10 @@ import { startView, type ViewContext } from '../../ui/shared/app.ts';
 import { contextListScope, contextScope } from '../../ui/shared/scope.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture } from '../../ui/shared/dependency-map.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { createDependencyMapView, planViewSwitch, type MapInteractionBinding } from '../../ui/shared/dependency-map-view.ts';
+import type { MapInteractionBinding } from '../../ui/shared/dependency-map-canvas.ts';
+import { createDependencyMapView } from '../../ui/shared/dependency-map-view.ts';
 import { DependencyMapInteraction, type MapInteractionCommand, type MapInteractionEvent } from '../../ui/shared/dependency-map-interaction.ts';
-import { planDetail, revealCurrentTask, recordedLabel } from '../../ui/shared/components.ts';
+import { button, planDetail, revealCurrentTask, recordedLabel } from '../../ui/shared/components.ts';
 import { mapAttribution, type MapTaskAttribution } from '../../ui/shared/dependency-map-attribution.ts';
 import { censusFor, planFacts } from '../../ui/shared/census.ts';
 import { runClaim, subagentsBlock } from '../../ui/shared/census-view.ts';
@@ -52,6 +53,18 @@ addEventListener('resize', () => latest?.setUi({}));
 const map = new DependencyMap(current => latest!.service(current), () => latest?.setUi({}));
 const plans = (vc: ViewContext<Ui>) => { if (!vc.read) return []; const bound = vc.read.plans.filter(p => p.sourceId === vc.read!.binding.sourceId); if (!rail) return flags.__mapAttribution ? vc.read.plans : bound; const s = contextScope(bound, vc.session?.id, vc.directory); return s.kind === 'none' ? [] : s.plans; };
 const current = (vc: ViewContext<Ui>) => plans(vc).find(p => p.id === vc.ui.plan && p.sourceId === (vc.ui.source ?? vc.read?.binding.sourceId)) ?? plans(vc)[0];
+/** The preview's own List / Map pair, with the hooks of the production switch. */
+function planViewSwitch(presentation: Ui['presentation'], onChange: (next: Ui['presentation']) => void) {
+  const group = document.createElement('div'), label = document.createElement('span'), pair = document.createElement('div');
+  group.dataset.testid = 'plan-view'; group.setAttribute('role', 'group'); group.setAttribute('aria-labelledby', label.id = 'preview-plan-view');
+  label.textContent = 'Plan view'; pair.className = 'ap-map-pair';
+  for (const [mode, text] of [['list', 'List'], ['map', 'Map']] as const) {
+    const b = button(pair, `plan-view-${mode}`, text, () => onChange(mode), presentation === mode ? 'outline' : 'ghost').querySelector('button')!;
+    b.setAttribute('aria-pressed', String(presentation === mode)); b.setAttribute('data-map-focus-owner', '');
+  }
+  group.append(label, pair);
+  return group;
+}
 startView<Ui>({
   surface: rail ? 'panel' : 'page', maxSessionSubscriptions: flags.__mapAttribution ? 1 : 0,
   initialUi: () => ({ plan: flags.__mapLarge ? 'P-large-dependencies' : 'P-map', selected: null, group: null, presentation: 'map' }),

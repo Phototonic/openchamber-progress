@@ -348,7 +348,7 @@ try {
     await shot('rail-verified-running', '[data-testid="map-region"]', 12, 1200, 'panel');
     // Supplemental copy checks preserved from Designer; corresponding rendered cases follow below.
     {
-      const { attributionCopy } = await import('../../ui/shared/dependency-map-view.ts');
+      const { attributionCopy } = await import('../../ui/shared/dependency-map-attribution.ts');
       const L = (id: string) => `Session ${id}`;
       const base = { assignment: null, recordedAssignee: null, links: ['link-a', 'link-b'], reporter: null, reports: [], assignmentReason: 'no-assignee-recorded' as const, live: { proven: false as const, reason: 'no-verified-assignment' as const } };
       const linked = attributionCopy(base, true, 3, L);

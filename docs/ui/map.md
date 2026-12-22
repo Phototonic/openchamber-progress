@@ -2,7 +2,7 @@
 
 The map shows one reported plan as task cards with arrows from each prerequisite to its dependents. It is on the board and the rail; Work Status has no map and loads no map code. It observes reports. It never schedules, starts, assigns or completes work. The task list stays the accessible alternative in each frame. The reply is specified in [plan graph](../contracts.md#plan-graph-revision-1-additive-v2-read).
 
-- **One renderer.** `dependency-map-view.ts` draws both frames, which keep independent reading state. It never recomputes or filters geometry. Every recorded string goes through `textContent`.
+- **One renderer.** `dependency-map-view.ts` draws both frames, which keep independent reading state. It hands each paint to the plan or the change drawing. `dependency-map-canvas.ts` and `dependency-map-speech.ts` own everything that outlives a paint, for both kinds of map; `dependency-map-frame.ts` and `dependency-map-change-frame.ts` are what the board and the rail mount. It never recomputes or filters geometry. Every recorded string goes through `textContent`.
 - **Nothing is persisted.** View, selection, filters, zoom and position are frame-local, with no preference or URL switch.
 
 ## Choosing Map or List
