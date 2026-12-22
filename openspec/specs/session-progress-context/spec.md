@@ -39,23 +39,37 @@ Action-scoped reads and selection SHALL require the explicit session, verified s
 
 ### Requirement: Explicit local return to current-session scope
 
-The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Show current session** control even for an unavailable target. Reset SHALL retire the pinned reading and return to current-session scope without changing host selection or progress. Replaying the same item MUST NOT undo the reset in that frame. Documentation SHALL distinguish the 2.7.1 reopening limit from the remaining [identical-item ambiguity](https://github.com/openchamber/openchamber/issues/6938).
+The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Show current session** control even for an unavailable target. Reset SHALL retire the pinned reading and return to current-session scope without writing progress, stored host state or preferences. The panel MUST NOT infer an ordinary opening from visibility, elapsed time or a host-version check.
 
-#### Scenario: Ordinary reopening on a host that retains the action item
-- **WHEN** the user opens session A's Progress, closes the panel and reopens it from the toolbar while B is current, and the host still supplies A's item
+A session action ties the open rail to the clicked session, which the host then names as its current session. While the host names the pinned session or no session, or the pinned target is unreadable, reset SHALL ask the host to open this panel (`host.openSurface`), as its rail icon does, and SHALL keep the pinned scope until the host clears the item. It MUST NOT claim to show the current session before that. When the host answers without clearing the item, or refuses, the control SHALL give way to a line that tells the user to close and reopen the panel.
+
+When the host names another session than the pinned one, and for a plan opened from a mention or a report card, reset SHALL apply at once in this frame without a host call. Replaying the same item MUST NOT undo that reset in that frame.
+
+#### Scenario: Host still supplies the action item
+- **WHEN** the panel is shown while B is current and the host still supplies A's item
 - **THEN** the panel honestly labels A as the pinned scope and offers the reset control
-- **AND** it does not infer an ordinary opening from visibility, elapsed time or a host-version check
 
-#### Scenario: Ordinary reopening on OpenChamber 2.8.2
+#### Scenario: Ordinary reopening
 - **WHEN** the user opens session A's Progress, closes the rail and ordinarily reopens it while B is current
 - **THEN** the host-cleared item returns the panel to B without showing A's pinned scope or plan
 - **AND** a new action for A can pin it again
 
 #### Scenario: User explicitly returns to the current session
-- **WHEN** the user activates the reset control while A is pinned and B is the host's current session
-- **THEN** old pinned responses are retired and the panel shows B through the ordinary scope/selection rules
-- **AND** no host navigation, task mutation or draft change occurs; repeated delivery of A's retained item does not re-pin the same frame
-- **AND** another click on A's action with identical item data remains indistinguishable from replay until the host clears or changes the item; closing the rail clears it on OpenChamber 2.8.2 but did not on 2.7.1
+- **WHEN** the user activates the reset control while the open rail is tied to A and B is the chat on screen
+- **THEN** the panel asks the host to open it again and stays pinned to A until the host clears the item
+- **AND** it then retires old pinned responses, shows B through the ordinary scope/selection rules and moves focus to the resulting heading
+- **AND** no task mutation or draft change occurs
+
+#### Scenario: Host keeps the clicked session
+- **WHEN** the user activates the reset control for a pinned session of another project, or the host refuses the call
+- **THEN** the panel stays on the pinned session and says to close and reopen the panel to follow the active chat
+- **AND** it does not claim to show the current session
+
+#### Scenario: Reset within the frame
+- **WHEN** the user activates the reset control while the host names B and the pinned scope is A, or the plan was opened from a mention or a report card
+- **THEN** old pinned responses are retired and the panel shows the host's current session at once
+- **AND** repeated delivery of the same item does not pin the frame again
+- **AND** another click that supplies identical item data remains indistinguishable from replay until the host clears or changes the item, as it does when the rail closes
 
 #### Scenario: Current session is absent or the pin is unavailable
 - **WHEN** the user resets an unavailable pinned target and the host has no current session

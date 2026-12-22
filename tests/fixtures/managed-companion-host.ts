@@ -139,8 +139,8 @@ if(arg('--server-worker')) {
     };
     const api=async(method:string,route:string,body?:unknown)=>{const r=await fetch(url+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});assert.ok(r.ok,'owned host request');const text=await r.text();return text?JSON.parse(text):null;};
     const service=async(route:string,body?:unknown,method=body===undefined?'GET':'POST')=>{const r=await api('POST',`/api/guests/${id}/service/request`,{method,path:route,...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:JSON.parse(r.body)};};
-    /** The service works on one Setup request at a time and starts nothing for a second one. The open Setup page reads its
-     * own state every few seconds, so a direct call waits its turn; every other answer counts at once. */
+    /** The service works on one Setup request at a time. It lets an action wait only briefly for a read of the open Setup page,
+     * and a loaded machine can exceed that, so a direct call still waits its turn; every other answer counts at once. */
     const inTurn=async(call:()=>ReturnType<typeof service>)=>{
       for(const end=Date.now()+10000;;){
         const reply=await call(),error=reply.body.error;

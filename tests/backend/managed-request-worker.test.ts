@@ -151,6 +151,20 @@ parentPort.close();\n`,{mode:0o600});
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 
+test('an action that waited for a status read uses the selection that read pinned',async()=>{
+  const {root,env}=fixture();
+  const entry=path.join(root,'pinning-worker.mjs');
+  writeFileSync(entry,`import {parentPort,workerData} from 'node:worker_threads';
+const {requestId,request}=workerData,accounting={securitySpawns:0,elapsedMs:0};
+setTimeout(()=>{parentPort.postMessage({requestId,result:request.action==='status'?{ok:true,value:null,accounting,descriptor:'pinned'}:{ok:true,value:request.descriptor??null,accounting}});parentPort.close();},request.action==='status'?100:0);\n`,{mode:0o600});
+  const setup=new SetupController({env},()=>payload,undefined,undefined,pathToFileURL(entry));
+  try{
+    const reading=setup.request({action:'status'}),changing=setup.request({action:'capture',enabled:false}),second=await setup.request({action:'capture',enabled:true});
+    assert.equal(second.ok,false,'only one action waits');if(!second.ok)assert.equal(second.code,'managed-step-unsettled');
+    assert.ok((await reading).ok);const changed=await changing;assert.ok(changed.ok);assert.equal(changed.value,'pinned');
+  }finally{setup.close();rmSync(root,{recursive:true,force:true});}
+});
+
 test('status still refuses while a mutation or inspection owns the worker',async()=>{
   const {root,env}=fixture();
   try{
