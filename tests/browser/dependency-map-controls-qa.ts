@@ -25,8 +25,8 @@ let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 /**
  * docs/ui.md, Canvas height. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
  * 32 px margin above and below, from a 320 px floor up to 60% of the rail viewport, and the floor wins on a short
- * rail. A coarse pointer caps it at 300 px. These plans have no dependencies and the canvas is one card wide or
- * holds 100 of them, so each case is either one row of 100 px cards per task, 25 px apart, or past its ceiling.
+ * rail. A coarse pointer caps it at 300 px. The plans here have no dependencies, so their 100 px cards stack one
+ * per row, 25 px apart. The 100-task plan may pack several per row on a wide rail, but is past the ceiling anyway.
  */
 const railMapHeight = (rows: number, viewport: number, coarse: boolean) => {
   const content = rows * 100 + (rows - 1) * 25;
