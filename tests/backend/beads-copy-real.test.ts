@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createBeadsCopies, type BeadsCopy } from '../../service/beads-copy.ts';
 import { createBeadsStores, type FoundBeadsStore } from '../../service/beads-store.ts';
 import { BEADS_COMMANDS, BEADS_ENVIRONMENT, BEADS_RUN_FOLDER, BEADS_SCHEMA_MIGRATION, BEADS_TESTED_RELEASES, type BeadsCommand } from '../../shared/beads.ts';
 import { RUNTIME_FOLDER } from '../../shared/openspec.ts';
 import { nomsOf, snapshot } from './beads-fixture.ts';
-import { foldersIn, initialized, program, runtimeIn, skip, unique, userIn } from './beads-real.ts';
+import { foldersIn, inProject, initialized, program, runtimeIn, skip, unique, userIn } from './beads-real.ts';
 
 // Opt-in (see beads-real.ts): real stores and the real `bd`, to prove that a private copy answers as the store itself does,
 // and that nothing of it stays.
@@ -118,8 +118,9 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   t.diagnostic(`bd ${release}: ${good} copies during 20 writes (${changing} given up), ${during} during gc`);
 });
 
-test('a project and a runtime folder named through a link are the same store, and names that only macOS adds are never copied', { skip: skip || (windows ? 'a link on the way is refused on Windows' : false) }, async () => {
+test('a project and a runtime folder named through a link are the same store, and files that macOS leaves are never copied', { skip: skip || (windows ? 'a link on the way is refused on Windows' : false) }, async () => {
   const folder = unique('linked'), project = initialized('1.4.2', 'demo');
+  inProject(project, '1.4.2')(['create', '--title', 'Kept', '--quiet']);
   // macOS names its own temporary folder this way: `/var` leads to `/private/var`.
   const mac = process.platform === 'darwin';
   if (mac) assert.match(folder, /^\/private\/var\//); else symlinkSync(path.dirname(folder), path.join(folder, 'link'));
@@ -144,14 +145,21 @@ test('a project and a runtime folder named through a link are the same store, an
   assert.deepEqual([await copy.copy.release(), runsIn(state)], [{ removed: true, diagnostic: null }, []]);
   assert.deepEqual(snapshot(project), before);
 
-  // In the store itself they are names the contract does not know, so nothing is read.
-  for (const name of ['._manifest', '.DS_Store']) {
-    const stray = path.join(nomsOf(project), name);
-    writeFileSync(stray, 'synthetic');
-    const refused = await copies.copy(search.store);
-    assert.deepEqual(refused, { ok: false, reason: 'store-layout-unknown' }, name);
-    rmSync(stray);
-  }
+  // In the store itself they are passed over: the same mark, and a copy without them.
+  for (const name of ['._manifest', '.DS_Store']) for (const where of ['', 'oldgen']) writeFileSync(path.join(nomsOf(project), where, name), 'synthetic');
+  const strewn = snapshot(project);
+  const clean = await copies.copy(search.store);
+  assert.ok(clean.ok, JSON.stringify(clean));
+  assert.equal(clean.copy.mark, copy.copy.mark);
+  const reading = await clean.copy.acquire();
+  assert.ok(reading.ok);
+  assert.deepEqual(readdirSync(reading.run.environment.BEADS_DIR!, { recursive: true, encoding: 'utf8' }).filter(name => /^\./.test(path.basename(name)) && path.basename(name) !== '.dolt'), []);
+  const listed = spawnSync(program('1.4.2'), BEADS_COMMANDS.list, { cwd: reading.run.directory, env: { ...userIn(folder), ...BEADS_ENVIRONMENT, ...reading.run.environment }, encoding: 'utf8', timeout: 60_000 });
+  assert.equal(listed.status, 0);
+  assert.deepEqual((JSON.parse(listed.stdout) as { data: { title: string }[] }).data.map(row => row.title), ['Kept']);
+  await reading.run.release(true);
+  assert.deepEqual(await clean.copy.release(), { removed: true, diagnostic: null });
+  assert.deepEqual(snapshot(project), strewn);
   await copies.shutdown();
   assert.deepEqual(runsIn(state), []);
 });

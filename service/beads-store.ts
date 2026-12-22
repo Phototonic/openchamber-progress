@@ -7,7 +7,7 @@
 // service only.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  BEADS_LIMITS, isBeadsDatabaseName, isBeadsProjectId, isBeadsSkippedFileName, isBeadsStoreFileName,
+  BEADS_LIMITS, isBeadsDatabaseName, isBeadsProjectId, isBeadsSkippedFileName, isBeadsStoreFileName, isMacStrayFileName,
   type BeadsLocation, type BeadsStoreId, type BeadsStoreReason,
 } from '../shared/beads.ts';
 import type { RootToken } from '../shared/openspec.ts';
@@ -272,6 +272,11 @@ async function listContents(d: FsDialect, beads: string, beadsStat: DialectStat,
           names.add(entry.name);
           if (files.length + names.size > BEADS_LIMITS.copyFiles) return refused('store-too-many-files');
         } else if (!isBeadsSkippedFileName(entry.name)) return refused('store-layout-unknown');
+        else if (isMacStrayFileName(entry.name)) {
+          // macOS makes only files of these names. One that is gone by now was one too.
+          const kind = entry.kind === 'unknown' ? (await d.lstat(P.join(directory, entry.name)))?.kind ?? 'file' : entry.kind;
+          if (kind !== 'file') return refused(kind === 'link' ? 'store-linked' : 'store-layout-unknown');
+        }
       }
       const after = await d.lstat(directory);
       if (after === null || !sameFile(after, before)) return changed();

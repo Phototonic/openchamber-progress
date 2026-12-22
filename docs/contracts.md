@@ -1869,7 +1869,10 @@ folders are separate and unchanged: those hold only a link and no copied data.
 - **What is copied.** From `noms` and `noms/oldgen` only: `manifest`, table files
   and the journal (32 characters of `0-9a-v`) and archives (the same with
   `.darc`). `LOCK`, `journal.idx` and the `nbs_*` leftovers of a killed `bd` are
-  known and skipped. Any other name is `store-layout-unknown`.
+  known and skipped. So are the files `.DS_Store` and `._*` (at most 255
+  characters) that macOS adds: they are not part of the mark but count as entries,
+  and a link of such a name is `store-linked`, a folder `store-layout-unknown`.
+  Any other name is `store-layout-unknown`.
 - **What is written instead.** A `metadata.json` rebuilt from the checked values,
   an empty `config.yaml` and a neutral `repo_state.json`. The project's `.env`,
   `config.yaml`, hooks, formulas, redirect and remotes are never copied, because
