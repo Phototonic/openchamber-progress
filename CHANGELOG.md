@@ -13,7 +13,7 @@ The minimum supported OpenChamber version rises from 2.8.2 to 2.10.2; OpenCode 2
 - Name the OpenChamber plans a session came from in the panel and board, and show a project's OpenChamber plans and to-dos read-only on the board (#420, #423).
 - Show the OpenChamber workflow runs of the session on screen, with phase, agents and a way to open the exact run. They never count as plan progress (#424).
 - Show a progress report in the chat as a card that opens exactly its plan (#425).
-- Show the task count and reading time beside the folded Work Status section on hosts that report `features.statusSummary` (#426).
+- Show the task count and the date and time it was read beside the folded Work Status section on hosts that report `features.statusSummary` (#426, #431).
 - Show the size of the progress database in Setup, compact it with SQLite's `VACUUM`, and remove old clean-up backups after a confirmation (#417).
 
 ### Changed
@@ -27,6 +27,8 @@ The minimum supported OpenChamber version rises from 2.8.2 to 2.10.2; OpenCode 2
 - Mark an open sub-agent run as replaced when later evidence for the same child session stands for it, so a continued sub-agent no longer stays on Running (#421).
 - Make **Show current session** work on OpenChamber 2.10 and later, which ties the open panel to the clicked session. For a session of another project, ask to close and reopen the panel (#427).
 - Recover the Store after a process was killed in the middle of a commit, and start a companion that met a locked Store with a later report (#417).
+- Let one setup action wait up to two seconds for a status read that is already running, instead of refusing it as busy (#430).
+- Keep Setup and Troubleshooting open when the first plan arrives (#431).
 - Keep Needs you open on the board when the choices saved on the device cannot be read (#419).
 
 ### Removed
