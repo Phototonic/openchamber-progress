@@ -263,7 +263,8 @@ safe too.
   makes one such open first, because a panel asks for data only after Setup has answered.
 - Never delete, move or copy the database without its `-journal` file.
 - Code that reads a file chosen by a request (document capture, OpenSpec reading)
-  refuses the name of a Store file (`isStoreFile`) before opening it.
+  refuses the name of a Store file (`isStoreFile`) before opening it. The Beads finder opens fixed names
+  only, none of them a Store file's, and the Beads copy only creates new files, with an exclusive create.
 
 `tests/backend/store-lock-safety.test.ts` checks the locks from a second process
 and lists the source files that may open files at all.
