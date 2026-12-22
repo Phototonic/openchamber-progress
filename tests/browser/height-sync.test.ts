@@ -164,3 +164,20 @@ test('height: an already queued old callback cannot retry after a newer paint or
   assert.deepEqual(h.sent, [200, 280]);
   assert.equal(h.pending(), 0);
 });
+
+test('height: a late answer to the previous height is not taken for this one', async () => {
+  let frame = 76;
+  const sent: number[] = [], queue: { fn: (() => void) | null }[] = [];
+  const sync = new HeightSync({
+    // The host answers the first request late, loses the second and applies the third.
+    send: async (height) => { sent.push(height); if (sent.length === 3) frame = height; },
+    actual: () => frame, visible: () => true,
+    afterFrames: (_frames, fn) => { const entry: { fn: (() => void) | null } = { fn }; queue.push(entry); return () => { entry.fn = null; }; },
+  });
+  sync.request(17);
+  sync.request(76);
+  frame = 24;
+  while (queue.length) queue.shift()!.fn?.();
+  assert.deepEqual(sent, [17, 76, 76]);
+  assert.equal(frame, 76);
+});

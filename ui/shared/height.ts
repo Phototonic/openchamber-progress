@@ -46,9 +46,11 @@ export class HeightSync {
   request(want: number) {
     if (this.disposed) return;
     this.latest = want;
+    // The answer to an unchecked earlier request can still arrive after this one is sent.
+    const late = this.cancel !== null;
     this.stop();
     if (!this.host.visible()) { this.owed = true; return; }
-    this.run(want);
+    this.run(want, late);
   }
 
   /** The frame was hidden: a pending check cannot run, so it is cancelled and owed on return. */
@@ -68,7 +70,7 @@ export class HeightSync {
 
   private stop() { this.generation++; this.cancel?.(); this.cancel = null; }
 
-  private run(want: number) {
+  private run(want: number, late = false) {
     this.owed = false;
     const generation = ++this.generation;
     const before = this.host.actual();
@@ -77,10 +79,10 @@ export class HeightSync {
     // host clamp that any height at or above it would hit again.
     const s = this.settled;
     if (s && s.frame === before && (s.want === want || (s.frame < s.want && want >= s.frame))) return;
-    this.check(generation, want, before, 0);
+    this.check(generation, want, before, 0, late);
   }
 
-  private check(generation: number, want: number, before: number, attempt: number) {
+  private check(generation: number, want: number, before: number, attempt: number, late: boolean) {
     if (attempt >= HEIGHT_RETRY_FRAMES.length) return;
     this.cancel = this.host.afterFrames(HEIGHT_RETRY_FRAMES[attempt], () => {
       // A newer paint owns the height now.
@@ -88,9 +90,9 @@ export class HeightSync {
       this.cancel = null;
       const frame = this.host.actual();
       // Applied, or the host changed the frame in response (a clamp also counts): done.
-      if (Math.abs(frame - want) <= 1 || frame !== before) { this.settled = { want, frame }; return; }
+      if (Math.abs(frame - want) <= 1 || (frame !== before && !late)) { this.settled = { want, frame }; return; }
       void this.host.send(want).catch(() => {});
-      this.check(generation, want, before, attempt + 1);
+      this.check(generation, want, frame, attempt + 1, false);
     });
   }
 }

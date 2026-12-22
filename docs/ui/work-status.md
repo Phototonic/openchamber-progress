@@ -22,8 +22,8 @@ The [Since you last looked](document-history.md#since-you-last-looked) line can 
 
 ## Folded
 
-OpenChamber 2.11 or later can show one line beside the title of a folded section, for example **4 of 9 done · 14:05**: the
-count of the plan the card shows, and when it was read (`folded-summary.ts`).
+OpenChamber 2.11 or later can show one line beside the title of a folded section, for example **4/9 · Dec 22 2:05 PM**: done and
+total tasks of the plan the card shows, and when they were read (`folded-summary.ts`).
 
 - Folding closes this frame, and the host keeps the last text until the section is opened again. It cannot be corrected
   meanwhile, so it never says anything that goes stale without its time: no working, no Needs you.
@@ -31,10 +31,12 @@ count of the plan the card shows, and when it was read (`folded-summary.ts`).
   account, store or binding: those last three clear it at once, with the other host reads, before anything is read
   again. A failed read clears it at once too, also while an open popup or selected text holds back the repaint. A reading
   remembered from an earlier visit is not used, not even right after coming back: only a read that succeeded since.
-- An unchanged refresh updates the time without a repaint. Text and time format follow the interface language, as in the
-  open card; the host reports no separate time setting. Text longer than the host's 60 characters is not sent. The
-  host also cuts what does not fit beside the title, about 150 px at the usual width, so the text stays short: the end is
-  the time.
+- An unchanged refresh updates the time without a repaint. The date is always there, because a section can stay folded for
+  days. Its format follows the interface language, as in the open card; the host reports no separate time setting.
+- Text longer than the host's 60 characters is not sent. The host also cuts what does not fit beside the title, about
+  150 px at the usual width. The count therefore has no words, as in the host's own Tasks section, and the least important
+  part is last. Measured in the host's text style on Linux, counts under 100 fit, except in a few English cases with a
+  two-digit hour and a wide month. From 100 tasks the end of the time can be cut, mostly in English.
 - The host drops the text when the session or project changes, on a reload, and when the sidebar is closed. The folded title
   then stands alone until the section is opened. An account or store that changes while it is folded clears nothing, because
   no frame is there to notice.

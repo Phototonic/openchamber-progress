@@ -393,8 +393,9 @@ test counts as a failure.
 Versions, addresses and SHA-256 digests are in `tests/fixtures/host-releases/releases.json`, with
 an npm lock file per OpenChamber version beside it: `minimum` is the oldest supported pair and
 `newer` a pair that has been out for at least two weeks. After downloading, everything runs without
-a network, with a synthetic home, and with this account's own application folders hidden
-(`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
+a network, with a synthetic home, and with a file system of its own (`scripts/offline.ts`): the
+system's programs read-only, the run's inputs read-only, and one throwaway folder. No other file of the
+machine exists there, so neither your home folder nor your checkout can be read or changed. To move a pin, change `releases.json`, create the lock file from the
 verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
 
 **The two-week wait.** An automated check refuses a pin younger than 14 days, so that a bad release is
@@ -441,8 +442,9 @@ judge, so open them. Everything is in `build/newest-host/<version>/`, which Git 
 No one has reviewed the lock file of an unpinned release, so the command creates one and treats it as
 untrusted. npm only resolves versions at that point. Every package must then come from the npm registry
 with a SHA-512 digest, or the run stops; `npm ci` installs exactly those with package scripts off; and
-the host first runs inside the offline sandbox, without this account's files or logins. The digests show
-that the files are what was published, not that the release is good.
+the host first runs inside the offline sandbox described above, without this account's files or logins.
+That sandbox uses Linux namespaces, not a virtual machine: it does not protect against a fault in the
+kernel. The digests show that the files are what was published, not that the release is good.
 
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),

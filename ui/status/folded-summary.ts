@@ -5,22 +5,25 @@ import { GUEST_STATUS_SUMMARY_MAX, type HostClient } from '@openchamber/sdk';
 import type { ViewContext } from '../shared/view-context.ts';
 import type { PlanView } from '../shared/model.ts';
 import { summarize } from '../shared/model.ts';
-import { clockTime, formatCount } from '../shared/format.ts';
-import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
+import { formatCount } from '../shared/format.ts';
+import { resolveLanguage } from '../shared/i18n.ts';
 
-// Short on purpose: the host gives about 150 px at the usual width and cuts the end, which is the time.
-const COPY = {
-  en: (done: string, total: string, time: string) => `${done} of ${total} done · ${time}`,
-  ru: (done: string, total: string, time: string) => `Готово ${done}/${total} · ${time}`,
-  'zh-CN': (done: string, total: string, time: string) => `已完成 ${done}/${total} · ${time}`,
-} satisfies Record<InterfaceLanguage, unknown>;
+/**
+ * The date is there because a section can stay folded for days. The host gives about 150 px at the usual width and cuts
+ * the end, so the least important part is last and the count has no words, as in the host's own Tasks section.
+ */
+function readAt(ms: number, locale: string) {
+  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  // Without the comma of some languages: those few pixels are what lets the time fit.
+  try { return new Intl.DateTimeFormat(locale || undefined, options).format(ms).replace(', ', ' '); } catch { return new Date(ms).toISOString().slice(0, 16).replace('T', ' '); }
+}
 
 /** Null unless the last read succeeded, is verified as this setup's own, and the plan has tasks to count. */
 export function foldedText(vc: Pick<ViewContext<unknown>, 'read' | 'failure' | 'lastGoodAt' | 'env'>, plan: PlanView | null): string | null {
   if (!plan || !vc.read?.binding.verified || vc.failure || vc.lastGoodAt === null || plan.sourceId !== vc.env.boundSource) return null;
   const { done, total } = summarize(plan, null), language = resolveLanguage('auto', vc.env.locale);
   if (!total) return null;
-  const text = COPY[language](formatCount(done, language), formatCount(total, language), clockTime(vc.lastGoodAt, vc.env.locale));
+  const text = `${formatCount(done, language)}/${formatCount(total, language)} · ${readAt(vc.lastGoodAt, vc.env.locale)}`;
   return text.length <= GUEST_STATUS_SUMMARY_MAX ? text : null;
 }
 
