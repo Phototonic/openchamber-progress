@@ -166,6 +166,8 @@ try {
   await c.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   await evaluate(`qa.show('panel',366);true`);
   await wait('panel', `w.innerWidth===366&&d.querySelector(${js(railTitle)})?.textContent==='Execution plan'`);
+  // The select closes on a window resize, whose event follows the new width by a frame: let it pass before opening.
+  await guest('panel', 'return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>r(true))))');
   await choose('acceptance');
   await wait('panel', `d.querySelector(${js(railTitle)})?.textContent==='Acceptance plan'`);
   check('narrow:picker-selects-without-overflow', await guest('panel', 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth'));
