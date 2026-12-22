@@ -1,8 +1,9 @@
 /** Filesystem admission, identity checks, opening and first creation of a store. Nothing here reads a plan. */
 import { randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, lstatSync, openSync, realpathSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { PlatformError, privatePaths, requirePlatformStoreFence, requirePlatformWriteBoundary, SQLITE_SIDECAR_SUFFIXES, STEP_HEADROOM_MS, syncDirectory, windows, windowsPath, windowsPaths, withOptionalSqliteSidecar } from './platform.ts';
 import { identifier, requireProgress as need, VERSION } from './progress.ts';
 import { installReceiptIndex, receiptIndexInstalled } from './receipt-index.ts';
@@ -22,6 +23,8 @@ PRAGMA user_version=2;`;
 const freshStoreToken=Symbol('fresh-store-initialization');
 export type FreshStoreInitialization={token:typeof freshStoreToken;storeId:string;object:string};
 const storeObject=(s:BigIntStats)=>[s.dev,s.ino,s.birthtimeNs].join(':');
+// The smallest SQLite page. A shorter file is no database; SQLite would take an empty one for a new store.
+const MIN_DATABASE_BYTES=512n;
 
 function needsStoreObject(stat: BigIntStats, directory: boolean) {
   need((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) &&
@@ -36,6 +39,30 @@ function windowsStoreIdentity(file: string, stat: BigIntStats, optional = false)
     if (optional) needsStoreObject(fresh, false);
     need(storeObject(fresh) === storeObject(stat), 'binding');
   }
+}
+
+/** SQLite's own comparison of the 16 header bytes, through a new connection that no page cache can answer for.
+ *
+ * Never open the database or a sidecar outside SQLite, not even to read. On POSIX, closing ANY descriptor of a file
+ * drops every lock this process holds on it, in all threads, and another process can then write into an open
+ * transaction. SQLite keeps account of its own descriptors, so only its opens are safe.
+ *
+ * The immutable open takes no lock, ignores sidecars and writes nothing. It may meet a commit half way and call the
+ * file malformed, which says nothing about the header: the ordinary connection judges the rest. */
+function hasDatabaseHeader(file: string): boolean {
+  const address = pathToFileURL(file);
+  address.searchParams.set('immutable', '1');
+  let probe: DatabaseSync | undefined;
+  try {
+    probe = new DatabaseSync(address, { readOnly: true });
+    probe.prepare('PRAGMA user_version').get();
+    return true;
+  } catch (e) {
+    const { errcode, message = '' } = e as { errcode?: number; message?: string };
+    if (errcode === 26 || /not a database/i.test(message)) return false;
+    if (errcode === 11 || /malformed/i.test(message)) return true;
+    throw e;
+  } finally { probe?.close(); }
 }
 
 /** The fresh-open filesystem gate, also used before reusing a SQLite handle.
@@ -62,14 +89,11 @@ export function admitStoreFilesystem(file: string, allowMissing = false) {
     if (!database) return { file, identity: null };
     needsStoreObject(database, false);
     const identity = storeObject(database);
-    const fd = openSync(file, 'r'), head = Buffer.alloc(16);
-    try {
-      const opened = fstatSync(fd, { bigint: true });
-      needsStoreObject(opened, false);
-      need(storeObject(opened) === identity, 'binding');
-      readSync(fd, head, 0, head.length, 0);
-    } finally { closeSync(fd); }
-    need(head.toString('binary') === 'SQLite format 3\0', 'corrupt');
+    const sound = database.size >= MIN_DATABASE_BYTES && hasDatabaseHeader(file);
+    const checked = lstatSync(file, { bigint: true });
+    needsStoreObject(checked, false);
+    need(storeObject(checked) === identity, 'binding');
+    need(sound, 'corrupt');
     return { file, identity: `${storeObject(parent)}/${identity}` };
   } catch (e) { throw e instanceof PlatformError ? e : storageError(e); }
 }
@@ -93,6 +117,12 @@ export function openStore(file: string, options: StoreOptions, fresh?:FreshStore
     const existed = !!fresh || filesystemIdentity !== null;
     db = new DatabaseSync(file, { readOnly: options.readOnly ?? false });
     if(fresh)need(storeObject(lstatSync(file,{bigint:true}))===fresh.object,'binding');
+    // SQLite opened the path, not the object that was admitted. Compare again before the first use.
+    else if(existed){
+      const opened=lstatSync(file,{bigint:true});
+      needsStoreObject(opened,false);
+      need(`${storeObject(lstatSync(path.dirname(file),{bigint:true}))}/${storeObject(opened)}`===filesystemIdentity,'binding');
+    }
     if (!existed) {if(windows)need(privatePaths([file]),'binding');else chmodSync(file, 0o600);}
     db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.min(5000, options.busyMs ?? 1000))}; PRAGMA foreign_keys=ON;`);
     const version = Number(db.prepare('PRAGMA user_version').get()!.user_version);
@@ -126,17 +156,15 @@ export function createFresh<T extends {close():void}>(file:string,options:FreshS
     return storeObject(stat);
   })();
   requirePlatformWriteBoundary(STEP_HEADROOM_MS);
+  // The reservation descriptor closes before SQLite opens the file: closing it later would drop SQLite's locks.
   const fd=openSync(file,'wx',0o600);
-  try{
-    const reserved=storeObject(fstatSync(fd,{bigint:true}));
-    {
-      if(windows)windowsPaths([parent,file,...sidecars],true,file);
-      const stat=lstatSync(file,{bigint:true});
-      need(storeObject(lstatSync(parent,{bigint:true}))===directory&&storeObject(stat)===reserved&&stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&
-        stat.size===0n&&privatePaths([parent,file])&&!sidecars.some(p=>lstatSync(p,{throwIfNoEntry:false})),'binding');
-    }
-    requirePlatformWriteBoundary();
-    const store=open({token:freshStoreToken,storeId:options.storeId,object:reserved});
-    try{fsyncSync(fd);syncDirectory(parent);return store;}catch(e){store.close();throw e;}
-  }finally{closeSync(fd);}
+  const reserved=(()=>{try{return storeObject(fstatSync(fd,{bigint:true}));}finally{closeSync(fd);}})();
+  if(windows)windowsPaths([parent,file,...sidecars],true,file);
+  const stat=lstatSync(file,{bigint:true});
+  need(storeObject(lstatSync(parent,{bigint:true}))===directory&&storeObject(stat)===reserved&&stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1n&&
+    stat.size===0n&&privatePaths([parent,file])&&!sidecars.some(p=>lstatSync(p,{throwIfNoEntry:false})),'binding');
+  requirePlatformWriteBoundary();
+  const store=open({token:freshStoreToken,storeId:options.storeId,object:reserved});
+  // SQLite's commit has already synced the file itself.
+  try{syncDirectory(parent);return store;}catch(e){store.close();throw e;}
 }

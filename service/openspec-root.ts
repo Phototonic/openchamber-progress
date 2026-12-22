@@ -14,6 +14,7 @@ import {
   type BoundedRead, type BoundedReadRequest, type ConfinedReader, type ConfinedRoot, type FileRead, type FolderEntry,
   type IncompleteReason, type Inspected, type OpenRoot, type RootToken, type Walk, type WalkBounds,
 } from '../shared/openspec.ts';
+import { isStoreFile } from '../shared/platform.ts';
 
 // ---------------------------------------------------------------------------------------------
 // File-system dialect
@@ -228,6 +229,7 @@ type Opened = { state: 'read'; bytes: Uint8Array; truncated: boolean } | { state
 async function readConfined(d: FsDialect, base: string, parts: readonly string[], limit: number, mode: 'whole' | 'head'): Promise<Opened> {
   const found = await locate(d, base, parts, 'file');
   if (!found.ok) return 'missing' in found.failure ? { state: 'missing' } : { state: 'refused', reason: found.failure.reason };
+  if (isStoreFile(found.target)) return { state: 'refused', reason: 'file-unreadable' };
   const looked = found.stats[found.stats.length - 1]!;
   let handle: DialectHandle;
   try { handle = await d.open(found.target); }

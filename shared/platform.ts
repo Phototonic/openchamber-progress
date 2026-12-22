@@ -152,6 +152,12 @@ export const SQLITE_SIDECAR_SUFFIXES = ['-journal', '-wal', '-shm'] as const;
 export function isSqliteSidecar(database: string, file: string) {
   return SQLITE_SIDECAR_SUFFIXES.some(suffix => database + suffix === file);
 }
+/** A canonical path whose name belongs to a Store. Code that reads files chosen by a request must not open these:
+ * closing the descriptor would drop the locks SQLite holds on that Store in this process. */
+export function isStoreFile(file: string) {
+  const name = path.basename(file).toLowerCase();
+  return name === 'progress.sqlite' || isSqliteSidecar('progress.sqlite', name);
+}
 /** The only relaxed observation is ENOENT for the exact optional leaf, still
  * absent on recheck. The caller owns parent/volume validation for absence. */
 export function withOptionalSqliteSidecar<T>(database: string, file: string, inspect: () => T, absent: () => T): T {
