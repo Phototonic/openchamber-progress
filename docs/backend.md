@@ -362,6 +362,42 @@ limits. `shared/cleanup.ts` extends the same Store.
 - Archived directory filters treat Windows separators and drive letters as equal, but never fold the
   case of folder names or probe a path.
 
+### Storage care
+
+[The contract](contracts.md#storage-care-storagecare1) has the routes. `service/compact-store.ts`
+compacts, `service/storage-care.ts` supervises it and lists backups. The size comes from `lstat` and
+three page counters in the file header; no table is read.
+
+**Method: SQLite's `VACUUM` in place.** SQLite builds the compact copy in its temporary folder and
+writes it back as one transaction under the ordinary rollback journal. The alternative, `VACUUM INTO`
+a new file and renaming it over the Store, was rejected: a companion keeps its connection open and
+would go on writing to the unlinked old file, so its reports would be lost; Windows refuses the
+rename while anyone has the file open; and Setup's journal and the cached connections identify the
+Store by its file object.
+
+| The process or machine stops | What is left | Next open |
+| --- | --- | --- |
+| while checking or building the copy | the Store, untouched | nothing to do |
+| while pages are written back | the Store and its complete journal | SQLite rolls back to the state before |
+| after the journal is deleted | the compacted Store, perhaps still at its old length | nothing to do; the next compaction trims it |
+
+- `synchronous=EXTRA` also syncs the folder after the journal is deleted, so a power cut cannot bring
+  the journal back. The journal is synced before the first page is overwritten.
+- The order is: writer slots, the Store fence, Store identity, journal mode, `integrity_check` and
+  `foreign_key_check`, free space, `VACUUM`, and both checks again. Everything before `VACUUM` only
+  reads. A journal mode other than `delete` is refused, because this analysis does not cover it.
+- Free space must cover the used pages in the Store's folder and in SQLite's temporary folder, twice
+  when both are one volume, plus 64 MiB. SQLite itself also undoes a rewrite that fills the disk.
+- It waits up to five seconds for the lock. A companion's report waits one second. SQLite has no queue.
+- It runs in a worker thread, so health stays quick. The service holds the writer slots until the
+  worker exits and answers `busy` without opening the Store while pages are rewritten. Setup status
+  waits up to five seconds for the end. Stopping the service waits for the rewrite; a hard kill is the
+  second row of the table.
+- `VACUUM` may renumber the rows of a table that has neither an integer key nor an index, and several
+  reads order by row number. Every table has one of the two; a test keeps it so. Row numbers, reading
+  order and open paging cursors are part of the before-and-after test.
+- Sub-agent run events refused during the lock count as a run gap, as for any other lock.
+
 ## Reports, identity and attribution
 
 - A source is one confirmed config and data scope, not a process, port, title or project path. The

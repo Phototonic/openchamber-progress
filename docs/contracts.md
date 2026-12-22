@@ -74,6 +74,38 @@ The board's explicit reporting check performs one setup GET and at most one firs
 
 Support text reconstructs fixed status fields and a bounded numeric version only. Paths, source/store/plan/session identifiers, timestamps, fingerprints, user text, arbitrary diagnostics and raw errors are excluded. Platform and per-session tool availability remain unknown. Preview and explicit copy are local; clipboard failure offers manual selection. Context changes, close, hide and disposal retire pending observations and copy feedback.
 
+## Storage care (`storageCare:1`)
+
+Ready health of a service with Setup advertises `storageCare:1` (`shared/storage-care.ts`).
+Protocol/schema remain 2. Routes are authenticated and strict: unknown fields,
+query strings and other methods are refused. Nothing here deletes a plan, a
+revision or a captured document, and nothing runs without a request.
+
+- **GET `/v1/setup/storage`** returns `storeId`, `bytes` (the database file),
+  `reclaimableBytes`, `backups` and `compaction`. `backups` holds at most 200
+  clean-up backups, oldest first, each with `name`, `bytes` and `createdAt`.
+  Guests ask only while Setup is open.
+- **POST `/v1/setup/compact`** `{storeId, confirmed:true}` rewrites the database
+  without its free space. It answers with the same shape once the work ends or
+  after about eight seconds. `compaction.state` is `idle`, `running` (with `phase`
+  `checking` or `compacting`), `done` (with `before` and `after` bytes) or
+  `refused` (with a `code`). A second request joins a running one. The state lives
+  in the service's memory and starts again at `idle`.
+- A refusal changed nothing. Codes: `busy`, `corrupt` (the full integrity or
+  foreign-key check failed, and no repair is attempted), `space` (with
+  `neededBytes`), `permission`, `journal-mode`, `conflict`, `binding`, `schema`
+  and `storage`. The one uncertain case is a service that is stopped while it
+  compacts: the Store is then as before or already compacted, never between.
+- During the rewrite, data requests answer `503 {"error":"busy"}`. Reports wait
+  up to one second and then answer `busy`: not recorded, nothing lost, and the
+  same input with the same operation ID may be sent again.
+- **POST `/v1/setup/remove-backups`** `{storeId, names, confirmed:true}` deletes
+  listed backups for good. Each name must have the exact form
+  `cleanup-backup-<uuid>.sqlite`, must have been in this service's last list, and
+  must still be the same ordinary file (one name, no symlink, this account's) in
+  the Store folder. Otherwise the whole request is `409 conflict` and removes
+  nothing. A guest asks for a confirmation that says it cannot be undone.
+
 ## Recorded document comparison (additive revision 1)
 
 `health.documentCaptureComparison:1` advertises the read-only DTOs in
@@ -2354,7 +2386,8 @@ latest-operation hash/receipt. Original source files, unrelated/source-isolated
 plans, shared sessions and installation history stay intact. **Not secure erasure:**
 SQLite free pages, journals, backups and filesystem snapshots may retain content.
 The first-use recovery backup may contain the deleted plan. Do not imply an undo
-button or silently purge those files.
+button or silently purge those files. The only removal is the confirmed action in
+Setup described under [Storage care](#storage-care-storagecare1).
 
 Persistent guards fence both already-loaded and newly opened older schema2
 writers regardless of lifecycle. While archived, every report operation (start,

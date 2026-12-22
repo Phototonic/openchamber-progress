@@ -22,10 +22,12 @@ import type { SetupController } from './setup-controller.ts';
 import { taskTiming } from './task-timing.ts';
 import { blockedAndReportedTiming, blockedTiming } from './blocked-timing.ts';
 import { parseCleanup } from '../shared/cleanup.ts';
+import { STORAGE_CARE, STORAGE_ROUTES, parseCompact, parseRemoveBackups } from '../shared/storage-care.ts';
 import { SEARCH_LIMITS, type SearchOptions, type SearchKey } from '../shared/progress.ts';
 import {MANAGED_STEP_ROUTE,MANAGED_STEP_LIMITS,managedSetupStepRequest,type ManagedSetupStepResponse,type ManagedStepDiagnostic,type ManagedFreshStepDiagnostic} from '../shared/managed-steps.ts';
 import {withSetupWriter} from './request-worker.ts';
 import {managedDiagnostic} from '../setup/managed-diagnostic.ts';
+import { CompactionRefusal } from './compact-store.ts';
 import { needsYou } from './needs-you.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../shared/needs-you.ts';
 import { delegationView } from './delegation-view.ts';
@@ -77,7 +79,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
     let stepRoute=false,stepVersion:1|2=1,stepStage:ManagedStepDiagnostic['stage']|ManagedFreshStepDiagnostic['stage']='journal';
     const stepRefusal=(code:string,accounting={securitySpawns:0,elapsedMs:Number(process.hrtime.bigint()-admittedAt)/1_000_000})=>
       answer(managedStepHttpStatus(code),{version:stepVersion,disposition:'refused',inspection:null,progress:null,error:{stage:stepStage,code},accounting} as ManagedSetupStepResponse);
-    let historyProjection=false, cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false;
+    let historyProjection=false, cleanupRoute=false, digestRoute=false, searchRoute=false, comparisonRoute=false, runsRoute=false, graphRoute=false, mentionRoute=false, inboxRoute=false, delegationRoute=false, storageRoute=false;
     try {
       const url = new URL(req.url ?? '/','http://127.0.0.1');
       if (url.pathname === SESSION_EVENTS_PATH) {
@@ -198,6 +200,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!active.store)return answer(503,{error:active.error??'storage'});
         return answer(200,active.store.cleanup(action,request));
       }
+      storageRoute=Object.values(STORAGE_ROUTES).some(route=>route===url.pathname);
       if(url.pathname==='/v1/setup'||url.pathname.startsWith('/v1/setup/')) {
         if(url.search)return answer(404,{error:'not-found'});
         if(!setup)return answer(503,{error:'setup-unavailable'});
@@ -205,8 +208,22 @@ export function createProgressServer(store: Store | undefined, token: string, un
           if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
           if(req.headers['content-length']&&req.headers['content-length']!=='0'||req.headers['transfer-encoding'])return answer(400,{error:'body-not-allowed'});
           if(!setup.managed)return answer(200,setup.status(true));
+          await setup.storage.setupTurn();
           const reply=await setup.request({action:'status'},admittedAt);
           return reply.ok?answer(200,reply.value):answer(managedStepHttpStatus(reply.code),{error:reply.code});
+        }
+        if(url.pathname===STORAGE_ROUTES.read) {
+          if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
+          if(req.headers['content-length']&&req.headers['content-length']!=='0'||req.headers['transfer-encoding'])return answer(400,{error:'body-not-allowed'});
+          return answer(200,await setup.storage.read());
+        }
+        if(url.pathname===STORAGE_ROUTES.compact||url.pathname===STORAGE_ROUTES.removeBackups) {
+          if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
+          const bytes=await readBody(req,LIMITS.requestBytes);if(!bytes)return answer(413,{error:'request-too-large'});
+          let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new ProgressError('invalid');}
+          if(url.pathname===STORAGE_ROUTES.compact)return answer(200,await setup.storage.compact(parseCompact(body).storeId));
+          const {storeId,names}=parseRemoveBackups(body);
+          return answer(200,await setup.storage.removeBackups(storeId,names));
         }
         const action=url.pathname.slice('/v1/setup/'.length);
         if(!['inspect','install','update','disable','enable','remove-capture','managed-inspect','managed-configure','managed-migrate','managed-enable','managed-disable','managed-step'].includes(action))return answer(404,{error:'not-found'});
@@ -244,7 +261,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -389,6 +406,10 @@ export function createProgressServer(store: Store | undefined, token: string, un
       return answer(200,currentStore.history(source,plan,number('cursor',0),number('limit',20),scopeCounts === '1', url.searchParams.has('afterRevision') ? number('afterRevision',0) : undefined));
     } catch (e) {
       if(stepRoute)return stepRefusal(managedDiagnostic(e));
+      if(storageRoute) {
+        const code=managedDiagnostic(e)==='managed-step-port-busy'?'busy':e instanceof CompactionRefusal?e.code:platformErrorCode(e)??storageError(e).code;
+        return answer(code==='invalid'?400:code==='conflict'?409:503,{error:code});
+      }
       const workerCode=managedDiagnostic(e);
       if(workerCode==='managed-step-port-busy'||workerCode==='managed-step-unsettled')return answer(503,{error:workerCode});
       const platformCode=platformErrorCode(e);

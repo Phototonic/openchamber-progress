@@ -5,6 +5,7 @@ import { setupLegacy } from '../../plugin/index.ts';
 import { lifecycle } from '../../setup/lifecycle.ts';
 import { Store } from '../../shared/store.ts';
 import { SetupController } from '../../service/setup-controller.ts';
+import { hookedHost } from '../fixtures/companion-host.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
 import { holdStoreCommit, progressRows } from '../fixtures/store-contention.ts';
 
@@ -162,26 +163,6 @@ test('companion retries only the detail read under an independent SQLite lock', 
   } finally { observer.close(); await disposer?.(); f.cleanup(); }
 });
 
-/** A host that keeps its hooks and transforms, so a test can see what is registered at any moment. */
-function hookedHost(directory: string) {
-  const hooks = new Map<string, any[]>(), skills = new Set<string>();
-  let execute: any;
-  const hook = async (name: string, callback: any) => {
-    hooks.set(name, [...hooks.get(name) ?? [], callback]);
-    return { dispose: async () => { hooks.set(name, hooks.get(name)!.filter(h => h !== callback)); } };
-  };
-  const ctx: any = {
-    location: { directory },
-    session: { hook, get: async ({ sessionID }: any) => ({ id: sessionID, agent: 'synthetic', projectID: 'project_fixture', location: { directory } }) },
-    skill: { transform: async (callback: any) => { let id = ''; callback({ add: (value: any) => { id = value.id; assert.ok(!skills.has(id), 'the skill is registered once'); skills.add(id); } }); return { dispose: async () => { skills.delete(id); } }; } },
-    tool: { hook, transform: async (callback: any) => callback({ namespace() {}, add(value: any) { execute = value.execute; } }), list: async () => [] },
-    rpc: { register: async () => {} },
-  };
-  const count = () => [...hooks.values()].reduce((n, list) => n + list.length, 0);
-  return { ctx, skills, count,
-    context: async () => { for (const callback of hooks.get('context') ?? []) await callback({ sessionID: 'ses_fixture', agent: 'synthetic', messages: [], system: [], tools: {} }); },
-    report: async (input: unknown) => JSON.parse((await execute(input, { sessionID: 'ses_fixture', agent: 'synthetic' })).content) };
-}
 const firstReport = { op: 'start', plan: 'late', oid: 'start', rev: 0, title: 'Synthetic', items: [{ id: 'a', title: 'Task', kind: 'task' }] };
 
 test('a companion that starts while the Store is locked answers busy and works once the lock is gone', async t => {
