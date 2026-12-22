@@ -9,6 +9,7 @@ import { readBeadsGraph, readBeadsRoots } from '../../ui/shared/source.ts';
 import { BeadsKeys, beadsTree, groupNodes, markOfNode, nameOf, type BeadsTree } from '../../ui/shared/beads.ts';
 import { beadsStrings, failureText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
 import { HEALTH } from './fixtures.ts';
+import { internalCopy } from './interface-copy.ts';
 import { NOW, RELEASE_CUSTOM, STORE_ID, beadsWorld, manyRows, releaseRows, row, value, type Row } from './beads-fixture.ts';
 
 const LOCALES = ['en', 'ru', 'zh-CN'] as const;
@@ -32,8 +33,8 @@ const at = (tree: BeadsTree, id: string) => tree.byId.get(id)!;
 test('issues are grouped by the state they came with, and what releases more comes first', () => {
   const tree = treeOf(releaseRows(), 'app-10');
   assert.deepEqual(groupNodes(tree).map(({ group, nodes }) => [group, nodes.map(node => node.id)]), [
-    ['ready', ['app-12', 'app-17']], ['in-progress', ['app-13']], ['waiting', ['app-14', 'app-15', 'app-16', 'app-18', 'app-19', 'app-20', 'app-23']],
-    ['held', ['app-25']], ['unknown', ['app-22']], ['outside', ['app-21', 'app-24']], ['done', ['app-11']],
+    ['ready', ['app-12', 'app-17']], ['in-progress', ['app-13', 'app-25']], ['waiting', ['app-14', 'app-15', 'app-16', 'app-18', 'app-19', 'app-20', 'app-23']],
+    ['unknown', ['app-22']], ['outside', ['app-21', 'app-24']], ['done', ['app-11']],
   ]);
   assert.equal(tree.nodes.some(node => node.id === 'app-10'), false, 'the opened epic heads the view and is not repeated');
   assert.deepEqual(at(tree, 'app-16').path, ['app-14']);
@@ -82,7 +83,7 @@ test('a waiting issue names its blocker, the ancestor it comes through, a gate a
   assert.match(say('app-23'), /^Deferred until .*2027$/);
   assert.equal(stateWord(at(tree, 'app-25'), tree, 'en'), 'review', 'a project\'s own state is shown as bd names it');
   assert.match(unknownText(at(tree, 'app-22'), tree, 'en')!, /only if “Turn it on for everyone” fails/);
-  assert.deepEqual(['app-12', 'app-13', 'app-14', 'app-25', 'app-22', 'app-11', 'app-24'].map(id => markOfNode(at(tree, id))), ['ready', 'working', 'waiting', 'pending', 'unknown', 'done', 'pending']);
+  assert.deepEqual(['app-12', 'app-13', 'app-14', 'app-25', 'app-22', 'app-11', 'app-24'].map(id => markOfNode(at(tree, id))), ['ready', 'working', 'waiting', 'working', 'unknown', 'done', 'pending']);
 });
 
 test('two waits for one issue stay two, and its children are not mistaken for it', () => {
@@ -203,4 +204,17 @@ test('reads: nothing is sent without the capability, a refusal is named, and a l
   let live = true;
   assert.deepEqual(await readBeadsRoots(host(q => { live = false; return answer(q); }, () => live), on, { directory }), { ok: false, reason: 'retired' });
   for (const locale of LOCALES) assert.notEqual(failureText('busy', locale), failureText('failed', locale));
+});
+
+test('the words are plain, and the same places are filled in every language', () => {
+  for (const [key, text] of Object.entries(beadsStrings)) {
+    const places = Object.values(text).map(words => (words.match(/\{\w+\}/g) ?? []).sort().join());
+    assert.equal(new Set(places).size, 1, key);
+    assert.deepEqual(Object.values(text).flatMap(words => internalCopy(words)), [], key);
+  }
+  for (const reason of BEADS_REASONS) for (const locale of ['en', 'ru', 'zh-CN'] as const) {
+    const problem = reasonProblem(reason, locale, '1.9.7');
+    assert.ok(problem.text.length < 170, `${reason} ${locale}`);
+    assert.deepEqual(internalCopy(`${problem.text} ${problem.detail ?? ''}`), [], `${reason} ${locale}`);
+  }
 });

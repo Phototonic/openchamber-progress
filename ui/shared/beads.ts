@@ -142,13 +142,17 @@ export function beadsTree(graph: BeadsGraph, keys: BeadsKeys = new BeadsKeys()):
   };
 }
 
+/** bd's own category of a state it never offers: worked on, finished, or neither. A blocked mark is a halt, whatever its category. */
+const heldAs = (issue: BeadsIssue, category: string): 'in-progress' | 'done' | 'held' =>
+  builtInStatus(issue) === 'blocked' ? 'held' : category === 'wip' ? 'in-progress' : category === 'done' ? 'done' : 'held';
 export function groupOf(node: BeadsNode): BeadsGroup {
   if (node.outside) return 'outside';
-  switch (node.readiness!.state) {
+  const state = node.readiness!;
+  switch (state.state) {
     case 'ready': return 'ready';
     case 'in-progress': return 'in-progress';
     case 'waiting': return 'waiting';
-    case 'held': return 'held';
+    case 'held': return heldAs(node.issue!, state.category);
     case 'unknown': return 'unknown';
     case 'not-offered': return 'other';
     case 'closed': return 'done';
@@ -170,7 +174,10 @@ export function markOfNode(node: BeadsNode): BeadsMark {
     case 'in-progress': return 'working';
     case 'waiting': return 'waiting';
     case 'closed': return 'done';
-    case 'held': return builtInStatus(node.issue!) === 'blocked' ? 'blocked' : 'pending';
+    case 'held': {
+      const as = heldAs(node.issue!, state.category);
+      return as === 'in-progress' ? 'working' : as === 'done' ? 'done' : builtInStatus(node.issue!) === 'blocked' ? 'blocked' : 'pending';
+    }
     case 'not-offered': return 'pending';
     default: return 'unknown';
   }

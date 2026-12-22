@@ -10,6 +10,7 @@ const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const beadsStrings = {
   entry: t('Beads issues', 'Задачи Beads', 'Beads 事项'),
   entryHint: t('Show the Beads issues of this project', 'Показать задачи Beads этого проекта', '显示此项目的 Beads 事项'),
+  allEpics: t('All epics', 'Все эпики', '所有史诗'),
   backToPlans: t('Back to plans', 'К планам', '返回计划'),
   choose: t('Choose an epic', 'Выберите эпик', '选择一个史诗'),
   epics: t('Epics', 'Эпики', '史诗'),
@@ -27,13 +28,11 @@ export const beadsStrings = {
   fromListed: t('from another project', 'из другого проекта', '来自另一个项目'),
   refresh: t('Refresh', 'Обновить', '刷新'),
   refreshed: t('Beads issues read again', 'Задачи Beads прочитаны заново', '已重新读取 Beads 事项'),
-  tryAgain: t('Try again', 'Повторить', '重试'),
   justNow: t('just now', 'только что', '刚刚'),
   minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
   countReady: t('{n} ready', 'готово к работе: {n}', '{n} 项可以开始'),
   countDone: t('{d}/{t} done', 'выполнено {d}/{t}', '已完成 {d}/{t}'),
   noChildren: t('no issues yet', 'задач пока нет', '暂无事项'),
-  empty: t('This project has no Beads epics yet.', 'В этом проекте пока нет эпиков Beads.', '此项目还没有 Beads 史诗。'),
   noOpen: t('No open epics.', 'Открытых эпиков нет.', '没有未完成的史诗。'),
   none: t('This project does not use Beads.', 'В этом проекте Beads не используется.', '此项目未使用 Beads。'),
   // An opened epic
@@ -87,18 +86,29 @@ export const beadsStrings = {
   sectionAfter: t('Comes after', 'Идёт после', '排在其后'),
   sectionBefore: t('Comes before', 'Идёт перед', '排在其前'),
   sectionRelated: t('Related', 'Связанные', '相关'),
+  noteParent: t('is waiting itself', 'сама ждёт', '自身也在等待'),
+  noteOther: t('in another project', 'в другом проекте', '在其他项目中'),
+  noteHuman: t('needs a person', 'нужен человек', '需要人工处理'),
+  noteTimer: t('timer', 'таймер', '计时器'),
+  noteTimerOver: t('timer is over, bd has not checked it yet', 'время вышло, но bd ещё не проверил', '计时已结束，bd 尚未检查'),
+  noteCondition: t('condition', 'условие', '条件'),
   linkConditional: t('only if it fails', 'только при неудаче', '仅当其失败时'),
   linkAll: t('all issues in it', 'все задачи внутри', '其中全部事项'),
   linkAny: t('one of the issues in it', 'одна из задач внутри', '其中任一事项'),
+  beforeConditional: t('only if this one fails', 'только если эта не получится', '仅当此项失败时'),
+  beforeAll: t('waits for all issues in this one', 'ждёт все задачи внутри этой', '等待此项中的全部事项'),
+  beforeAny: t('waits for one of the issues in this one', 'ждёт одну из задач внутри этой', '等待此项中的任一事项'),
   factId: t('Id', 'Идентификатор', 'ID'),
   factPartOf: t('Part of', 'Входит в', '属于'),
   factStatus: t('Status in Beads', 'Статус в Beads', 'Beads 状态'),
   factAssignee: t('Assignee in Beads', 'Исполнитель в Beads', 'Beads 负责人'),
+  factDeferred: t('Deferred until', 'Отложена до', '推迟至'),
   factPriority: t('Priority', 'Приоритет', '优先级'),
   factType: t('Type', 'Тип', '类型'),
   factLabels: t('Labels', 'Метки', '标签'),
   assignee: t('Beads: {name}', 'Beads: {name}', 'Beads：{name}'),
   why: t('Why', 'Почему', '原因'),
+  epicView: t('Epic view', 'Вид эпика', '史诗视图'),
   // Map
   map: t('Beads issue map', 'Карта задач Beads', 'Beads 事项依赖图'),
   fit: t('Show all issues', 'Показать все задачи', '显示全部事项'),
@@ -138,7 +148,7 @@ export function namesOf(names: readonly string[], locale: InterfaceLanguage, max
   const rest = names.length - max;
   return rest > 0 ? `${listOf(names.slice(0, max), locale)} ${bsay('andMore', locale, { n: rest })}` : listOf(names, locale);
 }
-const dateText = (iso: string, locale: InterfaceLanguage): string => { try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
+export const dateText = (iso: string, locale: InterfaceLanguage): string => { try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
 
 // ---------------------------------------------------------------------------------------------
 // States and waits
@@ -206,7 +216,8 @@ export const releasesText = (node: BeadsNode, tree: BeadsTree, locale: Interface
 };
 export const pathText = (node: BeadsNode, tree: BeadsTree): string | null => node.path.length ? node.path.map(id => nameOf(tree, id)).join(' › ') : null;
 
-const UNKNOWN: Record<BeadsUnknownReason, Record<InterfaceLanguage, string>> = {
+type Words = Record<InterfaceLanguage, string>;
+const UNKNOWN: Record<BeadsUnknownReason, Words> = {
   'not-read': t('Beads could not be read completely.', 'Не удалось полностью прочитать данные Beads.', '未能完整读取 Beads。'),
   'conditional-link': t('It is meant to follow only if “{name}” fails. bd does not tell success from failure.', 'Она нужна, только если «{name}» не получится, а bd не отличает успех от неудачи.', '仅当“{name}”失败时才需要它，而 bd 不区分成功与失败。'),
   'wake-date-passed': t('Its date has passed, but bd has not woken it up yet.', 'Срок прошёл, но bd ещё не вернул её в работу.', '日期已过，但 bd 尚未将其恢复。'),
@@ -229,7 +240,6 @@ export function unknownText(node: BeadsNode, tree: BeadsTree, locale: InterfaceL
 // Why nothing, or not everything, is shown: one short sentence with what to do, and a detail behind "Why".
 // ---------------------------------------------------------------------------------------------
 
-type Words = Record<InterfaceLanguage, string>;
 export interface Problem { text: string; /** The exact cause of a grouped sentence. */ detail: string | null }
 const FIRST = BEADS_TESTED_RELEASES[0], LAST = BEADS_TESTED_RELEASES.at(-1)!;
 const TEXT = {
