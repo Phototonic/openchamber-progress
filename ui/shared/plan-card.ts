@@ -38,15 +38,22 @@ export async function locateCardPlan(host: ServiceHost, plan: string, known: Sto
   const others = read.sources.map(s => s.id).filter(id => id !== own);
   const sources = own === null ? others : [own, ...others];
   if (!sources.length) return { failure: gone };
-  const result = await readSearchState(host, read.storeId, sources.slice(0, SOURCES).map(source => ({ source, plan })));
-  if (!result.ok) return { failure: result.failure };
-  const rows = result.state.data;
-  const mine = rows.find(r => r.source === own);
-  if (mine?.exists) return { target: { sourceId: mine.source, id: plan } };
-  if (mine?.cleanup.state === 'deleted') return { failure: gone };
-  const hits = rows.filter(r => r.exists);
-  if (hits.length > 1 || hits.length === 1 && sources.length > SOURCES) return { failure: ambiguous };
-  return hits.length ? { target: { sourceId: hits[0].source, id: plan } } : { failure: gone };
+  let hit: string | null = null;
+  // Only the last answer proves that a plan is nowhere, or in one place.
+  for (let start = 0; start < sources.length; start += SOURCES) {
+    const result = await readSearchState(host, read.storeId, sources.slice(start, start + SOURCES).map(source => ({ source, plan })));
+    if (!result.ok) return { failure: result.failure };
+    for (const row of result.state.data) {
+      if (row.source === own) {
+        if (row.exists) return { target: { sourceId: own, id: plan } };
+        if (row.cleanup.state === 'deleted') return { failure: gone };
+      } else if (row.exists) {
+        if (hit !== null) return { failure: ambiguous };
+        hit = row.source;
+      }
+    }
+  }
+  return hit === null ? { failure: gone } : { target: { sourceId: hit, id: plan } };
 }
 
 export const CARD_COPY = {
