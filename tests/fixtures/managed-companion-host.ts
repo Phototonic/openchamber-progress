@@ -139,8 +139,17 @@ if(arg('--server-worker')) {
     };
     const api=async(method:string,route:string,body?:unknown)=>{const r=await fetch(url+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});assert.ok(r.ok,'owned host request');const text=await r.text();return text?JSON.parse(text):null;};
     const service=async(route:string,body?:unknown,method=body===undefined?'GET':'POST')=>{const r=await api('POST',`/api/guests/${id}/service/request`,{method,path:route,...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,body:JSON.parse(r.body)};};
+    /** The service works on one Setup request at a time and starts nothing for a second one. The open Setup page reads its
+     * own state every few seconds, so a direct call waits its turn; every other answer counts at once. */
+    const inTurn=async(call:()=>ReturnType<typeof service>)=>{
+      for(const end=Date.now()+10000;;){
+        const reply=await call(),error=reply.body.error;
+        if(reply.status!==503||(error?.stage==='lock'?error.code:error)!=='managed-step-unsettled'||Date.now()>=end)return reply;
+        await new Promise(r=>setTimeout(r,50));
+      }
+    };
     const step=async(request:ManagedStepRequest)=>{
-      const reply=await service(MANAGED_STEP_ROUTE,request);
+      const reply=await inTurn(()=>service(MANAGED_STEP_ROUTE,request));
       const body:ManagedStepResponse=reply.body;assert.equal(body.version,1);
       return {...reply,body};
     };
@@ -329,9 +338,9 @@ if(arg('--server-worker')) {
     fs.writeFileSync(ownership,'modified synthetic ownership');
     try{
       check('modified-ownership-refused',(await inspectMigration()).status===409);
-      check('conflict-enable-refused',(await service('/v1/capture/enable',undefined,'POST')).status===409);
+      check('conflict-enable-refused',(await inTurn(()=>service('/v1/capture/enable',undefined,'POST'))).status===409);
       await browser.setupShot('conflict-capture-off-review-available','[data-testid="setup-disable"]');
-      check('conflict-confirmed-capture-off',(await service('/v1/capture/disable',undefined,'POST')).status===200&&(await service('/v1/setup')).body.captureEnabled===false);
+      check('conflict-confirmed-capture-off',(await inTurn(()=>service('/v1/capture/disable',undefined,'POST'))).status===200&&(await service('/v1/setup')).body.captureEnabled===false);
       check('modified-files-not-repaired',fs.readFileSync(ownership,'utf8')==='modified synthetic ownership');
     }finally{fs.writeFileSync(ownership,ownedBytes);}
     lifecycle('remove-capture',targets);
