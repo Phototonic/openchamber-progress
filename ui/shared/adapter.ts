@@ -7,7 +7,7 @@ import { BLOCKER_LIMITS, LIMITS, REPORTED_DURATIONS_LIMITS, MANAGED_ACTION_CODES
 import { GRAPH_LIMITS, graphInteger, graphItems } from '../../shared/plan-graph.ts';
 import { PLAN_RELATIONS, readChildPlanRollup, readPlanRelations } from '../../shared/plan-relations.ts';
 import {
-  BUDGETED_CHANGE_LISTS, INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, hasValidRouteCoverage, identityKey, isAbsolutePathText, isArtifactId, isChangeIdentity, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
+  BUDGETED_CHANGE_LISTS, INCOMPLETE_REASONS, OPENSPEC_FLAG_REVISION, OPENSPEC_LIMITS, ROUTE_REASONS, TEXT_CAPS, hasValidRouteCoverage, identityKey, isAbsolutePathText, isArtifactId, isChangeIdentity, isEntryName, isOpenSpecName, isReasonCode, isRelativePath, isRootToken, isStage, isValidRouteInfo,
   type ArtifactCounts, type ArtifactStatus, type Artifact, type BudgetedChangeList, type ChangeIdentity, type ChangeReading, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type ChangeSummary, type Completeness,
   type DocumentEntry, type DocumentKind, type DocumentReply, type DocumentRequest, type EvidenceReply, type EvidenceRequest, type Gap, type IncompleteReason, type LinkedPlan, type PlanRef,
   type ReasonCode, type RegisteredStore, type RootState, type RouteInfo, type RouteReason, type StageOrUnknown, type StoreList, type TaskCounts, type TaskEvidence, type TaskFile, type TaskRow, type TaskTracking, type UnattachedPlan, type UnmatchedReportedTask,
@@ -1124,7 +1124,11 @@ export function openSpecChangesBody(r: ChangesRequest): string {
   check(r.store === undefined || isOpenSpecName(r.store), 'An OpenSpec request names an unusable store.');
   check(r.archived === undefined || typeof r.archived === 'boolean', 'An OpenSpec request has an unusable archived flag.');
   check(r.cursor === undefined || osCursor(r.cursor), 'An OpenSpec request has an unusable continuation.');
-  return osSend({ directory: osDirectory(r.directory), ...(r.store !== undefined ? { store: r.store } : {}), ...(r.archived !== undefined ? { archived: r.archived } : {}), ...(r.cursor !== undefined ? { cursor: r.cursor } : {}) });
+  check(r.named === undefined || (isEntryName(r.named) && r.archived === undefined && r.cursor === undefined), 'An OpenSpec request asks for an unusable name.');
+  return osSend({
+    directory: osDirectory(r.directory), ...(r.store !== undefined ? { store: r.store } : {}), ...(r.archived !== undefined ? { archived: r.archived } : {}),
+    ...(r.cursor !== undefined ? { cursor: r.cursor } : {}), ...(r.named !== undefined ? { named: r.named } : {}),
+  });
 }
 
 function osRootBinding(r: ChangeRequest): Rec {
@@ -1239,7 +1243,8 @@ function osSummary(v: unknown, request: ChangesRequest): ChangeSummary {
   const tasks = osTaskCounts(v.tasks);
   check(v.nameValid === isOpenSpecName(identity.name), 'The OpenSpec reply misjudges a change name.');
   check(identity.origin.kind === 'store' ? identity.origin.storeId === request.store : request.store === undefined, 'The OpenSpec reply lists a change of another origin.');
-  check((identity.archive !== null) === (request.archived === true), 'The OpenSpec reply lists a change of another archive state.');
+  if (request.named !== undefined) check(identity.name === request.named, 'The OpenSpec reply lists a change of another name.');
+  else check((identity.archive !== null) === (request.archived === true), 'The OpenSpec reply lists a change of another archive state.');
   check(osStageAgrees(identity, stage, tasks, artifacts !== null), 'The OpenSpec stage contradicts the counts.');
   return { identity, nameValid: v.nameValid as boolean, stage, artifacts, tasks, gaps: osGaps(v.gaps) };
 }
@@ -1374,6 +1379,7 @@ export function parseOpenSpecChanges(body: string, request: ChangesRequest): Cha
   check(root.token !== null || changes.length === 0, 'The OpenSpec reply lists changes without a root token.');
   check(v.next === null || osCursor(v.next), 'The OpenSpec reply has an unreadable continuation.');
   check(v.next === null || v.next !== request.cursor, 'The OpenSpec continuation does not advance.');
+  check(request.named === undefined || (v.next === null && changes.slice(1).every(c => c.identity.archive !== null)), 'The OpenSpec reply is not that of one name.');
   const completeness = osCompleteness(v.completeness);
   check(hasValidRouteCoverage(route, completeness), 'The OpenSpec reply does not explain why the version check failed.');
   if (route.reason === 'version-check-failed') {

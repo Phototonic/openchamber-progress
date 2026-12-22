@@ -117,7 +117,7 @@ export class WindowsFs {
   }
 
   private stat(n: Node): DialectStat {
-    return { kind: n.kind, dev: 1n, ino: n.ino, nlink: n.nlink, size: n.bytes.length, birthtimeNs: n.ino * 1000n, ctimeNs: BigInt(n.changed), changedMs: n.changed, reparse: n.reparse };
+    return { kind: n.kind, dev: 1n, ino: n.ino, nlink: n.nlink, size: n.bytes.length, birthtimeNs: n.ino * 1000n, ctimeNs: BigInt(n.changed), changedMs: n.changed, modifiedMs: n.changed, reparse: n.reparse };
   }
   private realpath(file: string): string { this.note('realpath', file); const real = this.resolve(file, true); if (!this.nodes.has(this.key(real)) && real.length > 3) throw fault('ENOENT'); return real; }
 

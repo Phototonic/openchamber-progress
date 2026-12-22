@@ -18,7 +18,7 @@ import {
   type RouteReason, type ServiceOnlyStore, type StoreList, type TaskCounts, type TaskFile, type TaskRow, type VersionCheckFailure,
 } from '../shared/openspec.ts';
 import { identifier } from '../shared/progress.ts';
-import { isListCursor } from './openspec-files.ts';
+import { LIST_CURSOR_MAX, activePlaceOf, byArchiveDate, isListCursor, recentPage, type ActivePlace } from './openspec-files.ts';
 import { checkChangeFiles, checkRootFiles, type ChangeCheck } from './openspec-precheck.ts';
 import { confineToFolder } from './openspec-root.ts';
 
@@ -78,14 +78,16 @@ export function parseOpenSpecRequest(route: OpenSpecRouteName, body: unknown): C
   if (!isPlain(body) || !isDirectoryText(body.directory)) return null;
   const directory = body.directory;
   if (route === 'changes') {
-    if (!hasKeys(body, ['directory'], ['store', 'archived', 'cursor'])) return null;
+    if (!hasKeys(body, ['directory'], ['store', 'archived', 'cursor', 'named'])) return null;
     if ('store' in body && !isOpenSpecName(body.store)) return null;
     if ('archived' in body && typeof body.archived !== 'boolean') return null;
     const cursor = 'cursor' in body ? parseCursor(body.cursor) : null;
     if (cursor === undefined) return null;
+    // A name asks for one short reply of its own: it is not a filter of a list, so it goes with neither the archive nor a continuation.
+    if ('named' in body && (!isSafeEntryName(body.named) || 'archived' in body || 'cursor' in body)) return null;
     return {
       directory, ...('store' in body ? { store: body.store as string } : {}), ...('archived' in body ? { archived: body.archived as boolean } : {}),
-      ...(cursor !== null ? { cursor } : {}),
+      ...(cursor !== null ? { cursor } : {}), ...('named' in body ? { named: body.named as string } : {}),
     };
   }
   const shape = route === 'change' ? { required: ['directory', 'token', 'identity'], optional: [] as string[] }
@@ -265,27 +267,22 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
 // Cursors of the command route's own paging
 // ---------------------------------------------------------------------------------------------
 
-const COMMAND_CURSOR = 'c1.';
-/** The base64url text of a longest entry name: `entryNameChars` UTF-16 units of up to 3 UTF-8 bytes each, no padding (the file route's own bound). */
-const NAME_CURSOR_CHARS = Math.ceil((OPENSPEC_LIMITS.entryNameChars * 3 * 4) / 3);
-const COMMAND_CURSOR_MAX = COMMAND_CURSOR.length + NAME_CURSOR_CHARS;
-const commandCursor = (lastName: string): string => COMMAND_CURSOR + Buffer.from(lastName, 'utf8').toString('base64url');
-function parseCommandCursor(cursor: string | null): { ok: true; after: string | null } | { ok: false } {
-  if (cursor === null) return { ok: true, after: null };
-  if (!cursor.startsWith(COMMAND_CURSOR) || cursor.length > COMMAND_CURSOR_MAX) return { ok: false };
-  const encoded = cursor.slice(COMMAND_CURSOR.length);
-  if (!/^[A-Za-z0-9_-]+$/.test(encoded)) return { ok: false };
-  const name = Buffer.from(encoded, 'base64url').toString('utf8');
-  return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
-}
 /**
- * A file listing shown because the command's own files were refused pages under the command's continuations: the next request makes the
- * check again, and goes on after the same name whichever way it is then answered. Both forms hold the same name.
+ * The command route orders its pages by the same rule as the file route, so its continuations hold the same place under a prefix of their
+ * own. A file listing shown because the command's own files were refused goes on under the command's form: the next request makes the
+ * check again, and continues at the same place whichever way it is then answered.
  */
-const listCursorOf = (cursor: string | null): string | null => (cursor === null ? null : `c:${cursor.slice(COMMAND_CURSOR.length)}`);
+const COMMAND_CURSOR = 'c1.';
+const listCursorOf = (cursor: string): string => `c:${cursor.slice(COMMAND_CURSOR.length)}`;
+function parseCommandCursor(cursor: string | null): { ok: true; after: ActivePlace | null } | { ok: false } {
+  if (cursor === null) return { ok: true, after: null };
+  const after = cursor.startsWith(COMMAND_CURSOR) ? activePlaceOf(listCursorOf(cursor)) : null;
+  return after !== null && isSafeEntryName(after.name) ? { ok: true, after } : { ok: false };
+}
+/** Null for a place no command page could go on from. */
 function commandCursorOf(listCursor: string): string | null {
   const cursor = COMMAND_CURSOR + listCursor.slice(2);
-  return isListCursor(listCursor) && listCursor[0] === 'c' && parseCommandCursor(cursor).ok ? cursor : null;
+  return listCursor.startsWith('c:') && parseCommandCursor(cursor).ok ? cursor : null;
 }
 /**
  * A file continuation after a failed probe or a command refusal during listing. It holds the reason and, only for a
@@ -294,8 +291,8 @@ function commandCursorOf(listCursor: string): string | null {
 const FALLBACK_CURSOR = 'f1.';
 const fallbackCursor = (reason: RouteReason | VersionCheckFailure, inner: string, version: string | null = null): string =>
   `${FALLBACK_CURSOR}${reason}.${version === null ? '' : `${version}.`}${inner}`;
-/** The longest continuation a request may carry: the file route's own (a longest name, `a:`/`c:` and base64url) inside the longest fallback wrapping; the command's is shorter. */
-const CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map(reason => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + 2 + NAME_CURSOR_CHARS;
+/** The longest continuation a request may carry: the file route's own (`LIST_CURSOR_MAX`) inside the longest fallback wrapping; the command's is shorter. */
+const CURSOR_MAX = FALLBACK_CURSOR.length + Math.max(...[...ROUTE_REASONS, ...VERSION_CHECK_FAILURES].map(reason => reason.length)) + 1 + PLAIN_VERSION_MAX_CHARS + 1 + LIST_CURSOR_MAX;
 function parseFallbackCursor(cursor: string): { reason: RouteReason | VersionCheckFailure; inner: string; version: string | null } | null {
   if (!cursor.startsWith(FALLBACK_CURSOR)) return null;
   const rest = cursor.slice(FALLBACK_CURSOR.length);
@@ -311,7 +308,6 @@ function parseFallbackCursor(cursor: string): { reason: RouteReason | VersionChe
   if (reason !== 'version-not-tested' || !isPlainVersion(version)) return null;
   return { reason, inner: payload.slice(separator + 1), version };
 }
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 // ---------------------------------------------------------------------------------------------
 // The facade
@@ -623,18 +619,19 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     } catch { return { documents: [], gaps: [{ reason: 'file-unreadable' }] }; }
   }
 
-  async function loadChange(root: ConfinedRoot, scope: Scope, identity: ChangeIdentity, signal: AbortSignal, acc: ChosenRoute): Promise<Loaded> {
+  /** `listed`: for a row of a list, whose request has chosen its route already and which shows no documents. */
+  async function loadChange(root: ConfinedRoot, scope: Scope, identity: ChangeIdentity, signal: AbortSignal, acc: ChosenRoute, listed?: RouteChoice): Promise<Loaded> {
     const archived = identity.archive !== null;
     // The route comes first, so that every early answer states the route the read really had.
-    const choice = await chooseRoute(root, signal);
+    const choice = listed ?? await chooseRoute(root, signal);
     if (choice.failure && scope.store !== null) return refuse('conflict');
     acc.route = choice.route;
     acc.failure = choice.failure;
     let route = choice.route;
     const extra: ReasonCode[] = choice.failure ? [choice.failure] : [];
-    const listed = await listNames(scope.root, archived);
-    if ('unreadable' in listed) return { route, reading: emptyReading(identity, [listed.unreadable]), completeness: completenessOf(extra, [listed.unreadable]), scope };
-    if (!listed.names.includes(archived ? identity.archive! : identity.name)) return refuse('not-found');
+    const onDisk = await listNames(scope.root, archived);
+    if ('unreadable' in onDisk) return { route, reading: emptyReading(identity, [onDisk.unreadable]), completeness: completenessOf(extra, [onDisk.unreadable]), scope };
+    if (!onDisk.names.includes(archived ? identity.archive! : identity.name)) return refuse('not-found');
 
     if (choice.use === 'command' && !archived && isOpenSpecName(identity.name)) {
       const readScope = { root: scope.root, store: scope.store, signal };
@@ -653,7 +650,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       if (status.ok && apply.ok) {
         let reading = mapCommandReading(identity, status.value, apply.value);
         reading = await enrich(scope, identity, reading, apply.value.progress, signal);
-        const docs = await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
+        const docs = listed ? { documents: [], gaps: [] } : await documentsOf(scope, identity, { status: status.value, taskFiles: reading.taskFiles });
         reading = { ...reading, documents: docs.documents, gaps: gapsOf([...reading.gaps, ...docs.gaps]) };
         return { route, reading, completeness: completenessOf(reading.gaps.map(gap => gap.reason)), scope };
       }
@@ -724,7 +721,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   }
 
   /** `resumeAfter` makes a continuation from the last summary kept; only the command route's own paging can do that. */
-  function fitChanges(base: Omit<ChangesReply, 'changes'>, changes: ChangeSummary[], resumeAfter?: (last: ChangeSummary) => string): ChangesReply {
+  function fitChanges(base: Omit<ChangesReply, 'changes'>, changes: ChangeSummary[], resumeAfter?: (last: ChangeSummary) => string | null): ChangesReply {
     // The store list is bounded like everything else: at most half the budget, the rest is for the changes.
     let head = base;
     let storesCut = false;
@@ -750,32 +747,35 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
   const originFor = (scope: Scope): ChangeIdentity['origin'] => (scope.store === null ? { kind: 'worktree' } : { kind: 'store', storeId: scope.store });
 
   /** Summaries from the file route for one root, sanitised. */
-  async function fileSummaries(scope: Scope, archived: boolean, cursor: string | null): Promise<{ summaries: ChangeSummary[]; next: string | null; reasons: ReasonCode[] }> {
+  async function fileSummaries(scope: Scope, archived: boolean, cursor: string | null): Promise<{ summaries: ChangeSummary[]; after: Map<ChangeSummary, string>; next: string | null; reasons: ReasonCode[] }> {
     // A continuation the file route did not give (or one for the other listing) is refused here, not answered with a page from the start.
     if (cursor !== null && (!isListCursor(cursor) || cursor[0] !== (archived ? 'a' : 'c'))) return refuse('invalid');
     const listing = await files.listChanges(scope.root, { archived, cursor });
     const reasons: ReasonCode[] = [...listing.completeness.reasons];
     if (!listing.completeness.complete && reasons.length === 0) reasons.push('bound-reached');
     const summaries: ChangeSummary[] = [];
+    const after = new Map<ChangeSummary, string>();
     // A page never holds more than the contract allows, whatever the file route hands over; the surplus is a stated bound, not a silent cut.
     const cap = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
     const surplus = listing.changes.length > cap;
     if (surplus) reasons.push('bound-reached');
-    for (const summary of surplus ? listing.changes.slice(0, cap) : listing.changes) {
+    for (const [index, summary] of (surplus ? listing.changes.slice(0, cap) : listing.changes).entries()) {
       const { name, archive } = summary.identity;
       const identity: ChangeIdentity = { origin: originFor(scope), name, archive };
       if (!isChangeIdentity(identity) || !isSafeEntryName(name) || (archive !== null && !isSafeEntryName(archive)) || (archive !== null) !== archived) { reasons.push('path-refused'); continue; }
       const clean = cleanSummary(identity, summary);
       summaries.push(clean);
+      const place = listing.after?.[index];
+      if (isListCursor(place)) after.set(clean, place);
       // A summary that is itself partial makes the page partial.
       for (const gap of clean.gaps) reasons.push(gap.reason);
     }
-    const next = !surplus && listing.next !== null && isOpaque(listing.next, 1024) ? listing.next : null;
-    return { summaries, next, reasons };
+    const next = !surplus && listing.next !== null && isOpaque(listing.next, LIST_CURSOR_MAX) ? listing.next : null;
+    return { summaries, after, next, reasons };
   }
 
   type Page = { ok: true; next: string | null; reasons: ReasonCode[] } | { ok: false; result: Failed } | { ok: false; refused: Gap } | { ok: false; badCursor: true };
-  /** How far a page of the command route has come: the last name it dealt with, and whether names follow it. */
+  /** How far a page of the command route has come: the continuation after the last change it dealt with, and whether changes follow it. */
   interface Progress { after: string; more: boolean }
   type Row = { summary: ChangeSummary } | { gone: true } | { conflict: Failed };
   /** Changes of a page read at the same time: as many as the runner has places for. */
@@ -786,7 +786,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
    * files of every change passed the check. Otherwise the service's own listing gives the names and each change of the page is asked for by
    * itself: a change that did not pass is read through the files, and no other change loses the command for it.
    */
-  async function commandPage(scope: Scope, cursor: string | null, signal: AbortSignal, out: ChangeSummary[], progressed: (progress: Progress) => void): Promise<Page> {
+  async function commandPage(scope: Scope, cursor: string | null, signal: AbortSignal, out: ChangeSummary[], places: Map<ChangeSummary, string>, progressed: (progress: Progress) => void): Promise<Page> {
     const parsed = parseCommandCursor(cursor);
     if (!parsed.ok) return { ok: false, badCursor: true };
     const readScope = { root: scope.root, store: scope.store, signal };
@@ -828,11 +828,10 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       names = [...new Set(list.value.map(row => row.name))]
         .filter(name => { const ok = isSafeEntryName(name) && known.has(name); if (!ok) reasons.push('reply-unusable'); return ok; });
     }
-    // The command's order is replaced by a fixed one so a continuation is stable.
-    const rows = [...names].sort(byCodeUnit);
-    const start = parsed.after === null ? 0 : rows.findIndex(name => name > parsed.after!);
-    const slice = start < 0 ? [] : rows.slice(start, start + OPENSPEC_LIMITS.activeChangesPerPage);
-    const more = start >= 0 && start + slice.length < rows.length;
+    // The command's order is replaced by the service's own, the same on both routes.
+    const page = await recentPage(scope.root, names, parsed.after, () => live(signal));
+    // Every name passed `isSafeEntryName`, so the place after it is one the command route accepts back.
+    const slice = page.rows.map(row => ({ name: row.name, after: commandCursorOf(row.after)! }));
 
     const readRow = async (name: string): Promise<Row> => {
       const identity: ChangeIdentity = { origin: originFor(scope), name, archive: null };
@@ -862,26 +861,73 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     for (let at = 0; at < slice.length; at += ROWS_AT_ONCE) {
       live(signal);
       const together = slice.slice(at, at + ROWS_AT_ONCE);
-      const running = together.map(readRow);
+      const running = together.map(row => readRow(row.name));
       const ended = Promise.allSettled(running);
       try {
         // Taken in the page's order, each as soon as it is there: a timer that ends in between keeps those before it.
-        for (const [index, name] of together.entries()) {
+        for (const [index, { after }] of together.entries()) {
           const row = await running[index]!;
           live(signal);
           if ('conflict' in row) return { ok: false, result: row.conflict };
           if ('gone' in row) reasons.push('reply-unusable');
           else {
-            out.push(row.summary);
+            out.push(row.summary); places.set(row.summary, after);
             // One change whose apply failed, or whose files were not all read, makes the page incomplete.
             for (const gap of row.summary.gaps) reasons.push(gap.reason);
           }
-          progressed({ after: name, more: more || at + index + 1 < slice.length });
+          progressed({ after, more: page.more || at + index + 1 < slice.length });
         }
       } finally { await ended; }
     }
-    const last = slice[slice.length - 1];
-    return { ok: true, next: more && last !== undefined ? commandCursor(last) : null, reasons };
+    return { ok: true, next: page.more ? slice[slice.length - 1]?.after ?? null : null, reasons };
+  }
+
+  /**
+   * The changes of one name in this root: the active one, then archived ones, newest first, at most a page. It costs the read of those
+   * changes: the active one is read and checked like a single change, so no command that reads every change is run for it.
+   */
+  async function namedPage(root: ConfinedRoot, scope: Scope, named: string, choice: RouteChoice, signal: AbortSignal, acc: ChosenRoute, out: ChangeSummary[]): Promise<{ route: RouteInfo; completeness: Completeness }> {
+    let route = choice.route;
+    const reasons: ReasonCode[] = choice.failure ? [choice.failure] : [];
+    const parts: Completeness[] = [];
+    const foldersOf = async (archived: boolean): Promise<string[]> => {
+      const listed = await scope.root.list(archived ? 'changes/archive' : 'changes');
+      if (listed.state === 'missing') return [];
+      if (listed.state === 'not-read') { reasons.push(listed.reason); return []; }
+      const own = listed.entries.filter(({ name }) => isSafeEntryName(name) && (archived ? !name.startsWith('.') && archiveChangeName(name) === named : name === named && name !== 'archive'));
+      if (own.some(entry => entry.kind === 'link')) reasons.push('file-linked');
+      const found = own.filter(entry => entry.kind === 'directory').map(entry => entry.name);
+      // A listing that left entries out may have left one of this name out; the one active change of a name is found or not.
+      if (!listed.complete && (archived || found.length === 0)) reasons.push('bound-reached');
+      return found;
+    };
+    if ((await foldersOf(false)).length > 0) {
+      try {
+        const loaded = await loadChange(root, scope, { origin: originFor(scope), name: named, archive: null }, signal, acc, choice);
+        live(signal);
+        route = loaded.route;
+        parts.push(loaded.completeness);
+        out.push(summaryOf(loaded.reading));
+      } catch (error) {
+        // Gone since it was listed, most likely into the archive, which is listed next.
+        if (!(error instanceof Refusal) || error.code !== 'not-found') throw error;
+      }
+    }
+    const entries = (await foldersOf(true)).sort(byArchiveDate);
+    const room = OPENSPEC_LIMITS.activeChangesPerPage - out.length;
+    if (entries.length > room) reasons.push('bound-reached');
+    for (const archive of entries.slice(0, room)) {
+      live(signal);
+      const identity: ChangeIdentity = { origin: originFor(scope), name: named, archive };
+      const facts = await files.readChange(scope.root, identity);
+      live(signal);
+      if (facts === null) { reasons.push('path-refused'); continue; }
+      const summary = summaryOf(cleanReading(identity, facts.reading, []));
+      out.push(summary);
+      reasons.push(...summary.gaps.map(gap => gap.reason));
+      if (route.kind === 'command') { route = { ...route, limitedToDefaultSchema: true }; reasons.push('archived-from-files'); }
+    }
+    return { route, completeness: completenessOf(reasons, ...parts) };
   }
 
   async function doChanges(request: ChangesRequest): Promise<ChangesReply> {
@@ -897,15 +943,16 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const archived = request.archived === true;
     const cursor = request.cursor ?? null;
     const acc: ChosenRoute & { stores: StoreList | null; summaries: ChangeSummary[]; scope: Scope | null; progress: Progress | null } = { route: null, stores: null, summaries: [], scope: null, progress: null };
-    const afterSummary = (last: ChangeSummary): string => commandCursor(last.identity.name);
+    const places = new Map<ChangeSummary, string>();
+    const afterSummary = (last: ChangeSummary): string | null => places.get(last) ?? null;
     // A page the timer cut goes on after the last change it dealt with. One that got to none has no place to go on from: it is only incomplete.
     const timedOut = (): ChangesReply => fitChanges({
       route: acc.route ?? fileRoute('command-disabled'), root: { state: 'ready', token: acc.scope?.root.token ?? root.token },
-      stores: acc.stores ?? { state: 'unavailable', reason: 'request-timed-out' }, next: acc.progress?.more ? commandCursor(acc.progress.after) : null,
+      stores: acc.stores ?? { state: 'unavailable', reason: 'request-timed-out' }, next: acc.progress?.more ? acc.progress.after : null,
       completeness: completenessOf(acc.failure ? [acc.failure, 'request-timed-out'] : ['request-timed-out'], acc.summaries.flatMap(summary => summary.gaps.map(gap => gap.reason))),
     }, acc.summaries, acc.progress ? afterSummary : undefined);
 
-    const key = JSON.stringify(['changes', root.token, request.store ?? null, archived, cursor]);
+    const key = JSON.stringify(['changes', root.token, request.store ?? null, archived, cursor, request.named ?? null]);
     const run = async (signal: AbortSignal): Promise<ChangesReply> => {
       const resumed = cursor !== null ? parseFallbackCursor(cursor) : null;
       if (cursor !== null && cursor.startsWith(FALLBACK_CURSOR) && resumed === null) return refuse('invalid');
@@ -937,6 +984,11 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
       }
       acc.scope = scope;
 
+      if (request.named !== undefined) {
+        const page = await namedPage(root, scope, request.named, choice, signal, acc, acc.summaries);
+        return fitChanges({ route: page.route, root: { state: 'ready', token: rootToken }, stores, next: null, completeness: page.completeness }, acc.summaries);
+      }
+
       let next: string | null = null;
       let pagedByCommand = false;
       if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
@@ -947,14 +999,15 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next, route.version);
       } else if (choice.use === 'command' && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');
-        const page = await commandPage(scope, cursor, signal, acc.summaries, progress => { acc.progress = progress; });
+        const page = await commandPage(scope, cursor, signal, acc.summaries, places, progress => { acc.progress = progress; });
         if ('badCursor' in page) return refuse('conflict');
         if (page.ok) { next = page.next; reasons.push(...page.reasons); pagedByCommand = true; }
         else if ('refused' in page) {
           // No command was started for this root: its changes are shown from the files, limited to the default schema and never as complete.
           route = { ...route, limitedToDefaultSchema: true };
-          const listing = await fileSummaries(scope, false, listCursorOf(cursor));
+          const listing = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...listing.summaries); reasons.push(page.refused.reason, ...listing.reasons);
+          for (const [summary, after] of listing.after) { const place = commandCursorOf(after); if (place !== null) places.set(summary, place); }
           next = listing.next === null ? null : commandCursorOf(listing.next);
           if (listing.next !== null && next === null) reasons.push('bound-reached');
           pagedByCommand = true;
