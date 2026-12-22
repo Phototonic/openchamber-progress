@@ -7,7 +7,7 @@ import { LIMITS } from '../../shared/progress.ts';
 import { beadsGraphBody, beadsRootsBody, parseHealth } from '../../ui/shared/adapter.ts';
 import { readBeadsGraph, readBeadsRoots } from '../../ui/shared/source.ts';
 import { BeadsKeys, beadsTree, groupNodes, markOfNode, nameOf, type BeadsTree } from '../../ui/shared/beads.ts';
-import { beadsStrings, failureText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
+import { beadsStrings, failureText, heldText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
 import { HEALTH } from './fixtures.ts';
 import { internalCopy } from './interface-copy.ts';
 import { NOW, RELEASE_CUSTOM, STORE_ID, beadsWorld, manyRows, releaseRows, row, value, type Row } from './beads-fixture.ts';
@@ -74,10 +74,11 @@ test('what finishing an issue releases is claimed only where nothing else holds 
 test('a waiting issue names its blocker, the ancestor it comes through, a gate and awaited children', () => {
   const tree = treeOf(releaseRows(), 'app-10'), say = (id: string) => stateSentence(at(tree, id), tree, 'en');
   assert.equal(say('app-14'), 'Waiting for Store changes made without a connection');
-  assert.equal(say('app-15'), 'Waiting for Store changes made without a connection, through Send saved changes');
-  assert.equal(waitRest(at(tree, 'app-15'), tree, 'en'), 'through Send saved changes');
+  assert.equal(say('app-15'), 'Its parent Send saved changes is waiting for Store changes made without a connection');
+  assert.equal(stateWord(at(tree, 'app-15'), tree, 'en', true), 'Its parent is waiting for Store changes made without a connection');
+  assert.equal(waitRest(at(tree, 'app-15'), 'en'), null);
   assert.equal(say('app-18'), 'Waiting for Show when the app is offline; Waiting for Move the test servers');
-  assert.equal(waitRest(at(tree, 'app-18'), tree, 'en'), 'and 1 more');
+  assert.equal(waitRest(at(tree, 'app-18'), 'en'), 'and 1 more');
   assert.equal(say('app-19'), 'Waiting for all issues in Send saved changes');
   assert.match(say('app-20'), /^Waiting for a person: Approve the release/);
   assert.match(say('app-23'), /^Deferred until .*2027$/);
@@ -217,4 +218,13 @@ test('the words are plain, and the same places are filled in every language', ()
     assert.ok(problem.text.length < 170, `${reason} ${locale}`);
     assert.deepEqual(internalCopy(`${problem.text} ${problem.detail ?? ''}`), [], `${reason} ${locale}`);
   }
+});
+
+test('a wait that comes from above says which issue is held back, and never that a parent "is timer is over"', () => {
+  const tree = treeOf(releaseRows(), 'app-10'), node = at(tree, 'app-15');
+  const timer = { kind: 'gate', issue: 'app-24', gate: 'timer', expired: true, through: 'app-14' } as never;
+  assert.equal(heldText(node, timer, tree, 'en'), 'Its parent Send saved changes is waiting for a timer: Approve the release');
+  const deep = { ...node, path: ['app-14', 'app-13'] };
+  assert.match(heldText(deep, timer, tree, 'en'), /^Send saved changes above it is waiting/);
+  for (const locale of LOCALES) assert.ok(heldText(node, timer, tree, locale).includes('Send saved changes'), locale);
 });

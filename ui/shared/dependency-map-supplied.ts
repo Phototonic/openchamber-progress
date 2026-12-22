@@ -19,9 +19,11 @@ export interface SuppliedMapCard {
   word: string;
   /**
    * The line under the state: `named` is shown only when it fits, else `counted`; without `named` the line is `counted`, shortened
-   * by the card. Null for a card without one.
+   * by the card. A `spare` line gives its place to a state that needs it. Null for a card without one.
    */
-  after: { named: string | null; counted: string } | null;
+  after: { named: string | null; counted: string; spare?: boolean } | null;
+  /** The state is a sentence: it takes a second line where the card has one, before it is shortened. */
+  wraps?: boolean;
   /** The accessible name: full name, state and everything the visible lines may shorten. */
   name: string;
   /** Map-local ids of every prerequisite: one arrow each, settled or not. */
@@ -180,6 +182,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     node.type = 'button';
     Object.assign(node.dataset, { task: id, x: String(slot.x), y: String(slot.y), mark: card.mark, card: card.kind });
     if (card.outside) node.dataset.outside = '';
+    if (card.wraps) node.dataset.wraps = '';
     if (selected === id) node.setAttribute('aria-current', 'true');
     const rel = selected ? upstream.has(id) ? 'upstream' : downstream.has(id) ? 'downstream' : null : null;
     if (rel) node.dataset.related = rel;
@@ -193,6 +196,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
       node.dataset.after = '';
       const line = testid(el('span', 'ap-map-card-prerequisite', card.after.named ?? card.after.counted), `map-card-after-${id}`);
       line.setAttribute('aria-hidden', 'true');
+      if (card.after.spare) line.dataset.spare = '';
       if (card.after.named) { line.dataset.named = ''; line.dataset.counted = card.after.counted; }
       node.append(line);
     }
@@ -221,6 +225,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values(), !!(v.panel && chosen));
   whenAttached(viewport, () => {
     fitPrerequisites(world);
+    fitReasons(world);
     restoreCanvas(viewport, b, before, v.frame);
     v.onCanvas(viewport);
   });
@@ -260,6 +265,18 @@ function legend(input: NonNullable<SuppliedMapModel['legend']>) {
     svg.append(line); item.append(svg, el('span', '', text)); list.append(item);
   }
   return list;
+}
+
+/** Title, state and line together have four text lines: with a full title and a line below, a long state gets that line's place or stays on one. */
+function fitReasons(root: HTMLElement) {
+  const full = [...root.querySelectorAll<HTMLElement>('.ap-map-card[data-wraps][data-after]')].filter(card => {
+    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part)!; return Math.round(box.clientHeight / parseFloat(getComputedStyle(box).lineHeight)); };
+    return lines('.ap-map-card-title') > 1 && lines('.ap-map-card-word') > 1;
+  });
+  for (const card of full) {
+    const line = card.querySelector<HTMLElement>('.ap-map-card-prerequisite[data-spare]');
+    if (line) { line.remove(); delete card.dataset.after; } else delete card.dataset.wraps;
+  }
 }
 
 /** A named prerequisite line wider than its card shows the count instead. Read once the card is laid out. */

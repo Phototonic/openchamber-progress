@@ -13,7 +13,7 @@ const doneOpen = new Set<string>();
 /** The lines under a title. The state word is left out where the section already says all of it. */
 function linesOf(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): string[] {
   const { locale } = slot, tree = slot.epic.tree!, word = stateWord(node, tree, locale);
-  const state = word === bsay(GROUP_KEY[group], locale) ? null : listOf([word, waitRest(node, tree, locale) ?? ''].filter(Boolean), locale);
+  const state = word === bsay(GROUP_KEY[group], locale) ? null : listOf([word, waitRest(node, locale) ?? ''].filter(Boolean), locale);
   // A wait that comes from the issue this one is in names that issue already.
   const wait = node.readiness?.state === 'waiting' ? node.readiness.waits[0] : undefined, named = !!wait && 'through' in wait && wait.through !== null && wait.through === node.path.at(-1);
   const path = named ? null : pathText(node, tree), assignee = node.issue?.assignee?.text;

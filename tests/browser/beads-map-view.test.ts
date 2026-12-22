@@ -26,8 +26,9 @@ test('a card says the state the issue came with, in the words of List', () => {
   const says = (title: string) => { const card = by(title); return [card.mark, card.word, card.after?.counted ?? null]; };
   assert.deepEqual(says('Store changes made without a connection'), ['ready', 'Ready', 'Releases 2']);
   assert.deepEqual(says('Send saved changes'), ['waiting', 'Waiting for Store changes made without a connection', null]);
-  assert.deepEqual(says('Send in the order they were made').slice(0, 2), ['waiting', 'Waiting for Store changes made without a connection']);
-  assert.match(says('Send in the order they were made')[2]!, /through Send saved changes/);
+  assert.deepEqual(says('Send in the order they were made').slice(0, 2), ['waiting', 'Its parent is waiting for Store changes made without a connection']);
+  assert.match(by('Send in the order they were made').name, /Its parent Send saved changes is waiting for Store changes/, 'the accessible name names the parent');
+  assert.deepEqual([by('Test on a slow connection').after, by('Settle two changes to the same note').after.spare], [{ named: null, counted: 'and 1 more' }, true], 'how many more is never given up for a longer reason');
   assert.deepEqual(says('Shorten the welcome tour').slice(0, 1), ['waiting']);
   assert.equal(says('Check the wording with support')[1], 'review', 'a state of the project’s own keeps its name');
   assert.deepEqual([by('Approve the release').outside, by('Send saved changes').outside, by('Offline mode')], [true, false, undefined], 'the opened epic is the map, not a card on it');

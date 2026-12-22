@@ -9,8 +9,8 @@ import { statusMark } from './primitives.ts';
 
 interface Line { id: string | null; text: string; notes: (string | null)[] }
 
-function waitLine(wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): Line {
-  const notes = [throughText(wait, tree, locale)];
+function waitLine(node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): Line {
+  const notes = [throughText(node, wait, tree, locale)];
   switch (wait.kind) {
     case 'deferred': return { id: null, text: waitText(wait, tree, locale), notes };
     case 'parent': return { id: wait.through, text: nameOf(tree, wait.through), notes: [bsay('noteParent', locale)] };
@@ -58,7 +58,7 @@ export function issueDetails(node: BeadsNode, tree: BeadsTree, locale: Interface
 
   const state = node.readiness, waits = state?.state === 'waiting' ? state.waits : [];
   const plain = (id: string, notes: (string | null)[] = []): Line => ({ id, text: nameOf(tree, id), notes });
-  section('sectionWaiting', waits.map(wait => waitLine(wait, tree, locale)), 'beads-waits', state?.state === 'waiting' ? state.waitsOmitted : 0);
+  section('sectionWaiting', waits.map(wait => waitLine(node, wait, tree, locale)), 'beads-waits', state?.state === 'waiting' ? state.waitsOmitted : 0);
   const releases = tree.releases(node.id), also = tree.alsoHolds(node.id);
   section('sectionReleases', releases.map(id => plain(id)), 'beads-releases');
   section('sectionAlso', also.map(id => plain(id)), 'beads-also');

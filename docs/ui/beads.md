@@ -37,7 +37,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 
 - A row has the title, how many issues are ready and how many are done. Finished epics are folded and read only when opened. Issues outside any epic are counted in one line, so a project of single tasks never looks empty.
 - The header has the epic's state only when it says more than its counts: waiting, on hold, done, unknown or a state of the project's own. An epic that is ready goes without saying.
-- The reading line says which `bd` read it, whether it came from the main checkout or another listed folder, when, and **Refresh**.
+- The line above the epics says which `bd` read them, whether from the main checkout or another listed folder, when, and has **Refresh**. On the wide board that one Refresh reads the list and the open epic, and the epic shows its own age only when it differs by a minute or more. On the rail and the narrow board an open epic has its own age and Refresh, with **All epics** beside them. A reason that both share is said once.
 - Each reason has one short sentence that says what to do. Rare ones share a sentence, and their exact cause is behind the ⓘ.
 
 ## List
@@ -51,12 +51,13 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 - One card for each issue with its state as icon and word. Arrows go from what comes first to what waits for it. Nesting is the line **In …** and never an arrow. Related and discovered-from links are in the details only.
 - An issue outside the epic, shown because it holds something back, has a dashed card and says **Outside this epic**. Something Beads does not list, or that is in another project, has such a card too.
 - A link that counts only after a failure is dashed, and one that waits for the issues in another issue is dotted. Both are named below the map when they are on it, and in the details.
+- A long reason takes a second line on its card before it is shortened. It takes the place of the line below it, unless that line says how many more waits there are. The accessible name and the details always say all of it.
 - Cards without an arrow stand in rows below the linked ones, so a flat epic does not become one tall column.
 - Map and List share the selected issue. When the issues wait for each other in a circle, Map says so and offers List.
 
 ## Waiting and releasing
 
-- A waiting issue names what holds it. A wait it has from the issue it belongs to says **through …**; a gate says whether a person, a timer or a condition is needed; a wait for the issues in another issue says so, because that issue itself may already be closed.
+- A waiting issue names what holds it. A wait it has from an issue above it says that this one is held back: **Its parent … is waiting for …**; a gate says whether a person, a timer or a condition is needed; a wait for the issues in another issue says so, because that issue itself may already be closed.
 - One link can give two waits for the same issue (the issue and those in it). Never key a wait by its issue id alone.
 - **Finishing this releases** is said only when nothing else holds the other issue, or anything it belongs to, in what was read. Otherwise the issue is under **Also waiting for this**.
 - An unknown state says why in one sentence. It is never shown as ready or waiting.

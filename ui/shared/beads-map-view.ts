@@ -17,14 +17,14 @@ export function registerBeadsMap(next: SuppliedMapRenderer): void { renderer = n
 const styleOf = (arrow: BeadsArrow): SuppliedArrow | null => arrow.role === 'conditional' ? 'conditional' : arrow.role === 'waits-for' ? 'children' : null;
 
 function card(node: BeadsNode, tree: BeadsTree, requires: string[], locale: InterfaceLanguage): SuppliedMapCard {
-  const word = stateWord(node, tree, locale), state = node.readiness?.state, path = pathText(node, tree);
+  const word = stateWord(node, tree, locale, true), state = node.readiness?.state, path = pathText(node, tree);
   const count = state === 'closed' ? 0 : tree.releases(node.id).length;
   // One line under the state: the rest of the waits, else what finishing it releases, else where it belongs.
   const outside = node.outside && !node.missing ? bsay('outside', locale) : null;
-  const line = waitRest(node, tree, locale) ?? (count ? bsay('releasesCount', locale, { n: count }) : outside ?? (path ? bsay('inParent', locale, { name: path }) : null));
+  const more = waitRest(node, locale), line = more ?? (count ? bsay('releasesCount', locale, { n: count }) : outside ?? (path ? bsay('inParent', locale, { name: path }) : null));
   return {
     id: node.key, kind: node.missing ? 'missing' : 'issue', title: nodeName(node), mark: markOfNode(node), word,
-    after: line === null ? null : { named: null, counted: line },
+    after: line === null ? null : { named: null, counted: line, ...(more === null ? { spare: true } : {}) }, wraps: state === 'waiting',
     name: sentences([nodeName(node), stateSentence(node, tree, locale), outside ?? '', count ? releasesText(node, tree, locale)! : '', path ? bsay('inParent', locale, { name: path }) : ''], locale),
     requires, settled: state === 'closed', skipped: false, outside: node.outside,
   };

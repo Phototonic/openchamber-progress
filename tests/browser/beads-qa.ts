@@ -39,6 +39,8 @@ const { state } = page;
 const say = (text: string) => { page.phase = text; };
 const done = (what: string) => { checks.push(`${page.phase}: ${what}`); };
 const idle = () => page.wait(`!d.querySelector('[data-testid$="-refresh"][aria-busy="true"]')`, 'the read is over');
+/** One Refresh on the page: beside the list on the wide board, in the epic's header elsewhere. */
+const again = () => hook(page.placement === 'board' ? 'beads-epics-refresh' : 'beads-epic-refresh');
 async function open(at: Case, epic = EPIC) { await page.fresh(at); await page.openEntry(); await page.openEpic(epic); }
 
 async function flow() {
@@ -56,6 +58,9 @@ async function flow() {
     assert.deepEqual(await page.texts(hook('beads-epic-row')), ['Offline mode 2 ready 1/13 done', 'Faster search 1 ready 0/2 done'], `${page.phase}: epics with what can be picked up`);
     assert.match(await page.text(hook('beads-loose')) ?? '', /^3 issues outside any epic/, page.phase);
     await page.click(hook('beads-finished-toggle'), `d.querySelectorAll('[data-testid="beads-epic-row"]').length===3`);
+    await page.click(hook('beads-finished-toggle'), `!d.querySelector('[data-testid="beads-finished"]').open`);
+    await page.click(hook('beads-epics-refresh')); await idle();
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-finished"]').open`), false, `${page.phase}: a folded group stays folded`);
     await page.openEpic(EPIC);
     if (at.placement !== 'board') assert.match((await page.focused()).name, /Offline mode/, `${page.phase}: focus is on the epic`);
     assert.equal(await page.text(hook('beads-epic-counts')), '2 ready 1/13 done', page.phase);
@@ -73,25 +78,28 @@ async function flow() {
     assert.match((await page.focused()).name, /^Store changes made without a connection/, `${page.phase}: the link leads to the issue`);
 
     // Refresh: the same epic, issue, place and focus.
-    await page.guest(`d.querySelector('[data-testid="beads-epic-refresh"]').focus();return 1`);
+    await page.guest(`d.querySelector(${js(again())}).focus();return 1`);
     const before = await page.guest<number[]>(`return [w.scrollY,...[...d.querySelectorAll('.ap-detail,.ap-plan-list')].map(n=>n.scrollTop)]`);
     await page.press('Enter'); await idle();
     await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>n.textContent.includes('read again'))`, 'the end of the read is spoken');
-    assert.equal((await page.focused()).id, 'beads-epic-refresh', `${page.phase}: focus stays on Refresh`);
+    assert.equal((await page.focused()).id, page.placement === 'board' ? 'beads-epics-refresh' : 'beads-epic-refresh', `${page.phase}: focus stays on Refresh`);
     assert.deepEqual(await page.guest(`return [w.scrollY,...[...d.querySelectorAll('.ap-detail,.ap-plan-list')].map(n=>n.scrollTop)]`), before, `${page.phase}: nothing scrolls`);
     assert.equal(await page.guest(`return d.querySelector(${js(store)}).getAttribute('aria-expanded')`), 'true', `${page.phase}: the open issue stays open`);
 
+    assert.equal(await page.guest(`return d.querySelectorAll('[data-testid$="-refresh"]').length`), 1, `${page.phase}: one Refresh`);
+
     // A read that fails in passing leaves everything where it is, with the reason above it.
     state.world = release({ store: { state: 'refused', reason: 'store-changing', version: null } });
-    await page.click(hook('beads-epic-refresh')); await page.exists(hook('beads-problem')); await idle();
+    await page.click(again()); await page.exists(hook('beads-problem')); await idle();
+    assert.equal((await page.texts(hook('beads-problem'))).length, 1, `${page.phase}: a reason is said once`);
     assert.equal(await page.guest(`return d.querySelector(${js(store)}).getAttribute('aria-expanded')`), 'true', `${page.phase}: the last reading stays`);
     // The open issue got another id.
     state.world = release({}, releaseRows().map(item => item.id === 'app-12' ? { ...row('app-92', item.title, { parent: EPIC, links: { blocks: 'app-11' } }) } : item));
-    await page.click(hook('beads-epic-refresh')); await page.exists(hook('beads-selection-gone')); await idle();
+    await page.click(again()); await page.exists(hook('beads-selection-gone')); await idle();
     assert.equal(await page.present(hook('beads-details')), false, page.phase);
     // Other data under the same folder.
     state.world = release({ id: { ...STORE_ID, token: 'B'.repeat(43) } });
-    await page.click(hook('beads-epic-refresh')); await page.exists(hook('beads-replaced')); await page.exists(hook('beads-epic-row'));
+    await page.click(again()); await page.exists(hook('beads-replaced')); await page.exists(hook('beads-epic-row'));
     assert.equal(await page.present(hook('beads-epic-header')), false, `${page.phase}: back on the list`);
 
     // Nothing is read by itself.
@@ -172,7 +180,7 @@ async function map() {
     await page.guest(`d.querySelector('.ap-map-card[data-task=${js(drawn.cards[STORE]!.key)}]').focus();return 1`);
     // A Refresh keeps the selected card, focus and the place of the map.
     const stood = await page.guest<string>(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`);
-    await page.guest(`d.querySelector('[data-testid="beads-epic-refresh"]').click();return 1`); await idle();
+    await page.guest(`d.querySelector(${js(again())}).click();return 1`); await idle();
     assert.equal((await page.focused()).key, drawn.cards[STORE]!.key, `${page.phase}: focus stays on the card`);
     assert.equal(await page.guest(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`), stood, `${page.phase}: the map does not move`);
     await page.press('Escape');
@@ -234,6 +242,9 @@ async function fit() {
     await page.openEpic(EPIC); await page.exists('.ap-map-card');
     await check('Map');
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
+    const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"]')].filter(n=>{const word=n.querySelector('.ap-map-card-word');
+      const free=!n.querySelector('.ap-map-card-prerequisite')||n.querySelector('.ap-map-card-title').clientHeight<30;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
+    assert.deepEqual(cut, [], `${page.phase}: a reason uses its second line before it is cut`);
     const key = (await page.keyOf(LONG.slice(0, 20)))!;
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`);
     await page.exists(hook('map-inspector')); await check('Map with details');
@@ -270,6 +281,28 @@ async function fit() {
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`); await page.exists(hook('map-inspector')); await sleep(200); await page.shot(`${name}-map-selected`);
     await page.view('list'); await sleep(200); await page.shot(`${name}-list-selected`);
     await page.click(page.row(key)); await page.guest('w.scrollTo(0,0);return 1'); await sleep(200); await page.shot(`${name}-list`);
+  }
+  // What a reader meets when there is nothing, or not everything, to show.
+  const single = [row('one-1', 'Update the licence year'), row('one-2', 'Answer the open questions')];
+  const states: [string, ReturnType<typeof beadsWorld>, string | null, string | null][] = [
+    ['no-beads', release({ store: { state: 'none' } }), null, null],
+    ['no-epics', beadsWorld(single), null, null],
+    ['bd-not-tested', release({ store: { state: 'refused', reason: 'version-not-tested', version: '1.9.7' } }), null, null],
+    ['data-elsewhere', release({ store: { state: 'refused', reason: 'store-outside-projects', version: null } }), null, null],
+    ['data-in-main-checkout', release({ location: 'main-checkout' }), null, null],
+    ['states-not-proven', release({ reasons: ['request-timed-out'] }), EPIC, null],
+    ['more-epics-than-shown', release({ reasons: ['too-many-roots'] }), null, null],
+    ['unknown-state', release(), EPIC, 'Go back to the old sync'],
+  ];
+  for (const [index, [name, world, epic, title]] of states.entries()) for (const at of [{ placement: 'rail', width: 380, height: 620, dark: index % 2 === 0 }, { placement: 'board', width: 1360, height: 620 }] as Case[]) {
+    say(`pictures ${name} ${at.placement}`);
+    state.world = world;
+    await page.fresh(at); await page.openEntry();
+    if (epic) { await page.openEpic(epic); await page.view('list'); }
+    if (title) { await page.click(page.row((await page.keyOf(title))!), `!!d.querySelector('[data-testid="beads-details"]')`); await page.exists(hook('beads-why')); }
+    await sleep(200);
+    assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
+    await page.shot(`state-${name}-${at.placement}-${at.dark ? 'dark' : 'light'}`);
   }
 }
 

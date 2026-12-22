@@ -277,6 +277,17 @@ test('the wide board shows the list beside the epic; elsewhere one part at a tim
   assert.deepEqual([narrow.reading.checked, narrow.state.back], [false, 1]);
 });
 
+test('on the wide board one Refresh reads the list and the open epic, and says once what came of it', async () => {
+  const f = fixture({ surface: 'page' }); (await f.open()).calls.select('app-14');
+  f.slot().calls.refreshList();
+  assert.deepEqual([f.take('roots').length, f.take('graph').length], [2, 2]);
+  await f.answer('roots', ok(world().roots())); await f.answer('graph', ok(world().graph(EPIC)));
+  assert.deepEqual([f.slot().epic.selected, f.state.announced], ['app-14', ['Beads issues read again']]);
+  const rail = fixture(); await rail.open();
+  rail.slot().calls.refresh();
+  assert.deepEqual([rail.take('roots').length, rail.take('graph').length], [1, 2], 'elsewhere only what is shown is read');
+});
+
 test('nothing is read on a timer, and a paint reads nothing', async () => {
   const f = fixture(); await f.open();
   const sent = f.pending.length;

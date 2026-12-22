@@ -3,7 +3,7 @@
 import { mountSelect, type SelectOption } from '@openchamber/sdk/ui';
 import type { BeadsRoot, BeadsRootsReply, BeadsStore } from '../../shared/beads.ts';
 import { builtInStatus, nodeName, type BeadsTree } from './beads.ts';
-import { ageText, bsay, colon, failureText, issueCount, listOf, looseText, problemsOf, sentences, stateSentence, stateWord, unknownText, waitRest } from './beads-copy.ts';
+import { ageText, bsay, colon, failureText, listOf, looseText, problemsOf, sentences, stateSentence, stateWord, unknownText, waitRest } from './beads-copy.ts';
 import type { BeadsSlot, EpicSlot, Held } from './beads-shell.ts';
 import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import { absoluteTime } from './format.ts';
@@ -32,18 +32,18 @@ function readingTime(at: number, locale: InterfaceLanguage): HTMLElement {
   return time;
 }
 
-/** Who read it, from where, when, and Refresh. */
-function readingLine(where: 'epics' | 'epic', read: Held<{ store: BeadsStore }>, shownAt: number, locale: InterfaceLanguage, refresh: () => void): HTMLElement {
+/** When it was read, and Refresh. The list also says who read it and from where; it holds for the epic too. */
+function readingLine(where: 'epics' | 'epic', read: Held<{ store: BeadsStore }>, busy: boolean, shownAt: number, locale: InterfaceLanguage, refresh: () => void): HTMLElement {
   const line = testid(el('div', 'ap-meta ap-bd-reading'), `beads-${where}-reading`);
   const store = read.reply?.store;
-  if (store?.state === 'ready') {
+  if (where === 'epics' && store?.state === 'ready') {
     line.append(el('span', '', bsay('readBy', locale, { v: store.version })));
     if (store.location !== 'project') line.append(testid(el('span', '', bsay(store.location === 'main-checkout' ? 'fromMain' : 'fromListed', locale)), 'beads-location'));
   }
   if (shownAt) line.append(readingTime(shownAt, locale));
   const again = testid(el('button', 'ap-link', bsay('refresh', locale)), `beads-${where}-refresh`);
   again.type = 'button';
-  if (read.busy) again.setAttribute('aria-busy', 'true');
+  if (busy) again.setAttribute('aria-busy', 'true');
   again.addEventListener('click', refresh);
   line.append(again);
   return line;
@@ -96,17 +96,19 @@ function rows(roots: readonly BeadsRoot[], slot: BeadsSlot, label: string): HTML
   return list;
 }
 
-const finishedClosed = new WeakSet<Held<BeadsRootsReply>>();
+/** Finished epics were read and folded again by the reader; the next reading starts afresh. */
+let finishedFolded = false;
 function finishedGroup(slot: BeadsSlot): HTMLElement {
   const { locale, finished } = slot, roots = finished?.reply?.roots ?? null, label = bsay('finishedEpics', locale);
   const fold = testid(el('details', 'ap-fold ap-bd-fold'), 'beads-finished');
-  fold.open = !!finished && !finishedClosed.has(finished);
+  if (!finished) finishedFolded = false;
+  fold.open = !!finished && !finishedFolded;
   const summary = testid(el('summary', 'ap-pgroup-h'), 'beads-finished-toggle');
   summary.append(icon('chevron-down'), el('span', '', roots ? `${label} · ${roots.length}` : label));
   fold.append(summary);
   fold.addEventListener('toggle', () => {
     if (!finished) { if (fold.open) slot.calls.openFinished(); }
-    else if (fold.open) finishedClosed.delete(finished); else finishedClosed.add(finished);
+    else finishedFolded = !fold.open;
   });
   if (finished) {
     fold.append(...problems('finished', finished, locale));
@@ -150,7 +152,7 @@ function renderEpics(slot: BeadsSlot): HTMLElement {
   const reply = epics.reply;
   if (slot.replaced) box.append(note('beads-replaced', bsay('replaced', locale)));
   if (!reply && epics.busy && !epics.failed) { box.append(loadingBlock(locale)); return box; }
-  box.append(readingLine('epics', epics, epics.at, locale, slot.calls.refreshList), ...problems('epics', epics, locale));
+  box.append(readingLine('epics', epics, epics.busy || (placement === 'board' && !!slot.epic?.read.busy), epics.at, locale, slot.calls.refreshList), ...problems('epics', epics, locale));
   if (reply?.store.state !== 'ready' || reply.loose === null) return box;
   if (reply.roots.length) {
     const group = el('section', 'ap-pgroup ap-pgroup-box');
@@ -213,17 +215,25 @@ function renderHeader(slot: EpicSlot): HTMLElement {
     top.append(line);
   }
   head.append(top);
-  const rest = tree && (waitRest(tree.root, tree, locale) ?? unknownText(tree.root, tree, locale));
+  const rest = tree && (waitRest(tree.root, locale) ?? unknownText(tree.root, tree, locale));
   if (rest) head.append(testid(el('p', 'ap-note', rest), 'beads-epic-rest'));
-  const line = readingLine('epic', epic.read, epic.treeAt, locale, slot.calls.refresh);
   if (placement !== 'board') {
+    const line = readingLine('epic', epic.read, epic.read.busy, epic.treeAt, locale, slot.calls.refresh);
     const all = testid(el('button', 'ap-link', bsay('allEpics', locale)), 'beads-all-epics');
     all.type = 'button';
     all.addEventListener('click', slot.calls.epics);
     line.append(all);
+    markLineStarts(line);
+    head.append(line);
+  } else if (tree && Math.abs(slot.epics.at - epic.treeAt) >= 60_000) {
+    // Refresh beside the list reads both. Only an epic that is older or newer than the list says its own age.
+    const line = testid(el('div', 'ap-meta ap-bd-reading'), 'beads-epic-reading');
+    line.append(readingTime(epic.treeAt, locale));
+    head.append(line);
   }
-  markLineStarts(line);
-  head.append(line, ...problems(epic.key, epic.read, locale));
+  // What the list beside it says already is not said twice.
+  const said = new Set(placement === 'board' ? problems('epics', slot.epics, locale).map(line => line.textContent) : []);
+  head.append(...problems(epic.key, epic.read, locale).filter(line => !said.has(line.textContent)));
   if (epic.gone) head.append(note('beads-epic-gone', bsay('rootGone', locale)));
   if (epic.lost) head.append(note('beads-selection-gone', bsay('selectedGone', locale)));
   if (!tree && epic.read.busy && !epic.gone) head.append(loadingBlock(locale));
@@ -260,4 +270,4 @@ export const EPICS_VIEW_CSS = `
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"]`)}
 `;
 
-export const epicsView = { renderEpics, renderHeader, renderEmpty, issueCount };
+export const epicsView = { renderEpics, renderHeader, renderEmpty };

@@ -86,7 +86,10 @@ export interface BeadsViewModule {
 
 export const BEADS_CSS = `
 .ap-beads{display:flex;flex-direction:column;gap:12px;min-width:0}
-.ap-surface-panel .ap-beads{margin-top:4px}
+/* Back and the heading share a line: an epic's own heading follows. */
+.ap-surface-panel[data-beads]{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:6px}
+.ap-surface-panel[data-beads]>.ap-beads{grid-column:1/-1;margin-top:4px}
+.ap-surface-panel[data-beads]>.ap-h{margin:0}
 .ap-board.ap-beads-board>.ap-plan-list.ap-beads-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 .ap-board.ap-beads-board .ap-beads-empty{min-height:8rem}
 .ap-beads .ap-surface-view-switch{width:100%}
@@ -319,8 +322,15 @@ export class BeadsReading {
       : bsay(reply?.store.state === 'none' ? 'none' : epic?.gone ? 'rootGone' : epic?.lost ? 'selectedGone' : 'refreshed', locale));
   }
 
-  refresh(): void { if (this.epic) this.reread(() => { this.readEpic(this.epic!, true); mapView.refreshed?.(); }); else this.refreshList(); }
-  refreshList(): void { this.reread(() => { this.replaced = false; this.readRoots(false, true); if (this.finished) this.readRoots(true); }); }
+  /** On the wide board one Refresh, beside the list, reads the list and the open epic. */
+  refresh(): void { if (this.epic && this.placement !== 'board') this.reread(() => { this.readEpic(this.epic!, true); mapView.refreshed?.(); }); else this.refreshList(); }
+  refreshList(): void { this.reread(() => { 
+      const beside = this.placement === 'board' ? this.epic : null;
+      this.replaced = false;
+      this.readRoots(false, !beside);
+      if (this.finished) this.readRoots(true);
+      if (beside) { this.readEpic(beside, true); mapView.refreshed?.(); }
+    }); }
   private reread(run: () => void): void {
     if (this.disposed || !this.open || this.scopeProblem === 'removed') return;
     if (this.scopeProblem !== null) this.settleScope();
