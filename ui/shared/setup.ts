@@ -14,6 +14,7 @@ import { MANAGED_MIGRATION_STEPS, type ManagedFreshStepProgress, type ManagedFre
 import type { ManagedDelivery, ManagedFreshReview } from '../../shared/progress.ts';
 import { StepDriver, canAbandon, type SetupStepDriver, currentProgress, freshStepGroups, isFreshProgress, isFreshReview, managedStepCall, nextAction, progressFamily, type StepAction, type StepFamily, type StepStop } from './setup-steps.ts';
 import { ensureSetupStyle } from './setup-style.ts';
+import { retireStorage, storageSection } from './storage-care.ts';
 
 export type SetupPhase = 'unconfigured' | 'recovery' | 'reload-required' | 'removed' | 'disabled' | 'installed';
 
@@ -651,6 +652,8 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     if (guide) disclosure.append(guide);
   } else for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
   details.append(disclosure);
+  const storage = slim && info.verified && !unfinished ? storageSection(vc, info.reportingIdentity?.storeId) : null;
+  if (storage) wrap.append(storage);
   wrap.append(details);
   return wrap;
 }
@@ -661,7 +664,7 @@ let stepView: Host<unknown> | null = null;
 let stepDriver: SetupStepDriver | null = null;
 let setupVisit = 0;
 /** Called on panel close, visibility loss or disposal, without waiting for the next paint. */
-export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); }
+export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); retireStorage(); }
 /** Alert keys already announced in this frame, so a full repaint does not repeat them. */
 const announced = new Set<string>();
 /** Host account, surface, session and directory; null while hidden. A change retires the driver. */

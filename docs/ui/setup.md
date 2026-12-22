@@ -47,6 +47,16 @@ Setup copy must also keep these limits clear:
 
 Cancel first owns confirmation focus, if the opener still had focus. Space toggles the acknowledgement, Enter confirms, Escape or Cancel returns to the opener. After a confirmed result focus returns to the opener, or to the Setup heading (`setup-status-heading`) if the opener is gone. Focus the person moved is never taken back.
 
+### Storage
+
+A verified managed Setup of a service with [`storageCare:1`](../contracts.md#storage-care-storagecare1) shows **Storage** (`setup-storage`, `ui/shared/storage-care.ts`) above Details: the size of the database, how much can be freed, **Compact**, and the clean-up backups with date and size.
+
+- **Reads.** One read per visit to Setup, and one with every action. Nothing is read while Setup is closed or hidden. Only a running compaction is read again, twice a second.
+- **Compact** (`storage-compact`) appears when there is something to free. Its confirmation says that history is kept, that reporting pauses briefly and that it is best done while no agents work. During it, this frame's passive status reads wait.
+- **Results** come through one polite live region (`storage-status`). Each refusal says why and that nothing was changed. Only the reply to the request itself can refuse it; a failed later read is no answer. When the result cannot be known (no answer, `unknown`, or a service that started again), the text says that the database is either as before or compacted. The request is never repeated, only read again. A result from before this visit is not shown.
+- **Backups.** The note says that they can still contain deleted plans. **Remove** and **Remove all** always ask first and say that it cannot be undone. Only names from the shown list are sent. The list read afterwards decides what the result says.
+- **Focus.** A confirmation focuses Cancel. Escape or Cancel returns to the opener. After an action focus goes to the Storage heading (`storage-heading`).
+
 ## Step-by-step setup and migration
 
 `managedMigrationSteps: 1` (wire 1) and `managedFreshSteps: 1` (wire 2) are negotiated separately. Both use one driver, one card and at most one request in flight.

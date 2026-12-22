@@ -78,6 +78,8 @@ export interface ViewContext<U> {
   planActivity: (plan: PlanView) => PlanActivityView | null;
   setup: Loadable<SetupView> | null;
   requestSetup: () => void;
+  /** Runs Setup work outside `runSetup`; this frame's status reads wait until it has settled. */
+  holdSetup: <T>(run: () => Promise<T>) => Promise<T>;
   runSetup: (action: SetupAction, targets: SetupTargets | null, confirmed: boolean, expected?: string, current?: () => boolean) => Promise<SetupResult>;
   storage: HostClient['storage'];
   identity: string;
