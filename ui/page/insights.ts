@@ -98,6 +98,7 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) =
   }
   const controls = el('div', 'ap-row');
   if (insightPage.rows?.includes(null)) recovers(button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline'), {
+    waiting: root => root.querySelector<HTMLElement>('.ap-insights [data-testid="state-loading"]'),
     heading: root => root.querySelector('.ap-insights [data-testid="state-loading"]') ? null : root.querySelector<HTMLElement>('[data-testid="insights-heading"]'),
     notice: recoveredNotice(vc),
   });

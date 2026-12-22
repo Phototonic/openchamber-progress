@@ -14,7 +14,8 @@ import type { ItemView } from './model.ts';
 import { partRecovery } from './notices.ts';
 
 /** Only a current map is a recovery: while it updates, or once it is unavailable, there is nothing to announce. */
-const MAP_RECOVERY = { ...partRecovery, heading: (root: HTMLElement) => root.querySelector('[data-testid="map-region"][data-current="true"]') ? partRecovery.heading!(root) : null };
+const MAP_RECOVERY = { ...partRecovery, waiting: (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="map-state"][data-state="loading"]'),
+  heading: (root: HTMLElement) => root.querySelector('[data-testid="map-region"][data-current="true"]') ? partRecovery.heading!(root) : null };
 
 /** One frame's plan drawing on its canvas. */
 export function createPlanPaint(canvas: MapCanvas) {
