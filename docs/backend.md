@@ -96,7 +96,9 @@ each present journal/WAL/SHM must retain their expected type and privacy.
 Database and sidecar hard links are refused on all platforms; POSIX also
 requires the current owner and 0700/0600 modes. Windows checks native path
 identity and links, not POSIX mode or UID. The database header is rechecked
-without reopening SQLite. A refusal withholds writes and retires the connection
+on disk by a separate short SQLite connection, because the page cache of the
+cached one can hide a changed header (see "Opening Store files"). A refusal
+withholds writes and retires the connection
 on read; it is not evidence that existing plans disappeared. An otherwise
 valid replacement directory or database retires the old generation and
 requires a fresh Store admission. Sidecar appearance or disappearance alone
@@ -1173,6 +1175,33 @@ claim, reapply pruned task changes or infer success from an older claim hash.
 Conflicts remain visible and require an intentional fresh operation. See
 [the handoff contract](contracts.md#optional-authored-child-handoff) for retention,
 mixed-writer and independent claim/acceptance/task semantics.
+
+## Opening Store files
+
+Only SQLite may open the Store database or its `-journal`, `-wal` and `-shm`
+files. Do not open them with `node:fs`, not even to read, copy, hash or sync them.
+On POSIX, closing any descriptor of a file drops every lock the process holds on
+it, in all threads, whatever mode it was opened in. Another process can then
+write in the middle of an open transaction, which can damage the database.
+SQLite keeps account of its own descriptors, so opening and closing further
+SQLite connections is safe. `lstat` and `realpath` open no descriptor and are
+safe too.
+
+- `admitStoreFilesystem` checks type, links, privacy and identity with `lstat`,
+  refuses a file shorter than 512 bytes (the smallest SQLite page) as `corrupt`,
+  and lets SQLite compare the 16 header bytes through a read-only `immutable=1`
+  connection. That connection takes no lock, ignores sidecars, writes nothing and
+  reads the header from disk. It decides nothing but the header.
+- `openStore` compares the identity of the folder and the file again after SQLite
+  opened the path, before the first use.
+- `createFresh` reserves the file with an exclusive create and closes that
+  descriptor before SQLite opens the file. SQLite's commit syncs the file; the
+  parent folder is synced afterwards.
+- Code that reads a file chosen by a request (document capture, OpenSpec reading)
+  refuses the name of a Store file (`isStoreFile`) before opening it.
+
+`tests/backend/store-lock-safety.test.ts` checks the locks from a second process
+and lists the source files that may open files at all.
 
 ## Storage and document consistency
 

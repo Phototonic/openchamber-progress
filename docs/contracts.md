@@ -612,6 +612,10 @@ storage or exports. They do not establish plan identity, assignment, progress or
 resource state. Only explicit activation of an admitted web address asks the
 host to open it; the guest does not look up or fetch linked resources.
 
+Only SQLite opens the Store database and its sidecar files. A direct file open
+of them, even a read, can drop SQLite's locks when it closes and let another
+process damage the Store. See "Opening Store files" in `docs/backend.md`.
+
 ## Reporting participation
 
 Tool registration and guidance do not guarantee that an agent reports progress.
