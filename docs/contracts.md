@@ -1941,10 +1941,21 @@ folders are separate and unchanged: those hold only a link and no copied data.
 
 - **Source.** Opened for reading only, never locked, never followed through a
   link. Each file is opened without following links and must be a regular file.
+- **A `bd` that writes meanwhile.** On Linux and macOS an open file never stops
+  it. On Windows `bd` cannot replace a manifest while anyone has it open: it tries
+  again for about ten seconds and then its command fails. So a manifest is read
+  whole and closed at once, before any other look at the store, once for each time
+  the store is copied. That normally takes under a millisecond, but it is not
+  nothing: a collision stays possible on Windows, though none was seen in 600
+  writes during constant copying. The other files may stay open while they are
+  copied; `bd` writes and collects past them.
 - **What is copied.** From `noms` and `noms/oldgen` only: `manifest`, table files
   and the journal (32 characters of `0-9a-v`) and archives (the same with
   `.darc`). `LOCK`, `journal.idx` and the `nbs_*` leftovers of a killed `bd` are
-  known and skipped. Any other name is `store-layout-unknown`.
+  known and skipped. So are the files `.DS_Store` and `._*` (at most 255
+  characters) that macOS adds: they are not part of the mark but count as entries,
+  and a link of such a name is `store-linked`, a folder `store-layout-unknown`.
+  Any other name is `store-layout-unknown`.
 - **What is written instead.** A `metadata.json` rebuilt from the checked values,
   an empty `config.yaml` and a neutral `repo_state.json`. The project's `.env`,
   `config.yaml`, hooks, formulas, redirect and remotes are never copied, because
@@ -2006,8 +2017,11 @@ bd --readonly blocked --json
 bd --readonly statuses --json
 ```
 
-The reads of one copy run one after another, because each `bd` takes an exclusive
-lock on it.
+The reads of one copy run one after another on every system, also when several
+requests share it. Each `bd` takes an exclusive lock on the copy, so a second one
+gains nothing, and on Windows it can fail: while one `bd` makes its settings file in
+the copy's home, another cannot open that file and then reports that there is no
+database.
 
 The environment is built from nothing: `BEADS_DIR` is the copy, the home, working
 and temporary folders are the run folder's, and `BEADS_ENVIRONMENT` turns metrics

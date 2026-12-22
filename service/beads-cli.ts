@@ -171,8 +171,8 @@ export function createBeadsCommands(options: BeadsCommandsOptions = {}): BeadsCo
   // ---- The reads ------------------------------------------------------------------------------
 
   /**
-   * One after the other: every bd takes an exclusive lock on the copy, so a second one only waits for the first and longer than
-   * needed. The list comes first, because without it the others say nothing.
+   * One after the other, and never two at once in one copy: every bd takes an exclusive lock on it, so a second one would only
+   * wait, and on Windows it can fail (see docs/contracts.md). The list comes first, because without it the others say nothing.
    */
   async function readAll(bd: CheckedBd, copy: BeadsFolderSource, signal: AbortSignal): Promise<BeadsRead> {
     const reasons: BeadsReason[] = [];

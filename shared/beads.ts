@@ -70,8 +70,10 @@ export const BEADS_RUN_FOLDER = {
 } as const;
 /** The only names copied from `noms` and `noms/oldgen`: the manifest, table files, archives and the journal (32 characters). */
 export const isBeadsStoreFileName = (name: unknown): name is string => typeof name === 'string' && /^(?:manifest|[0-9a-v]{32}(?:\.darc)?)$/.test(name);
-/** Known names that are left behind: the lock, the rebuildable journal index and what a killed bd leaves. Any other name is `store-layout-unknown`. */
-export const isBeadsSkippedFileName = (name: unknown): name is string => typeof name === 'string' && /^(?:LOCK|journal\.idx|nbs_[a-z]{1,16}_\d{1,20})$/.test(name);
+/** What macOS leaves in a folder: Finder's settings, and the attributes of a file on a volume that cannot hold them. */
+export const isMacStrayFileName = (name: unknown): name is string => typeof name === 'string' && /^(?:\.DS_Store|\._[^/\\\x00-\x1f]{1,253})$/.test(name);
+/** Known names that are left behind: the lock, the rebuildable journal index, what a killed bd leaves and what macOS adds. Any other name is `store-layout-unknown`. */
+export const isBeadsSkippedFileName = (name: unknown): name is string => isMacStrayFileName(name) || (typeof name === 'string' && /^(?:LOCK|journal\.idx|nbs_[a-z]{1,16}_\d{1,20})$/.test(name));
 
 // ---------------------------------------------------------------------------------------------
 // Reasons and refusals. Fixed codes, never bd's or the system's message (those carry paths).

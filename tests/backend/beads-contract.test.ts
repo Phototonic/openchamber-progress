@@ -288,8 +288,8 @@ test('the metadata file decides what may be read, and names that could be paths 
   assert.equal(isBeadsDatabaseName('demo_x-1') && isBeadsProjectId(meta.project_id), true);
   for (const name of ['manifest', 'v'.repeat(32), `${'0'.repeat(32)}.darc`]) assert.equal(isBeadsStoreFileName(name), true, name);
   for (const name of ['LOCK', 'journal.idx', 'w'.repeat(32), 'v'.repeat(31), `${'v'.repeat(32)}\n`, '../manifest', '.env', 'config.yaml', 'nbs_manifest_309253591']) assert.equal(isBeadsStoreFileName(name), false, name);
-  for (const name of ['LOCK', 'journal.idx', 'nbs_manifest_309253591']) assert.equal(isBeadsSkippedFileName(name), true, name);
-  for (const name of ['manifest', 'nbs_', 'hooks', 'LOCK2']) assert.equal(isBeadsSkippedFileName(name), false, name);
+  for (const name of ['LOCK', 'journal.idx', 'nbs_manifest_309253591', '.DS_Store', '._manifest', '._.DS_Store', `._${'v'.repeat(253)}`]) assert.equal(isBeadsSkippedFileName(name), true, name);
+  for (const name of ['manifest', 'nbs_', 'hooks', 'LOCK2', '._', '.DS_Store2', '.ds_store', '.env', '._a/b', '._a\\b', '._a\n', `._${'v'.repeat(254)}`]) assert.equal(isBeadsSkippedFileName(name), false, name);
 });
 
 const STORE = { token: 't'.repeat(43), projectId: '00000000-0000-4000-8000-000000000001', database: 'tb' };

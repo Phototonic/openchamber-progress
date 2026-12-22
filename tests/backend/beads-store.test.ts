@@ -8,6 +8,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createBeadsStores, type BeadsStoreSearch, type FoundBeadsStore } from '../../service/beads-store.ts';
+import type { FsDialect } from '../../service/openspec-root.ts';
 import { BEADS_LIMITS, isBeadsStoreId, type BeadsStoreReason } from '../../shared/beads.ts';
 import { DATA_FILES, JOURNAL, METADATA, OLD_TABLE, TABLE, WindowsFs, fault, nomsOf, plantStore, snapshot, watchedDialect } from './beads-fixture.ts';
 
@@ -145,6 +146,30 @@ test('known leftovers are skipped whatever they are, any other name is an unknow
   assert.equal(await reasonOf(young), 'readable', 'a store without an old generation');
 });
 
+test('files that macOS leaves beside the data are skipped, and only files', { skip: skipWindows }, async () => {
+  const dir = project(), noms = nomsOf(dir);
+  const markOf = async (dialect?: FsDialect): Promise<string> => { const mark = await (await ready(createBeadsStores({ dialect }).find({ directory: dir }))).mark(); assert.ok(mark.ok, JSON.stringify(mark)); return mark.mark; };
+  const first = await markOf();
+  const strays = ['.DS_Store', '._manifest', `._${JOURNAL}`, path.join('oldgen', '.DS_Store'), path.join('oldgen', '._manifest')];
+  for (const stray of strays) writeFileSync(path.join(noms, stray), 'synthetic');
+  assert.equal(await markOf(), first);
+  // A file system may list names without their kind.
+  const unnamed = watchedDialect({ entries: async function* (_directory, entries) { for await (const entry of entries()) yield { ...entry, kind: 'unknown' as const }; } });
+  assert.equal(await markOf(unnamed), first);
+  assert.equal(unnamed.opened.some(file => /DS_Store|\._/.test(file)), false);
+
+  for (const stray of strays) for (const [what, plant, reason] of [
+    ['folder', (file: string) => mkdirSync(file), 'store-layout-unknown'], ['pipe', (file: string) => { execFileSync('mkfifo', [file]); }, 'store-layout-unknown'],
+    ['link', (file: string) => symlinkSync('/etc/hostname', file), 'store-linked'],
+  ] as const) {
+    const other = project();
+    plant(path.join(nomsOf(other), stray));
+    assert.equal(await reasonOf(other), reason, `${what} ${stray}`);
+    const search = await ready(createBeadsStores({ dialect: watchedDialect({ entries: async function* (_directory, entries) { for await (const entry of entries()) yield { ...entry, kind: 'unknown' as const }; } }) }).find({ directory: other }));
+    assert.deepEqual(await search.mark(), { ok: false, reason }, `${what} ${stray} of a kind not listed`);
+  }
+});
+
 test('tracked files without data are a store that was not created here', { skip: skipWindows }, async () => {
   const dir = project({ data: false });
   assert.equal(await reasonOf(dir), 'store-not-created');
@@ -173,6 +198,10 @@ test('size and file limits hold before anything is copied', { skip: skipWindows 
   const endless = watchedDialect({ entries: async function* () { for (;;) yield { name: `nbs_manifest_${++yielded}`, kind: 'file' as const }; } });
   const store = await ready(createBeadsStores({ dialect: endless }).find({ directory: project() }));
   assert.deepEqual(await store.mark(), { ok: false, reason: 'store-too-many-files' });
+  assert.ok(yielded < 20_000);
+  yielded = 0;
+  const strays = watchedDialect({ entries: async function* () { for (;;) yield { name: `._${++yielded}`, kind: 'file' as const }; } });
+  assert.deepEqual(await (await ready(createBeadsStores({ dialect: strays }).find({ directory: project() }))).mark(), { ok: false, reason: 'store-too-many-files' });
   assert.ok(yielded < 20_000);
 });
 
@@ -455,4 +484,33 @@ test('Windows: a file that another program holds is looked at again, then the st
   assert.equal((await store.mark()).ok, true);
   w.faults.push({ op: 'lstat', match: /manifest$/, code: 'EPERM', times: 99 });
   assert.deepEqual(await store.mark(), { ok: false, reason: 'store-unreadable' });
+});
+
+test('the manifest is let go before anything else is looked at, because an open one stops bd on Windows', async () => {
+  const w = new WindowsFs(), place = 'C:\\Work\\Sample\\.beads\\embeddeddolt\\demo\\.dolt\\noms\\manifest';
+  w.plantStore('C:\\Work\\Sample');
+  let held = 0, swap = (): void => undefined;
+  const dialect: FsDialect = {
+    ...w.dialect,
+    lstat: file => { if (w.reading.some(open => open.endsWith('manifest'))) held++; return w.dialect.lstat(file); },
+    open: async file => { const handle = await w.dialect.open(file); return { ...handle, close: async () => { await handle.close(); if (file === place) swap(); } }; },
+  };
+  const store = await ready(createBeadsStores({ dialect }).find({ directory: 'C:\\Work\\Sample' }));
+  const contents = await store.contents();
+  assert.ok(contents.state === 'listed');
+  const manifests = contents.files.filter(file => file.name === 'manifest');
+  assert.equal(manifests.length, 2);
+  for (const file of manifests) {
+    const opened = await store.open(file);
+    assert.ok(opened.state === 'open');
+    assert.deepEqual([w.reading, held], [[], 0]);
+    const buffer = new Uint8Array(file.size + 1), text = DATA_FILES[file.folder === 'noms' ? 'manifest' : 'oldgen/manifest']!;
+    assert.equal(await opened.handle.read(buffer, 0), file.size);
+    assert.equal(Buffer.from(buffer.subarray(0, file.size)).toString(), text);
+    assert.deepEqual([await opened.handle.read(buffer, 4), await opened.handle.read(buffer, file.size)], [file.size - 4, 0]);
+    await opened.handle.close();
+  }
+  // What was read is still only used when the way led to the file that was listed.
+  swap = () => { w.drop(place); w.file(place, DATA_FILES.manifest!); };
+  assert.deepEqual(await store.open(manifests.find(file => file.folder === 'noms')!), { state: 'changed', otherwise: 'store-changing' });
 });

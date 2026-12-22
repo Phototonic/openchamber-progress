@@ -75,6 +75,8 @@ interface Node { kind: 'directory' | 'file' | 'link'; name: string; ino: bigint;
 /** Case-insensitive, with junctions; never answers an owner or a mode. Serves as the reader's dialect and as the copy's file system. */
 export class WindowsFs {
   readonly calls: string[] = [];
+  /** Files that are open for reading now. */
+  readonly reading: string[] = [];
   readonly faults: { op: string; match: RegExp; code: string; times: number }[] = [];
   private nodes = new Map<string, Node>();
   private next = 1n;
@@ -129,11 +131,12 @@ export class WindowsFs {
       this.note('open', file);
       // No no-follow flag on Windows: the open follows a link.
       const n = this.need(this.resolve(file, true));
+      this.reading.push(file);
       return {
         stat: async () => this.stat(n),
         read: async (buffer, position) => { this.note('read', file); const part = n.bytes.subarray(position, position + buffer.length); buffer.set(part); return part.length; },
         path: async () => null,
-        close: async () => undefined,
+        close: async () => { const at = this.reading.indexOf(file); if (at >= 0) this.reading.splice(at, 1); },
       };
     },
     entries: directory => { this.note('entries', directory); const names = this.names(directory); const kindOf = (name: string) => this.need(path.win32.join(directory, name)).kind; return (async function* () { for (const name of names) yield { name, kind: kindOf(name) }; })(); },
