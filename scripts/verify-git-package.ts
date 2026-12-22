@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
 import { RELEASE } from '../shared/release.ts';
 import {hostPackageVersion} from './host-package-version.ts';
+import { MINIMUM_HOST } from './supported-versions.ts';
 import { verifyCompanionEntry } from './companion-entry.ts';
 import { isolatedEnvironment } from '../tests/fixtures/managed.ts';
 import { writeGuestGitRemote } from '../tests/fixtures/guest-git-remote.ts';
@@ -23,7 +24,7 @@ const source='https://progress-fixture.example/Phototonic/openchamber-progress.g
 const hostModule=process.env.AGENT_PROGRESS_HOST_MODULE;
 assert.ok(hostModule&&path.isAbsolute(hostModule),'explicit isolated host install.js required');
 const openchamberVersion=hostPackageVersion(hostModule);
-assert.equal(openchamberVersion,'2.8.2','acceptance must exercise the minimum supported host');
+assert.equal(openchamberVersion,MINIMUM_HOST,'acceptance must exercise the minimum supported host');
 
 // Re-exec before importing the host: even incidental host state sees only fixture HOME/XDG.
 if(process.argv[2]!=='--worker'){

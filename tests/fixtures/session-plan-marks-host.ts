@@ -8,6 +8,7 @@ import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OpenCode } from '@opencode/client';
+import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { managedBrowser } from '../browser/managed-companion-qa.ts';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import type { Actor } from '../../shared/progress.ts';
@@ -24,7 +25,7 @@ const output = path.resolve(process.argv[2]);
 const serverEntry = path.resolve(path.dirname(moduleFile), '../../index.js');
 const hostManifest = findPackageJSON(pathToFileURL(moduleFile).href, import.meta.url);
 assert.ok(hostManifest);
-assert.equal(JSON.parse(fs.readFileSync(hostManifest, 'utf8')).version, '2.8.2');
+assert.equal(JSON.parse(fs.readFileSync(hostManifest, 'utf8')).version, MINIMUM_HOST);
 fs.mkdirSync(output, { recursive: true });
 const write = (key: string, value: unknown) => fs.writeFileSync(path.join(output, `${key}.json`), JSON.stringify(value, null, 2) + '\n');
 const id = 'agent-progress-probe';
@@ -164,7 +165,7 @@ process.exit(child.status??1);
   type HostObservation = { observed: boolean | null; evidence: string; hitTest?: string; input?: 'pointer' | 'enter' };
   const result: { pass: boolean; host: string; stage: string; checks: string[]; screenshots?: string[];
     hostLimitations: Record<'pointerHoverTooltip' | 'markActivation', HostObservation> } = {
-    pass: false, host: '2.8.2', stage: 'start', checks: [],
+    pass: false, host: MINIMUM_HOST, stage: 'start', checks: [],
     hostLimitations: {
       pointerHoverTooltip: { observed: null, evidence: 'results.json' },
       markActivation: { observed: null, evidence: 'results.json' },

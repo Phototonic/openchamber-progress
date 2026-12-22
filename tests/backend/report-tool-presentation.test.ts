@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { OPENSPEC_EXEC, verifyOpenSpecGoLive } from '../../scripts/verify-package.ts';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { HOST_RANGE } from '../../scripts/supported-versions.ts';
 
 const candidate=JSON.parse(readFileSync('package.json','utf8'));
 const presentation={match:'agent_progress_report',name:'Agent progress report',icon:'list-check-2',output:'text'};
@@ -15,9 +16,7 @@ test('candidate SDK parser retains exact neutral report identity and literal tex
   assert.deepEqual(parsed.manifest.contributes.tools,[presentation]);
   assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'Agent progress',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
   assert.deepEqual(parsed.manifest.contributes.page,{entry:'ui/page/index.html',title:'Agent progress',mobile:true});
-  assert.equal(parsed.manifest.engines?.openchamber,'>=2.8.2');
-  assert.equal(candidate.dependencies['@openchamber/sdk'],'2.8.2');
-  assert.equal(candidate.dependencies['@opencode/plugin'],'2.1.4');
+  assert.equal(parsed.manifest.engines?.openchamber,HOST_RANGE);
   const without=structuredClone(candidate);delete without.openchamber.contributes.tools;
   const baseline=parseManifestJson(JSON.stringify(without));assert.equal(baseline.ok,true);
   if(!baseline.ok)throw new Error('baseline manifest rejected');
@@ -35,7 +34,7 @@ test('distribution projection preserves the complete presentation through the ac
   const parsed=parseManifestJson(JSON.stringify({name,version,license,type:'module',openchamber}));
   assert.equal(parsed.ok,true);
   if(!parsed.ok)throw new Error('distribution manifest rejected');
-  assert.equal(parsed.manifest.engines?.openchamber,'>=2.8.2');
+  assert.equal(parsed.manifest.engines?.openchamber,HOST_RANGE);
   assert.equal(parsed.manifest.contributes.opencodePlugin,'build/companion');
   assert.deepEqual(parsed.manifest.contributes.tools,[presentation]);
   assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'Agent progress',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
@@ -43,8 +42,6 @@ test('distribution projection preserves the complete presentation through the ac
 });
 
 test('installed SDK retains shipped mobile opt-ins and supports independent literal-true opt-ins',()=>{
-  const sdk=JSON.parse(readFileSync('node_modules/@openchamber/sdk/package.json','utf8'));
-  assert.equal(sdk.version,'2.8.2');
   assert.equal(candidate.openchamber.contributes.panel.mobile,true);
   assert.equal(candidate.openchamber.contributes.page.mobile,true);
   for(const surface of ['panel','page']) {

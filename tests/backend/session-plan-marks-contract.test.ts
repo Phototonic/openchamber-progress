@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createServiceHost, isGuestApproved, requestedGuestCapabilities, SERVICE_HOST_PATH } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 import { compareSessionPlanMarks, SESSION_PLAN_MARK_LIMITS as LIMITS } from '../../service/session-plan-marks-contract.ts';
+import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { fixtureMark, MARK_OVER_CAP, MARK_PROBE_PAYLOAD, MARK_SNAPSHOTS, MARK_TIME, MARK_WINNERS } from '../fixtures/session-plan-marks.ts';
 
 function manifestPair(parse: typeof parseManifestJson) {
@@ -51,15 +52,15 @@ test('SDK derives only marks and requires approval for the expanded grant set', 
   assert.ok(isGuestApproved({ requested, granted: requested }));
 });
 
-test('OpenChamber 2.8.2 host modules enforce grant, target, removal, lifetime and budgets', { timeout: 15_000 }, async t => {
+test('the oldest supported OpenChamber host modules enforce grant, target, removal, lifetime and budgets', { timeout: 15_000 }, async t => {
   const moduleFile = process.env.AGENT_PROGRESS_HOST_MODULE;
-  if (!moduleFile) return t.skip('supply the isolated OpenChamber 2.8.2 install.js via AGENT_PROGRESS_HOST_MODULE');
+  if (!moduleFile) return t.skip(`supply the isolated OpenChamber ${MINIMUM_HOST} install.js via AGENT_PROGRESS_HOST_MODULE`);
   assert.ok(path.isAbsolute(moduleFile), 'isolated host installer path must be absolute');
   const ownerManifest = findPackageJSON(pathToFileURL(moduleFile).href, import.meta.url);
   assert.ok(ownerManifest);
   const { name, version } = JSON.parse(readFileSync(ownerManifest, 'utf8'));
   assert.equal(name, '@openchamber/web');
-  assert.equal(version, '2.8.2');
+  assert.equal(version, MINIMUM_HOST);
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (file: string) => pathToFileURL(path.join(path.dirname(moduleFile), file)).href;
   const [sdk, schemas, grant, registry, callbacks] = await Promise.all([
