@@ -18,10 +18,11 @@
 
 The [Since you last looked](document-history.md#since-you-last-looked) line can follow row 2, and [child plans](map.md#child-plans) use row 2. Failed refresh, detail, inbox, runs and history each have their own line, on closed plans too. A failure never becomes zero. Retry for the refresh is here; the rest is recovered on the rail.
 
-![Compact Work Status at 280 px in dark theme: title with position picker, the state word with the fraction and whole-plan bar, the running count and Open progress (synthetic example)](../images/design-refactor/S4/work-status-280.png)
+![Compact Work Status at 280 px in dark theme: title with position picker, the state word with the fraction and whole-plan bar, the running and Needs you counts and Open progress (synthetic example)](../images/design-refactor/S4/work-status-280.png)
 
 ## Height and refresh
 
 - The one-hour and seven-day limits are checked on the ordinary refresh, without another timer or request.
 - `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing.
+- The section copies the look of the host's own Work Status rows, in one CSS block in `style.ts`: 26 px rows, 13 px regular text, 11 px notes, a 4 px bar and small pill buttons. Colours are host tokens. Sizes are `rem`, because the host sets the frame's `rem` to its own 14 px text step, so they follow the reader's interface size. Older hosts draw plain sections and newer ones draw cards; one look serves both, with no version check and no background of our own.
 - Everything wraps at 190 px without horizontal overflow. The host owns the side gutters and scrolling, so the frame adds no inset or scrollbar gutter.
