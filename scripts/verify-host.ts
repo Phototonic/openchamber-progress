@@ -1,0 +1,203 @@
+/** Rehearses a release against released OpenChamber and OpenCode builds. Used by the Host release rehearsal workflow
+ * and by `bun run verify:host`; Linux x64 only.
+ *
+ *   verify-host.ts [--revision <commit>] [--main <commit>] [--pair minimum|newer|all] [--only <text>] [--cache <folder>] [--summary <file>]
+ *
+ * Tests a commit, never the working tree. A source commit is first promoted in a disposable clone, exactly as
+ * `scripts/promote.ts` would for a release; a commit that already tracks the outputs is tested as it is.
+ * Downloads and dependency installs come first. Everything that runs a host, OpenCode or the package itself runs
+ * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model. */
+import assert from 'node:assert/strict';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { nativeOnlyTests } from './ci-backend.ts';
+import { hostReleases, provision, type PairName, type Provisioned } from './host-releases.ts';
+import { offlineEnvironment, runOffline } from './offline.ts';
+import { revisionKind, trackedOutputs } from './revision-kind.ts';
+import { requirePinnedBun } from './toolchain.ts';
+import type { LifecycleOptions } from '../tests/fixtures/host-lifecycle.ts';
+
+const flags = new Map<string, string>();
+for (let i = 2; i < process.argv.length; i += 2) {
+  const [name, value] = [process.argv[i]!, process.argv[i + 1]];
+  if (!['--revision', '--main', '--pair', '--only', '--cache', '--summary'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
+  flags.set(name, value);
+}
+const selected = flags.get('--pair') ?? 'all', only = flags.get('--only');
+assert.ok(selected === 'all' || selected in hostReleases, '--pair is minimum, newer or all');
+const pairs = (Object.keys(hostReleases) as PairName[]).filter(name => selected === 'all' || name === selected);
+assert.ok(process.platform === 'linux' && process.arch === 'x64', 'Linux x64 required');
+requirePinnedBun();
+
+/** Backend tests that check our side of the contract against the host's own modules; without a host they skip those cases. */
+const hostModuleTests = ['openspec-grant-scope', 'session-plan-mark-publisher', 'session-plan-marks-contract', 'turn-event-ingress'];
+const probeCli = '/tmp/opencode/agent-progress-probe-cli/opencode';
+
+const repository = process.cwd(), work = mkdtempSync(path.join(tmpdir(), 'agent-progress-host-')), clone = path.join(work, 'source');
+const online: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: work, LANG: 'C.UTF-8', GIT_TERMINAL_PROMPT: '0',
+  GIT_AUTHOR_NAME: 'Release Rehearsal', GIT_AUTHOR_EMAIL: 'rehearsal@example.invalid', GIT_COMMITTER_NAME: 'Release Rehearsal', GIT_COMMITTER_EMAIL: 'rehearsal@example.invalid' };
+const run = (command: string, args: string[], cwd = clone, quiet = false): string => {
+  const result = spawnSync(command, args, { cwd, env: online, encoding: 'utf8', timeout: 600_000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', quiet ? 'ignore' : 'inherit'] });
+  if (result.status !== 0) throw new Error(`${command} ${args.slice(0, 3).join(' ')} failed\n${result.stdout ?? ''}`);
+  return result.stdout.trim();
+};
+const commit = (revision: string) => run('git', ['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`], repository);
+const node = (script: string, ...args: string[]) => ['node', '--experimental-strip-types', script, ...args];
+
+type Step = { pair: PairName | 'all'; name: string; pass: boolean; seconds: number; detail?: unknown };
+const steps: Step[] = [];
+let failedPreparation: string | undefined, tested = '', version = '', previousVersion = '';
+function step(pair: Step['pair'], name: string, body: () => unknown) {
+  if (only && !name.includes(only)) return;
+  console.log(`\n=== ${pair === 'all' ? '' : `${pair}: `}${name}`);
+  const start = Date.now();
+  let pass = true, detail: unknown;
+  // Later steps still run after a failure: one rehearsal should report everything that is wrong.
+  try { detail = body(); } catch (error) { pass = false; detail = error instanceof Error ? error.message.split('\n')[0] : 'failed'; }
+  steps.push({ pair, name, pass, seconds: Math.round((Date.now() - start) / 1000), ...(detail === undefined ? {} : { detail }) });
+  console.log(`--- ${pass ? 'passed' : 'FAILED'} in ${steps.at(-1)!.seconds}s${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`);
+}
+
+try {
+  const revision = commit(flags.get('--revision') ?? 'HEAD');
+  run('git', ['clone', '--quiet', '--shared', '--no-checkout', repository, clone], work);
+  run('git', ['remote', 'remove', 'origin']);
+  run('git', ['checkout', '--quiet', '--detach', revision]);
+  tested = revision;
+  const source = revisionKind(undefined, trackedOutputs(revision, clone)) === 'source';
+  if (source) {
+    console.log('\n=== Promote the source commit in a disposable clone');
+    run('node', ['--experimental-strip-types', 'scripts/promote.ts', commit(flags.get('--main') ?? 'refs/remotes/origin/main'), revision, 'rehearsal']);
+    run('git', ['checkout', '--quiet', 'rehearsal']);
+    tested = run('git', ['rev-parse', 'HEAD']);
+  }
+  run('bun', ['install', '--frozen-lockfile', '--ignore-scripts']);
+  version = JSON.parse(readFileSync(path.join(clone, 'package.json'), 'utf8')).version;
+
+  // The update checks start from the newest release below this version, built from its own tag.
+  const order = (value: string) => value.split('.').map(Number);
+  const below = (a: string, b: string) => { const [x, y] = [order(a), order(b)]; const i = x.findIndex((part, index) => part !== y[index]); return i >= 0 && x[i]! < y[i]!; };
+  const tags = run('git', ['tag', '--list', 'v*']).split('\n').map(tag => tag.slice(1)).filter(tag => /^\d+\.\d+\.\d+$/.test(tag) && below(tag, version));
+  if (!tags.length) throw new Error('No earlier release tag found: fetch the tags first (git fetch --tags)');
+  previousVersion = tags.reduce((newest, tag) => below(newest, tag) ? tag : newest);
+  const previous = path.join(work, 'previous');
+  // Branches, because a release tag is an object of its own that no branch of the fixture remote can point at.
+  run('git', ['branch', 'host-previous', `refs/tags/v${previousVersion}^{commit}`]);
+  run('git', ['branch', 'host-candidate', tested]);
+  run('git', ['worktree', 'add', '--quiet', previous, 'host-previous']);
+  symlinkSync(path.join(clone, 'node_modules'), path.join(previous, 'node_modules'));
+  const packaged = (folder: string, value: string) => path.join(folder, 'build/artifacts', `agent-progress-extension-${value}`);
+  for (const folder of [previous, clone]) run('node', ['--experimental-strip-types', 'scripts/package.ts'], folder);
+
+  const cache = path.resolve(flags.get('--cache') ?? path.join(work, 'downloads'));
+  const hosts = new Map<PairName, Provisioned>();
+  for (const name of pairs) {
+    console.log(`\n=== Download and unpack OpenChamber ${hostReleases[name].openchamber.version} with OpenCode ${hostReleases[name].opencode.version}`);
+    hosts.set(name, await provision(hostReleases[name], path.join(work, name), cache, online));
+  }
+
+  const offline = offlineEnvironment(path.join(work, 'offline'), { bun: process.env.BUN_BINARY ?? run('sh', ['-c', 'command -v bun']) });
+  const check = (command: string[], timeout: number, env: NodeJS.ProcessEnv = {}) => {
+    const result = runOffline(offline, command, { cwd: clone, timeout: timeout * 1000, env });
+    assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
+  };
+  /** A skipped test is a missing prerequisite here, not a pass. */
+  const nodeTests = (files: string[], timeout: number, env: NodeJS.ProcessEnv) => {
+    const result = runOffline(offline, ['node', '--experimental-strip-types', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd: clone, timeout: timeout * 1000, env, capture: true });
+    const count = (name: string) => Number(result.stdout.match(new RegExp(`^# ${name} (\\d+)$`, 'm'))?.[1] ?? NaN);
+    if (result.status !== 0 || count('skipped') !== 0) console.log(`${result.stdout}\n${result.stderr}`);
+    assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
+    assert.ok(count('pass') > 0 && count('skipped') === 0, `${count('pass')} passed, ${count('skipped')} skipped`);
+    return { passed: count('pass') };
+  };
+
+  step('all', 'package contents and packaged service', () => check(node('scripts/verify-package.ts'), 300));
+  const projection = path.join(work, 'projection');
+  step('all', 'Git distribution contents', () => { check(node('scripts/project-git-package.ts', projection), 60); });
+
+  for (const name of pairs) {
+    const pair = hostReleases[name], { hostModule, opencode } = hosts.get(name)!;
+    const env = { AGENT_PROGRESS_HOST_MODULE: hostModule, AGENT_PROGRESS_HOST_VERSION: pair.openchamber.version };
+    const candidate = packaged(clone, version);
+    step(name, 'folder and ZIP installer', () => check(node('scripts/verify-host-package.ts', candidate), 120, env));
+    step(name, 'Git installer and updater', () => {
+      if (!existsSync(projection)) check(node('scripts/project-git-package.ts', projection), 60);
+      check(node('scripts/verify-git-package.ts', projection), 180, env);
+    });
+    step(name, 'contract tests against the host modules', () => nodeTests(hostModuleTests.map(file => `tests/backend/${file}.test.ts`), 180, env));
+
+    const lifecycle = (options: Pick<LifecycleOptions, 'source'> & Partial<LifecycleOptions>) => {
+      const file = path.join(work, 'lifecycle.json');
+      rmSync(`${file}.result`, { force: true });
+      writeFileSync(file, JSON.stringify({ hostModule, opencode, hostVersion: pair.openchamber.version, opencodeVersion: pair.opencode.version,
+        candidate, repository: clone, candidateBranch: 'host-candidate', ...options } satisfies LifecycleOptions));
+      const result = runOffline(offline, node('tests/fixtures/host-lifecycle.ts', file), { cwd: clone, timeout: 300_000, capture: true });
+      if (!existsSync(`${file}.result`)) throw new Error(result.signal ? 'stopped after 300s' : `no result, exit ${result.status}`);
+      return JSON.parse(readFileSync(`${file}.result`, 'utf8')) as { pass: boolean; failedAt?: string; failure?: string; stages?: string[] };
+    };
+    const accepted = (options: Parameters<typeof lifecycle>[0]) => {
+      const { pass, failedAt, failure, stages } = lifecycle(options);
+      assert.ok(pass, `${failedAt}: ${failure}`);
+      return { stages: stages!.length };
+    };
+    const from = { previous: packaged(previous, previousVersion), previousBranch: 'host-previous' };
+    step(name, `running host: first install of ${version}`, () => accepted({ source: 'folder' }));
+    for (const source of ['folder', 'zip', 'git'] as const)
+      step(name, `running host: ${source} install of ${previousVersion}, update to ${version}, uninstall`, () => accepted({ source, ...from }));
+
+    // The checks above mean something only if they can fail: each damaged package must be refused at the expected place.
+    const damaged = (label: string, change: (folder: string) => void) => {
+      const folder = path.join(work, `damaged-${name}-${label}`);
+      cpSync(candidate, folder, { recursive: true });
+      change(folder);
+      assert.equal(spawnSync('zip', ['-q', '-X', '-r', `${folder}.zip`, '.'], { cwd: folder }).status, 0);
+      return folder;
+    };
+    step(name, 'refuses a package without its service', () => {
+      const folder = damaged('no-service', target => rmSync(path.join(target, 'build/service/main.js')));
+      const result = runOffline(offline, node('scripts/verify-host-package.ts', folder), { cwd: clone, timeout: 120_000, env, capture: true });
+      assert.notEqual(result.status, 0, 'the installer accepted a package without its service');
+      const code = result.stderr.match(/"ok":false,"code":"([\w-]+)"/)?.[1];
+      assert.ok(code, 'the refusal must come from the host installer');
+      return { refusedWith: code };
+    });
+    for (const [label, file, expected] of [['service', 'build/service/main.js', `service ${version}`], ['companion', 'build/companion/index.js', `companion ${version}`]] as const)
+      step(name, `refuses a package whose ${label} cannot start`, () => {
+        const folder = damaged(label, target => writeFileSync(path.join(target, file), "throw new Error('synthetic damage');\n"));
+        const { pass, failedAt } = lifecycle({ source: 'folder', candidate: folder });
+        assert.ok(!pass, `a package with a broken ${label} was accepted`);
+        assert.equal(failedAt, expected, 'refused at the expected place');
+        return { refusedAt: failedAt };
+      });
+
+    // `/tmp/opencode` is private to these runs, so the fixed path the native tests insist on never touches a shared one.
+    mkdirSync(path.join(offline.root, 'opencode', path.basename(path.dirname(probeCli))), { recursive: true });
+    copyFileSync(opencode, path.join(offline.root, 'opencode', path.relative('/tmp/opencode', probeCli)));
+    for (const file of nativeOnlyTests)
+      step(name, `native: ${file}`, () => nodeTests([`tests/backend/${file}`], 720, {
+        OPENCODE_BINARY: probeCli, EVIDENCE: path.join(work, `evidence-${name}`), ACTIVATION_COMPANION_ENTRY: path.join(clone, 'build/companion/index.js'),
+        PROGRESS_RESUME_PHASE: 'regression',
+        // The other profiles need a desktop session or a third-party plugin; see docs/compatibility.md.
+        SUBAGENT_ACTIVITY_PHASE: 'regression', SUBAGENT_ACTIVITY_PROFILES: 'builtin', SUBAGENT_ACTIVITY_BACKEND_ONLY: '1',
+      }));
+  }
+} catch (error) {
+  failedPreparation = error instanceof Error ? error.message : 'Preparation failed';
+  console.error(failedPreparation);
+} finally {
+  if (existsSync(clone)) spawnSync('git', ['worktree', 'prune'], { cwd: clone, stdio: 'ignore' });
+  rmSync(work, { recursive: true, force: true });
+}
+
+const pass = !failedPreparation && steps.length > 0 && steps.every(entry => entry.pass);
+// Results hold versions, step names and short outcomes only, so they can be published.
+const summary = { pass, partial: !!only, revision: tested, version, updatedFrom: previousVersion, node: process.version,
+  pairs: Object.fromEntries(pairs.map(name => [name, { openchamber: hostReleases[name].openchamber.version, opencode: hostReleases[name].opencode.version }])),
+  ...(failedPreparation ? { failedPreparation: true } : {}), steps };
+if (flags.has('--summary')) writeFileSync(flags.get('--summary')!, JSON.stringify(summary, null, 2) + '\n');
+const table = ['| Host | Check | Result | Seconds |', '| --- | --- | --- | --- |', ...steps.map(entry => `| ${entry.pair} | ${entry.name} | ${entry.pass ? 'passed' : '**FAILED**'} | ${entry.seconds} |`)].join('\n');
+console.log(`\n${table}\n\n${pass ? 'Passed' : 'FAILED'}${summary.partial ? ' (partial run, not a full rehearsal)' : ''}: ${version || 'unknown version'} at ${tested || 'unknown revision'}`);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Host release rehearsal: ${pass ? 'passed' : 'FAILED'}\n\nAgent Progress ${version} at \`${tested}\`\n\n${table}\n`);
+process.exit(pass ? 0 : 1);
