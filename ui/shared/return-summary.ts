@@ -1,5 +1,6 @@
 import { DIGEST_LIMITS } from '../../shared/change-digest.ts';
 import { LIMITS } from '../../shared/progress.ts';
+import { sameBinding } from './change-digest.ts';
 import { SeenPointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
 import type { PlanView } from './model.ts';
 import {
@@ -40,8 +41,6 @@ const hiddenPanel: ReturnSummaryPanel = {
 const hiddenViewKey = JSON.stringify(hiddenPanel.view);
 const cleanup = (plan: PlanView) => plan.cleanup?.revision ?? 0;
 const visiblePlan = (plan: PlanView) => (plan.cleanup?.state ?? 'visible') === 'visible';
-const sameBinding = (a: CheckpointIdentity['binding'], b: CheckpointIdentity['binding']) =>
-  a.sourceId === b.sourceId && a.verified === b.verified;
 
 /** Guest-only return summary; `refresh` borrows the app's list cadence, not a new timer. */
 export class ReturnSummaryController implements ReturnSummaryReading {

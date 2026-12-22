@@ -114,7 +114,8 @@ function strict(name: string, stub: object): Exports {
 /**
  * Loads `entry` (a path from the repository root) and everything it imports, as fresh module copies.
  * `internals` reads and replaces a top-level name, exported or not, in whichever loaded module declares
- * it, so a test does not care which file a function lives in.
+ * it, so a test does not care which file a function lives in. The entry's own name wins, then the
+ * repository's modules over a package's.
  */
 export function loadUi(entry: string, options: LoadOptions = {}) {
   const page = options.page ?? createPage();
@@ -170,7 +171,8 @@ export function loadUi(entry: string, options: LoadOptions = {}) {
   const owner = (name: string) => {
     const entryScope = scopes.get(entry)!;
     if (name in entryScope) return entryScope;
-    const found = [...scopes].filter(([, scope]) => name in scope);
+    const every = [...scopes].filter(([, scope]) => name in scope), own = every.filter(([file]) => !file.includes('node_modules/'));
+    const found = own.length ? own : every;
     if (found.length !== 1) throw new Error(found.length ? `${name} is declared in ${found.map(([file]) => file).join(' and ')}: read it from one with internalsOf().` : `No module loaded by ${entry} declares ${name}.`);
     return found[0]![1];
   };

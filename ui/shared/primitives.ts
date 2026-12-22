@@ -167,21 +167,6 @@ export function stateChip(options: StateChipOptions): HTMLButtonElement | HTMLSp
   return root;
 }
 
-/**
- * A labelled group around state chips (the legend and, when interactive, the filter). Its hook
- * deliberately avoids the `state-` prefix, which names read-failure states elsewhere.
- */
-export function stateChips(label: string, chips: (HTMLElement | null)[]): HTMLDivElement | null {
-  const shown = chips.filter((c): c is HTMLElement => c !== null);
-  if (!shown.length) return null;
-  const group = node('div', 'ap-state-chips');
-  group.dataset.testid = 'progress-chips';
-  group.setAttribute('role', 'group');
-  group.setAttribute('aria-label', label);
-  group.append(...shown);
-  return group;
-}
-
 export interface BarCounts { done: number; total: number; working: number; blocked: number }
 
 /**

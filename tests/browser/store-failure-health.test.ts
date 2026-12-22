@@ -269,7 +269,7 @@ test('readList classifies a configured binding failure as unavailable with ident
 });
 
 test('schema diagnostics and 503 replies render incompatible copy; host failure stays unavailable', async () => {
-  const ui=loadUi('ui/shared/components.ts'),components=ui.exports;
+  const ui=loadUi('ui/shared/notices.ts'),components=ui.exports;
   for(const [reply,kind] of [
     [response(failedHealth('schema')),'incompatible'],
     [response({error:'schema'},503),'incompatible'],

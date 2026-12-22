@@ -7,7 +7,8 @@ import { BOARD_CSS } from '../../ui/shared/board-style.ts';
 import { INBOX_CSS } from '../../ui/shared/inbox-style.ts';
 import { INTENT_CSS } from '../../ui/shared/intent.ts';
 import { COUNT_CSS } from '../../ui/shared/incomplete-counts-view.ts';
-import { beginInfoPaint, commitInfoPaint, info as paintedInfo, planDetail, retireReadingUi } from '../../ui/shared/components.ts';
+import { planDetail } from '../../ui/shared/plan-detail.ts';
+import { beginInfoPaint, commitInfoPaint, info as paintedInfo, retireReadingUi } from '../../ui/shared/reading-ui.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
 // Live window/document listeners, so retirement checks can prove nothing leaks.

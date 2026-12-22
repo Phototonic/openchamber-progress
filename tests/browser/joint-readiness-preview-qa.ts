@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises';
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
 
 const items = [
@@ -68,7 +69,7 @@ await checkReadingSurfaces(fx => {
   // Both surfaces use the same assumptions, including when switching in place.
   const mapResult = await guest(node(hook('map-preview-results') + ' [role=status]') + '.textContent');
   await click(list);
-  await wait(node('.ap-completion-preview [role=status]') + '?.textContent === ' + JSON.stringify(mapResult));
+  await wait(node('.ap-completion-preview [role=status]') + '?.textContent === ' + javascriptLiteral(mapResult));
   await click(map);
   await wait(card('C') + "?.getAttribute('aria-pressed') === 'true'");
   await click(hook('map-card-C'));
@@ -114,7 +115,7 @@ await checkReadingSurfaces(fx => {
   else fx.reportMap('P-map', { op: 'change', changes: [{ id: 'B', status: 'pending' }] });
   await wait('!' + node(hook('map-preview')) + ' && ' + node(start));
   await wait("d.activeElement.matches('.ap-map-card') && d.activeElement.tabIndex === 0 || d.activeElement.closest('[data-testid=plan-view-map]')");
-  if (frame === 'page') await wait(node(hook('map-region')) + '.dataset.revision === ' + JSON.stringify(mapRevision));
+  if (frame === 'page') await wait(node(hook('map-region')) + '.dataset.revision === ' + javascriptLiteral(mapRevision));
   await click(list);
   await wait('!' + node(toggle));
   // List's toggle is the close control: it closes the preview and focus stays on a real control.
@@ -130,7 +131,7 @@ await checkReadingSurfaces(fx => {
   {
     await previewFromMore();
     await guest(option + '.focus()');
-    await run('qa.partialPreviewRelations=' + JSON.stringify(frame));
+    await run('qa.partialPreviewRelations=' + javascriptLiteral(frame));
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'C', status: 'done' }] });
     await wait(node(hook('preview-unavailable')));
     await wait('!' + node(toggle) + ' && !' + result);

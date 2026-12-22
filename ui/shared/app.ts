@@ -22,7 +22,8 @@ import { connectHost, type HostClient, type HostReadyContext, type SessionSnapsh
 import { applyHostReady } from '@openchamber/sdk/ui';
 import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
-import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
+import { el, refreshLabels, type Env } from './components.ts';
+import { beginInfoPaint, commitInfoPaint, retireReadingUi } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';

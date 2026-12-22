@@ -264,10 +264,3 @@ test('the group: "Show more" without counts, present with rows or a pager, the p
   assert.equal(groupOf(noGroup), null);
   assert.equal(noGroup.hook('subagent-count')!.textContent, '1 running2+ finished');
 });
-
-test('the full section draws the same cards and group', () => {
-  const census = load({ featured: [entry('waiting'), entry('finished')], summary: [{ kind: 'waiting', count: 1, partial: false, text: '1 waiting for you' }, { kind: 'finished', count: 1, partial: false, text: '1 finished' }] });
-  const section = census.subagentsBlock(view('panel')) as FakeElement;
-  assert.equal(cardsOf(section).length, 1);
-  assert.equal(groupOf(section)!.querySelector('.ap-sub-quiet')!.children.length, 1);
-});

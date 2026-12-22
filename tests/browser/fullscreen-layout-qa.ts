@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
 
 type Fixture = Parameters<Parameters<typeof checkReadingSurfaces>[0]>[0];
@@ -78,11 +79,11 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
   const background = 'w.getComputedStyle(d.body).backgroundColor';
   const light = await guest(background);
   await run("qa.theme('dark')");
-  await wait(`${background} !== ${JSON.stringify(light)}`);
+  await wait(`${background} !== ${javascriptLiteral(light)}`);
   await ready(1);
   await capture('page-dark');
   await run("qa.theme('light')");
-  await wait(`${background} === ${JSON.stringify(light)}`);
+  await wait(`${background} === ${javascriptLiteral(light)}`);
 
   await resize(2160, 600);
   await measure('shortWide');

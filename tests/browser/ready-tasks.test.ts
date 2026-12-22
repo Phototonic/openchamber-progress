@@ -7,7 +7,7 @@ import { countItems, type Item, type PlanSummary } from '../../shared/progress.t
 import { parsePlanPage, parsePlansPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import { summarize, type Lifecycle, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
-import { assignment, invalidReason, readiness, type Readiness } from '../../ui/shared/readiness.ts';
+import { assignment, readiness, type Readiness } from '../../ui/shared/readiness.ts';
 import * as source from '../../ui/shared/source.ts';
 import { HEALTH, setupRead } from './fixtures.ts';
 import {
@@ -132,9 +132,8 @@ test('duplicate IDs, self-edges and cycles make readiness unavailable without re
   assert.deepEqual(classify(withItem('I', { dependencies: ['I'] })), { state: 'invalid', reason: 'self-dependency' });
   assert.deepEqual(classify(withItem('R', { dependencies: ['D', 'W'] })), { state: 'invalid', reason: 'cycle' });
   const chain: Item[] = Array.from({ length: 1000 }, (_, n) => ({ id: `C${n}`, title: `Chain ${n}`, kind: 'task', status: n < 999 ? 'done' : 'pending', ...(n ? { dependencies: [`C${n - 1}`] } : {}) }));
-  assert.equal(invalidReason(chain), null);
   assert.deepEqual(ids(classify(chain)).ready, ['C999']);
-  assert.equal(invalidReason([...chain.slice(0, 999), { ...chain[999], dependencies: ['C998', 'C999x'] }, { id: 'C999x', title: 'Back edge', kind: 'task', status: 'pending', dependencies: ['C999'] }]), 'cycle');
+  assert.deepEqual(classify([...chain.slice(0, 999), { ...chain[999], dependencies: ['C998', 'C999x'] }, { id: 'C999x', title: 'Back edge', kind: 'task', status: 'pending', dependencies: ['C999'] }]), { state: 'invalid', reason: 'cycle' });
 });
 
 test('loading, failed and mismatched detail never classify', () => {

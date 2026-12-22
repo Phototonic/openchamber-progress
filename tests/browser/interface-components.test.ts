@@ -9,7 +9,7 @@ function fixture() {
   const writes: string[] = [], selects: any[] = [];
   let resolve!: () => void;
   const held = new Promise<void>(done => { resolve = done; });
-  const { page, internals } = loadUi('ui/shared/components.ts', {
+  const { page, internals } = loadUi('ui/shared/plan-detail.ts', {
     globals: { navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held; } } } },
     stubs: { '@openchamber/sdk/ui': real => ({ mountSelect(root: FakeElement, options: unknown) { selects.push(options); return real.mountSelect(root, options); } }) },
   });
@@ -179,31 +179,6 @@ test('setup-needed notice offers exactly one Set up action, with the shared hook
   buttons[0]!.click();
   assert.equal(opened, 1);
   assert.equal(c.emptyBlock('setup-needed', 'Agent Progress is not set up yet', 'Connect it to OpenCode to start showing plans.', true).hooks('setup-needed-action').length, 0, 'no action while Setup is already open');
-});
-
-test('task copy preview translates labels but keeps literal facts; old completion cannot confirm translated generation', async () => {
-  const { components: c, resolve, writes } = fixture();
-  let paints = 0;
-  const p = { plan: { key: 'source/plan' }, env: { locale: 'en' }, reading: { current: () => true, set: () => { paints++; } } };
-  const item = { id: 'task', title: '<b>Mixed title</b>' };
-  const preview = (box: FakeElement) => ({ area: box.querySelector('textarea')!, label: box.querySelector('label')!.textContent, copy: () => box.querySelector('[data-testid="task-copy-confirm-task"] button')!.click() });
-  c.copyBox(p, item, []).hook('task-copy-task').click();
-  const english = preview(c.copyBox(p, item, [['Reason', 'Исходный <script>text</script>']]));
-  const oldArea = english.area;
-  english.copy();
-  assert.equal(writes[0], oldArea.value, 'clipboard receives the shown English preview exactly');
-  p.env.locale = 'ru';
-  const russian = preview(c.copyBox(p, item, [['Причина', 'Исходный <script>text</script>']]));
-  const { area } = russian;
-  assert.equal(area.value, '<b>Mixed title</b>\nПричина: Исходный <script>text</script>');
-  assert.notEqual(area.dataset.taskCopyGeneration, oldArea.dataset.taskCopyGeneration);
-  assert.match(russian.label, /Сведения о задаче/);
-  const before = paints;
-  resolve(); await Promise.resolve(); await Promise.resolve();
-  assert.equal(paints, before, 'late English clipboard completion does not repaint/confirm Russian text');
-  russian.copy();
-  await Promise.resolve(); await Promise.resolve();
-  assert.equal(writes[1], area.value, 'explicit Russian Copy receives exactly the translated preview');
 });
 
 test('actual expanded task facts keep mixed-language values and recorded provenance on both languages', () => {

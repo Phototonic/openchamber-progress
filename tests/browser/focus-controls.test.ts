@@ -8,7 +8,7 @@ import { parsePlanPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import {
-  ALL_PARTICIPANTS, blockedWork, currentWork, jumpTargets, nextJump, participantIndex, participantMatch, participants, relationsOf, statusMatch, subtreeCounts, summarize, taskMatch, taskProjection,
+  ALL_PARTICIPANTS, blockedWork, currentWork, jumpTargets, nextJump, participantIndex, participantMatch, participants, relationsOf, statusMatch, summarize, taskMatch, taskProjection,
   type ItemNode, type ItemView, type Lifecycle, type ParticipantFilter, type PlanDetail, type PlanView, type TaskProjection,
 } from '../../ui/shared/model.ts';
 import { readiness } from '../../ui/shared/readiness.ts';
@@ -30,7 +30,7 @@ function assertBranchCounts(p: TaskProjection) {
     if (n.children.length) {
       const b = p.branches.get(n.item.id)!;
       const descendants = flatten(n.children);
-      assert.deepEqual([b.done, b.total, b.remaining, b.skipped], Object.values(subtreeCounts(descendants)), n.item.id);
+      assert.deepEqual([b.done, b.total, b.remaining, b.skipped], Object.values(countItems(descendants)), n.item.id);
       const tasks = descendants.filter((i) => i.kind === 'task');
       assert.deepEqual([b.rows, b.working, b.blocked], [tasks.length, tasks.filter((i) => i.status === 'working').length, tasks.filter((i) => i.status === 'blocked').length], n.item.id);
       assert.equal(b.matching + b.context + b.hidden, b.rows, `${n.item.id}: matching, context and hidden are disjoint`);

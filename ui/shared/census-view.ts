@@ -5,7 +5,8 @@
 // optional handoff) and Task (task status explicitly reported in this plan). A section exists only
 // with a plan in scope and something useful to show. Words and shapes carry each state; colour only
 // reinforces it. No label here expires: the frame ticker only moves relative time text.
-import { age, el, info, testid, type Env } from './components.ts';
+import { age, el, testid, type Env } from './components.ts';
+import { info } from './reading-ui.ts';
 import { icon, warningLine, type WarningTone } from './primitives.ts';
 import { absoluteTime, elapsedText, formatCount, plural } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
@@ -15,7 +16,7 @@ import type { FooterRetry } from './inbox-view.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
 
-export interface SubagentsView extends RosterInput { env: Env }
+export interface SubagentsView extends RosterInput { surface: 'panel' | 'page'; env: Env }
 
 /** Run request of one root with the plan in scope (useful view); the plan's cleanup generation fences it. */
 export const runClaim = (read: { storeId: string; binding: { sourceId: string | null; verified: boolean }; captureEnabled: boolean }, root: string, plan: { sourceId: string; id: string; cleanup?: { revision: number } }) => ({
@@ -53,7 +54,7 @@ const EN = {
   loss: 'Some runs weren’t recorded.', activityUnavailable: 'Current activity unavailable.', unavailable: 'Run records unavailable.',
   about: 'About these records', loadMore: 'Load more history', retry: 'Retry history',
   loading: 'Loading…', showMore: (n: number | null) => n === null ? 'Show more' : `Show ${n} more`,
-  other: 'Show more', groupLabel: 'Finished and unknown sub-agents', pageError: 'Couldn’t load more sub-agents; try again.',
+  other: 'Show more', groupLabel: 'Finished and unknown sub-agents',
   subagents: 'Sub-agents', aboutLabel: 'About sub-agent records',
   none: 'Nothing running now', noneSeen: 'None seen running',
   partial: 'Partial', coverage: ' sub-agent coverage',
@@ -92,7 +93,7 @@ const RU: typeof EN = {
   loss: 'Некоторые запуски не записаны.', activityUnavailable: 'Текущая активность недоступна.', unavailable: 'Записи запусков недоступны.',
   about: 'Об этих записях', loadMore: 'Загрузить ещё историю', retry: 'Повторить загрузку истории',
   loading: 'Загрузка…', showMore: n => n === null ? 'Показать ещё' : `Показать ещё ${n}`,
-  other: 'Показать ещё', groupLabel: 'Завершённые субагенты и субагенты с неизвестным результатом', pageError: 'Не удалось загрузить ещё субагентов; попробуйте снова.',
+  other: 'Показать ещё', groupLabel: 'Завершённые субагенты и субагенты с неизвестным результатом',
   subagents: 'Субагенты', aboutLabel: 'О записях субагентов',
   none: 'Сейчас ничего не выполняется', noneSeen: 'Выполняющихся не видно',
   partial: 'Неполный', coverage: ' охват субагентов',
@@ -130,7 +131,7 @@ const ZH: typeof EN = {
   loss: '部分运行未被记录。', activityUnavailable: '当前活动不可用。', unavailable: '运行记录不可用。',
   about: '关于这些记录', loadMore: '加载更多历史', retry: '重试加载历史',
   loading: '加载中…', showMore: n => n === null ? '显示更多' : `再显示 ${n} 条`,
-  other: '显示更多', groupLabel: '已结束和结果未知的子智能体', pageError: '无法加载更多子智能体，请重试。',
+  other: '显示更多', groupLabel: '已结束和结果未知的子智能体',
   subagents: '子智能体', aboutLabel: '关于子智能体记录',
   none: '当前没有运行中的', noneSeen: '未见运行中的',
   partial: '覆盖不完整', coverage: '：子智能体覆盖',
@@ -437,7 +438,7 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
   const visible = Math.max(step, v.runs?.shown ?? 0);
   const runs = v.runs;
   const label = earlierPager(r, runs, visible, step, language);
-  if (!rows.length && !label && !(v.surface === 'status' && runs?.pageError)) return null;
+  if (!rows.length && !label) return null;
   const more = testid(el('details', 'ap-sub-group'), 'observed-more');
   const summary = el('summary', 'ap-sub-group-line');
   summary.append(icon('chevron-down'), later.length ? summaryNode(r, later, language, true, 'span') : el('span', 'ap-sub-group-other', c.other));
@@ -448,7 +449,6 @@ function groupNode(r: Roster, v: SubagentsView, rows: SubagentEntry[], later: Su
     for (const e of rows) list.append(card(e, v.env, v.facts?.kind === 'complete'));
     more.append(list);
   }
-  if (v.surface === 'status' && runs?.pageError) more.append(testid(el('p', 'ap-note', c.pageError), 'subagent-page-error'));
   if (runs && label) {
     const b = testid(el('button', 'ap-link ap-sub-page', label), 'subagent-more');
     b.type = 'button';
@@ -523,34 +523,7 @@ function markSection(node: HTMLElement, r: Roster, v: SubagentsView) {
   node.dataset.complete = String(r.recorded && !r.soFar && !r.summary.some(s => s.partial) && !r.notes.some((n) => n.kind !== 'capture-off' && n.kind !== 'history-off'));
   // Rail and board: plan and selected session. A focused coverage control that a repaint removes
   // hands focus on only within the same scope (app.ts, coverage fallback).
-  if (v.surface !== 'status') node.dataset.scope = JSON.stringify([v.plan!.sourceId, v.plan!.id, v.currentSession]);
-}
-
-/** The section, or null: no plan in scope, an unverified setup, or nothing useful to show. */
-export function subagentsBlock(v: SubagentsView): HTMLElement | null {
-  const parts = rosterParts(v);
-  if (!parts) return null;
-  const { r, language, lead, records, list, notes } = parts, c = COPY[language];
-  const compact = v.surface === 'status';
-  // Cards by state, finished and unknown records in the quiet group. Work Status has no indicator.
-  const section = testid(el('section', 'ap-section ap-census ap-census-calm'), 'subagent-activity');
-  markSection(section, r, v);
-  section.setAttribute('aria-label', c.subagents);
-  const head = el('div', 'ap-census-head');
-  const title = el('div', 'ap-census-title');
-  const heading = el(v.surface === 'page' ? 'h3' : 'h2', 'ap-h', c.subagents);
-  title.append(heading);
-  if (!compact) {
-    // Where focus lands when a repaint removes a focused coverage control (never a Tab stop).
-    testid(heading, 'subagent-heading').tabIndex = -1;
-    title.append(info('subagent-records', c.aboutLabel, c.aboutLines));
-  }
-  head.append(title, summaryNode(r, lead, language));
-  section.append(head);
-  if (list) section.append(list);
-  if (records) section.append(records);
-  if (notes) section.append(notes);
-  return section;
+  node.dataset.scope = JSON.stringify([v.plan!.sourceId, v.plan!.id, v.currentSession]);
 }
 
 /** The parts the rail footer entry states, each with its noun on the first: waiting, running, failed, interrupted. */

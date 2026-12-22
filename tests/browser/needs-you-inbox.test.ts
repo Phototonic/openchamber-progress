@@ -6,9 +6,9 @@ import { NEEDS_YOU_LIMITS, supportsNeedsYou, type NeedsYouRow } from '../../shar
 import { INBOX_WINDOW, INBOX_PARTIAL, INBOX_EMPTY, INBOX_MEMBERSHIP, INBOX_LEGACY } from '../fixtures/attention-contracts.ts';
 import { parseNeedsYouWindow, parseHealth } from '../../ui/shared/adapter.ts';
 import { readList, readNeedsYou, readSearchState, type ServiceHost } from '../../ui/shared/source.ts';
-import { InboxController, inboxRequest } from '../../ui/shared/inbox.ts';
-import { checkReading, CompactInbox, inboxSummary, openReading, readingRequest, ReadingFocus, revealInboxTask, type InboxReading } from '../../ui/shared/inbox-view.ts';
-import { itemNeedsYou, type InboxWindowView, type PlanDetail, type ItemView } from '../../ui/shared/model.ts';
+import { InboxController } from '../../ui/shared/inbox.ts';
+import { CompactInbox, inboxSummary, revealInboxTask } from '../../ui/shared/inbox-view.ts';
+import { itemNeedsYou, type InboxWindowView, type ItemView, type PlanView } from '../../ui/shared/model.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { createPage } from './fake-page.ts';
 import { HEALTH, SRC, OTHER_SRC, envelope, plansPage, summary } from './fixtures.ts';
@@ -184,7 +184,6 @@ test('main-session membership uses held rows and provenance, never category-only
   adopt();
   assert.deepEqual(c.model()!.needsYou.map(r => r.task.id), ['main', 'relay']);
   assert.deepEqual(c.model()!.counts, { needsYou: 2, alsoBlocked: 4 });
-  assert.equal(openReading(c.model()!.alsoBlocked[0], fixture.storeId).group, 'also-blocked', 'navigation never promotes an excluded wire-group row');
   const b = c.model()!.needsYou[1].blocker;
   assert.ok(b.state === 'reported' && b.reporterSessionId === 'coordinator-alpha' && b.reportedRevision === 2);
   const changed = fixture.rows[0].blocker;
@@ -322,7 +321,7 @@ test('review regression: explicit retry recovers a failed first continuation wit
 
 test('review regression: inbox selection delegates to map reveal without needing a rendered card', () => {
   const row = parse(wire([['plan-alpha', 'task-a', 'decision']])).rows[0];
-  const plan = inboxRequest({ storeId: STORE, source: row.source, plan: row.plan, task: row.task.id, revision: row.revision, cleanupRev: row.cleanupRev }, row.planTitle, row.coordinatorSessionId);
+  const plan = { key: row.planKey } as PlanView;
   const revealed: string[] = [];
   revealInboxTask(null, plan, row, id => { revealed.push(id); return true; });
   assert.deepEqual(revealed, [row.task.id], 'a filtered-out card must reach the controller reveal path');
@@ -588,62 +587,4 @@ test('a complete empty first group says nothing needs you, even with Also blocke
   assert.equal(inboxSummary(m, 'ru'), 'Пока не найдено задач, где нужно ваше участие');
   c.adopt('o', { state: 'missing' });
   assert.equal(c.model()!.availability, 'missing');
-});
-
-test('opening a row revalidates the current plan and task before any reveal; nothing is written', () => {
-  const row = parse(wire([['plan-alpha', 'task-a', 'decision']])).rows[0];
-  const reading: InboxReading = { token: 1, target: { storeId: STORE, source: SRC, plan: 'plan-alpha', task: 'task-a', revision: 3, cleanupRev: 0 }, task: 'Task task-a', planTitle: 'Plan plan-alpha', coordinator: 'coordinator-alpha', group: 'needs-you', rowKey: row.rowKey };
-  const request = readingRequest(reading);
-  assert.equal(request.key, `${SRC}/plan-alpha`); assert.equal(request.revision, 3);
-  // A newer revision of the same plan in the latest window re-reads on the existing cadence.
-  const c = new InboxController({ service: () => ({ serviceRequest: () => Promise.reject(new Error('no reads')) }), visible: () => true, changed: () => {} });
-  const newer = wire([['plan-alpha', 'other', 'review']]); newer.rows[0].revision = 5; newer.rows[0].blocker.annotation.validAtRevision = 5;
-  c.adopt('o', first(newer));
-  assert.equal(readingRequest(reading, c.model()).revision, 5);
-  const plan = { ...inboxRequest(reading.target, 'Plan plan-alpha', 'coordinator-alpha'), directory: '/fixture/Alpha', mainSessionKind: 'top-level' as const };
-  const archived = { ...plan, revision: 6, cleanup: { state: 'archived' as const, revision: 1 } };
-  assert.equal(readingRequest(reading, null, archived), archived, 'latest detail remains authoritative after the plan leaves the inbox');
-  assert.equal(readingRequest(reading, null, { ...archived, key: `${SRC}/another-plan` }).key, plan.key, 'another plan cannot replace this target');
-  const detail = (items: PlanDetail['items'], revision = 3): { state: 'ready'; value: PlanDetail } => ({ state: 'ready', value: { key: plan.key, revision, items, contributions: [], links: [] } });
-  const ctx = { storeId: STORE, boundSource: SRC };
-  assert.equal(checkReading(reading, null, null, ctx, 'en').kind, 'loading');
-  assert.equal(checkReading(reading, { state: 'error', failure: { kind: 'not-found', code: 'not-found', message: '' } }, null, ctx, 'en').kind, 'gone');
-  assert.equal(checkReading(reading, { state: 'error', failure: { kind: 'busy', code: 'busy', message: '' } }, null, ctx, 'en').kind, 'failed');
-  assert.equal(checkReading(reading, detail([]), plan, { storeId: 'store-2', boundSource: SRC }, 'en').kind, 'other-setup');
-  const item: ItemView = { id: 'task-a', title: 'Task task-a', kind: 'task', status: 'blocked', reportedBlocker: {
-    state: 'reported', category: 'decision', reason: 'Choose a direction', nextAction: null, reporterSessionId: plan.ownerSessionId,
-    attributedSessionId: plan.ownerSessionId, mode: 'direct', reportedRevision: 3, reportedAt: '2026-01-01T00:00:00.000Z',
-  } };
-  const blocked = checkReading(reading, detail([item]), plan, ctx, 'en');
-  assert.ok(blocked.kind === 'ready' && blocked.reveal && blocked.notice === null && blocked.message === 'Needs you: Task task-a');
-  const childReported = structuredClone(item);
-  if (childReported.reportedBlocker?.state !== 'reported') throw new Error('annotation');
-  childReported.reportedBlocker.reporterSessionId = 'child-alpha';
-  const excluded = checkReading(reading, detail([childReported]), plan, ctx, 'en');
-  assert.ok(excluded.kind === 'ready' && excluded.message === 'Also blocked: Task task-a', 'an open reading follows who currently reported details, not the old wire group');
-  const resolved = checkReading(reading, detail([{ id: 'task-a', title: 'Task task-a', kind: 'task', status: 'done' }]), plan, ctx, 'ru');
-  assert.ok(resolved.kind === 'ready' && resolved.reveal && resolved.notice === 'Задача «Task task-a» больше не заблокирована. Сейчас: выполнена.');
-  const gone = checkReading(reading, detail([{ id: 'task-a', title: 'Group', kind: 'group', status: 'pending' }]), { ...plan, lifecycle: 'completed' }, ctx, 'en');
-  assert.ok(gone.kind === 'ready' && !gone.reveal && gone.notice === '“Task task-a” is no longer in this plan. The plan stays open to read. This plan is no longer active.');
-  assert.equal(checkReading(reading, detail([], 4), plan, ctx, 'en').kind, 'loading', 'detail ahead of its plan metadata waits');
-});
-
-test('data-only cache resets never repeat the reading task reveal or focus', t => {
-  const page = createPage(); page.install(t);
-  const r = { token: 9, target: { task: 'task-a' } } as InboxReading;
-  const plan = { id: 'plan-alpha', sourceId: SRC } as import('../../ui/shared/model.ts').PlanView;
-  const article = page.el('article', 'ap-plan'), tasks = page.el('div', 'ap-tasks');
-  Object.assign(article.dataset, { testid: 'plan-plan-alpha', source: SRC, reading: 'reading-a' }); tasks.dataset.complete = '';
-  article.append(tasks); page.body.append(article);
-  const root = page.body as unknown as HTMLElement;
-  const focus = new ReadingFocus();
-  let reveals = 0;
-  const paint = () => focus.afterPaint(root, r, { kind: 'ready', plan, reveal: true, notice: null, message: 'Task' }, () => { reveals++; });
-  paint();
-  focus.reset('reset');
-  paint();
-  assert.equal(reveals, 1, 'recovery of the surviving reading must not steal focus again');
-  r.token++;
-  paint();
-  assert.equal(reveals, 2, 'a genuinely new reading still reveals its task');
 });

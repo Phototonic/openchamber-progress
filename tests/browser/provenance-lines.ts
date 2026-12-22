@@ -1,6 +1,6 @@
 import { loadUi } from './ui-modules.ts';
 
-const { rowFacts } = loadUi('ui/shared/components.ts').internals;
+const { rowFacts } = loadUi('ui/shared/task-rows.ts').internals;
 
 type Blocker = { mode: 'direct' | 'parent-relay'; reporter: string; attributed: string };
 /**

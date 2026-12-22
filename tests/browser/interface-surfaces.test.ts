@@ -372,7 +372,7 @@ test('board finished folds translate without changing source-qualified grouping 
   h.internals.frame = vc;
   const key = scope.placeOf(plans[0], env.live, env.boundSource).projectKey;
   const board = { key: 'reading', finished: new Map([[key, true]]) };
-  let list: FakeElement = h.internals.planList(plans, plans[0], env, () => {}, false, board, null);
+  let list: FakeElement = h.internals.planList(plans, plans[0], env, () => {}, false, board, () => null);
   assert.match(list.textContent, /Завершённые · 1/);
   assert.match(list.textContent, /Загружено завершённых или отменённых планов: 1/);
   assert.match(list.textContent, /User title unchanged/);
@@ -380,7 +380,7 @@ test('board finished folds translate without changing source-qualified grouping 
   assert.equal(toggle.dataset.project, key);
   assert.equal(fold.hidden, false);
   env.locale = 'en';
-  list = h.internals.planList(plans, plans[0], env, () => {}, false, board, null);
+  list = h.internals.planList(plans, plans[0], env, () => {}, false, board, () => null);
   assert.match(list.textContent, /Finished · 1/);
   assert.equal(board.finished.get(key), true);
 });
