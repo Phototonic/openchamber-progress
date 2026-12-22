@@ -99,7 +99,9 @@ Plans recorded in the project's main folder are not affected.
 paint the frame asks the view's `wantKnowledge` for the project on screen.
 
 - The subscription carries only the first 200 plans and to-dos. A longer project is read page by page before
-  anything is shown, and again after a change, at most once per ordinary refresh. If that read fails, the
+  anything is shown, and again after a change, at most once per ordinary refresh. OpenChamber announces only changes to
+  those first 200, so a longer project is also read again once a minute while the frame is visible: a renamed plan
+  further down can show its old title for that long. If a read fails, the
   last full one stays as not current and the read is tried again. Without one, what was read stands as incomplete.
 - A hidden frame reads nothing: the read in flight stops before its next page and starts over when the frame is shown.
 - A session change only registers again (`restart`). A new account, store or binding calls `reset`, which drops

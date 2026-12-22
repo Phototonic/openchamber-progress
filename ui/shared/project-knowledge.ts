@@ -10,10 +10,13 @@ export type KnowledgeReading = HostReading<KnowledgeData>;
 /** Longer than the one page the subscription carries. The host never calls such a list complete, not even on its last page. */
 export const longKnowledge = (d: KnowledgeData) => Math.max(d.plansTotal, d.todosTotal) > HOST_READ_LIMITS.knowledgePage;
 
+/** The host announces changes to its first page only, so the rest of a longer project is looked at again this often. */
+const FULL_READ_MS = 60_000;
+
 /**
  * Follows one project at a time. A project of one page is current through its subscription. A longer one is read again
- * page by page after each change, at most once per refresh of the frame (`poll`), because every page makes the host
- * read the whole project.
+ * page by page after each change, at most once per refresh of the frame (`poll`), and otherwise once a minute, because
+ * every page makes the host read the whole project.
  */
 export class ProjectKnowledge {
   private host: KnowledgeHost;
@@ -24,6 +27,7 @@ export class ProjectKnowledge {
   private full: KnowledgeReading | null = null;
   private page: KnowledgeData | null = null;
   private due = false;
+  private readAt = 0;
   /** The full read in flight; a new project retires it. */
   private read: object | null = null;
   /** The host said that this project is gone, and its list has shown that since. */
@@ -113,8 +117,11 @@ export class ProjectKnowledge {
     if (this.watch.current.status === 'failed') this.watch.restart();
     this.poll();
   }
-  /** On the frame's own refresh: reads a longer project that has changed since. */
-  poll() { if (this.due) this.readAll(); }
+  /** On the frame's own refresh: reads a longer project that has changed since, or was last read a minute ago. */
+  poll() {
+    const old = this.full?.status === 'ready' && this.watch.current.status === 'ready' && performance.now() - this.readAt >= FULL_READ_MS;
+    if (this.due || old) this.readAll();
+  }
   dispose() { this.id = null; this.again = false; this.drop(); this.watch.dispose(); }
 
   private drop() { this.full = null; this.page = null; this.due = false; this.read = null; }
@@ -156,7 +163,7 @@ export class ProjectKnowledge {
       if (this.read !== read) return;
       this.read = null;
       // Not answered in full: asked again on the next refresh.
-      if (result?.status !== 'ready') this.due = true;
+      if (result?.status !== 'ready') this.due = true; else this.readAt = performance.now();
       this.full = result?.status === 'ready' ? result : { status: 'failed', data: this.full?.data ?? result?.data ?? null };
       this.report();
     });
