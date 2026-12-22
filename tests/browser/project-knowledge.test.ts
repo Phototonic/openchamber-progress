@@ -44,6 +44,19 @@ test('a session link names every plan that points at it and nothing of another p
   k.dispose(); await flush(); assert.deepEqual(h.subs.map(s => s.open), [false, false]);
 });
 
+test('only what can look different is reported: a session switch on an unchanged or refusing host repaints nothing', async () => {
+  const h = fakeHost({ [A]: [plan('a', 'ses_1')], [B]: [] });
+  let changes = 0; const k = new ProjectKnowledge(h.host, () => { changes++; });
+  k.follow(A, live([A, B])); assert.equal(changes, 0, 'the paint that follows a project already shows it as loading'); await flush(); assert.equal(changes, 1);
+  k.restart(); await flush(); h.push(A); await flush(); assert.equal(changes, 1);
+  h.plans[A] = [plan('a', 'ses_2')]; h.push(A); assert.equal(changes, 2);
+  const refusing = { ...h.host, onKnowledge: async () => { throw Object.assign(new Error('x'), { code: 'UNSUPPORTED' }); } };
+  let said = 0; const old = new ProjectKnowledge(refusing, () => { said++; });
+  old.follow(A, live([A, B])); await flush(); said = 0;
+  old.restart(); await flush(); old.follow(B, live([A, B])); await flush(); old.follow(null, live([A, B])); await flush();
+  assert.equal(said, 0);
+});
+
 test('a longer project is read to its last page, again only on a refresh after a change, and a late page of the previous one is dropped', async () => {
   const h = fakeHost({ [A]: many(450, 'ses_1'), [B]: [plan('b', 'ses_1')] });
   const k = new ProjectKnowledge(h.host, () => {});
