@@ -687,8 +687,8 @@ owns what.
 
 | Component | Owns | Does not |
 | --- | --- | --- |
-| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
-| `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
+| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens, and when a folder was last changed. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
+| `service/openspec-files.ts`, the **file route** | The default schema's rules, the order and pages of a list, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
 | `service/openspec-precheck.ts`, the **check before a command** | Deciding whether the files a command reads by itself are ones the service would read | Open a file; import a file-system, path or process module; choose the route |
 | `service/command-resolve.ts`, **command resolution**; `service/openspec-resolve.ts` describes OpenSpec to it | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
 | `service/openspec-runfolder.ts`, **run folders** | Creating, checking and removing the runtime folder, `runs`, each run folder and its link; clearing leftovers | Start anything; remove recursively (its interface has no tree removal; a source scan checks this) |
@@ -714,6 +714,13 @@ the root again, and only then assemble the reply. Reads never block the event lo
   itself, so another change cannot hold it back. When a change does not pass, the page uses the
   service's own listing and one command set per change; the refused change is read from files and says
   why. When the root does not pass, the whole list comes from files. The check runs once per request.
+- **Order and paging.** `recentPage` in the file route orders the active changes for both routes: the one
+  last worked on first, by times the confined reader looks up (`modifiedAt`), then by name. A continuation
+  holds the place and the time of the first page, because an edit moves a change to the front: changes
+  edited since then are shown again, after all others, so none is lost. Archived changes go by date, newest
+  first. See [the rules](contracts.md#readings).
+- **One name.** A list request with `named` reads that active change through the same code as a single
+  change, then its archived folders from files. It never runs a command that reads every change.
 - **Version memory.** Requests share a running check of the same installation. A failure is remembered
   for 30 seconds, or until the installed files change. The first failure is logged once, with only the
   event and a fixed reason. A waiter that left, a changed root and a refused run folder are not

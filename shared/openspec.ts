@@ -20,6 +20,8 @@ export const OPENSPEC_LIMITS = {
   directoryChars: 4096, relativePathChars: 1024, entryNameChars: 255,
   commandDeadlineMs: 10_000, requestDeadlineMs: 15_000,
   commandOutputBytes: 4 * 1024 * 1024, concurrentCommands: 2,
+  /** Entries of a change folder listed to find when it was last worked on. */
+  workedOnEntries: 50,
   /** Bounded no-link reads that the command route needs outside a root. */
   manifestBytes: 64 * 1024, scriptHeadBytes: 256, executableHeadBytes: 64,
   /** Folders above a resolved entry script that may hold the package manifest. */
@@ -350,6 +352,7 @@ export const OPENSPEC_HEALTH_FLAG = 'openspecChanges' as const;
 export const OPENSPEC_FLAG_REVISION = 1 as const;
 
 export interface RootBinding { directory: string; token: RootToken }
+/** `named` asks for the changes of one name only (active, then archived, in one reply without a continuation); never with `archived` or `cursor`. */
 export interface ChangesRequest { directory: string; store?: string; archived?: boolean; cursor?: string; named?: string }
 export interface ChangesReply {
   route: RouteInfo; root: { state: RootState; token: RootToken | null };
@@ -451,6 +454,12 @@ export interface ConfinedRoot {
   read(relative: string, limitBytes?: number): Promise<FileRead>;
   list(relative: string): Promise<{ state: 'listed'; entries: FolderEntry[]; complete: boolean } | { state: 'missing' } | { state: 'not-read'; reason: IncompleteReason }>;
   walk(relative: string, bounds?: WalkBounds): Promise<Walk>;
+  /**
+   * The newest modification time (milliseconds) of a folder and the regular files directly in it; null when it cannot be told.
+   * At most `workedOnEntries` entries are listed; `files` are names looked at even when that bound left them out. Nothing is opened
+   * but the folder's own listing, no link is followed and nothing below is looked at.
+   */
+  modifiedAt(folder: string, files?: readonly string[]): Promise<number | null>;
 }
 
 /** `invalid` is a malformed directory (relative, network or device form, NUL, over the path limit), decided before the file system is touched; the facade answers it as an `invalid` refusal. Nothing is thrown. */
@@ -494,7 +503,8 @@ export interface TaskParser {
   headingsAt(text: string, lines: readonly number[]): (string | null)[];
 }
 
-export interface FileListing { changes: ChangeSummary[]; next: string | null; completeness: Completeness }
+/** `after`: beside each change, the continuation that goes on after it, so a page cut to the reply budget can be continued. */
+export interface FileListing { changes: ChangeSummary[]; next: string | null; completeness: Completeness; after?: readonly string[] }
 export interface FileChangeFacts { reading: ChangeReading; completeness: Completeness }
 export interface DocumentPage { id: string; path: string; text: string; next: string | null; shortened: boolean }
 /** What opening a document gives, with the reason a listed document cannot be read (which a page or null cannot carry). */

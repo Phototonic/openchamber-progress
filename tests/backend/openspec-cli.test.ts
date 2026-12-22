@@ -1111,7 +1111,7 @@ function fakeRoot(canonical: string, base = path.posix.join(canonical, 'openspec
   return {
     token: 'T'.repeat(24), facts: { canonicalPath: canonical, confinementBase: base },
     matches: () => true, stillCurrent: async () => true,
-    read: async () => ({ state: 'missing' }), list: async () => ({ state: 'missing' }), walk: async () => ({ files: [], skipped: [], complete: true }),
+    read: async () => ({ state: 'missing' }), list: async () => ({ state: 'missing' }), walk: async () => ({ files: [], skipped: [], complete: true }), modifiedAt: async () => null,
   };
 }
 function fakeReader(): ConfinedReader {

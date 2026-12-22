@@ -1098,15 +1098,15 @@ Four authenticated POST reads. The directory is a body field, never a query.
 
 | Route | Body (strict JSON; unknown keys refused at every level) | Reply |
 | --- | --- | --- |
-| `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), `archived` (boolean), `cursor` | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
+| `/v1/openspec/changes` | `directory`; optional `store` (a name matching the pattern below), and either `archived` (boolean) and `cursor`, or `named` (a change name) | `route`, `root {state, token}`, `stores`, `changes[]` (summaries), `next`, `completeness` |
 | `/v1/openspec/change` | `directory`, `token`, `identity` | `route`, `reading` (artifacts, tasks, task files, documents), `completeness` |
 | `/v1/openspec/document` | `directory`, `token`, `identity`, `document` (opaque id), optional `cursor` | one page of that document's text; `next`, `shortened`; for a listed document that could not be read (linked, oversized, not text, unreadable) empty text and a `completeness` naming the reason, never a page |
 | `/v1/openspec/evidence` | `directory`, `token`, `identity`, `storeId`, `binding {sourceId, verified}` (as the other bound reads carry it) | linked plans, matched task evidence (each match names its task by file, line and the task's source text), unmatched reported tasks, unattached plans, `completeness` |
 
 Bodies stay within the 16,384-byte request limit and must be UTF-8 JSON;
-`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,049 characters (the
+`directory` is 1 to 4,096 characters; a `cursor` is 1 to 1,123 characters (the
 file route's longest continuation inside the longest `f1.` wrapping; the
-command route's own is at most 1,023). A body over the limit, a query string, a
+command route's own is at most 1,046). A body over the limit, a query string, a
 fragment or any other malformed body is `invalid` (not 413); no body or
 exception text is echoed. Replies are `no-store` JSON within the reply budget
 below, and never carry a key named like a resolved path (the shared contract
@@ -1139,7 +1139,8 @@ Fixed in `shared/openspec.ts`:
 | Bound | Value |
 | --- | --- |
 | Reply budget | 512 KiB, below the 1 MiB `responseBytes` limit |
-| Changes per page | 8 active, 50 archived |
+| Changes per page | 8 active, 50 archived, 8 for one name |
+| Entries of a change folder listed for its time | 50 |
 | Files (documents) per change | 200 |
 | Tasks per change | 1,000 |
 | Folder walk | 2,000 entries, depth 8 |
@@ -1359,9 +1360,46 @@ turn the refusal into a version-check failure or a coverage gap.
   of it, then `budget-reached`). Every read of a store's change, a joined one
   included, ends with the conflict check on both the requested directory's root
   and the store's own root.
-- **Pages.** File-route continuations are opaque (`c:` or `a:` plus base64url of
-  the last entry name, for the active and the archived list); the command route's
-  are `c1.` plus the same; a file listing that stood in for a command listing
+- **Order.** Active changes are listed with the one last worked on first, in the
+  same order on both routes; the command's own order is not used. The time is
+  the newest modification time of the change's folder and of the regular files
+  directly in it. Files below it (`specs/` included), links and files with a
+  second name do not count, no file is opened for it, and at most 50 entries of
+  a folder are listed (`tasks.md`, `proposal.md` and `design.md` are looked at
+  even in a fuller one). Times are compared by the minute, so the changes of a
+  fresh clone or worktree mostly keep their name order; the name in code-unit
+  order breaks ties. A time in the future counts as now. A change whose time
+  cannot be read is last and never fails the list. Archived changes are listed
+  by the date in their entry name, newest first, then by name; entries without a
+  date are last.
+- **A list that changes while it is paged.** Editing a change moves it to the
+  front, where a later page would not show it. A continuation therefore also
+  holds when the first page was read. A change edited since then (or within
+  about two seconds before) is left out of its place on later pages and shown
+  after all others, by name. So a change can appear on two pages, and a reader
+  keeps one row per identity with the later reading; no change that was there at
+  the start and stays active is passed over. This relies on file times and the
+  service's clock moving forward: a change that gets an older time than its edit
+  (restored with its old times, say), or whose time could not be read before and
+  now can, may be missed. So may a change created or archived between two pages.
+  A refresh starts again and shows the current order.
+- **One name.** With `named` the reply lists only the changes of that name in the
+  requested root: the active one if there is one, then archived entries whose
+  change name equals it, newest first, at most 8 in all. `next` is always null;
+  more than 8 is `bound-reached`. `named` is a folder entry name without control
+  or direction-changing characters. An unusable one, or one beside `archived`
+  (even false) or `cursor`, is `invalid`; a name nothing has is an empty list, not
+  `not-found`. The active change is checked and read as `/change` reads it, with
+  its own two commands and never one that reads every change, and
+  `limitedToDefaultSchema` and the reasons follow the same rules. Archived ones
+  come from files, so a command reply that holds one is limited and carries
+  `archived-from-files`. A linked folder of that name is `file-linked` and is not
+  followed. An older service answers `invalid` to the field.
+- **Pages.** Continuations are opaque. For the active list the file route's are
+  `c:`, the time of the first page, the minute of the last row (empty once the
+  edited changes are being shown) and the base64url of its name, separated by
+  `~`; for the archived list `a:` plus base64url of the last entry name. The
+  command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
   file listing shown because the root's files were refused continues in the
   command's form, and the next page makes the check again. A
