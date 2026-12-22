@@ -1014,6 +1014,21 @@ sessions recorded in the directory: that costs plans × sessions × contribution
 a query every open view repeats. `tests/backend/plan-directory-filter.test.ts`
 checks results against a plain reference and the SQLite query plan, not wall time.
 
+## Staged upload retention
+
+A commit deletes its own chunks in the transaction that publishes them. Every
+accepted report then looks at the four oldest uploads left in the store (at most 128
+chunks) and deletes any untouched for 30 days: ones never committed, ones whose
+plan was never created, and those that earlier versions kept after commit. There is
+no timer, no work on reads and no schema change, and older versions can share the
+store.
+
+Chunks have no time of their own. `shared/staged-uploads.ts` dates an upload by the
+first report accepted, on any plan, after the last stage receipt it could own. That
+report was stored later than every chunk, so the estimate can only make an upload
+look younger than it is. Stage and delegation receipts name a revision they did not
+create and never count. With no such report the upload stays.
+
 ## Receipt lookup index
 
 The ordinary, non-unique `receipts_source_oid ON receipts(source, oid)` index

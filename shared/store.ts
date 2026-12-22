@@ -15,6 +15,7 @@ import type { CaptureRequest } from './document-comparison.ts';
 import { randomUUID, createHash, createHmac, randomBytes } from 'node:crypto';
 import { lstatSync, openSync, readSync, closeSync, realpathSync, chmodSync, fstatSync, fsyncSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
+import { expireUploads, removeUpload } from './staged-uploads.ts';
 import { cleanupInstalled, cleanupState, mutateCleanup, parseCleanup, type CleanupAction } from './cleanup.ts';
 import { searchWindow, searchState } from './plan-task-search.ts';
 import { resumeSelection, type ResumeRequest } from './progress-resume.ts';
@@ -1009,6 +1010,7 @@ export class Store {
     const r = parseRequest(value); need(r.op !== 'read' && r.op !== 'delegate');
     const hash = digest(canonical({ request:r, session:actor.sessionId, source:actor.sourceId, ...(binding ? {binding} : {}) }));
     const receiptStatement = this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+    const db = this.db;
     return (() => {
       need(Boolean(this.db.prepare('SELECT enabled FROM meta WHERE singleton=1').get()!.enabled),'disabled');
       if (binding) {
@@ -1040,6 +1042,8 @@ export class Store {
         const chunks = this.db.prepare('SELECT chunk,payload,expected FROM chunks WHERE source=? AND plan=? AND owner=? AND upload=? ORDER BY chunk').all(actor.sourceId,r.plan,actor.sessionId,r.upload!);
         need(chunks.length === r.chunks && chunks.every((c,i) => c.chunk === i && c.expected === revision),'stage-incomplete');
         items = chunks.flatMap(c => JSON.parse(String(c.payload)) as BlockerItemInput[]);
+        // Published below or rolled back whole; an identical retry replays the receipt.
+        removeUpload(this.db,actor.sourceId,r.plan,actor.sessionId,r.upload!);
       }
       if (!previous) need(['start','commit'].includes(r.op) && !!r.title && !!items,'not-found');
       else need(r.op !== 'start','invalid');
@@ -1149,7 +1153,7 @@ export class Store {
       return saveReceipt({plan:r.plan,rev:p.revision,structuralRev:p.structuralRevision,...(changed ? {changed} : {})});
       function saveReceipt(receipt: Receipt): Receipt {
         // Bound below to this connection; only reached inside this transaction.
-        save(receipt); return receipt;
+        save(receipt); expireUploads(db); return receipt;
       }
       function save(receipt: Receipt) { receiptStatement.run(actor.sourceId,r.plan,r.oid!,hash,JSON.stringify(receipt)); }
     })();
