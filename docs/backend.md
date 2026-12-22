@@ -963,8 +963,9 @@ and in the compatibility guide are unchanged. The runner's observer gets a
 elapsed time and output size, never output text) and a `retry` event; nothing
 reaches a reply, and the `openspec-cli-real` recording wrapper records, for a
 failed command, only a fixed command label, exit status (or a standard start
-error code when available), elapsed time, whether stdout within the output limit
-parsed as JSON, the stderr byte count, and a fixed stderr classification. It
+error code when available), elapsed time, the stdout and stderr byte counts, the
+kind of reply (`none`, `incomplete`, `error` or `normal`; output over the limit is
+`incomplete`), and a fixed stderr classification. It
 never prints output text, arguments or paths.
 
 **Ending the service.** SIGTERM and SIGINT first stop every command still running
