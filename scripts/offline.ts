@@ -45,9 +45,10 @@ export function offlineEnvironment(root: string, tools: Record<string, string>):
 }
 
 /** Whether this machine permits everything `runOffline` needs. A container may allow the namespaces and still refuse
- * a new /proc, a bind mount or a nested user namespace. */
+ * a new /proc, a bind mount or a nested user namespace. The probe binds a file: a folder with anything mounted below it,
+ * such as /tmp while an AppImage runs, is refused for that reason alone. */
 export const offlineSupported = (): boolean => process.platform === 'linux' && spawnSync('unshare', [...isolated, 'sh', '-ec',
-  'ip link set lo up; mount --bind /tmp /tmp; exec unshare --user --map-user="$1" --map-group="$2" -- true', 'probe',
+  'ip link set lo up; mount --bind /dev/null /dev/null; exec unshare --user --map-user="$1" --map-group="$2" -- true', 'probe',
   String(process.getuid!()), String(process.getgid!())], { stdio: 'ignore', timeout: 10_000 }).status === 0;
 
 export function runOffline(offline: Offline, command: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeout: number; capture?: boolean }): SpawnSyncReturns<string> {

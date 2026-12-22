@@ -2,18 +2,21 @@
  * and by `bun run verify:host`; Linux x64 only.
  *
  *   verify-host.ts [--revision <commit>] [--main <commit>] [--pair minimum|newer|all] [--only <text>] [--cache <folder>] [--summary <file>]
+ *     [--pins <folder>] [--pictures <folder> --chromium <file>]
  *
  * Tests a commit, never the working tree. A source commit is first promoted in a disposable clone, exactly as
  * `scripts/promote.ts` would for a release; a commit that already tracks the outputs is tested as it is.
  * Downloads and dependency installs come first. Everything that runs a host, OpenCode or the package itself runs
- * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model. */
+ * afterwards through `scripts/offline.ts`: loopback only, a synthetic home, no credentials, no model.
+ * The last two options are for `scripts/verify-newest.ts`: other releases than the pinned ones, described the same way,
+ * and pictures of the extension inside the running web host. A release rehearsal uses neither. */
 import assert from 'node:assert/strict';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { nativeOnlyTests } from './ci-backend.ts';
-import { hostReleases, provision, type PairName, type Provisioned } from './host-releases.ts';
+import { hostReleases, pinFolder, provision, type Pair, type Provisioned } from './host-releases.ts';
 import { offlineEnvironment, runOffline } from './offline.ts';
 import { revisionKind, trackedOutputs } from './revision-kind.ts';
 import { requirePinnedBun } from './toolchain.ts';
@@ -22,12 +25,16 @@ import type { LifecycleOptions } from '../tests/fixtures/host-lifecycle.ts';
 const flags = new Map<string, string>();
 for (let i = 2; i < process.argv.length; i += 2) {
   const [name, value] = [process.argv[i]!, process.argv[i + 1]];
-  if (!['--revision', '--main', '--pair', '--only', '--cache', '--summary'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
+  if (!['--revision', '--main', '--pair', '--only', '--cache', '--summary', '--pins', '--pictures', '--chromium'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
   flags.set(name, value);
 }
 const selected = flags.get('--pair') ?? 'all', only = flags.get('--only');
-assert.ok(selected === 'all' || selected in hostReleases, '--pair is minimum, newer or all');
-const pairs = (Object.keys(hostReleases) as PairName[]).filter(name => selected === 'all' || name === selected);
+const pins = flags.has('--pins') ? path.resolve(flags.get('--pins')!) : pinFolder;
+const releases: Record<string, Pair> = pins === pinFolder ? hostReleases : JSON.parse(readFileSync(path.join(pins, 'releases.json'), 'utf8'));
+assert.ok(selected === 'all' || Object.hasOwn(releases, selected), `--pair is ${Object.keys(releases).join(', ')} or all`);
+const pictures = flags.get('--pictures'), chromium = flags.get('--chromium');
+assert.ok(!pictures || chromium && existsSync(chromium), '--pictures needs --chromium <file>');
+const pairs = Object.keys(releases).filter(name => selected === 'all' || name === selected);
 assert.ok(process.platform === 'linux' && process.arch === 'x64', 'Linux x64 required');
 requirePinnedBun();
 
@@ -51,7 +58,7 @@ const onPath = (name: string): string => {
 };
 const node = (script: string, ...args: string[]) => ['node', '--experimental-strip-types', script, ...args];
 
-type Step = { pair: PairName | 'all'; name: string; pass: boolean; seconds: number; detail?: unknown };
+type Step = { pair: string; name: string; pass: boolean; seconds: number; detail?: unknown };
 const steps: Step[] = [];
 let failedPreparation: string | undefined, tested = '', version = '', previousVersion = '';
 function step(pair: Step['pair'], name: string, body: () => unknown) {
@@ -97,10 +104,15 @@ try {
   for (const folder of [previous, clone]) run('node', ['--experimental-strip-types', 'scripts/package.ts'], folder);
 
   const cache = path.resolve(flags.get('--cache') ?? path.join(work, 'downloads'));
-  const hosts = new Map<PairName, Provisioned>();
+  const hosts = new Map<string, Provisioned>();
   for (const name of pairs) {
-    console.log(`\n=== Download and unpack OpenChamber ${hostReleases[name].openchamber.version} with OpenCode ${hostReleases[name].opencode.version}`);
-    hosts.set(name, await provision(hostReleases[name], path.join(work, name), cache, online));
+    console.log(`\n=== Download and unpack OpenChamber ${releases[name]!.openchamber.version} with OpenCode ${releases[name]!.opencode.version}`);
+    hosts.set(name, await provision(releases[name]!, path.join(work, name), cache, online, pins));
+  }
+  // The gates in the clone accept only releases that its own list names. The packages under test are already built.
+  if (pins !== pinFolder) {
+    const list = path.join(clone, 'tests/fixtures/host-releases/releases.json');
+    writeFileSync(list, JSON.stringify({ ...JSON.parse(readFileSync(list, 'utf8')), ...releases }));
   }
 
   const offline = offlineEnvironment(path.join(work, 'offline'), { bun: process.env.BUN_BINARY ?? onPath('bun') });
@@ -123,7 +135,7 @@ try {
   step('all', 'Git distribution contents', () => { check(node('scripts/project-git-package.ts', projection), 60); });
 
   for (const name of pairs) {
-    const pair = hostReleases[name], { hostModule, opencode } = hosts.get(name)!;
+    const pair = releases[name]!, { hostModule, opencode } = hosts.get(name)!;
     const env = { AGENT_PROGRESS_HOST_MODULE: hostModule, AGENT_PROGRESS_HOST_VERSION: pair.openchamber.version };
     const candidate = packaged(clone, version);
     step(name, 'folder and ZIP installer', () => check(node('scripts/verify-host-package.ts', candidate), 120, env));
@@ -187,6 +199,31 @@ try {
         // The other profiles need a desktop session or a third-party plugin; see docs/compatibility.md.
         SUBAGENT_ACTIVITY_PHASE: 'regression', SUBAGENT_ACTIVITY_PROFILES: 'builtin', SUBAGENT_ACTIVITY_BACKEND_ONLY: '1',
       }));
+
+    if (pictures) {
+      const output = path.join(work, `pictures-${name}`);
+      let taken: Record<string, string> = {};
+      step(name, 'pictures: install, approve and configure in the browser', () => {
+        // The browser may live in a folder that is hidden from everything that runs here.
+        const browser = path.join(work, 'chromium');
+        if (!existsSync(browser)) cpSync(path.dirname(realpathSync(chromium!)), browser, { recursive: true });
+        const result = runOffline(offline, node('tests/fixtures/managed-companion-host.ts', '--pictures', '--host-module', hostModule, '--opencode-binary', opencode,
+          '--chromium', path.join(browser, path.basename(realpathSync(chromium!))), '--artifacts', output), { cwd: clone, timeout: 400_000, env, capture: true });
+        mkdirSync(pictures, { recursive: true });
+        if (existsSync(output)) cpSync(output, pictures, { recursive: true });
+        const file = path.join(output, 'results.json');
+        assert.ok(existsSync(file), result.signal ? 'stopped after 400s' : `no result, exit ${result.status}`);
+        const { phase, failure, pictures: results } = JSON.parse(readFileSync(file, 'utf8'));
+        assert.ok(results, `${phase}: ${failure}`);
+        taken = results;
+      });
+      for (const surface of ['status', 'panel', 'page']) for (const theme of ['light', 'dark'])
+        step(name, `pictures: ${{ status: 'Work Status section', panel: 'side panel', page: 'full-page board' }[surface]}, ${theme}`, () => {
+          const picture = `${surface}-${theme}`;
+          assert.equal(taken[picture] ?? 'not taken', 'taken');
+          assert.ok(existsSync(path.join(pictures, `${picture}.png`)), 'no picture file');
+        });
+    }
   }
 } catch (error) {
   failedPreparation = error instanceof Error ? error.message : 'Preparation failed';
@@ -199,7 +236,7 @@ try {
 const pass = !failedPreparation && steps.length > 0 && steps.every(entry => entry.pass);
 // Results hold versions, step names and short outcomes only, so they can be published.
 const summary = { pass, partial: !!only, revision: tested, version, updatedFrom: previousVersion, node: process.version,
-  pairs: Object.fromEntries(pairs.map(name => [name, { openchamber: hostReleases[name].openchamber.version, opencode: hostReleases[name].opencode.version }])),
+  pairs: Object.fromEntries(pairs.map(name => [name, { openchamber: releases[name]!.openchamber.version, opencode: releases[name]!.opencode.version }])),
   ...(failedPreparation ? { failedPreparation: true } : {}), steps };
 if (flags.has('--summary')) writeFileSync(flags.get('--summary')!, JSON.stringify(summary, null, 2) + '\n');
 const table = ['| Host | Check | Result | Seconds |', '| --- | --- | --- | --- |', ...steps.map(entry => `| ${entry.pair} | ${entry.name} | ${entry.pass ? 'passed' : '**FAILED**'} | ${entry.seconds} |`)].join('\n');

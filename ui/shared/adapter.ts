@@ -1023,6 +1023,8 @@ function runRow(v: unknown): RunRow {
   // The service's per-child latest mark (full retained scope). Absent from older services: left
   // absent, and the roster then withholds per-child refinements. Never true on a childless row.
   check(v.latestForChild === undefined || typeof v.latestForChild === 'boolean' && (v.childSessionId !== null || v.latestForChild === false), 'Unreadable latest-run mark.');
+  // An open run that a later record of the child replaces. Older services send no mark: the run stays as recorded.
+  check(v.superseded === undefined || typeof v.superseded === 'boolean' && (!v.superseded || r.state === 'running' && v.childSessionId !== null && v.latestForChild !== true), 'Unreadable replaced-run mark.');
   return v as unknown as RunRow;
 }
 export function parseRunRead(body: string, r: RunRequest): RunRead {

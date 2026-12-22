@@ -33,9 +33,25 @@ function budgetReadRow(run:RunRow) {
   if(!fits()){run.agent=null;run.description=null;}
   while(run.accepted?.items.length&&!fits()){run.accepted.items.pop();run.accepted.omittedItems++;}
   if(!fits())run.accepted=null;
-  const {latestForChild,...stored}=run;
-  row(JSON.stringify(stored));need(typeof latestForChild==='boolean'&&fits(),'corrupt');
+  const {latestForChild,superseded,...stored}=run;
+  row(JSON.stringify(stored));need(typeof latestForChild==='boolean'&&typeof superseded==='boolean'&&fits(),'corrupt');
 }
+const STATE="json_extract(payload,'$.ran.state')";
+/**
+ * True for a running dispatch `r` that later evidence for the same child session replaces. A session runs one
+ * execution at a time in a process, but another process on the same database can repeat it, so a later start alone
+ * counts only when it is a recorded run of its own, which then stands for the child. Otherwise the session itself must
+ * have ended after `r` started, with no start seen since. Idle, silence, a restart or an elapsed time prove nothing.
+ */
+const SUPERSEDED=`(r.message IS NOT NULL AND json_extract(r.payload,'$.ran.state')='running' AND (
+  EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=r.source AND d.child=r.child AND d.message IS NOT NULL AND d.id!=r.id
+    AND coalesce(json_extract(d.payload,'$._startEvent[1]'),CASE WHEN json_extract(d.payload,'$.ran.state')='running' THEN json_extract(d.payload,'$.ran.sequence') END)
+      >coalesce(json_extract(r.payload,'$._startEvent[1]'),json_extract(r.payload,'$.ran.sequence')))
+  OR EXISTS(SELECT 1 FROM runs_rows h WHERE h.source=r.source AND h.child=r.child AND h.message IS NULL AND h.terminal=1
+    AND json_extract(h.payload,'$.ran.endedAt')>json_extract(r.payload,'$.ran.startedAt')
+    AND NOT EXISTS(SELECT 1 FROM runs_candidates c WHERE c.source=h.source AND c.child=h.child
+      AND json_extract(c.payload,'$.start.at')>json_extract(h.payload,'$.ran.endedAt')
+      AND coalesce(json_extract(c.payload,'$.end.sequence'),-1)<json_extract(c.payload,'$.start.sequence')))))`;
 function captureState(enabled:boolean,f:Record<string,unknown>|undefined,now:number):RunRead['capture'] {
   const capture:RunRead['capture']={enabled,state:f?'last-known':'unavailable',loss:f?.loss===1};
   if(f?.version===2){
@@ -67,26 +83,31 @@ export function readRuns(db:DatabaseSync,binding:RunBinding,r:RunRequest,now=Dat
   const placeholders=scope.ids.map(()=>'?').join(',');
   const where=`source=? AND parent IN (${placeholders})`;
   const args=[r.source,...scope.ids];
-  const counts=db.prepare(`SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
-    sum(json_extract(payload,'$.ran.state')='running') AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
-    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM runs_rows WHERE ${where}`).get(...args)!;
+  const scoped=`scoped AS (SELECT r.*,${SUPERSEDED} AS superseded FROM runs_rows r WHERE ${where})`;
+  const counts=db.prepare(`WITH ${scoped} SELECT count(DISTINCT child) AS children,sum(message IS NOT NULL) AS runs,sum(message IS NULL) AS history,
+    sum(${STATE}='running' AND NOT superseded) AS running,sum(json_extract(payload,'$.ran.state')='succeeded') AS succeeded,
+    sum(json_extract(payload,'$.ran.state')='failed') AS failed,sum(json_extract(payload,'$.ran.state')='interrupted') AS interrupted,sum(json_extract(payload,'$.ran.state')='unknown') AS unknown FROM scoped`).get(...args)!;
   for(const key of ['children','runs','running','succeeded','failed','interrupted','unknown'] as const)out.counts[key]=Number(counts[key]??0);out.counts.historicalSessions=Number(counts.history??0);
-  const useful="coalesce((json_extract(payload,'$.ran.state')='running' OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)";
+  const live=`(${STATE}='running' AND NOT superseded)`;
+  const useful=`coalesce((${live} OR (? IS NOT NULL AND (json_extract(payload,'$.planContext.plan')=? OR json_extract(payload,'$.accepted.plan')=? OR EXISTS(SELECT 1 FROM plans p,json_each(p.snapshot,'$.links') l WHERE p.source=runs_rows.source AND p.id=? AND json_extract(l.value,'$.sessionId')=runs_rows.child)))),0)`;
   const selection=`${out.view==='history'?'NOT ':''}${useful}`;
   const identityKey=hash([r.storeId,binding,r.source,r.root,r.plan??null,r.cleanupRev??null,out.view]);
   let offset=0;
   if(r.cursor){need(Buffer.byteLength(r.cursor)<=RUN_LIMITS.cursorBytes&&/^[A-Za-z0-9_-]+$/.test(r.cursor));let c;try{c=JSON.parse(Buffer.from(r.cursor,'base64url').toString('utf8'));}catch{need(false);}need(obj(c)&&Object.keys(c).length===3&&c.key===identityKey&&c.revision===out.revision&&integer(c.offset)&&c.offset<=RUN_LIMITS.total,'conflict');offset=c.offset;}
   // Rank all retained rows in the root scope before useful/history or page
-  // filtering. Session summary update times never outrank dispatch evidence.
-  const rows=db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
+  // filtering. Session summary update times never outrank dispatch evidence. Only when
+  // the winning dispatch is superseded is the session summary the child's latest record.
+  const rows=db.prepare(`WITH ${scoped},ranked AS (SELECT *,row_number() OVER child_evidence AS child_rank,first_value(superseded) OVER child_evidence AS replaced FROM scoped
+    WINDOW child_evidence AS (PARTITION BY child ORDER BY
       (message IS NOT NULL) DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.startedAt'),at) ELSE coalesce(json_extract(payload,'$.ran.endedAt'),json_extract(payload,'$.ran.updatedAt')) END DESC,
       CASE WHEN message IS NOT NULL THEN at ELSE 0 END DESC,
       CASE WHEN message IS NOT NULL THEN coalesce(json_extract(payload,'$.ran.sequence'),-1) ELSE -1 END DESC,
-      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id) AS child_rank FROM runs_rows WHERE ${where})
-    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,child IS NOT NULL AND child_rank=1 AS latest
-    FROM ranked AS runs_rows WHERE ${selection} ORDER BY (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args,r.plan??null,r.plan??null,r.plan??null,r.plan??null,RUN_LIMITS.page+1,offset);
-  out.data=rows.slice(0,RUN_LIMITS.page).map(v=>({...row(v.payload),latestForChild:v.latest===1}));
+      (json_extract(payload,'$.ran.state')='running') DESC,at DESC,id))
+    SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,superseded,
+      child IS NOT NULL AND CASE WHEN replaced THEN message IS NULL ELSE child_rank=1 END AS latest
+    FROM ranked AS runs_rows WHERE ${selection} ORDER BY ${live} DESC,at DESC,id LIMIT ? OFFSET ?`).all(...args,r.plan??null,r.plan??null,r.plan??null,r.plan??null,RUN_LIMITS.page+1,offset);
+  out.data=rows.slice(0,RUN_LIMITS.page).map(v=>({...row(v.payload),latestForChild:v.latest===1,superseded:v.superseded===1}));
   if(r.plan){
     // Request/response byte limits are not stored-snapshot invariants: blocker
     // details can accumulate across valid bounded writes. Project only facts
