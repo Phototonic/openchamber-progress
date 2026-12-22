@@ -7,9 +7,9 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | You are changing | Read |
 | --- | --- |
 | Refresh, polling, caches, repaint, focus restoration, storage, source trust, failure states, menus, overlays, test hooks | [Shared rules](ui/shared.md) |
-| Title line, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
+| Title line, **From plan**, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
 | Rail scope, plan choice, More menu, footer bar and sheets | [Right rail](ui/rail.md) |
-| Plan list, projects, Filters, Plans menu, Insights | [Board](ui/board.md) |
+| Plan list, projects, Filters, Plans menu, Insights, Plans & to-dos | [Board](ui/board.md) |
 | Search form, scope, results and freshness | [Board search](ui/search.md) |
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |
@@ -53,6 +53,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
+| `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
@@ -84,3 +85,15 @@ Plans recorded in the project's main folder are not affected.
 - `coverage` is `partial` when entries are missing and `unproven` when the host does not vouch for the list.
 - A project ID encodes the project's folder path. Never put one in a handoff, an export, a log, a URL or
   stored state, and never show the host's own error message.
+
+`project-knowledge.ts` holds the frame's one knowledge watch (`vc.knowledge`; Work Status has none). After each
+paint the frame asks the view's `wantKnowledge` for the project on screen.
+
+- The subscription carries only the first 200 plans and to-dos. A longer project is read page by page before
+  anything is shown, and again after a change, at most once per ordinary refresh. If that read fails, the
+  last full one stays as not current and the read is tried again. Without one, what was read stands as incomplete.
+- A hidden frame reads nothing: the read in flight stops before its next page and starts over when the frame is shown.
+- A session change only registers again (`restart`). A new account, store or binding calls `reset`, which drops
+  everything read before at once, also for the same project ID.
+- `projectOf` places a session. After a restart it keeps the same session's project until the host's list is back.
+- Open a plan with `openPlan` only. It says once why OpenChamber did not open it.

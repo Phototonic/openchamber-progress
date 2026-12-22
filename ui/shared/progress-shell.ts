@@ -204,6 +204,8 @@ export class ProgressShell {
     openPanel?: (kind: SurfacePanel) => void;
     /** Board search: the selection's own freshness observation. Otherwise the current list row's. */
     turn?: TurnObservationView | null;
+    /** The OpenChamber plans the session came from (session-plan-link.ts): the last fact of the meta line. */
+    origin?: HTMLElement | null;
     renderPanel: (kind: SurfacePanel) => HTMLElement;
     closePanel?: (kind: SurfacePanel) => void;
   }) {
@@ -297,6 +299,7 @@ export class ProgressShell {
       if (plan.sourceId !== vc.env.boundSource) meta.append(warningBadge(say('From another OpenCode setup', vc.env.locale), 'info'));
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       if (linked && !(lead && options.railActions)) meta.append(linked);
+      if (options.origin) meta.append(options.origin);
       markLineStarts(meta);
       // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;

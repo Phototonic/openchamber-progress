@@ -19,6 +19,7 @@ import type { OverlayOwner } from './overlay.ts';
 import type { LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import type { OpenSpecReading } from './openspec-shell.ts';
+import type { ProjectKnowledge } from './project-knowledge.ts';
 
 export type Surface = 'panel' | 'status' | 'page';
 export type Loadable<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'error'; failure: ReadFailure };
@@ -137,6 +138,8 @@ export interface ViewContext<U> {
    * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
    */
   openspec: OpenSpecReading | null;
+  /** OpenChamber's own plans and to-dos of the project `wantKnowledge` names; null on Work Status. Never task evidence. */
+  knowledge: ProjectKnowledge | null;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
@@ -186,6 +189,8 @@ export interface ViewSpec<U> {
   /** Server-side list scope for the current context; null reads health only. */
   scope: (ctx: { session: SessionSnapshot | null; directory: string | null }, ui: U) => ListScope | null;
   wantProjects: (vc: ViewContext<U>) => string[];
+  /** The one project whose OpenChamber plans this view shows right now, asked after each paint. */
+  wantKnowledge?: (vc: ViewContext<U>) => string | null;
   /** Plans whose full detail this view shows right now. */
   wantDetails: (vc: ViewContext<U>) => PlanView[];
   /** Open readings whose head must be checked even without a fresh list row (inbox/search). */

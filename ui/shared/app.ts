@@ -52,6 +52,8 @@ import { LanguageController } from './language.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
 import { preserveFocusedTaskRow } from './focus-targets.ts';
+import { ProjectKnowledge } from './project-knowledge.ts';
+import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
@@ -359,6 +361,13 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
 
+  /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
+  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }, document.visibilityState === 'hidden') : null;
+  /** The host can drop every subscription of the frame when its context changes. */
+  const restartHostReads = () => { live.restart(); knowledge?.restart(); };
+  /** The same for a new account, store or binding, which also ends what was read under the previous one. */
+  const resetHostReads = () => { live.restart(); knowledge?.reset(); };
+
   const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
@@ -551,7 +560,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -602,6 +611,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       failure = null;
       lastGoodAt = Date.now();
       refreshQuietClock();
+      knowledge?.poll();
       if (ctx) spec.refreshed?.(context());
       if (authorityChanged && ctx) spec.onContext?.(context());
       // The same visible poll re-reads the eligible sub-agent section; nothing else times it.
@@ -867,6 +877,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       inbox: inboxPanel,
       openspec,
+      knowledge,
     };
     return view;
   }
@@ -977,6 +988,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     previews.applyFocus(root);
     const targetProject = item.kind === 'target' ? projectFor(item.target.directory, live.snapshot) : undefined;
     live.want(targetProject ? [targetProject.id, ...spec.wantProjects(vc)] : spec.wantProjects(vc));
+    knowledge?.follow(spec.wantKnowledge!(vc), live.snapshot);
     if (vc.read) details.load(spec.wantDetails(vc));
     // Bounded part caches (board search): entries of other plans are dropped.
     const keep = spec.retainParts?.(vc);
@@ -1001,7 +1013,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     contextGeneration++;
     versions.ctx++;
     cleanup.contextChanged(); handoffs.cancel();
-    live.restart();
+    restartHostReads();
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
@@ -1063,7 +1075,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null;
-    contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
+    contextGeneration++; versions.ctx++; resetHostReads(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
@@ -1075,7 +1087,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (knowledge ? SESSION_PLAN_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -1113,7 +1125,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
-      versions.ctx++; live.restart(); spec.onContext?.(context()); gate.request();
+      versions.ctx++; resetHostReads(); spec.onContext?.(context()); gate.request();
     }
     if (first) {
       session = nextSession;
@@ -1156,6 +1168,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       planLabels();
       digests?.visible();
       if (ctx) setup.visible();
+      knowledge?.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {
@@ -1169,6 +1182,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       returnScopeFresh = false;
       retireReturnSummary();
       runs?.hidden();
+      knowledge?.hidden();
       inbox?.retire('hidden');
       spec.retire?.('hidden');
       details.hide();
@@ -1197,6 +1211,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (timer) clearTimeout(timer);
     planLabels();
     live.dispose();
+    knowledge?.dispose();
     memory.clear();
     continuity.dispose();
     previews.dispose();

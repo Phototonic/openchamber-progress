@@ -23,6 +23,9 @@ less:
 - It changes nothing: no plan, to-do or run is created, edited, started,
   approved, answered or stopped. Opening a plan or run only shows it in
   OpenChamber's own panel, after a press.
+- None of it is progress. A plan's ticked steps are that plan's own count, a
+  to-do is not a reported task, and the session stored on a plan is only the last
+  one it was sent to, unchecked. They change no task, count, plan state or handoff.
 - The host never gives an extension notes, agent memory, run scripts, prompts,
   answers, logs or results.
 - Only the interface reads them. They are not sent to the service, the companion
