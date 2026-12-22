@@ -191,33 +191,29 @@ archive installed after verification against the reviewed pins in
 installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
 
-The separate [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml)
-runs preview summaries, interface language and reading, change digests (including
-prerequisites), quiet plans, plan activity, reading views, OpenSpec changes (the
-stage board, change views, fit and this repository's own changes through the file
-route; the real-command rehearsal is opt-in through `AP_OPENSPEC_REAL_ROOT`) and
-cleanup against `dev` on Tuesdays
-at 04:43 UTC, not on pushes or PRs. Scheduling starts after the next promotion
-puts the workflow file on `main`. To run it manually, use **Actions → Rendered
-browser drivers → Run workflow** from `main`; the optional `ref` input defaults
-to `dev` and can target `main` or another ref. To reproduce it on Linux, use the
-Node and Bun versions above, install dependencies and run `bun run build:all`, then set
-`CHROMIUM_PATH` to an installed Chromium executable and `ARTIFACTS` to a writable
-directory outside the checkout. Run the workflow's driver commands from the
-repository root with those variables; keep port 47851 free for cleanup. The
-drivers use disposable profiles and synthetic fixtures, not a live host. On
-failure, CI retains screenshots and result files for seven days.
-
-To measure the large List and Map fixtures after the build, run the same driver
-once for each mode with a fresh artifact directory:
+Rendered drivers (`tests/browser/*-qa.ts`) check the real guests in Chromium over
+synthetic hosts and disposable stores. After `bun run build:all`:
 
 ```sh
-node --experimental-strip-types tests/browser/plan-task-search-qa.ts \
-  --only "$MODE" --measure --chromium "$CHROMIUM_PATH" --artifacts "$ARTIFACTS"
+export CHROMIUM_PATH=/path/to/chrome   # never downloaded for you
+node --experimental-strip-types scripts/browser-drivers.ts --list
+node --experimental-strip-types scripts/browser-drivers.ts --only history,plan-header
+node --experimental-strip-types scripts/browser-drivers.ts --shard 1/4 --artifacts <dir>
 ```
 
-Set `MODE` to `large-plan` or `dependency-map-large`. Record the revision and any
-budget miss alongside a repeat, even when the unchanged repeat passes. These
+The runner takes one driver at a time (`--jobs` allows more), prints a line for each,
+and gives each its own artifact folder with screenshots, results and `driver.log`.
+List a new `-qa.ts` file in `tests/browser/driver-manifest.ts`, as a driver, a helper
+or one that needs a real host; `driver-manifest.test.ts` fails until you do.
+
+The [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml) runs
+them all in four parallel shards against `dev` every Tuesday, not on pushes or PRs.
+Start it by hand from `main` under **Actions**; its `ref` input takes any branch, tag
+or commit. A failed shard keeps its artifacts for seven days. The OpenSpec rehearsal
+against real installed releases stays opt-in through `AP_OPENSPEC_REAL_ROOT`.
+
+`large-plan`, `dependency-map-large` and `large-library` measure timing. Record the
+revision and any budget miss alongside a repeat, even when the repeat passes; these
 are local synthetic-browser measurements, not a latency guarantee.
 
 For the isolated Orca speech-text check, run
