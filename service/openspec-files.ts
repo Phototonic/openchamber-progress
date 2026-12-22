@@ -11,7 +11,7 @@
 // cases in this module's test.
 import { createHash } from 'node:crypto';
 import {
-  OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, cleanReadingText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
+  ARCHIVE_DATE_PREFIX, OPENSPEC_LIMITS, TEXT_CAPS, archiveChangeName, capText, cleanReadingText, isChangeIdentity, isOpenSpecName, isRelativePath, stageOf,
   type Artifact, type ArtifactCounts, type ChangeIdentity, type ChangeReading, type ChangeSummary, type Completeness,
   type ChangeReadOptions, type ConfinedRoot, type DocumentEntry, type DocumentRead, type FileChangeFacts, type FileListing, type FileRoute,
   type FolderEntry, type Gap, type IncompleteReason, type ReasonCode, type TaskCounts, type TaskFile, type TaskRow,
@@ -674,38 +674,98 @@ async function readChangeFacts(ctx: ChangeContext, identity: ChangeIdentity, opt
 
 // The longest accepted name is `entryNameChars` UTF-16 units of up to 3 UTF-8 bytes each, then base64url without padding.
 const CURSOR_NAME_MAX = Math.ceil((OPENSPEC_LIMITS.entryNameChars * 3 * 4) / 3);
-const CURSOR = new RegExp(`^[ac]:[A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}}$`);
+const ARCHIVE_CURSOR = new RegExp(`^a:([A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}})$`);
+const ACTIVE_CURSOR = new RegExp(`^c:(\\d{1,11})~(\\d{0,10})~([A-Za-z0-9_-]{1,${CURSOR_NAME_MAX}})$`);
+/** The longest continuation of a listing: `c:`, the two times with their separators, and a longest name. */
+export const LIST_CURSOR_MAX = 2 + 11 + 1 + 10 + 1 + CURSOR_NAME_MAX;
 
-function encodeCursor(archived: boolean, afterName: string): string {
-  return `${archived ? 'a' : 'c'}:${Buffer.from(afterName, 'utf8').toString('base64url')}`;
+const encodeName = (name: string): string => Buffer.from(name, 'utf8').toString('base64url');
+function decodeName(encoded: string): string | null {
+  const name = Buffer.from(encoded, 'base64url').toString('utf8');
+  return encodeName(name) === encoded && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
 }
-function decodeCursor(cursor: string, archived: boolean): string | null {
-  if (!CURSOR.test(cursor) || cursor[0] !== (archived ? 'a' : 'c')) return null;
-  const name = Buffer.from(cursor.slice(2), 'base64url').toString('utf8');
-  return encodeCursor(archived, name) === cursor && name.length > 0 && name.length <= OPENSPEC_LIMITS.entryNameChars ? name : null;
+
+/**
+ * Where a page of active changes ended. `since` (seconds) is when the first page was read, less a margin for coarse file times;
+ * `minute` is the time the last row was sorted by, or null once the rows changed since then are being gone through by name.
+ */
+export interface ActivePlace { since: number; minute: number | null; name: string }
+const activeCursor = (place: ActivePlace): string => `c:${place.since}~${place.minute ?? ''}~${encodeName(place.name)}`;
+/** The place an active continuation names, or null when the text is not exactly one the listing gives. */
+export function activePlaceOf(cursor: string): ActivePlace | null {
+  const match = ACTIVE_CURSOR.exec(cursor);
+  const name = match ? decodeName(match[3]!) : null;
+  if (!match || name === null) return null;
+  const place: ActivePlace = { since: Number(match[1]), minute: match[2] === '' ? null : Number(match[2]), name };
+  return activeCursor(place) === cursor ? place : null;
+}
+const archiveCursor = (entry: string): string => `a:${encodeName(entry)}`;
+function archiveEntryOf(cursor: string): string | null {
+  const match = ARCHIVE_CURSOR.exec(cursor);
+  return match ? decodeName(match[1]!) : null;
 }
 /** Whether a text can be a continuation of a listing, so the facade may refuse anything else as invalid. */
-export const isListCursor = (value: unknown): value is string => typeof value === 'string' && CURSOR.test(value) && decodeCursor(value, value[0] === 'a') !== null;
+export const isListCursor = (value: unknown): value is string => typeof value === 'string' && (activePlaceOf(value) !== null || archiveEntryOf(value) !== null);
 
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const archiveDate = (entry: string): string => ARCHIVE_DATE_PREFIX.exec(entry)?.[0] ?? '';
+/** Archived changes: the newest archive date first, the name within a date; an entry without a date is last. */
+export const byArchiveDate = (a: string, b: string): number => byCodeUnit(archiveDate(b), archiveDate(a)) || byCodeUnit(a, b);
+
+/** File times can be up to this much older than the moment of the write (coarse clocks, two-second file systems). */
+const TIME_MARGIN_S = 2;
+/** Folders whose times are looked up together. */
+const TIMES_AT_ONCE = 16;
+/** Files that show work on a change, looked at even in a folder too full to be listed whole. */
+const WORK_FILES = ['tasks.md', 'proposal.md', 'design.md'];
+
+export interface ActivePage { rows: { name: string; /** The continuation that goes on after this row. */ after: string }[]; more: boolean }
+/**
+ * One page of the active changes `names`, the one last worked on first. Times are compared by the minute, so that the changes of a fresh
+ * clone or worktree keep their name order; a change whose time cannot be told is last. The order can move between two pages. A change
+ * edited after the first page was read is therefore taken out of the later pages and shown after all others, by name: it may be shown
+ * twice, and none is passed over. `before` runs ahead of each group of lookups and may throw to stop them.
+ */
+export async function recentPage(root: ConfinedRoot, names: readonly string[], after: ActivePlace | null, before: () => void = () => undefined): Promise<ActivePage> {
+  const now = Math.floor(Date.now() / 1000);
+  const since = after?.since ?? now - TIME_MARGIN_S;
+  const main: { name: string; minute: number }[] = [];
+  const changed: string[] = [];
+  for (let at = 0; at < names.length; at += TIMES_AT_ONCE) {
+    before();
+    const together = names.slice(at, at + TIMES_AT_ONCE);
+    const times = await Promise.all(together.map(name => root.modifiedAt(`changes/${name}`, WORK_FILES)));
+    for (const [index, name] of together.entries()) {
+      const seconds = Math.max(0, Math.floor((times[index] ?? 0) / 1000));
+      if (after !== null && seconds >= since) changed.push(name);
+      // A time in the future is not one of work done: it counts as now.
+      else main.push({ name, minute: Math.floor(Math.min(seconds, now) / 60) });
+    }
+  }
+  const order = (a: { name: string; minute: number }, b: { name: string; minute: number }): number => b.minute - a.minute || byCodeUnit(a.name, b.name);
+  const rest = after === null ? main : after.minute === null ? [] : main.filter(row => order(row, { name: after.name, minute: after.minute! }) > 0);
+  const again = after?.minute === null ? changed.filter(name => byCodeUnit(name, after.name) > 0) : changed;
+  const all: ActivePlace[] = [...rest.sort(order).map(row => ({ since, ...row })), ...again.sort(byCodeUnit).map(name => ({ since, minute: null, name }))];
+  const page = all.slice(0, OPENSPEC_LIMITS.activeChangesPerPage);
+  return { rows: page.map(place => ({ name: place.name, after: activeCursor(place) })), more: all.length > page.length };
+}
 
 function summaryOf(reading: ChangeReading): ChangeSummary {
   return { identity: reading.identity, nameValid: reading.nameValid, stage: reading.stage, artifacts: reading.artifactCounts, tasks: reading.taskCounts, gaps: reading.gaps };
 }
 
 /**
- * One page of the active changes or of the archive. The completeness of the listing covers the listing itself (entries left
+ * One page of the active changes (`recentPage`) or of the archive (`byArchiveDate`). The completeness of the listing covers the listing itself (entries left
  * out, links not followed); what a change could not read is in that change's own gaps.
  */
 async function listChanges(root: ConfinedRoot, options: { archived: boolean; cursor: string | null }): Promise<FileListing> {
   const archived = options.archived;
   const parent = archived ? 'changes/archive' : 'changes';
-  let after: string | null = null;
-  if (options.cursor !== null) {
-    after = decodeCursor(options.cursor, archived);
-    // An unusable continuation yields nothing, marked incomplete, rather than a page from the start.
-    if (after === null) return { changes: [], next: null, completeness: { complete: false, reasons: ['bound-reached'] } };
-  }
+  const activeAfter = !archived && options.cursor !== null ? activePlaceOf(options.cursor) : null;
+  const archivedAfter = archived && options.cursor !== null ? archiveEntryOf(options.cursor) : null;
+  // An unusable continuation yields nothing, marked incomplete, rather than a page from the start.
+  if (options.cursor !== null && activeAfter === null && archivedAfter === null) return { changes: [], next: null, completeness: { complete: false, reasons: ['bound-reached'] } };
   const listing = await root.list(parent);
   if (listing.state === 'missing') return { changes: [], next: null, completeness: { complete: true, reasons: [] } };
   if (listing.state === 'not-read') return { changes: [], next: null, completeness: { complete: false, reasons: [listing.reason] } };
@@ -722,22 +782,29 @@ async function listChanges(root: ConfinedRoot, options: { archived: boolean; cur
     if (name === null) { if (!reasons.includes('path-refused')) reasons.push('path-refused'); continue; }
     candidates.push({ entry: entry.name, name });
   }
-  candidates.sort((a, b) => byCodeUnit(a.entry, b.entry));
-  const rest = after === null ? candidates : candidates.filter(c => byCodeUnit(c.entry, after) > 0);
-  const size = archived ? OPENSPEC_LIMITS.archivedChangesPerPage : OPENSPEC_LIMITS.activeChangesPerPage;
-  const page = rest.slice(0, size);
+  let page: { entry: string; name: string; after: string }[];
+  let more: boolean;
+  if (archived) {
+    const rest = candidates.filter(c => archivedAfter === null || byArchiveDate(c.entry, archivedAfter) > 0).sort((a, b) => byArchiveDate(a.entry, b.entry));
+    page = rest.slice(0, OPENSPEC_LIMITS.archivedChangesPerPage).map(c => ({ ...c, after: archiveCursor(c.entry) }));
+    more = rest.length > page.length;
+  } else {
+    const recent = await recentPage(root, candidates.map(c => c.name), activeAfter);
+    page = recent.rows.map(row => ({ entry: row.name, name: row.name, after: row.after }));
+    more = recent.more;
+  }
   const ctx: ChangeContext = { root, facts: null };
   const changes: ChangeSummary[] = [];
-  for (const { entry, name } of page) {
+  const after: string[] = [];
+  for (const { entry, name, after: place } of page) {
     const identity: ChangeIdentity = { origin: { kind: 'worktree' }, name, archive: archived ? entry : null };
     const facts = await readChangeFacts(ctx, identity);
-    if (facts !== null) changes.push(summaryOf(facts.reading));
+    if (facts !== null) { changes.push(summaryOf(facts.reading)); after.push(place); }
     // A change that was listed and is not there to read (or whose name cannot be one) is not dropped without a word.
     else if (!reasons.includes('path-refused')) reasons.push('path-refused');
   }
-  const last = page[page.length - 1];
-  const next = rest.length > page.length && last !== undefined ? encodeCursor(archived, last.entry) : null;
-  return { changes, next, completeness: { complete: reasons.length === 0, reasons } };
+  const next = more ? page[page.length - 1]?.after ?? null : null;
+  return { changes, next, after, completeness: { complete: reasons.length === 0, reasons } };
 }
 
 // ---------------------------------------------------------------------------------------------

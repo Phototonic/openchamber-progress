@@ -213,6 +213,31 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
 }
 
 /**
+ * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
+ * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own
+ * name, or null where the plan follows none and the second button opens the list.
+ */
+export function readingSwitch(o: { shown: 'plan' | 'openspec'; change: string | null; busy?: boolean; plan(): void; openspec(): void }, language: InterfaceLanguage) {
+  const t = READING_SWITCH[language];
+  const box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), 'reading-switch');
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', t.label);
+  for (const [id, text, run] of [['plan', t.plan, o.plan], ['openspec', 'OpenSpec', o.openspec]] as const) {
+    const b = button(box, `reading-switch-${id}`, text, run, o.shown === id ? 'outline' : 'ghost').querySelector('button')!;
+    b.setAttribute('aria-pressed', String(o.shown === id));
+    if (id !== 'openspec') continue;
+    const name = o.change === null ? t.changes : t.change.replace('{name}', () => o.change!);
+    b.title = name; b.setAttribute('aria-label', name);
+    if (o.busy) b.setAttribute('aria-busy', 'true');
+  }
+  return box;
+}
+const READING_SWITCH = {
+  en: { label: 'Show the plan or OpenSpec', plan: 'Plan', change: 'OpenSpec change: {name}', changes: 'OpenSpec changes' },
+  ru: { label: 'Показать план или OpenSpec', plan: 'План', change: 'Изменение OpenSpec: {name}', changes: 'OpenSpec: изменения' },
+  'zh-CN': { label: '显示计划或 OpenSpec', plan: '计划', change: 'OpenSpec 变更：{name}', changes: 'OpenSpec 变更' },
+} satisfies Record<InterfaceLanguage, Record<'label' | 'plan' | 'change' | 'changes', string>>;
+
+/**
  * The plan chooser: the SDK select, its trigger showing the shown plan's title (the selected
  * option's label), shortened on one line with the full title as its tooltip. Its name also states
  * which plan of how many is shown; every option keeps its full title in the popup. `standalone` is

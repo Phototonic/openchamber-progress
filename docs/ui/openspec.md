@@ -11,7 +11,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 - `openspec-shell.ts` holds the switch, the change reading (`OpenSpecReading`, beside the plan reading) and four slots. The change and its evidence are two reads, so a refused evidence read never hides the change. Everything stays in memory; the reading has no storage handle.
 - View modules fill the slots: board, map, reading views and drafts. They import only types from the shell (the board also takes the pure `identityKey`) and never import each other. Each brings its own words in three languages and its own styles.
-- A slot gets the language, its placement (`rail`, `board` or `board-narrow`) and fixed calls: open a plan, go back, refresh, refresh the list, choose a change, open a link, name a session, announce, and compose a draft. It gets nothing that reads or writes elsewhere.
+- A slot gets the language, its placement (`rail`, `board` or `board-narrow`) and fixed calls: open a plan, go back, go back to the plan it was opened from, refresh, refresh the list, choose a change, open a link, name a session, announce, and compose a draft. It gets nothing that reads or writes elsewhere.
 - Optional hooks are `sync`, `afterPaint`, `refreshed` and `retire`. View-local state lives in the module and `retire` drops it.
 - Crossing the 820 px browse breakpoint repaints. On the wide board the stage board is in the list column and the change, or **Choose a change**, in the detail column. On the narrow board the detail column holds whichever is shown.
 
@@ -36,9 +36,22 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - **Board.** A listed plan is selected at once. During a search, a plan in the results becomes the search's selection; otherwise the search is left first. Any other plan is read by its own source and ID, in either archive state. The board changes Current/Archived and clears filters only when the archive state differs. The plan is shown as the selection even when the list does not hold it, and its head is read again on the list's cadence. Leaving OpenSpec during that read stops the move.
 - **Rail.** Only a plan listed for the session can open. The rail never widens its list.
 
+### From a plan
+
+**Plan | OpenSpec** in the plan header goes to the OpenSpec change the plan follows, and back (`readingSwitch`).
+
+- A plan follows a change when its recorded document lies in `openspec/changes/<name>/`, or in the archive, of a folder the host lists. Only the path's text is compared (`recordedTarget`, the rule the evidence read uses). The plan's title, tasks and session prove nothing.
+- Pressing **OpenSpec** first asks for the change by its name. What is shown stays until the change is found, and the button is marked busy. A change that was archived since is found too: the entry the path names, else the active change, else the one archived last. A change that is gone, or could not be read, is said once and moves nothing. Another plan, session or account, or opening OpenSpec by hand, drops the request.
+- The change is read before the list beside it, because the service reads one thing of a root at a time.
+- **Rail.** The plan header stays above the panel, so the switch is one control. It is also there for a plan that follows no change, wherever More offers OpenSpec changes, and then opens the list. The panel reads the folder the change lies in, which need not be the session's.
+- **Board.** Only a plan that follows a change has it. The change's header paints it in the same place, and only while that change is the one the plan opened. **Plan** returns with search, filters and selection untouched.
+- Focus stays on the switch both ways. **Hide** in [Planning tools](shared.md#planning-tools) removes it.
+
+![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the OpenSpec changes panel shows the plan's own change with its stage, counts and Map (synthetic example)](../images/openspec-switch-rail.png)
+
 ## Stage board
 
-- **Scope.** Only a folder the host lists exactly (a project root or a ready worktree) is read, under the host's own spelling. A subfolder, an unlisted folder or no folder sends nothing. The rail reads the session's folder. The board starts on the listed folder that is its own directory, else the first.
+- **Scope.** Only a folder the host lists exactly (a project root or a ready worktree) is read, under the host's own spelling. A subfolder, an unlisted folder or no folder sends nothing. The rail reads the session's folder, or the folder of the change a plan follows. The board starts on the listed folder that is its own directory, else the first.
 - **Scope choice (board only).** **Show changes of** lists project folders, worktrees and the registered OpenSpec repositories named by the active listing. A repository is read through the current folder. A choice retires what was read. Names are literal and never translated.
 - **Stages** have a fixed order: Planning, Ready, In progress, Complete, Archived, then **Stage not known** when needed. A heading has its count, with a plus while the active list has another page. Empty stages take no room.
 - **Rows** show artifact and task counts, which are never combined. A lower bound has a plus. A task file that was not read is named. Unknown counts say so. An archived change also says how many tasks are unchecked. Names lose control and direction characters and are cut when long; the full name is in the tooltip and accessible name. The open change has `aria-current`.
@@ -53,7 +66,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 - A row opens the change in Map. The view, the unfinished-only choice and the selected document belong to that reading, in memory only.
 - The header has the name (a focusable heading, level 3 on the rail and 2 on the board), the stage, both counts, the scope (board), the route line, Apply and Archive. While the change is read again, its row's stage and counts stand in.
-- On the wide board the stage board is the chooser. On the rail and narrow board the name is a select (`openspec-chooser`) with each change's stage as a hint, a full accessible name, and a visually hidden heading that stays for assistive technology.
+- On the wide board the stage board is the chooser. On the rail and narrow board the name is a select (`openspec-chooser`) with each change's stage as a hint, the open change first if the list read so far does not hold it, a full accessible name, and a visually hidden heading that stays for assistive technology.
 
 ## Route line
 

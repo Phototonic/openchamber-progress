@@ -55,7 +55,7 @@ const ready = (value: unknown, at = NOW) => ({ state: 'ready', value, at });
 function calls() {
   const log: unknown[][] = [];
   return { log, calls: {
-    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), refresh: () => log.push(['refresh']), refreshList: () => log.push(['refreshList']),
+    openPlan: (p: unknown) => log.push(['openPlan', p]), back: () => log.push(['back']), backToPlan: () => log.push(['backToPlan']), refresh: () => log.push(['refresh']), refreshList: () => log.push(['refreshList']),
     chooseChange: (id: unknown) => log.push(['chooseChange', id]), composeDraft: async () => 'added',
     announce: (text: string) => log.push(['announce', text]), openUrl: () => {}, sessionLabel: (id: string) => id,
   } };
@@ -80,14 +80,14 @@ function stageSlot(o: { locale?: Language; placement?: string; active?: any; arc
 }
 const render = (slot: unknown): FakeElement => boardView.renderStageBoard(slot);
 
-function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolean; identity?: any; reply?: any; loading?: boolean; store?: string | null } = {}) {
+function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolean; identity?: any; reply?: any; loading?: boolean; store?: string | null; fromPlan?: boolean } = {}) {
   const c = calls();
   const identity = o.identity ?? wt('trim-notes');
   const reading = { ...change(identity, 'in-progress'), taskCounts: tracked(5, 12), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };
   const base = stageSlot({ placement: o.placement, store: o.store });
   const slot = {
     locale: o.locale ?? 'en', placement: o.placement ?? 'rail', calls: c.calls, scope: base.slot.scope, stage: base.slot.stage,
-    chooser: o.chooser ?? (o.placement !== 'board'), actions: null,
+    chooser: o.chooser ?? (o.placement !== 'board'), fromPlan: o.fromPlan ?? false, actions: null,
     change: {
       identity, change: o.loading ? { state: 'loading' } : ready(o.reply ?? { route: COMMAND, reading, completeness: { complete: true, reasons: [] } }),
       evidence: { state: 'loading' }, view: 'map', setView() {}, documents: {},
@@ -481,6 +481,29 @@ test('header: name, stage chip and both counts; no chooser beside the stage boar
   // Archived changes join the chooser once read, between Complete and the stage not known.
   const s = stageSlot({ archived: ready(page(ARCHIVED)) });
   assert.deepEqual(chooserOptions(s.slot.stage, 'en').options.map((o: any) => o.label).slice(-2), ['2026-11-30-old-export', 'split-reports']);
+});
+
+test('header: a change opened from a plan offers the way back in the place the plan offered the way here', () => {
+  assert.equal(headerSlot({ placement: 'board' }).header().hook('reading-switch'), null);
+  for (const placement of ['board', 'board-narrow']) {
+    const h = headerSlot({ placement, fromPlan: true }), head = h.header();
+    const segment = (id: string) => head.hook(`reading-switch-${id}`)!.querySelector('button')!;
+    assert.equal(segment('openspec').getAttribute('aria-pressed'), 'true');
+    assert.equal(segment('openspec').getAttribute('aria-label'), 'OpenSpec change: trim-notes');
+    segment('openspec').click();
+    assert.equal(h.log.length, 0, 'the change is already shown');
+    segment('plan').click();
+    assert.deepEqual(JSON.parse(JSON.stringify(h.log)), [['backToPlan']]);
+  }
+});
+
+test('header: the chooser holds the open change even where the list read so far does not', () => {
+  selects.length = 0;
+  headerSlot({ placement: 'rail', identity: wt('two', '2026-01-02-two') }).header();
+  const { options, value } = selects.at(-1)!.props;
+  assert.equal(options[0].id, value);
+  assert.equal(options[0].label, '2026-01-02-two');
+  assert.equal(options.length, 7);
 });
 
 test('the stage board reads its list again; the change header reads the change', () => {

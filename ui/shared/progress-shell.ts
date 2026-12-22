@@ -15,7 +15,7 @@ import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } fr
 import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { quietAbout } from './notices.ts';
-import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
+import { planHeader, planLocation, planStatusLine, progressBlock, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
 import { PLANNING_TOOLS, type PlanningTool } from '../../shared/planning-tools.ts';
@@ -192,6 +192,32 @@ export class ProgressShell {
     reading.show(vc.directory);
     this.setPanel(kind); this.focus = 'heading'; vc.setUi({});
   }
+  /**
+   * The way to the OpenSpec change this plan follows, and back (docs/ui/openspec.md From a plan), or null. The rail also offers it for
+   * a plan that follows none, where More offers OpenSpec changes: it then opens the list. The rail's plan header stays while the
+   * panel is open, so there it is the same control; on the board the change's own header paints the way back. Focus stays on it.
+   */
+  private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
+    const reading = vc.openspec, rail = !!options.railActions;
+    if (!reading?.available || vc.planningTools?.choice('openspec').value === 'hide') return null;
+    const change = reading.changeOf(plan.document.path), shown = rail && this.panel === 'openspec';
+    if (!change && !shown && !(rail && this.toolRows.offered(vc, 'openspec', !!this.menu?.isOpen()))) return null;
+    const show = () => {
+      vc.overlay.close(SUMMARY_DIALOG, false);
+      if (!rail) return;
+      this.opener = 'more';
+      this.setPanel('openspec');
+    };
+    return readingSwitch({
+      shown: shown ? 'openspec' : 'plan', change: change?.name ?? null, busy: reading.seekingFor(plan.key),
+      plan: () => { if (this.key !== key || !shown) return; this.setPanel(null); vc.setUi({}); },
+      openspec: () => {
+        if (this.key !== key) return;
+        if (change) reading.openPlanChange(plan.key, change, () => this.key === key, show);
+        else if (!shown) { reading.show(vc.directory); show(); vc.setUi({}); }
+      },
+    }, resolveLanguage('auto', vc.env.locale));
+  }
   /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
   private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
     if (this.key !== key) return;
@@ -365,6 +391,8 @@ export class ProgressShell {
       if (vc.env.unverifiedSources.has(plan.sourceId)) meta.append(warningBadge(say('OpenCode install not connected', vc.env.locale)));
       if (linked && !(lead && options.railActions)) meta.append(linked);
       if (options.origin) meta.append(options.origin);
+      const reading = this.readingSwitch(vc, plan, options, key);
+      if (reading) (lead ?? head).append(reading);
       markLineStarts(meta);
       // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;

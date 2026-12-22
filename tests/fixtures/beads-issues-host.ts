@@ -1,5 +1,6 @@
 /** Beads issues on one released OpenChamber web host: update from the previous release, the approval that asks for, then
- * Beads issues in the side panel and on the board as a person uses them, with a store made by the real `bd`. Started by
+ * Beads issues in the side panel and on the board as a person uses them, with a store made by the real `bd`, and last a
+ * plan reported from an OpenSpec change, with the switch between the two. Started by
  * `scripts/verify-host.ts --beads` inside `scripts/offline.ts`; it refuses to run anywhere else.
  *
  *   beads-issues-host.ts <options.json> <result.json>
@@ -281,6 +282,47 @@ async function journey() {
   await press('panel', `${hook('surface-panel-back')} button`);
   await ui.view('panel', 1, 2, 2, 'end-panel');
   check('no Beads state became progress', history() === 2);
+  // --- a plan reported from an OpenSpec change, and the switch between the two -------------------------------------
+  stage = 'OpenSpec: a plan and its change';
+  const changes = `${project}/openspec/changes`;
+  for (const [name, files] of Object.entries({
+    'keep-drafts': { 'proposal.md': '# Keep drafts\n', 'tasks.md': '## 1. Later\n\n- [ ] 1.1 Keep a draft\n' },
+    'save-offline': {
+      'proposal.md': '## Why\n\nNotes are lost without a connection.\n', 'design.md': '## Decisions\n\nChanges wait in order.\n',
+      'specs/notes/spec.md': '## ADDED Requirements\n\n### Requirement: Saving offline\n\nA note SHALL be saved without a connection.\n',
+      'tasks.md': '## 1. Saving\n\n- [x] 1.1 Store changes on the device\n- [ ] 1.2 Send saved changes\n\n## 2. Checks\n\n- [ ] 2.1 Test without a connection\n',
+    },
+  })) for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(`${changes}/${name}/${file}`), { recursive: true });
+    fs.writeFileSync(`${changes}/${name}/${file}`, text);
+  }
+  const work = await session('Offline work');
+  await ui.selectSession('Offline work');
+  await report(work.id, { op: 'start', plan: 'P-offline', oid: 'start', rev: 0, title: 'Save notes offline', source: 'openspec/changes/save-offline/tasks.md', items: [
+    { id: 'g1', title: '1. Saving', kind: 'group' }, { id: 't1', parent: 'g1', title: '1.1 Store changes on the device', kind: 'task', status: 'done' }, { id: 't2', parent: 'g1', title: '1.2 Send saved changes', kind: 'task', status: 'working' },
+    { id: 'g2', title: '2. Checks', kind: 'group' }, { id: 't3', parent: 'g2', title: '2.1 Test without a connection', kind: 'task', status: 'pending' }] });
+  const title = (surface: Surface, id: string) => read<string>(surface, `document.querySelector(${literal(hook(id))})?.textContent??''`);
+  for (const surface of ['panel', 'page'] as const) {
+    const where = surface === 'panel' ? 'side panel' : 'board';
+    if (surface === 'panel') await openRail();
+    else {
+      await openBoard();
+      // Opened again, the board starts on its plans.
+      await until(surface, `!!document.querySelector(${literal(hook('plan-row-P-offline'))})`, 'the plan is listed', 30_000);
+      await press(surface, hook('plan-row-P-offline'));
+    }
+    const reported = `document.querySelector(${literal(hook('plan-title'))})?.textContent==='Save notes offline'&&!!document.querySelector(${literal(hook('reading-switch-openspec'))})`;
+    await until(surface, reported, `${where}: the plan and its switch`, 30_000);
+    await picture(`${surface}-plan-of-a-change`);
+    await press(surface, `${hook('reading-switch-openspec')} button`);
+    await until(surface, `!!document.querySelector(${literal(hook('openspec-map'))})`, `${where}: the change is read`, 30_000);
+    check(`${where}: the switch opens the plan's own change`, await title(surface, 'openspec-change-name') === 'save-offline' && !(await words(surface, 'openspec-change-failed')).length);
+    await picture(`${surface}-change-of-a-plan`);
+    await press(surface, `${hook('reading-switch-plan')} button`);
+    await until(surface, `!document.querySelector(${literal(hook('openspec-change'))})&&${reported}`, `${where}: back at the plan`);
+    check(`${where}: the switch returns to the plan`, true);
+  }
+
   const store = { directory: project };
   check('the service still answers', (await service(BEADS_ROUTES.roots, store)).status === 200);
   await quiet('the whole journey');
