@@ -1,5 +1,5 @@
 // One row of the task list with its expandable facts, and the ways to reveal a task in the painted list.
-import type { ReadingView } from './app.ts';
+import type { ReadingView } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { prerequisiteKey } from './dependency-derivation.ts';
 import { absoluteTime } from './format.ts';

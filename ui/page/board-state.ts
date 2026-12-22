@@ -1,6 +1,6 @@
 // State of the fullscreen board one frame shows, never stored: its filters and choices, the paint it
 // belongs to, the open folds and the plan selection.
-import type { ViewContext } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { resolveLanguage } from '../shared/i18n.ts';
 import { BoardDerivation, type Filters } from '../shared/scope.ts';
 import type { SearchCriteria } from '../shared/search.ts';

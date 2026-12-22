@@ -330,7 +330,16 @@ test('every route reason maps as designed, in three languages', () => {
     assert.equal(routeSentence(files('version-mismatch', '2.2.0'), l), `${S.byFiles![l]}${join}${S.whyVersionMismatchUnknown![l]}`);
     assert.equal(routeSentence(COMMAND, l), S.byCommand![l]!.replace('{v}', '2.3.0'));
     // A command that was used and failed: the files sentence and the error, beside what the files gave.
-    assert.equal(routeSentence({ kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: true }, l), `${S.byFiles![l]}${join}${S.whyFailed![l]}`);
+    const limited = { kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: true };
+    for (const cause of [...shared.VERSION_CHECK_FAILURES, 'request-timed-out']) {
+      assert.equal(routeSentence(limited, l, ['file-unreadable', cause]), `${S.byFiles![l]}${join}${S.whyFailed![l]}`, `${cause} ${l}`);
+    }
+    // A command that was refused its files never started, so it did not fail.
+    for (const refused of ['file-linked', 'file-unreadable', 'file-oversized', 'path-refused']) {
+      assert.equal(routeSentence(limited, l, [refused]), `${S.byFiles![l]}${join}${S.whyNotStarted![l]}`, `${refused} ${l}`);
+    }
+    // Neither is known: the sentence claims neither.
+    for (const reasons of [[], ['bound-reached']]) assert.equal(routeSentence(limited, l, reasons), S.byFiles![l]);
     const failedCheck = files('version-check-failed');
     for (const [cause, word] of [['command-failed', 'whyVersionFailed'], ['command-timed-out', 'whyVersionTimedOut'], ['output-too-large', 'whyVersionOverflow'], ['reply-unusable', 'whyVersionReply']] as const) {
       assert.equal(routeSentence(failedCheck, l, ['schema-unresolved', cause]), `${S.byFiles![l]}${join}${S[word]![l]}`);
@@ -349,8 +358,9 @@ test('an archived change read from its files by design says so, with no failure 
     assert.ok(!text.includes(S.whyFailed![l]!), `${l}: no failure`);
     assert.deepEqual(internalCopy(text, LITERALS), []);
   }
-  // Without the reason, the same route is a command that failed.
-  assert.equal(routeSentence(archivedRoute, 'en'), 'Files read directly, standard layout only: openspec stopped with an error');
+  // With the reasons of another cause, the same route is a command that failed or was never started.
+  assert.equal(routeSentence(archivedRoute, 'en', ['command-failed']), 'Files read directly, standard layout only: openspec stopped with an error');
+  assert.equal(routeSentence(archivedRoute, 'en', ['file-linked']), 'Files read directly, standard layout only: openspec was not started because of a file it would read');
   // In the header of an archived change, from the reply's completeness.
   const identity = wt('old-export', '2026-11-30-old-export');
   const reading = { ...change(identity, 'archived'), taskCounts: tracked(6, 8), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };

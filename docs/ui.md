@@ -40,7 +40,8 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 
 | Module in `ui/shared` | Role |
 | --- | --- |
-| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh, when to paint, and the `ViewSpec`/`ViewContext` contract |
+| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh and when to paint |
+| `view-context.ts` | The types between a surface and the frame: `ViewSpec`, `ViewContext` and the parts they name |
 | `plan-details.ts`, `plan-documents.ts`, `plan-activity.ts`, `plan-cleanup.ts`, `summary-preview.ts`, `setup-status.ts` | One job of the frame each: its state, limits and disposal |
 | `paint-hold.ts`, `reading-continuity.ts`, `focus-handoff.ts`, `focus-targets.ts` | What a repaint must not disturb |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |

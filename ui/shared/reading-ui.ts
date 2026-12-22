@@ -1,6 +1,6 @@
 // State of the plan reading a frame shows, kept in this frame only: open explanations and the open plan
 // panel. Every repaint reads it back; retiring the reading clears it.
-import type { ReadingView } from './app.ts';
+import type { ReadingView } from './view-context.ts';
 import type { DerivedTask } from './dependency-derivation.ts';
 import type { SessionLabel } from './live.ts';
 import type { ReadinessEntry } from './readiness.ts';

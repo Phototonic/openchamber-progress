@@ -2,7 +2,7 @@
 import type { HistoryMapLink } from './history-map-reading.ts';
 import { lifecycleLabel, type DigestEvents, type ReadingState, type HistoryEntry, type PlanActivityView, type PlanView } from './model.ts';
 import { revisionCountText, scopeChart } from './scope-chart.ts';
-import type { Loadable } from './app.ts';
+import type { Loadable } from './view-context.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { SessionLabel } from './live.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
