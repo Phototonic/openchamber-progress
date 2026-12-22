@@ -99,9 +99,11 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     const job=resolveAfter(e);lookups.add(job);void job.finally(()=>lookups.delete(job));
   }
   function event(e:any) {
-    if(!active())return;
+    // The host streams every message part here. Type and shape are free to check;
+    // authority reads the binding, so only an event that would be recorded pays it.
     if(e.type==='session.tool.failed') {
       const d=e.data;if(!object(d)||![d.sessionID,d.assistantMessageID,d.id].every(identifier)||e.location!==undefined&&e.location?.directory!==ctx.location.directory)return;
+      if(!active()){unavailable();return;}
       try{store.afterRun({source:sourceId,parent:d.sessionID,message:d.assistantMessageID,call:d.id},store.runControl().generation,undefined,'failed-unconfirmed');}catch{unavailable();}return;
     }
     if(!e.type?.startsWith('session.execution.'))return;
@@ -110,6 +112,7 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
     // candidate until after-hook/child-handoff identity proves native lineage.
     if(!['started','succeeded','failed','interrupted'].includes(state)||!object(d)||!identifier(d.sessionID)||!identifier(e.id)||!Number.isSafeInteger(e.created)||e.created<0||!Number.isSafeInteger(e.durable?.seq)||e.durable.seq<0||e.durable.aggregateID!==d.sessionID||e.location!==undefined&&e.location?.directory!==ctx.location.directory)return;
     const observation:ExecutionObservation={source:sourceId,child:d.sessionID,id:e.id,sequence:e.durable.seq,at:e.created,state:state==='started'?'running':state,errorType:state==='failed'?safeErrorType(d.error?.type):null,interruptionReason:state==='interrupted'&&['user','shutdown','superseded','inactivity'].includes(d.reason)?d.reason:state==='interrupted'?'unknown':null};
+    if(!active()){unavailable();return;}
     try{epoch=store.observeExecution(observation,currentEpoch());}catch{unavailable();}
   }
   async function drain() {

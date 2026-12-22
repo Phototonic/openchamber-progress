@@ -629,8 +629,8 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
         events = (async () => {
           try {
             for await (const event of stream) {
-              if (disposed || !control() || !source.verified) continue;
               if (event.type !== 'session.compaction.started' && event.type !== 'session.compaction.ended' && event.type !== 'session.compaction.failed') continue;
+              if (disposed || !control() || !source.verified) continue;
               const { sessionID, reason } = event.data;
               if (!identifier(sessionID) || !boundedID(event.id) || !Number.isSafeInteger(event.durable.seq) || event.durable.seq < 1 || event.durable.aggregateID !== sessionID || !Number.isFinite(event.created) || event.location?.directory !== ctx.location.directory || (reason !== 'auto' && reason !== 'manual')) continue;
               const sessionKey = key(sessionID);
