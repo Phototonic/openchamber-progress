@@ -19,7 +19,9 @@ const card = (session: string, rev = 1) => ({ kind: 'tool', tool: 'agent_progres
 async function settle() { for (let i = 0; i < 60; i++) await new Promise<void>(r => setImmediate(r)); }
 
 function rail() {
-  const page = surfacePage(), state = { store: 'store-1', account: 'first', session: 'A', item: null as unknown, plans: 'plan' };
+  const page = surfacePage(), state = { store: 'store-1', account: 'first', session: 'A', item: null as unknown, plans: 'plan',
+    /** The session whose plan every session lists too, and whether the host still owes the first answer for its own parts. */
+    shared: '', silent: false };
   let open: { kind: string; id: string }[] = [], most = 0, registered = 0;
   const reply = (value: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(value) });
   /** As in the SDK: a refused registration rejects, an accepted one pushes its first snapshot. */
@@ -27,7 +29,7 @@ function rail() {
     const id = typeof args[0] === 'string' ? args[0] : '', push = args.at(-1), sub = { kind, id };
     if (open.length >= HOST_SUBSCRIPTIONS) throw Object.assign(new Error('synthetic'), { code: 'HOST_REJECTED' });
     open.push(sub); registered++; most = Math.max(most, open.length);
-    queueMicrotask(() => { if (open.includes(sub)) push(answer(id)); });
+    queueMicrotask(() => { if (open.includes(sub) && !(state.silent && (kind === 'knowledge' || kind === 'runs'))) push(answer(id)); });
     return () => { open = open.filter(x => x !== sub); };
   };
   const connection = guestHost({
@@ -35,7 +37,7 @@ function rail() {
       const all = Object.keys(HOME).map(s => plan(s, state.plans)), { session, plan: id, keys } = q.query ?? {}, store = { storeId: state.store };
       if (q.path === '/health') return reply(HEALTH);
       if (q.path === '/v1/setup') return reply(setupRead());
-      if (q.path === '/v1/plans') return reply(plansPage(all.filter(p => !session || p.sessionId === session), null, store));
+      if (q.path === '/v1/plans') return reply(plansPage(all.filter(p => !session || p.sessionId === session || p.sessionId === state.shared), null, store));
       if (q.path === '/v1/search-state') return reply({ ...envelope(store), planTaskSearch: 1, data: JSON.parse(keys!).map((k: { plan: string }) => ({ ...k, exists: all.some(p => p.id === k.plan), revision: 1, cleanup: { state: 'visible', revision: 0 } })) });
       const row = q.path === '/v1/plan' ? all.find(p => p.id === id) : undefined;
       return row ? reply({ ...planPage(row, items, [], undefined, []), ...store }) : reply({ error: 'not-found' }, 404);
@@ -87,6 +89,28 @@ test('a new session, account or store starts every subscription again, within th
     assert.equal(f.open, full, 'nothing is held twice');
   } finally { f.stop(); await settle(); }
   assert.equal(f.open, 0, 'a closed frame holds nothing');
+});
+
+test('another account or store takes the previous one\'s plans and runs away before the host has answered', async () => {
+  for (const change of ['account', 'store'] as const) {
+    const f = rail();
+    try {
+      await f.send(); whole(f, 'A', 'at first');
+      f.state[change] = 'other'; f.state.silent = true; f.drop();
+      if (change === 'account') await f.send(); else { f.page.document.fire('visibilitychange'); await settle(); }
+      assert.deepEqual(f.shown(), ['Plan of A', null, null], change);
+      assert.deepEqual([f.ids('knowledge'), f.ids('runs')], [[project(1)], ['A']], change);
+    } finally { f.stop(); }
+  }
+});
+
+test('a card that arrives together with another session opens in that session, not in the one before', async () => {
+  const f = rail();
+  try {
+    f.state.shared = 'C'; await f.send(); assert.equal(f.text('plan-title'), 'Plan of A');
+    f.state.session = 'B'; f.state.item = card('C'); f.drop(); await f.send();
+    assert.equal(f.text('plan-title'), 'Plan of C');
+  } finally { f.stop(); }
 });
 
 test('a card of another session\'s plan shows that plan alone; the way back brings the session\'s own parts again', async () => {

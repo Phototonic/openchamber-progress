@@ -13,7 +13,7 @@ const live = (ids: string[], over: Partial<LiveSnapshot> = {}): LiveSnapshot => 
 function fakeHost(plans: Record<string, object[]>) {
   const h = {
     plans, lists: [] as { id: string; offset: number }[], subs: [] as { id: string; push: (s: any) => void; open: boolean }[],
-    hold: null as Promise<void> | null, fail: false,
+    hold: null as Promise<void> | null, fail: false, failFrom: Infinity,
     page(id: string, offset = 0) {
       const all = h.plans[id] ?? [], shown = all.slice(offset, offset + 200);
       return { kind: 'knowledge', projectId: id, state: 'ready', plansTotal: all.length, todosTotal: 0, complete: offset + shown.length >= all.length, plans: shown, todos: [] };
@@ -22,7 +22,7 @@ function fakeHost(plans: Record<string, object[]>) {
   };
   const host = {
     onKnowledge: async (id: string, push: (s: any) => void) => { const sub = { id, push, open: true }; h.subs.push(sub); queueMicrotask(() => { if (sub.open) push(h.page(id)); }); return () => { sub.open = false; }; },
-    listKnowledge: async (id: string, o: any = {}) => { const offset = o.plansOffset ?? 0; h.lists.push({ id, offset }); await h.hold; if (h.fail) throw Object.assign(new Error('x'), { code: 'TIMEOUT' }); return h.page(id, offset); },
+    listKnowledge: async (id: string, o: any = {}) => { const offset = o.plansOffset ?? 0; h.lists.push({ id, offset }); await h.hold; if (h.fail || offset >= h.failFrom) throw Object.assign(new Error('x'), { code: 'TIMEOUT' }); return h.page(id, offset); },
     listProjects: async () => ({ state: 'ready', projects: Object.keys(h.plans).map(id => ({ id })) }),
     openKnowledgePlan: async () => {},
   } as any;
@@ -76,6 +76,37 @@ test('a longer project is read to its last page, again only on a refresh after a
   h.hold = new Promise(r => { release = r; }); h.push(A); k.poll(); await flush();
   k.follow(B, live([A, B])); release(); await flush();
   assert.deepEqual(k.of(B).data!.plans.map(p => p.id), ['b']);
+});
+
+test('a later page that fails keeps the last full read as not current, and is asked for again', async () => {
+  const h = fakeHost({ [A]: many(450, 'ses_1') }), k = new ProjectKnowledge(h.host, () => {});
+  k.follow(A, live([A])); await flush(); assert.equal(k.of(A).status, 'ready');
+  h.push(A); h.failFrom = 200; k.poll(); await flush();
+  assert.equal(k.of(A).status, 'failed'); assert.equal(k.of(A).data!.plans.length, 450);
+  assert.deepEqual(plansOfSession(k.of(A), 'ses_1').map(p => p.id), ['p449'], 'a link from the last page stays');
+  h.failFrom = Infinity; k.poll(); await flush();
+  assert.equal(k.of(A).status, 'ready'); assert.equal(k.of(A).data!.plans.length, 450);
+  const first = fakeHost({ [A]: many(450, 'ses_1') }), f = new ProjectKnowledge(first.host, () => {});
+  first.failFrom = 400; f.follow(A, live([A])); await flush();
+  assert.equal(f.of(A).status, 'failed'); assert.equal(f.of(A).data!.plans.length, 400); assert.equal(f.of(A).data!.coverage, 'partial');
+});
+
+test('a new account, store or binding ends everything read before, for the same project ID too', async () => {
+  for (const size of [2, 450]) {
+    const h = fakeHost({ [A]: many(size, 'ses_1') }); let changes = 0;
+    const k = new ProjectKnowledge(h.host, () => { changes++; });
+    k.projectOf('ses_1', `/work/${A}`, live([A])); k.follow(A, live([A])); await flush();
+    // A read of the previous account is still on its way.
+    let release!: () => void; h.hold = new Promise(r => { release = r; }); h.push(A); k.poll(); await flush();
+    h.plans[A] = many(size, 'ses_2').map(p => ({ ...p, id: `new-${p.id}` })); changes = 0;
+    k.reset();
+    assert.deepEqual(k.of(A), { status: 'loading', data: null }, 'gone at once'); assert.equal(changes, 1, 'and repainted');
+    assert.equal(k.projectOf('ses_1', `/work/${A}`, live([], { projectsState: 'loading' })), null, 'a session is placed anew');
+    await flush(); assert.deepEqual(plansOfSession(k.of(A), 'ses_1'), []);
+    release(); h.hold = null; await flush();
+    assert.equal(k.of(A).status, 'ready'); assert.ok(k.of(A).data!.plans.every(p => p.id.startsWith('new-'))); assert.equal(k.of(A).data!.plans.length, size);
+    assert.equal(h.subs.filter(s => s.open).length, 1);
+  }
 });
 
 test('without a full read the first page stands and says that it is incomplete', async () => {
