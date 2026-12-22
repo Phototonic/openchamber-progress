@@ -36,9 +36,14 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   };
   stage('release-pending-cancelled');
   await report({op:'start',plan,oid:'release-start',rev:0,title:'Release synthetic plan',items:['task-a','task-b','task-c'].map(id=>({id,title:id,kind:'task'}))});
-  await browser.selectSession('Release coordinator');await openRail();
-  // The sessions journey deliberately ends with another pinned action. Reset it explicitly.
-  if(await browser.guest('panel','!!document.querySelector("[data-testid=session-action-reset]")'))await guestClick('panel','[data-testid="session-action-reset"] button');
+  await browser.selectSession('Release coordinator');
+  // The sessions journey ends with a pinned action and withdrawn, then restored grants. The host reloads the frame for that
+  // and keeps the rail tied to the pinned session, but no longer sends the item. Closing the rail ends the tie.
+  if(await browser.nativeControls.guestContext('panel')){
+    await browser.nativeControls.click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
+    await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'tied rail closed');
+  }
+  await openRail();
   await report({op:'delegate',plan,oid:'release-pending',rev:await rev(),assign:['task-a']});
   await intent('waiting','delegation-pending');await browser.shot('release-intent-pending');
   check('plan-and-task-hooks-source-revision',!!await browser.guest('panel',`(()=>{const p=document.querySelector('${planNode}'),t=p?.querySelector('[data-testid="item-task-a"]');return p?.dataset.source===${javascriptLiteral(binding.source.id)}&&p.dataset.revision===${javascriptLiteral(String(await rev()))}&&!!t})()`));
@@ -47,10 +52,11 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   check('cancelled-clears-note',!await browser.guest('panel',`!!document.querySelector('${planNode} [data-testid="delegation-pending"]')`));
   stage('release-reserved-parallel');
   await report({op:'delegate',plan,oid:'release-a',rev:await rev(),assign:['task-a']});
-  await invoke(a.id,{agent:'general',description:'Release first worker',prompt:'Complete synthetic bounded work.'},'subagent');
+  const first=await invoke(a.id,{agent:'general',description:'Release first worker',prompt:'Complete synthetic bounded work.'},'subagent');
+  const background=first.state.metadata?.status==='running';
   const childA=(await detail()).items.data.find(i=>i.id==='task-a')!.assigneeSessionId!;assert.ok(childA);
   await report({op:'delegate',plan,oid:'release-b',rev:await rev(),assign:['task-b']});
-  fs.writeFileSync(`${root}/hold-children`,'synthetic barrier');
+  const holds=['hold-binding','hold-children'].map(name=>`${root}/${name}`);for(const hold of holds)fs.writeFileSync(hold,'synthetic barrier');
   try{
     await invoke(a.id,{agent:'general',description:'Release second worker',prompt:'Complete synthetic bounded work.'},'subagent',async()=>{
       await wait(()=>readJourneyStore(()=>{
@@ -60,12 +66,19 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
           throw error;
         }
       }),Boolean,'real reserved dispatch');
-      await intent('waiting','delegation-pending');await browser.shot('release-intent-reserved');check('reserved-still-unassigned',!(await detail()).items.data.find(i=>i.id==='task-b')!.assigneeSessionId);
+      // The child exists and is held at its first model call, so it has done nothing yet.
+      await wait(async()=>fs.readFileSync(`${root}/events.jsonl`,'utf8').split('\n').filter(line=>line.includes('"child-barrier"')).length,v=>v===1,'reserved child held at its start');
+      const assignee=async()=>(await detail()).items.data.find(i=>i.id==='task-b')!.assigneeSessionId;
+      await intent('waiting','delegation-pending');await browser.shot('release-intent-reserved');check('reserved-still-unassigned',!await assignee());
+      fs.unlinkSync(holds[0]!);
+      // A background call returns now, and the running child is assigned. A foreground call returns only when the child ends.
+      if(background)await wait(assignee,Boolean,'a background child is assigned while it still runs');
+      else check('running-child-still-reserved',!await assignee());
       await report({op:'change',plan,oid:'release-a-working',rev:await rev(),changes:[{id:'task-a',status:'working'}]},childA);
       check('parallel-sibling-direct-report-before-binding',(await detail()).items.data.find(i=>i.id==='task-a')!.reporterSessionId===childA);
-      fs.unlinkSync(`${root}/hold-children`);
+      fs.unlinkSync(holds[1]!);
     });
-  }finally{fs.rmSync(`${root}/hold-children`,{force:true});}
+  }finally{for(const hold of holds)fs.rmSync(hold,{force:true});}
   const childB=(await detail()).items.data.find(i=>i.id==='task-b')!.assigneeSessionId!;assert.ok(childB&&childA!==childB);
   await report({op:'change',plan,oid:'release-b-working',rev:await rev(),changes:[{id:'task-b',status:'working'}]},childB);
   check('two-real-children-direct',(await detail()).items.data.slice(0,2).every(i=>i.reporterSessionId===i.assigneeSessionId));

@@ -144,16 +144,21 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   check('kept-pin-offers-no-reset',!!await browser.guest('panel','!document.querySelector("[data-testid=session-action-reset],[data-testid=focus-handoff-notice]")&&!!document.querySelector("[data-testid=plan-reporting-demo]")'));
   check('kept-pin-names-the-way-out',!!(await pinned())?.includes('To follow the active chat, close and reopen this panel.'));await browser.shot('session-action-held');
   await reopen();await wait(visibleEmpty,Boolean,'closing and reopening follows the chat of the other project');check('kept-pin-ends-on-reopen',true);
-  // A report card in the chat, clicked while the rail is tied to another session: the host ends the tie, so both ways back
-  // lead to the visible chat.
-  const cardRow=`[...document.querySelectorAll('[data-chat-column="main"] [role="button"]')].findLast(e=>e.innerText.includes('Reporting demonstration'))`;
+  // The report card of a plan the chat no longer lists, clicked while the rail is tied to another session: the host ends the
+  // tie, so both ways back lead to the visible chat.
+  await report({op:'start',plan:'reporting-archived',oid:'archived',rev:0,title:'Archived card plan',items:[{id:'kept',title:'Kept task',kind:'task'}]});
+  const listed=await readJourneyStore(()=>store.get(binding.source.id,'reporting-archived'));assert.ok(listed);
+  const archived=await api('POST','/api/guests/agent-progress-probe/service/request',{method:'POST',path:'/v1/plan/archive',body:JSON.stringify({storeId:await readJourneyStore(()=>store.db.prepare('SELECT store_id FROM meta WHERE singleton=1').get()!.store_id),source:binding.source.id,plan:'reporting-archived',rev:listed.revision,cleanupRev:0,oid:'journey-archive',active:true})});
+  assert.equal(archived.status,200,archived.body);
+  const cardRow=`[...document.querySelectorAll('[data-chat-column="main"] [role="button"]')].findLast(e=>e.innerText.includes('Archived card plan'))`;
   const openCard=async()=>{
     await browser.selectSession('Reporting coordinator');await actions('Other chat','Open Agent Progress');
     await wait(pinned,v=>!!v?.includes('Other chat'),'rail tied to another session');
     const open=`[...(${cardRow})?.nextElementSibling?.querySelectorAll('button')??[]].find(e=>e.checkVisibility()&&e.textContent.trim()==='Open')`;
     if(!await evaluate(`!!(${open})`))await click(cardRow);
-    await click(open);
-    await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=mention-plan-scope] [data-testid=session-action-reset]")&&!!document.querySelector("[data-testid=plan-reporting-demo]")'),Boolean,'the card opens its plan by its own address');
+    // The card can end below the composer, which covers it.
+    await wait(()=>evaluate(`(()=>{const e=${open};e?.scrollIntoView({block:'center',behavior:'instant'});return !!e})()`),Boolean,'Open on the report card');await click(open);
+    await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=mention-plan-scope] [data-testid=session-action-reset]")&&!!document.querySelector("[data-testid=plan-reporting-archived]")'),Boolean,'the card opens its plan by its own address');
   };
   await openCard();await browser.shot('card-opened');
   await guestClick('panel','[data-testid="session-action-reset"] button');
