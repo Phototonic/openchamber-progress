@@ -90,5 +90,5 @@ const server = createServer(async (req, res) => {
     } else { res.statusCode = 404; res.end(); }
   } catch { res.statusCode = 500; res.end('{"error":"fixture-failed"}'); }
 });
-server.listen(47851, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, host: 'http://127.0.0.1:47851', built: true, stores: 2 })));
+server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ ready: true, host: `http://127.0.0.1:${(server.address() as { port: number }).port}`, built: true, stores: 2 })));
 process.on('SIGTERM', async () => { server.close(); server.closeAllConnections(); assets.dispose(); await Promise.all(fixtures.map(f => f.stop())); });
