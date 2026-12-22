@@ -729,6 +729,7 @@ wording rules and limits.
   128 waiting recipients and 256 recent calls are kept. Hints name no path, name or assignment. A lookup
   failure drops only the hint that needed it. A restart, a full list or turning recording off can lose a
   hint; it is not sent later.
+  Host IDs over 512 characters and paths over 4,096 characters, or with control characters, are ignored.
 - **What counts as a plan write.** A completed single-file `write` or `edit` on a conventional plan path
   or one active change's `tasks.md` or `proposal.md`. A path outside the writer's folder needs a
   worktree from the host's own list, which is asked for once, for at most a second.
