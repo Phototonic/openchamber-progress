@@ -792,9 +792,27 @@ observation into authority and performs no migration effect.
   executor or capture path. A bounded single-row enabled query is sampled at hook
   boundaries, including after awaited writer/parent or recovery lookups. Reporting still performs its unchanged
   assignment/ancestry/capture checks.
-- shared/store.ts owns mutations, counts, assignment/lifecycle validation,
-  immutable revision snapshots, operation receipts, source namespaces, captures
-  and capture-enabled control. No await/file/network work inside transactions.
+- `Store` in shared/store.ts is the one entry to mutations, counts,
+  assignment/lifecycle validation, immutable revision snapshots, operation
+  receipts, source namespaces, captures and capture-enabled control. No
+  await/file/network work inside transactions. Callers import only shared/store.ts;
+  the work behind it is split by job:
+
+  | Module | Job |
+  | --- | --- |
+  | `store-open.ts` | Filesystem admission, identity checks, opening, first creation |
+  | `store-transaction.ts` | The version-checked transaction and SQLite error mapping |
+  | `store-plans.ts` | Reading one stored plan, its summary and the reply envelope |
+  | `store-mutations.ts` | Plan changes, user cancel and delegation validation |
+  | `store-handoffs.ts` | Writes that change a plan and its run evidence together |
+  | `store-lists.ts` | Plan lists, candidate windows and directory filters |
+  | `store-reads.ts` | Detail, relations, graph and captured document |
+  | `store-history.ts` | History, activity, task reports, insights and change digest |
+
+  A service projection that queries the connection itself uses `Store.read`: one
+  plain read transaction with no version check and no error mapping, so each
+  projection keeps its own. It never nests; inside another transaction it fails
+  and leaves that transaction open.
   `shared/progress-resume.ts` supplies the internal source-bound active-plan
   projection on this same connection/read transaction, not a public discovery API.
 - plugin/document.ts asserts caller read permission on both requested and
@@ -2101,8 +2119,13 @@ including directory and unassigned-child membership filters.
 
 ## Sub-agent run read seam
 
-`shared/subagent-runs.ts` owns the revision-1 DTO, bounds, validated additive
-schema and SQL projections. `Store` wraps every run mutation in its existing
+`shared/subagent-runs.ts` is the one entry to the revision-1 DTO, bounds, validated
+additive schema and SQL projections. Behind it, `run-contract.ts` holds the DTO,
+bounds and request parsing, `run-schema.ts` the schema and its upgrade,
+`run-rows.ts` stored rows and their evidence, `run-intents.ts` delegation intents,
+`run-claims.ts` handoff claims, `run-observation.ts` dispatch hooks and execution
+events, `run-recovery.ts` history recovery, and `run-read.ts` the read projection
+and loss notice. `Store` wraps every run mutation in its existing
 `BEGIN IMMEDIATE` owner, with the same SQLite busy handling and no awaits inside
 transactions. Extension initialization is explicit companion activation only;
 read-only opens, GETs and `/health` do not initialize it. Exact schema validation
