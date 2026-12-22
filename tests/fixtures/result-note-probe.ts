@@ -14,7 +14,7 @@ export function probeResult(event: any, record: (value: any) => void) {
 }
 
 /** `wrapper` is the provider's id of the one `execute` call that ran the probed calls: a script's inner call shares it on
- * older hosts and has an id of its own from OpenCode 2.4.3, so the inner id does not say which message carries the value. */
+ * older hosts and has an id of its own from OpenCode 2.3.1, so the inner id does not say which message carries the value. */
 export function checkNativeCarrier(probes: any[], requests: any[], wrapper?: string) {
   const messages = requests.flatMap(request => request.prompt ?? []).filter(message => message.role === 'tool')
     .flatMap(message => message.content ?? []);
