@@ -102,7 +102,7 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
   runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
-    AbortController, requestAnimationFrame: (fn: () => void) => queueMicrotask(fn), queueMicrotask, performance, console,
+    AbortController, getComputedStyle: (n: any) => ({ userSelect: n.userSelect }), requestAnimationFrame: (fn: () => void) => queueMicrotask(fn), queueMicrotask, performance, console,
     setTimeout: (fn: () => void, ms: number) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id: number) => { timers.delete(id); },
     require: (name: string) => {
@@ -842,7 +842,7 @@ test('background paints preserve a pressed control until release; authority chan
     assert.equal(c.paints.length, before, 'background read cannot replace the pressed target');
     c.listeners['document:pointerup'](); await settle();
     assert.ok(c.paints.length > before, 'release resumes the pending paint');
-    c.listeners['document:pointerdown']({ button: 0, target: { closest: (selector: string) => selector === '#root' ? {} : null, isConnected: true } });
+    c.listeners['document:pointerdown']({ button: 0, target: { userSelect: 'none', closest: (selector: string) => selector === '#root' ? {} : null, isConnected: true } });
     const beforeDrag = c.paints.length;
     c.intercept(async (q, next) => q.path === '/v1/plans' ? response(plansPage([row])) : next());
     c.vc.retry(); await settle();

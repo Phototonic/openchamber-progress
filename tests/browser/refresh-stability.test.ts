@@ -173,3 +173,94 @@ test('an open picker re-checks on one timer however many changes arrive, and non
   } finally { c.stop(); }
   assert.equal(c.timers(300), 0);
 });
+
+/** A press target inside the root: a control, selectable text or an unselectable surface such as the map canvas. */
+const target = (kind: 'control' | 'text' | 'canvas') => ({ userSelect: kind === 'canvas' ? 'none' : 'auto', isConnected: true, setPointerCapture() {},
+  closest: (s: string) => s === '#root' || kind === 'control' ? {} : null });
+
+test('a text selection holds background paints until it ends, and for a limited time', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    await c.highlight(true);
+    let paints = c.paints;
+    for (let i = 0; i < 4; i++) await c.live();
+    assert.equal(c.paints, paints, 'background changes wait');
+    assert.equal(c.timers(15_000), 1, 'on one timer');
+    await c.highlight(false);
+    assert.equal(c.paints, paints + 1, 'and paint once when the selection ends');
+    await c.highlight(true); await c.live();
+    assert.equal(c.paints, paints + 1);
+    await c.advance(15_000);
+    assert.equal(c.paints, paints + 2, 'an abandoned selection cannot hold the frame longer');
+    await c.live();
+    assert.equal(c.paints, paints + 3, 'nor hold it again');
+    await c.highlight(true); paints = c.paints; await c.live(); // extended: a new selection
+    assert.equal(c.paints, paints);
+  } finally { c.stop(); }
+  assert.equal(c.timers(15_000), 0);
+});
+
+test('explicit actions and a session change paint through a text selection', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    await c.highlight(true);
+    let paints = c.paints;
+    await c.select('plan-b');
+    assert.ok(c.paints > paints);
+    await c.highlight(true);
+    paints = c.paints;
+    await c.session('B');
+    assert.ok(c.paints > paints);
+    assert.equal(c.vc.session?.id, 'B');
+    await c.highlight(true); await c.live();
+    paints = c.paints;
+    // A control pressed while text stays selected elsewhere: its background result is not kept waiting.
+    c.fire('document:pointerdown', { button: 0, target: target('control') }); c.fire('document:pointerup'); await c.frame();
+    assert.equal(c.paints, paints);
+    c.fire('document:click', { type: 'click', target: target('control'), detail: 1 }); await settle();
+    assert.equal(c.paints, paints + 1);
+  } finally { c.stop(); }
+});
+
+test('a selecting drag holds background paints before it has a selection; a canvas drag does not', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    c.fire('document:pointerdown', { button: 0, target: target('text') });
+    let paints = c.paints;
+    await c.live();
+    assert.equal(c.paints, paints);
+    c.fire('document:pointerup'); await c.frame();
+    assert.equal(c.paints, paints + 1, 'a press that selected nothing releases the paint');
+    c.fire('document:pointerdown', { button: 0, target: target('text') });
+    await c.live(); await c.highlight(true);
+    c.fire('document:pointerup'); await c.frame();
+    c.fire('document:click', { type: 'click', target: target('text'), detail: 1 }); await settle();
+    assert.equal(c.paints, paints + 1, 'the finished selection keeps holding');
+    await c.highlight(false);
+    c.fire('document:pointerdown', { button: 0, target: target('text') });
+    paints = c.paints; await c.live(); await c.advance(15_000);
+    assert.equal(c.paints, paints + 1, 'a lost release is bounded too');
+    c.fire('document:pointerup'); await c.frame();
+    c.fire('document:pointerdown', { button: 0, target: target('canvas') });
+    paints = c.paints; await c.live();
+    assert.equal(c.paints, paints + 1);
+  } finally { c.stop(); }
+});
+
+test('text selected by dragging across a control survives that press’s own click', async () => {
+  const c = controller();
+  try {
+    await c.ready();
+    c.fire('document:pointerdown', { button: 0, target: target('control') });
+    await c.highlight(true); await c.live();
+    c.fire('document:pointerup'); await c.frame();
+    const paints = c.paints;
+    c.fire('document:click', { type: 'click', target: target('control'), detail: 1 }); await settle();
+    assert.equal(c.paints, paints);
+    c.fire('document:click', { type: 'click', target: target('control'), detail: 0 }); await settle();
+    assert.equal(c.paints, paints + 1, 'a keyboard activation is a use of the control');
+  } finally { c.stop(); }
+});

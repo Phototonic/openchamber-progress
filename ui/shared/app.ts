@@ -92,6 +92,8 @@ const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p
   ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
+/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
+export const SELECTION_HOLD_MS = 15_000;
 /** Plans whose details and confirmed tokens stay cached after the reader leaves them. */
 const PART_PLANS = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
@@ -503,15 +505,41 @@ export function startView<U>(spec: ViewSpec<U>) {
   let pressedTarget: Element | null = null;
   let cancelledClick: number | null = null;
   const CLICK_CONTROL = 'button,a,input,select,textarea,summary,[role="option"],[role="menuitem"]';
+  /**
+   * Text being selected or already selected inside the root: a repaint would wipe it. `textPress`: a press on
+   * selectable text that may become a selecting drag. `textHold`: when the current selection last changed;
+   * `over` once its time is up or the reader moved on to a control. A changed selection starts a new hold.
+   */
+  type TextHold = { since: number; over: boolean } | null;
+  let textPress: object | null = null, textHold: TextHold = null, pressHold: TextHold = null;
+  const textSelected = () => {
+    const s = document.getSelection?.();
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && s.getRangeAt(0).intersectsNode(mount!);
+  };
+  /** Milliseconds a background paint still waits for the reader's text selection; 0 paints now. */
+  function selectionWait() {
+    if (!textPress && !textSelected()) { textHold = null; return 0; }
+    textHold ??= { since: performance.now(), over: false };
+    const left = textHold.since + SELECTION_HOLD_MS - performance.now();
+    if (left <= 0) textHold.over = true;
+    return textHold.over ? 0 : left;
+  }
   document.addEventListener('pointerdown', e => {
     const target = e.target as Element;
     cancelledClick = null;
-    pressedTarget = e.button === 0 && target?.closest?.('#root') && target.closest(CLICK_CONTROL) ? target : null;
+    const inside = e.button === 0 && !!target?.closest?.('#root'), control = inside && !!target.closest(CLICK_CONTROL);
+    pressedTarget = control ? target : null;
+    pressHold = textHold;
+    // The map canvas and other unselectable surfaces keep painting while they are dragged.
+    textPress = inside && !control && getComputedStyle(target).userSelect !== 'none' ? {} : null;
     // A release outside this iframe must still reach the press owner. If capture
     // cannot be acquired, do not leave an unbounded paint deferral behind.
     if (pressedTarget) { try { pressedTarget.setPointerCapture(e.pointerId); } catch { pressedTarget = null; } }
   }, { capture: true, signal: popupInput.signal });
   const releasePress = (event?: Event) => {
+    const press = textPress;
+    // pointerup precedes click: the row under it stays until its own handler has run.
+    if (press) requestAnimationFrame(() => { if (textPress === press) { textPress = null; schedule(); } });
     if (!pressedTarget) return;
     const target = pressedTarget;
     if (event?.type === 'pointerup') {
@@ -531,6 +559,18 @@ export function startView<U>(spec: ViewSpec<U>) {
   document.addEventListener('pointercancel', releasePress, { capture: true, signal: popupInput.signal });
   document.addEventListener('lostpointercapture', releasePress, { capture: true, signal: popupInput.signal });
   window.addEventListener('blur', releasePress, { signal: popupInput.signal });
+  document.addEventListener('selectionchange', () => {
+    const held = textHold;
+    textHold = textPress || textSelected() ? { since: performance.now(), over: false } : null;
+    if (held && !textHold) schedule();
+  }, { signal: popupInput.signal });
+  // Using a control ends the hold, so its result is never kept waiting by text left selected elsewhere. A press that
+  // itself selected the text (a drag across a row's title) is not such a use; a keyboard click (detail 0) is.
+  const endTextHold = (e: Event) => {
+    if (!textHold || textHold.over || !(e.target as Element | null)?.closest?.(CLICK_CONTROL) || e.type === 'click' && (e as MouseEvent).detail > 0 && textHold !== pressHold) return;
+    textHold.over = true; schedule();
+  };
+  for (const type of ['click', 'input', 'change'] as const) document.addEventListener(type, endTextHold, { capture: true, signal: popupInput.signal });
   const pointerMoved = (e: PointerEvent) => {
     const moved = pointer !== null && (pointer.x !== e.clientX || pointer.y !== e.clientY);
     pointer = { x: e.clientX, y: e.clientY };
@@ -2084,17 +2124,21 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (key === paintedKey) { refreshReturnSummary(); return; }
     // Replacing a pressed control suppresses its native click. Defer only background
     // paints; navigation, authority changes and explicit UI actions still retire now.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && pressedTarget?.isConnected) return;
+    const background = contextGeneration === paintedContextGeneration && versions.ui === paintedUi;
+    if (background && pressedTarget?.isConnected) return;
     // A background change must not close a picker the user has open; it paints once the
     // popup closes, including same-session metadata. Navigation and authority/UI
     // changes paint immediately; versions.ctx also includes non-navigation updates.
     // View-owned live popups (More and Filters) update their controls across paints. Unlike an
     // independent SDK picker, they must not stall freshness/capture/cleanup updates,
     // including while one of their nested SDK selects is expanded.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
+    if (background && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
       wakeAfter(300);
       return;
     }
+    // Nor may it wipe text the reader is selecting or about to copy; that hold is limited in time.
+    const hold = background ? selectionWait() : 0;
+    if (hold > 0) { wakeAfter(hold); return; }
     if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
     // A passive default resolution is a background paint, not an explicit UI
     // activation: honor the existing open-picker boundary before applying it.
