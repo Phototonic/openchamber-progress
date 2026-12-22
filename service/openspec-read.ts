@@ -405,15 +405,17 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   // --- the service's own listings ------------------------------------------------------------
 
-  /** Directory names below `changes` (active) or `changes/archive`, as the confined reader lists them. */
+  /**
+   * Directory names below `changes` (active) or `changes/archive`, as the confined reader lists them. A folder whose name is never
+   * passed on leaves the listing incomplete: it cannot be checked, and the command would still read it.
+   */
   async function listNames(root: ConfinedRoot, archived: boolean): Promise<Listed> {
     const listed = await root.list(archived ? 'changes/archive' : 'changes');
     if (listed.state === 'missing') return { names: [], complete: true };
     if (listed.state === 'not-read') return { unreadable: listed.reason };
-    const names = listed.entries
-      .filter(entry => entry.kind === 'directory' && isSafeEntryName(entry.name) && (archived || entry.name !== 'archive'))
-      .map(entry => entry.name);
-    return { names, complete: listed.complete };
+    const folders = listed.entries.filter(entry => entry.kind === 'directory' && (archived || entry.name !== 'archive')).map(entry => entry.name);
+    const names = folders.filter(isSafeEntryName);
+    return { names, complete: listed.complete && names.length === folders.length };
   }
 
   // --- route -------------------------------------------------------------------------------

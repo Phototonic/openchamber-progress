@@ -2068,9 +2068,10 @@ test('a link the command may refuse costs only its own change the command', { sk
 });
 
 test('a folder whose name the service never passes on keeps a page of the command route incomplete', { skip: skipWindows }, async () => {
-  const dir = changesRoot(['add-export']);
-  mkdirSync(path.join(dir, 'openspec/changes/two\u2028lines'));
-  for (const files of [fakeFiles(), createFileRoute()]) {
+  for (const [name, files] of [['two\u2028lines', fakeFiles()], ['two\u2028lines', createFileRoute()], ['two\\lines', createFileRoute()]] as const) {
+    const dir = changesRoot(['add-export']);
+    const folder = path.join(dir, 'openspec/changes', name);
+    mkdirSync(folder); writeFileSync(path.join(folder, 'tasks.md'), 'x'.repeat(64));
     const command = fakeCommand(['add-export']);
     await withService(depsOf({ command, files }), async h => {
       const list = await h.post('changes', { directory: dir });
