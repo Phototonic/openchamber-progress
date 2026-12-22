@@ -29,6 +29,7 @@ const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const boardViewStrings = {
   heading: t('OpenSpec changes', 'Изменения OpenSpec', 'OpenSpec 变更'),
   backToPlans: t('Back to plans', 'К планам', '返回计划'),
+  projectLine: t('Project folder {name}', 'Папка проекта {name}', '项目文件夹 {name}'),
   worktreeLine: t('Worktree {name}', 'Рабочее дерево {name}', '工作树 {name}'),
   scopeLabel: t('Show changes of', 'Показать изменения', '显示变更来自'),
   scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
@@ -475,7 +476,7 @@ function scopeChoice(scope: ScopeFacts, locale: InterfaceLanguage): HTMLElement 
 }
 
 function scopeLine(scope: ScopeFacts, locale: InterfaceLanguage) {
-  const text = scope.store !== null ? say('repoLine', locale, { id: labelFor(scope.store).text }) : say('worktreeLine', locale, { name: labelFor(scope.label).text });
+  const text = scope.store !== null ? say('repoLine', locale, { id: labelFor(scope.store).text }) : say(scope.worktree ? 'worktreeLine' : 'projectLine', locale, { name: labelFor(scope.label).text });
   return testid(el('p', 'ap-note ap-os-scope-line', text), 'openspec-scope-line');
 }
 

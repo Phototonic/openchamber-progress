@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createConfinedReader } from '../../service/openspec-root.ts';
@@ -755,6 +755,8 @@ test('active changes of one time are listed eight to a page in name order with a
 const PAST = 1_790_000_000;
 function worked(dir: string, name: string, minutes: number, files: readonly string[] = ['proposal.md'], folderMinutes = minutes): void {
   const folder = path.join(dir, 'openspec/changes', name);
+  // What is below `specs/` is as old as it can be, unless a test says otherwise.
+  if (existsSync(path.join(folder, 'specs'))) for (const entry of ['', ...readdirSync(path.join(folder, 'specs'), { recursive: true, encoding: 'utf8' })]) utimesSync(path.join(folder, 'specs', entry), PAST, PAST);
   for (const file of files) utimesSync(path.join(folder, file), PAST + minutes * 60, PAST + minutes * 60);
   utimesSync(folder, PAST + folderMinutes * 60, PAST + folderMinutes * 60);
 }
@@ -774,8 +776,8 @@ async function allPages(root: ConfinedRoot, between: (page: number) => void = ()
   return pages;
 }
 
-test('the change last worked on is listed first: the newest of its folder and the files directly in it, by the minute, the name breaking ties', async () => {
-  const names = ['a-old', 'b-tie', 'c-tie', 'd-folder', 'e-tasks', 'f-nested'];
+test('the change last worked on is listed first: the newest of its folder, its specs and the files directly in each, by the minute, the name breaking ties', async () => {
+  const names = ['a-old', 'b-tie', 'c-tie', 'd-folder', 'e-tasks', 'f-spec', 'g-spec-folder', 'h-deeper'];
   const dir = project(Object.assign({}, ...names.map(n => changeFiles(n, CORE))));
   for (const name of names) worked(dir, name, 0, ['proposal.md', 'design.md', 'tasks.md']);
   worked(dir, 'b-tie', 10); worked(dir, 'c-tie', 10);
@@ -783,10 +785,14 @@ test('the change last worked on is listed first: the newest of its folder and th
   utimesSync(path.join(dir, 'openspec/changes/c-tie/proposal.md'), PAST + 600 + 15, PAST + 600 + 15);
   worked(dir, 'd-folder', 0, ['proposal.md'], 20);
   worked(dir, 'e-tasks', 30, ['tasks.md'], 0);
-  // Only what is directly in the folder is looked at.
-  utimesSync(path.join(dir, 'openspec/changes/f-nested/specs/export/spec.md'), PAST + 6000, PAST + 6000);
+  utimesSync(path.join(dir, 'openspec/changes/f-spec/specs/export/spec.md'), PAST + 6000, PAST + 6000);
+  utimesSync(path.join(dir, 'openspec/changes/g-spec-folder/specs'), PAST + 5000, PAST + 5000);
+  // Nothing further down is looked at.
+  mkdirSync(path.join(dir, 'openspec/changes/h-deeper/specs/export/more'));
+  writeFileSync(path.join(dir, 'openspec/changes/h-deeper/specs/export/more/spec.md'), 'just now\n');
+  utimesSync(path.join(dir, 'openspec/changes/h-deeper/specs/export'), PAST, PAST);
   const root = await open(dir);
-  assert.deepEqual(namesOf(await fileRoute.listChanges(root, { archived: false, cursor: null })), ['e-tasks', 'd-folder', 'b-tie', 'c-tie', 'a-old', 'f-nested']);
+  assert.deepEqual(namesOf(await fileRoute.listChanges(root, { archived: false, cursor: null })), ['f-spec', 'g-spec-folder', 'e-tasks', 'd-folder', 'b-tie', 'c-tie', 'a-old', 'h-deeper']);
 });
 
 test('a time in the future counts as now, and one that cannot be told puts the change last without failing the list', async () => {

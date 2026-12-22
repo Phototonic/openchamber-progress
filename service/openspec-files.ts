@@ -719,6 +719,19 @@ const TIME_MARGIN_S = 2;
 const TIMES_AT_ONCE = 16;
 /** Files that show work on a change, looked at even in a folder too full to be listed whole. */
 const WORK_FILES = ['tasks.md', 'proposal.md', 'design.md'];
+/** Folders below `specs/` that are looked at for one change. */
+const SPEC_FOLDERS = 20;
+/** When a change was last worked on: its folder and the files in it, then `specs/` and the folders directly in that. */
+async function workedOn(root: ConfinedRoot, name: string): Promise<number | null> {
+  const folder = `changes/${name}`, newest = await root.modifiedAt(folder, WORK_FILES);
+  if (newest === null) return null;
+  const specs = await root.list(`${folder}/specs`);
+  if (specs.state !== 'listed') return newest;
+  const inside = specs.entries.filter(entry => entry.kind === 'directory').map(entry => entry.name).sort(byCodeUnit).slice(0, SPEC_FOLDERS);
+  let time = Math.max(newest, await root.modifiedAt(`${folder}/specs`) ?? 0);
+  for (const spec of inside) time = Math.max(time, await root.modifiedAt(`${folder}/specs/${spec}`, ['spec.md']) ?? 0);
+  return time;
+}
 
 export interface ActivePage { rows: { name: string; /** The continuation that goes on after this row. */ after: string }[]; more: boolean }
 /**
@@ -735,7 +748,7 @@ export async function recentPage(root: ConfinedRoot, names: readonly string[], a
   for (let at = 0; at < names.length; at += TIMES_AT_ONCE) {
     before();
     const together = names.slice(at, at + TIMES_AT_ONCE);
-    const times = await Promise.all(together.map(name => root.modifiedAt(`changes/${name}`, WORK_FILES)));
+    const times = await Promise.all(together.map(name => workedOn(root, name)));
     for (const [index, name] of together.entries()) {
       const seconds = Math.max(0, Math.floor((times[index] ?? 0) / 1000));
       if (after !== null && seconds >= since) changed.push(name);

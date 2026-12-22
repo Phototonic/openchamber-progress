@@ -19,6 +19,7 @@ export const beadsStrings = {
   scopeLabel: t('Show Beads issues of', 'Показать задачи Beads для', '显示 Beads 事项来自'),
   scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
   scopeWorktree: t('worktree', 'рабочее дерево', '工作树'),
+  projectLine: t('Project folder {name}', 'Папка проекта {name}', '项目文件夹 {name}'),
   worktreeLine: t('Worktree {name}', 'Рабочее дерево {name}', '工作树 {name}'),
   notKnownWorktree: t('OpenChamber does not list this folder, so its Beads issues are not read.', 'OpenChamber не знает эту папку, поэтому её задачи Beads не читаются.', 'OpenChamber 未列出此文件夹，因此不会读取其 Beads 事项。'),
   worktreeGone: t('This folder is no longer listed by OpenChamber.', 'OpenChamber больше не показывает эту папку.', 'OpenChamber 已不再列出此文件夹。'),
