@@ -41,8 +41,8 @@ export class FakeEventTarget {
     const capture = typeof options === 'boolean' ? options : options.capture ?? false;
     this.registrations = this.registrations.filter(r => r.type !== type || r.listener !== listener || r.capture !== capture);
   }
-  /** Whether anything listens for this event here. */
-  listensFor(type: string) { return this.registrations.some(r => r.type === type); }
+  /** How many listeners wait for this event here. */
+  listenerCount(type: string) { return this.registrations.filter(r => r.type === type).length; }
   /** Runs the listeners in order. One that throws fails the test instead of being reported to the window. */
   protected notify(event: FakeEvent, capture: boolean) {
     for (const r of [...this.registrations]) {
@@ -563,8 +563,8 @@ export function createPage() {
     get pendingFrames() { return frames.size; },
     /** The timers waiting, or those set for this delay. */
     pendingTimers(ms?: number) { return [...timers.values()].filter(t => ms === undefined || t.ms === ms).length; },
-    /** Runs the frames requested so far; the ones they request wait for the next call. */
-    flushFrames() { const due = [...frames.values()]; frames.clear(); for (const run of due) run(now); },
+    /** Runs the frames requested so far; the ones they request wait for the next call. Newest first shows that an older one cannot win. */
+    flushFrames(newestFirst = false) { const due = [...frames.values()]; if (newestFirst) due.reverse(); frames.clear(); for (const run of due) run(now); },
     /** Moves the page's timers on. Due ones run in time order, including those they start. */
     advance,
     /** Moves the clock to the latest waiting timer set for one of these delays, so that it runs. */

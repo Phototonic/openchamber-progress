@@ -1,25 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { failureCopy, FAILURE_COPY } from '../../ui/shared/components.ts';
-import { resolveLanguage } from '../../ui/shared/i18n.ts';
+import { failureCopy } from '../../ui/shared/components.ts';
 import * as searchModel from '../../ui/shared/search.ts';
-import { formatCount, plural } from '../../ui/shared/format.ts';
 import { readChangeDigest, readSearchWindow } from '../../ui/shared/source.ts';
+import { loadUi } from './ui-modules.ts';
 import { searchBackend, until, workspace } from './plan-task-search-fixture.ts';
 
 function harness(file: string) {
-  const frames: (() => void)[] = [], nodes: any[] = [];
-  const el = (_tag: string, _class = '', text = ''): any => ({ textContent: text, dataset: {}, childElementCount: 0, isConnected: true, setAttribute() {}, append(...children: any[]) { nodes.push(...children); this.childElementCount += children.length; } });
-  const exports: any = {};
-  const js = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  runInNewContext(`${js}\n${file === 'change-digest-view' ? 'exports.unavailableText = unavailableText;' : ''}`, {
-    exports, document: { body: { append: (node: any) => nodes.push(node) } }, requestAnimationFrame: (fn: () => void) => frames.push(fn),
-    require: (path: string) => path === './components.ts' ? { el, testid: (node: any) => node, failureCopy, FAILURE_COPY, button() {} } : path === './i18n.ts' ? { resolveLanguage } : path === './search.ts' ? searchModel : path === './format.ts' ? { formatCount, plural } : {},
-  });
-  return { exports, frames, nodes };
+  const { page, internals } = loadUi(`ui/shared/${file}.ts`);
+  return { exports: internals, page, get nodes() { return page.body.children; } };
 }
 
 test('Next retained page and unchanged freshness poll never repeat the spoken outcome', async () => {
@@ -39,8 +28,8 @@ test('Next retained page and unchanged freshness poll never repeat the spoken ou
       const before = controller.view()!;
       assert.equal(before.hasNext, true);
       h.exports.statusLine(before, language);
-      while (h.frames.length) h.frames.shift()!();
-      const spoken = h.nodes[0].textContent;
+      while (h.page.pendingFrames) h.page.flushFrames();
+      const spoken = h.nodes[0]!.textContent;
       controller.showPage(1);
       assert.equal(controller.view()!.page.checked, false);
       assert.ok(h.exports.qualificationText(controller.view()!, language), 'visible freshness qualification remains available');
@@ -51,8 +40,8 @@ test('Next retained page and unchanged freshness poll never repeat the spoken ou
       assert.equal(after.status.id, before.status.id);
       assert.equal(h.exports.qualificationText(after, language), '');
       h.exports.statusLine(after, language);
-      assert.equal(h.frames.length, 0, `${language}: paging and polling must schedule zero repeat announcements`);
-      assert.equal(h.nodes[0].textContent, spoken);
+      assert.equal(h.page.pendingFrames, 0, `${language}: paging and polling must schedule zero repeat announcements`);
+      assert.equal(h.nodes[0]!.textContent, spoken);
     }
   } finally { controller.dispose(); await backend.stop(); }
 });
@@ -62,19 +51,19 @@ for (const [file, name] of [['search-view', 'announceSearch'], ['change-digest-v
     const h = harness(file), announce = h.exports[name];
     announce(1, 'English outcome');
     announce(1, 'Русский результат');
-    h.frames.shift()!();
-    assert.notEqual(h.nodes[0].textContent, 'English outcome', 'retired callback cannot write stale language');
-    while (h.frames.length) h.frames.shift()!();
-    const node = h.nodes[0];
+    h.page.flushFrames();
+    assert.notEqual(h.nodes[0]!.textContent, 'English outcome', 'retired callback cannot write stale language');
+    while (h.page.pendingFrames) h.page.flushFrames();
+    const node = h.nodes[0]!;
     assert.equal(node.textContent, 'Русский результат');
     announce(1, 'English outcome');
-    while (h.frames.length) h.frames.shift()!();
+    while (h.page.pendingFrames) h.page.flushFrames();
     assert.equal(node.textContent, 'English outcome');
     announce(1, 'English outcome');
-    assert.equal(h.frames.length, 0);
+    assert.equal(h.page.pendingFrames, 0);
     assert.equal(node.textContent, 'English outcome');
     announce(2, 'Old outcome'); announce(3, 'Последний результат');
-    while (h.frames.length) h.frames.shift()!();
+    while (h.page.pendingFrames) h.page.flushFrames();
     assert.equal(node.textContent, 'Последний результат');
     assert.equal(h.nodes.length, 1);
   });
@@ -102,9 +91,8 @@ test('search and digest read warnings preserve distinct safe failure categories 
     const warning = digest.exports.unavailableText({ unavailable: { reason: 'read', failure } }, language).text;
     assert.ok(warning.includes(failureCopy(kind, language).title));
     assert.ok(!warning.includes(failure.message));
-    search.nodes.length = 0;
-    search.exports.resultsBlock({ criteria: {}, phase: 'ready', stop: 'failed', failure, page: { hits: [], groups: [], number: 1, checked: true }, counts: { matchedPlans: 0, matchingTasks: 0 }, coverage: {}, status: {} }, { locale: language }, {});
-    const text = search.nodes.map(n => n.textContent).join(' ');
+    const block = search.exports.resultsBlock({ criteria: {}, phase: 'ready', stop: 'failed', failure, page: { hits: [], groups: [], number: 1, checked: true }, counts: { matchedPlans: 0, matchingTasks: 0 }, coverage: {}, status: {} }, { locale: language }, {});
+    const text = block.textContent;
     assert.ok(text.includes(failureCopy(kind, language).title));
     assert.ok(!text.includes(failure.message));
   }
