@@ -30,6 +30,9 @@ export class ProjectKnowledge {
   private absent = false;
   private refused = false;
   private quiet = false;
+  /** Asked again after a failure, by the reader or by a restart, until there is an answer. */
+  private again = false;
+  private failed = false;
   /** What was last reported to the frame, see `report`. */
   private said = '';
   private last: { session: string; project: string } | null = null;
@@ -44,7 +47,7 @@ export class ProjectKnowledge {
     // The project list is on its way back after a restart: nothing says yet that the project is no longer on screen.
     if (id === null && (live.projectsState === 'off' || live.projectsState === 'loading')) return;
     if (id !== this.id) {
-      this.id = id; this.absent = false; this.drop();
+      this.id = id; this.absent = false; this.again = this.failed = false; this.drop();
       // Whoever asks for this project paints it as loading already: nothing to report yet.
       this.quiet = true; this.watch.follow(id); this.quiet = false;
       this.said = this.look();
@@ -90,20 +93,25 @@ export class ProjectKnowledge {
 
   /** The host can drop subscriptions when the frame's context changes: call it wherever `LiveWorkspace.restart` is called. */
   restart() { this.watch.restart(); }
+  /** A failed read is being asked again, and nothing says yet how that ends. */
+  get retrying() { return this.again; }
+  /** The frame is visible again: a subscription that failed is registered again. */
+  visible() { if (this.watch.current.status === 'failed') this.watch.restart(); }
   /** On the frame's own refresh: reads a longer project that has changed since. */
   poll() { if (this.due) this.readAll(); }
-  dispose() { this.id = null; this.drop(); this.watch.dispose(); }
+  dispose() { this.id = null; this.again = false; this.drop(); this.watch.dispose(); }
 
   private drop() { this.full = null; this.page = null; this.due = false; this.read = null; }
 
   private moved() {
     const now = this.watch.current;
     if (now.status !== 'loading' && now.status !== 'off') this.refused = now.status === 'not-approved' || now.status === 'unsupported';
+    if (now.status === 'loading') this.again ||= this.failed;
     if (!now.data) this.drop();
     else if (now.status === 'ready' && now.data !== this.page) {
       if (long(now.data)) {
         this.page = now.data; this.due = true;
-        if (!this.full) this.readAll();
+        if (!this.full || this.again) this.readAll();
       } else { this.drop(); this.page = now.data; }
     }
     this.report();
@@ -111,12 +119,13 @@ export class ProjectKnowledge {
 
   /** What a reader could see of the followed project. Waiting for it looks like nothing; a refusal takes the way in to it away. */
   private look() {
-    const { status, data } = this.of(this.id), problem = status === 'failed' || status === 'missing' ? status : null;
+    const { status, data } = this.of(this.id), problem = this.again ? 'again' : status === 'failed' || status === 'missing' ? status : null;
     return problem || data || this.refused ? JSON.stringify([problem, data, this.refused]) : '';
   }
   /** The subscription starts again on every session switch. A repaint for nothing could swallow a click made just then. */
   private report() {
     if (this.quiet) return;
+    if (this.watch.current.status !== 'loading' && !this.read) { this.again = false; this.failed = this.of(this.id).status === 'failed'; }
     const look = this.look();
     if (look === this.said) return;
     this.said = look; this.changed();

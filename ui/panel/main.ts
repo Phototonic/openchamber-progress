@@ -2,7 +2,7 @@ import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { RECENT_SCOPES, startView } from '../shared/app.ts';
 import type { ViewContext } from '../shared/view-context.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { button, el, narrowSurface, testid } from '../shared/components.ts';
+import { button, el, narrowSurface, testid, trustedSource } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, readRecovery, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
 import { planDetail } from '../shared/plan-detail.ts';
 import { planPane } from '../shared/plan-pane.ts';
@@ -88,7 +88,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
   vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
-  const origin = vc.session ? sessionPlanLink(vc, vc.session.id, sessionProject(vc)) : null;
+  const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
   // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
   if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
@@ -293,7 +293,7 @@ startView<Ui>({
     const own = session ? planProject(session.id, directory ?? '', live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(read.plans, live, directory)])];
   },
-  wantKnowledge: vc => vc.read && !vc.mentionReading && !vc.progressContext ? sessionProject(vc) : null,
+  wantKnowledge: originProject,
   wantDetails: (vc) => { const p = current(vc); return p ? [p] : []; },
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
@@ -500,8 +500,20 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   return line;
 }
 
-/** The project of the selected session, whose OpenChamber plans may name it. */
-const sessionProject = (vc: ViewContext<Ui>) => vc.session ? vc.knowledge?.projectOf(vc.session.id, vc.directory ?? '', vc.live) ?? null : null;
+/**
+ * The session **From plan** speaks for: the shown plan's main session, which need not be the selected one, else the selected
+ * one. None while a plan is read by its own address, for a clicked session still being checked, or for another setup's plan.
+ */
+function originSession(vc: ViewContext<Ui>) {
+  if (!vc.read || !vc.session || vc.mentionReading || vc.progressContext) return null;
+  const plan = current(vc);
+  if (!plan || plan.ownerSessionId === vc.session.id && trustedSource(plan, vc.env)) return { id: vc.session.id, directory: vc.directory ?? '' };
+  return trustedSource(plan, vc.env) ? { id: plan.ownerSessionId, directory: plan.directory } : null;
+}
+function originProject(vc: ViewContext<Ui>) {
+  const from = originSession(vc);
+  return from && vc.knowledge ? vc.knowledge.projectOf(from.id, from.directory, vc.live) : null;
+}
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
   plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now));

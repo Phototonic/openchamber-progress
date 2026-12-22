@@ -1166,6 +1166,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       planLabels();
       digests?.visible();
       if (ctx) setup.visible();
+      knowledge?.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {

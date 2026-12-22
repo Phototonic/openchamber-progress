@@ -35,7 +35,7 @@
 - **Ready, Blocked, Done** follow OpenChamber: a to-do is blocked while any to-do in `dependsOn` is open, and an unknown ID counts as met. **Waits for** names the open ones. They use the task marks. A plan's to-dos stand together under its name.
 - To-dos come first; from 640 px of width the plans stand beside them. Done to-dos, and plans with every step ticked, are folded at first. Plans under way come first, then those not started, then those without steps.
 - A plan's thin bar and count are the plan file's own ticks. The tooltip and the spoken text say so. They never join a reported count. A plan without checkboxes has neither.
-- An empty project is one line, and only when the host vouches for it. An incomplete list says so, with its numbers when they are known. Each group shows 20 entries, then **Show all**.
+- An empty project is one line, and only when the host vouches for it. An incomplete list says so, with its numbers when they are known. Each group shows 20 entries, then **Show all**. A failed read keeps the last entries and offers **Try again**, a [retry that can clear by itself](shared.md#repainting).
 - Opening it, or switching project, asks the host once, because it notices a plan edited as a file only when asked. Later edits of that kind can arrive late.
 - **Back to plans**, a chosen plan, a filter, search, Insights or OpenSpec closes it. Opening moves focus to its heading, Back to the Plans menu. Below 820 px it takes the place of the rows. The project and the open groups are kept only while it is open.
 

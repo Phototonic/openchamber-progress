@@ -85,6 +85,19 @@ test('without a full read the first page stands and says that it is incomplete',
   assert.equal(k.of(A).status, 'failed'); assert.equal(k.of(A).data!.plans.length, 200); assert.equal(k.of(A).data!.coverage, 'partial');
 });
 
+test('a failure stays marked as being asked again until there is an answer, for a longer project too', async () => {
+  const h = fakeHost({ [A]: many(201, 'ses_1'), [B]: [plan('b')] }), subscribe = h.host.onKnowledge, seen: string[] = [];
+  const k: ProjectKnowledge = new ProjectKnowledge(h.host, () => { seen.push(k.retrying ? 'again' : k.of(id).status); });
+  let id = A;
+  h.fail = true; k.follow(A, live([A, B])); await flush(); assert.deepEqual(seen.splice(0), ['failed']);
+  k.restart(); await flush(); assert.deepEqual(seen.splice(0), ['again', 'failed'], 'the first page alone is no answer');
+  h.fail = false; k.restart(); await flush(); assert.deepEqual(seen.splice(0), ['again', 'ready']);
+  h.host.onKnowledge = async () => { throw Object.assign(new Error('x'), { code: 'TIMEOUT' }); };
+  id = B; k.follow(B, live([A, B])); await flush(); assert.deepEqual(seen.splice(0), ['failed']);
+  h.host.onKnowledge = subscribe; k.visible(); await flush(); assert.deepEqual(seen.splice(0), ['again', 'ready'], 'a frame shown again asks by itself');
+  k.visible(); await flush(); assert.deepEqual(seen, [], 'and only after a failure');
+});
+
 test('a restart of the project list keeps the session’s project and subscription; a removed project ends both', async () => {
   const h = fakeHost({ [A]: [plan('a', 'ses_1')] }), k = new ProjectKnowledge(h.host, () => {});
   const known = live([A]), back = live([], { projectsState: 'loading' });

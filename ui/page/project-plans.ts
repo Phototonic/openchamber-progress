@@ -1,11 +1,12 @@
 // "Plans & to-dos" on the board: one project's own OpenChamber plans and to-dos, read-only, beside the reported plans.
 // Nothing here is task evidence, and nothing here is written, stored or sent. State lives in this frame only.
-import type { ViewContext } from '../shared/view-context.ts';
+import type { Handoff, ViewContext } from '../shared/view-context.ts';
 import { button, el, testid } from '../shared/components.ts';
 import { baseName, formatCount } from '../shared/format.ts';
 import { provenEmpty, type KnowledgeData, type KnowledgePlan, type KnowledgeTodo } from '../shared/host-reads.ts';
 import type { InterfaceLanguage } from '../shared/i18n.ts';
 import { mountLiveSelect } from '../shared/live-select.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { icon, segmentedBar, statusMark } from '../shared/primitives.ts';
 import { groupTodos } from '../shared/project-knowledge.ts';
 import { info } from '../shared/reading-ui.ts';
@@ -22,7 +23,7 @@ const PROJECT_PLANS_COPY = {
     empty: 'No plans or to-dos in this project.', nothing: 'Nothing to show, but the list may be incomplete.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Incomplete: showing ${plans} of ${plansTotal} plans and ${todos} of ${todosTotal} to-dos.`,
     unproven: 'This list may be incomplete.', unknown: 'A ready to-do may be waiting for one that isn’t shown.',
-    loading: 'Loading…', failed: 'Plans and to-dos couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
+    loading: 'Loading…', failed: 'Plans and to-dos couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', again: 'Plans and to-dos loaded again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
   },
   ru: {
     title: 'Планы и дела', hint: 'Собственные планы и дела OpenChamber', entryIn: (project: string) => `Планы и дела: ${project}`, project: 'Проект', back: 'Назад к планам', about: 'О планах и делах',
@@ -33,7 +34,7 @@ const PROJECT_PLANS_COPY = {
     empty: 'В этом проекте нет планов и дел.', nothing: 'Показать нечего, но список может быть неполным.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Список неполный: планы — ${plans} из ${plansTotal}, дела — ${todos} из ${todosTotal}.`,
     unproven: 'Список может быть неполным.', unknown: 'Дело из группы «Можно начинать» может ждать другого, которого здесь не видно.',
-    loading: 'Загрузка…', failed: 'Не удалось загрузить планы и дела.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
+    loading: 'Загрузка…', failed: 'Не удалось загрузить планы и дела.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', again: 'Планы и дела снова загружены', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
   },
   'zh-CN': {
     title: '计划和待办', hint: 'OpenChamber 自己的计划和待办', entryIn: (project: string) => `计划和待办：${project}`, project: '项目', back: '返回计划', about: '关于计划和待办',
@@ -44,7 +45,7 @@ const PROJECT_PLANS_COPY = {
     empty: '此项目没有计划或待办。', nothing: '没有可显示的内容，但列表可能不完整。',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `列表不完整：显示 ${plans}/${plansTotal} 个计划，${todos}/${todosTotal} 个待办。`,
     unproven: '此列表可能不完整。', unknown: '“可以开始”中的待办可能在等待未显示的待办。',
-    loading: '正在加载…', failed: '无法加载计划和待办。', stale: '无法刷新，内容可能已过时。', retry: '重试', missing: '此项目已不在 OpenChamber 中。', untitled: '未命名待办',
+    loading: '正在加载…', failed: '无法加载计划和待办。', stale: '无法刷新，内容可能已过时。', retry: '重试', again: '计划和待办已重新加载', missing: '此项目已不在 OpenChamber 中。', untitled: '未命名待办',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...values: string[]) => string)>>;
 type Copy = (typeof PROJECT_PLANS_COPY)[InterfaceLanguage];
@@ -125,12 +126,15 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
     const note = testid(el('div', 'ap-row ap-note'), 'project-plans-state');
     note.setAttribute('role', 'status');
     note.append(el('span', '', text));
-    if (retry) button(note, 'project-plans-retry', t.retry, () => vc.knowledge?.restart(), 'outline');
+    if (retry) {
+      const landing: Handoff = { heading: root => vc.knowledge?.retrying ? null : root.querySelector<HTMLElement>('[data-testid="project-plans-heading"]'), notice: (_heading, language = locale) => PROJECT_PLANS_COPY[language].again };
+      recovers(button(note, 'project-plans-retry', t.retry, () => { vc.handoff(landing); vc.knowledge?.restart(); }, 'outline'), landing);
+    }
     section.append(note);
   };
   if (reading.status === 'missing') { line(t.missing); return section; }
-  if (!data) { if (reading.status === 'failed') line(t.failed, true); else line(t.loading); return section; }
-  if (reading.status === 'failed') line(t.stale, true);
+  if (!data) { if (reading.status === 'failed' && !vc.knowledge!.retrying) line(t.failed, true); else line(t.loading); return section; }
+  if (vc.knowledge!.retrying) line(t.loading); else if (reading.status === 'failed') line(t.stale, true);
   if (provenEmpty(reading)) { line(t.empty); return section; }
   const number = (n: number) => formatCount(n, locale);
   if (!data.plans.length && !data.todos.length && data.coverage === 'unproven') { line(t.nothing); return section; }
