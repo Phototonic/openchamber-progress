@@ -215,7 +215,8 @@ diagnoses metadata behind a migration hint.
 Ordinary Setup reads are bounded and read-only, with one exception: SQLite may
 finish the rollback of a commit whose process was killed (see "Opening Store
 files" in [backend](backend.md)). Absent operation progress is omitted, not null. Concurrent identical Setup reads share one in-flight status run
-and its budget, never a completed result; a read during a mutation still refuses.
+and its budget, never a completed result; a read during a mutation still refuses. One
+action may wait briefly for a running Setup read, within its own budget.
 Ordinary capture enable/disable shares the writer fence.
 When `managedMigrationSteps: 1` is advertised, Setup uses authenticated, bodyless
 POST `/v1/capture/disable` and `/v1/capture/enable` for both fresh and migrated

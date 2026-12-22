@@ -59,6 +59,8 @@ export class SetupController {
   async request(request:SetupWorkerRequest,startedAt=process.hrtime.bigint()) {
     if(!this.managedEnv)throw new SetupError('managed-service-required');
     this.worker??=new SetupRequestWorker(this.workerEntry);
+    // Before the payload and descriptor are read, so the action uses what holds after the wait. `startedAt` stays: the wait is on its budget.
+    if(request.action!=='status'){const turn=this.worker.statusTurn();if(turn)await turn;}
     const payload=request.action==='status'||request.action==='capture'||request.action==='health'?undefined:this.readonlyPayload();
     const reply=await this.worker.run(this.managedEnv,payload,
       request.action==='status'||request.action==='capture'?{...request,descriptor:this.expectedDescriptor}:request,startedAt);

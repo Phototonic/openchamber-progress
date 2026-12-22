@@ -127,8 +127,13 @@ service.
 - A worker has 17 seconds of work; the supervisor answers after 18. A deadline answer does not end
   the worker or free the busy state. The writer slot is held until the worker exits. A crashed worker
   is an uncertain effect that must be observed again, never a rollback.
-- Only identical, payload-free status requests in the same context share a run. Other overlap is
-  refused. Sharing neither shares nor renews consent.
+- Only identical, payload-free status requests in the same context share a run. Sharing neither shares
+  nor renews consent.
+- One action at a time may wait up to 2 seconds (`STATUS_WAIT_MS`) for a running status read to finish.
+  The wait counts against the action's own budget. The package, the pinned selection and the busy state
+  are read after the wait, and the worker checks everything as usual. All other overlap is refused at
+  once: a second action while one waits, anything while an action runs, and an action whose wait ran
+  out. A refused action never starts later.
 - A step needs 2.5 seconds left (`STEP_HEADROOM_MS`) before it publishes an intent, and again right
   before it creates a folder, a database or the managed folder. Otherwise it refuses, and the target
   stays absent and can be tried again.
