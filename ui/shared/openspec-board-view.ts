@@ -9,7 +9,7 @@ import {
   INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
-import { button, el, loadingBlock, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { button, el, loadingBlock, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
@@ -259,25 +259,6 @@ function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: 
   line.append(control);
   markLineStarts(line);
   return line;
-}
-
-/** Wrapped meta lines never start with a separator: an item that begins a line drops its "·", as in the plan header. */
-function markLineStarts(meta: HTMLElement) {
-  if (typeof ResizeObserver !== 'function') return;
-  const mark = () => {
-    let bottom = -Infinity;
-    for (const item of Array.from(meta.children) as HTMLElement[]) {
-      const r = item.getBoundingClientRect();
-      if (!r.width && !r.height) continue;
-      const start = r.top >= bottom - 1;
-      bottom = start ? r.bottom : Math.max(bottom, r.bottom);
-      item.toggleAttribute('data-line-start', start);
-    }
-  };
-  let attached = false;
-  const observer = new ResizeObserver(() => { if (meta.isConnected) { attached = true; mark(); } else if (attached) observer.disconnect(); });
-  observer.observe(meta);
-  for (const item of Array.from(meta.children)) observer.observe(item);
 }
 
 // ---------------------------------------------------------------------------------------------

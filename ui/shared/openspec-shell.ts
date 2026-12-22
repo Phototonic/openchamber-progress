@@ -18,7 +18,7 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { resolveLanguage } from './i18n.ts';
 import { directoryKey } from './path.ts';
 import type { LiveSnapshot } from './live.ts';
-import { changeKey, listKey, ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
+import { changeKey, listKey, mergeChangePage, ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
 import {
   readOpenSpecChange, readOpenSpecChanges, readOpenSpecDocumentText, readOpenSpecEvidence,
   type OpenSpecDocumentText, type OpenSpecFailureReason, type OpenSpecRead, type ReadFailure, type ServiceHost,
@@ -554,7 +554,7 @@ export class OpenSpecReading {
       } else {
         const reply = result.reply;
         const previous = cursor !== undefined && held?.state === 'ready' ? held.value : null;
-        const changes = previous ? mergeChanges(previous.changes, reply.changes) : [...reply.changes];
+        const changes = previous ? mergeChangePage(previous.changes, reply.changes) : [...reply.changes];
         // The held reply stands for the whole listing; its completeness gathers every page's, so a later page cut short says so.
         const merged = previous ? { ...previous.reply, completeness: mergeCompleteness(previous.reply.completeness, reply.completeness) } : reply;
         this.setPage(archived, { state: 'ready', at: this.now(), value: { reply: merged, changes, next: reply.next, more: 'idle', token: reply.root.token, stores: previous?.stores ?? reply.stores } });
@@ -850,18 +850,6 @@ function mergeCompleteness(held: Completeness, page: Completeness): Completeness
   const reasons = [...held.reasons];
   for (const reason of page.reasons) if (!reasons.includes(reason)) reasons.push(reason);
   return { complete: held.complete && page.complete, reasons };
-}
-
-/** A later page joins the held list by full identity, so a change seen twice is held once (the later reading wins its place). */
-function mergeChanges(held: readonly ChangeSummary[], page: readonly ChangeSummary[]): ChangeSummary[] {
-  const merged = [...held];
-  const at = new Map(merged.map((c, i) => [JSON.stringify(c.identity), i] as const));
-  for (const change of page) {
-    const key = JSON.stringify(change.identity);
-    const index = at.get(key);
-    if (index === undefined) { at.set(key, merged.length); merged.push(change); } else merged[index] = change;
-  }
-  return merged;
 }
 
 /** The listed folder that is `directory`, compared as the frame compares folders. Nothing else is ever read: no containing folder, no recorded plan path. */

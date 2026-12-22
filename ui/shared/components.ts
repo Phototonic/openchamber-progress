@@ -675,7 +675,7 @@ export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' =
  * before paint) carries `data-line-start`, which drops its "·". The mark is drawn in the gap, out of
  * flow, so marking never changes where a line wraps. Without ResizeObserver every mark stays.
  */
-function markLineStarts(meta: HTMLElement) {
+export function markLineStarts(meta: HTMLElement) {
   if (typeof ResizeObserver !== 'function') return;
   const mark = () => {
     let bottom = -Infinity;
