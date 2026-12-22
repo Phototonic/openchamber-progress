@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { currentBinding } from './assignment-binding.ts';
 import { canonical, digest } from './canonical.ts';
 import { cleanupInstalled, cleanupState } from './cleanup.ts';
+import { capText } from './openspec.ts';
 import { validItemGraph } from './plan-graph.ts';
 import { editPlanRelation } from './plan-relation-store.ts';
 import { countItems, LIMITS, parseRequest, ProgressError, requireProgress as need, validBlockerAnnotation, validBlockerInput, validRequest, type Actor, type BlockerInput, type BlockerItemInput, type Capture, type Contribution, type Item, type PlanState, type Receipt, type Request } from './progress.ts';
@@ -100,7 +101,7 @@ export function cancelPlan(db: DatabaseSync, readBinding: ReadBinding, value: un
   });
 }
 
-export function applyMutation(db: DatabaseSync, readBinding: ReadBinding, value: unknown, actor: Actor, capture?: Capture, child?: Actor, binding?: { generation: number; messageId: string; callId: string; observedAt: string }) : Receipt {
+export function applyMutation(db: DatabaseSync, readBinding: ReadBinding, value: unknown, actor: Actor, capture?: Capture, child?: Actor, binding?: { generation: number; messageId: string; callId: string; observedAt: string }, card = false) : Receipt {
   const r = parseRequest(value); need(r.op !== 'read' && r.op !== 'delegate');
   const hash = digest(canonical({ request:r, session:actor.sessionId, source:actor.sourceId, ...(binding ? {binding} : {}) }));
   const receiptStatement = db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
@@ -241,13 +242,18 @@ export function applyMutation(db: DatabaseSync, readBinding: ReadBinding, value:
     if(child)db.prepare('INSERT INTO sessions VALUES(?,?,?) ON CONFLICT(source,id) DO UPDATE SET actor=excluded.actor').run(actor.sourceId,child.sessionId,JSON.stringify(child));
     const contribution: Contribution = { revision:p.revision,reporterSessionId:actor.sessionId,reporterAgent:actor.agent,attributedSessionId:r.attributed ?? actor.sessionId,mode:r.attributed ? 'parent-relay' : 'direct',itemIds:changed ?? [],reportedAt:now };
     db.prepare('INSERT INTO contributions VALUES(?,?,?,?)').run(actor.sourceId,r.plan,p.revision,JSON.stringify(contribution));
-    return saveReceipt({plan:r.plan,rev:p.revision,structuralRev:p.structuralRevision,...(changed ? {changed} : {})});
+    return saveReceipt({plan:r.plan,rev:p.revision,structuralRev:p.structuralRevision,...(changed ? {changed} : {}),...(card ? cardFacts(p) : {})});
     function saveReceipt(receipt: Receipt): Receipt {
       // Bound below to this connection; only reached inside this transaction.
       save(receipt); pruneUploads(db,actor.sourceId,r.plan,receipt.rev); return receipt;
     }
     function save(receipt: Receipt) { receiptStatement.run(actor.sourceId,r.plan,r.oid!,hash,JSON.stringify(receipt)); }
   })();
+}
+/** Fixed at this revision and stored with the receipt, so a replay answers the same. */
+function cardFacts(p: PlanState) {
+  const { done, total } = countItems(p.items);
+  return { title: capText(p.title.replace(/\s+/g,' ').trim(),80).text, ...(total ? { done: `${done}/${total}` } : {}) };
 }
 function assignmentIDs(p: PlanState, ids: string[]) {
   need(new Set(ids).size === ids.length && ids.every(id => p.items.some(i => i.id === id && i.kind === 'task')));

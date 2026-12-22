@@ -55,6 +55,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'large-library', file: 'large-library-qa.ts', args: SOURCE, build: 'service', alone: 'measures timing', seconds: 215, timeout: 540 },
   { id: 'large-plan', file: 'plan-task-search-qa.ts', args: ['--only', 'large-plan', '--built-service', '--measure'], build: 'service', alone: 'measures timing', seconds: 72, timeout: 300 },
   { id: 'managed-migration', file: 'managed-migration-qa.ts', args: SOURCE, seconds: 48, timeout: 240 },
+  { id: 'native-parts-together', file: 'native-parts-together-qa.ts', args: SOURCE, seconds: 10, timeout: 120 },
   { id: 'needs-you', file: 'needs-you-qa.ts', build: 'guests', seconds: 134, timeout: 360 },
   { id: 'needs-you-inbox', file: 'needs-you-inbox-qa.ts', args: [...SOURCE, '--real-service'], build: 'guests', seconds: 97, timeout: 300 },
   { id: 'openspec-changes', file: 'openspec-changes-qa.ts', args: SOURCE, seconds: 274, timeout: 690 },

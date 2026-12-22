@@ -37,6 +37,8 @@ export interface ViewContext<U> {
   progressAction?: boolean;
   /** Point read of the clicked plan, independent of the active session's reading. */
   mentionReading?: Loadable<Extract<DetailResult, { ok: true }>>;
+  /** That plan was opened from a report card in the chat, not from a mention. */
+  fromCard?: boolean;
   /**
    * Panel only, while a session action pins the scope: return to the host's current session in this
    * frame. A pending hand-off requested just before it survives the transition; replays of the same
@@ -232,6 +234,10 @@ export interface ViewSpec<U> {
   /** Whether a counted target is still in the view's scope right now; asked before each cleanup request. */
   tidyMember?: (vc: ViewContext<U>, target: CleanupTarget) => boolean;
   bulkCleanupAvailable?: (vc: ViewContext<U>) => boolean;
+  /** Rail only: how to select the plan a chat card names, when this session's list shows it; null otherwise. */
+  cardPlan?: (vc: ViewContext<U>, plan: string) => (() => void) | null;
+  /** Rail only: the selected plan is no longer in the list, so another one is shown without the reader choosing it. */
+  choiceLeft?: (vc: ViewContext<U>) => boolean;
   /** `confirmed`: keys whose cleanup receipt succeeded, each with the cleanup generation the receipt returned; given only when a cleanup action ended. */
   forgetPlans?: (keys: Set<string>, ui: U, vc: ViewContext<U>, confirmed?: ReadonlyMap<string, number>, returned?: ReadonlySet<string>) => Partial<U>;
   /**

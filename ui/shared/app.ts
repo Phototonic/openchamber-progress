@@ -23,6 +23,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 import { el, refreshLabels, type Env } from './components.ts';
 import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel } from './live.ts';
+import { locateCardPlan, type CardItem, type CardTarget } from './plan-card.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem } from './session-context.ts';
 import type { HealthView, PlanView, StoreRead } from './model.ts';
 import { RecentMemory, RefreshGate } from './refresh.ts';
@@ -124,10 +125,16 @@ export function startView<U>(spec: ViewSpec<U>) {
   let hostSession: SessionSnapshot | null = null;
   let hostDirectory: string | null = null;
   let item: ProgressItem = { kind: 'ordinary' };
-  let mentionDetail: DetailResult | null = null;
+  let mentionDetail: Extract<DetailResult, { ok: true }> | { ok: false; failure: ReadFailure } | null = null;
+  /** Where the plan of a chat card was found, once it is not one the current session lists. */
+  let cardTarget: CardTarget | null = null;
+  /** One plan is read by its address, outside the session's list. */
+  const pinnedPlan = () => item.kind === 'mention' || item.kind === 'card' && cardTarget !== null;
   const sessionAction = () => item.kind === 'target' || item.kind === 'invalid';
   /** Delivered item the user explicitly reset away from in this frame; never stored. */
   let resetItem: string | null = null;
+  /** Session in whose list a card's plan was selected, until the reader resets or moves on, or the account or store changes. */
+  let cardSession: string | null = null;
   let itemBeforeReady = false;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
@@ -372,7 +379,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** The same for a new account, store or binding, which also ends what was read under the previous one. */
   const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); };
 
-  const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
+  const currentScope = () => pinnedPlan() || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
   const guardedHost = (current: () => boolean): ServiceHost => {
@@ -464,7 +471,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
     if (item.kind === 'mention') {
-      await refreshMention(item, generation);
+      await refreshMention(item, generation, item);
+      return;
+    }
+    if (item.kind === 'card' && cardTarget) {
+      await refreshMention(cardTarget, generation, item);
       return;
     }
     // The sequence owns one final invalidation/re-read, never one per plan.
@@ -564,7 +575,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
+        if (identity && authorityChanged) { cardSession = null; ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -633,8 +644,37 @@ export function startView<U>(spec: ViewSpec<U>) {
         if (cleanup.supportChanged(result.health)) versions.data++;
       }
     }
+    if (item.kind === 'card') {
+      if (!result.ok || result.health.ready) { await openCard(item, generation); return; }
+      settleCard(item); // Setup comes first, on the ordinary screen.
+    }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
+  }
+
+  /** The card's plan is shown as an ordinary choice now; the host may repeat its item without a click. */
+  function settleCard(card: CardItem) {
+    resetItem = JSON.stringify(card);
+    item = { kind: 'ordinary' };
+    mentionDetail = null; versions.data++;
+    if (ctx) spec.onContext?.(context());
+  }
+  /** After a list read: a plan the current session lists is selected there, any other is read by its own address. */
+  async function openCard(card: CardItem, generation: number) {
+    const own = () => generation === gate.current && item === card && !disposed && document.visibilityState !== 'hidden';
+    if (!own()) return;
+    const choose = failure ? null : spec.cardPlan?.(context(), card.plan);
+    if (choose) { settleCard(card); cardSession = session?.id ?? null; choose(); schedule(); plan(REFRESH_MS); return; }
+    const found = failure ? { failure } : await locateCardPlan(guardedHost(own), card.plan, read);
+    if (!own()) return;
+    if ('target' in found) {
+      cardTarget = found.target; requestedScope = scopeKey(currentScope());
+      await refreshMention(cardTarget, generation, card);
+      return;
+    }
+    if (mentionDetail?.ok !== false || mentionDetail.failure.code !== found.failure.code) versions.data++;
+    mentionDetail = { ok: false, failure: found.failure };
+    schedule(); plan(RETRY_MS);
   }
 
   /**
@@ -642,12 +682,12 @@ export function startView<U>(spec: ViewSpec<U>) {
    * that head moved; a failure is retried like any other read. A transient failure keeps the loaded reading, marked
    * out of date; a citation the service no longer knows withdraws it.
    */
-  async function refreshMention(address: MentionItem, generation: number) {
+  async function refreshMention(address: MentionItem | CardTarget, generation: number, owner: MentionItem | CardItem) {
     if (document.visibilityState === 'hidden') return; // becoming visible reads it
-    const own = () => generation === gate.current && item === address && !disposed && document.visibilityState !== 'hidden';
+    const own = () => generation === gate.current && item === owner && !disposed && document.visibilityState !== 'hidden';
     const shown = mentionDetail?.ok ? mentionDetail : null;
     /** `stale`: why the loaded reading could not be refreshed. */
-    const settle = (next: DetailResult, stale: ReadFailure | null = null) => {
+    const settle = (next: NonNullable<typeof mentionDetail>, stale: ReadFailure | null = null) => {
       const same = next === mentionDetail || !next.ok && mentionDetail?.ok === false && next.failure.kind === mentionDetail.failure.kind;
       if (!same || stale?.kind !== failure?.kind) versions.data++;
       mentionDetail = next; failure = stale;
@@ -655,7 +695,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       schedule(); plan(next.ok && !stale ? REFRESH_MS : RETRY_MS);
     };
     if (shown) {
-      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, address);
+      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, 'code' in address ? address : undefined);
       if (!own()) return;
       if (!head.ok && head.failure.kind !== 'not-found') { settle(shown, head.failure); return; }
       if (head.ok && sameMentionHead(shown, head)) {
@@ -769,7 +809,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     };
     const view: ViewContext<U> = {
       host, ctx: ctx!, device: ctx?.device, session, directory, progressContext: targetState(), progressAction: sessionAction(), progressReset: pinned ? () => resetProgress(pinned) : undefined,
-      mentionReading: item.kind !== 'mention' ? undefined : !mentionDetail ? { state: 'loading' } :
+      fromCard: item.kind === 'card',
+      mentionReading: item.kind !== 'mention' && item.kind !== 'card' ? undefined : !mentionDetail ? { state: 'loading' } :
         mentionDetail.ok ? { state: 'ready', value: mentionDetail } : { state: 'error', failure: mentionDetail.failure },
       health, read: readScope === scopeKey(currentScope()) ? read : null,
       get countFacts() { return countFacts(this.read, this.inbox, paintedRuns, paintedCensus); },
@@ -1037,24 +1078,31 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (moved) contextChanged(); else schedule();
   };
 
-  const applyItem = (value: unknown) => {
+  /** The card's plan was archived or removed since: its card must not leave another plan showing in its place. */
+  const cardLeft = (card: ProgressItem) => card.kind === 'card' && cardSession !== null && cardSession === session?.id && !!ctx && !!read && !failure
+    && !spec.cardPlan?.(context(), card.plan) && !!spec.choiceLeft?.(context());
+  /** `moving`: the same message also brings another session, directory or account, which this frame has not adopted yet. */
+  const applyItem = (value: unknown, moving = false) => {
     if (spec.surface !== 'panel') return;
     const next = progressItem(value);
     const key = JSON.stringify(next);
     if (resetItem !== null) {
       // While the rail stays open, ready snapshots and theme updates re-deliver the item the user reset
       // away from. Only a different or cleared item ends the reset; the host clears it when the rail closes.
-      if (key === resetItem) return;
-      resetItem = null;
+      if (key === resetItem && !cardLeft(next)) return;
+      resetItem = null; cardSession = null;
     }
-    if (key === JSON.stringify(item) && !(item.kind === 'mention' && mentionDetail?.ok === false)) return;
+    if (key === JSON.stringify(item) && !((item.kind === 'mention' || item.kind === 'card') && mentionDetail?.ok === false)) return;
+    // A plan the open rail already lists needs no new read. A list about to be replaced says nothing.
+    const choose = !moving && next.kind === 'card' && item.kind === 'ordinary' && ctx && !failure ? spec.cardPlan?.(context(), next.plan) : null;
+    if (choose) { resetItem = key; cardSession = session?.id ?? null; choose(); return; }
     item = next;
     if (ctx) changeItem();
   };
   /** Explicit local return to the host's current session: frame-local, no host or store write. */
   const resetProgress = (pinned: string) => {
     if (disposed || !ctx || spec.surface !== 'panel' || item.kind === 'ordinary' || JSON.stringify(item) !== pinned) return;
-    resetItem = pinned;
+    resetItem = pinned; cardSession = null;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.
     handoffs.keepThrough(changeItem);
@@ -1062,7 +1110,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const changeItem = () => {
     // Even ordinary → action for the same ID is a new authority/selection boundary.
     gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi();
-    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null;
+    read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null; cardTarget = null;
     contextGeneration++; versions.ctx++;
     applyEffectiveContext();
     requestedScope = scopeKey(currentScope());
@@ -1080,7 +1128,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   });
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
-    mentionDetail = null;
+    mentionDetail = null; cardTarget = null;
     contextGeneration++; versions.ctx++; resetHostReads(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
@@ -1109,8 +1157,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (first) {
       if ((!itemBeforeReady || next.item !== undefined) && spec.surface === 'panel') item = progressItem(next.item);
     } else {
-      if (hostSessionChanged && item.kind === 'mention') resetProgress(JSON.stringify(item));
-      applyItem(next.item);
+      if (hostSessionChanged && (item.kind === 'mention' || item.kind === 'card')) resetProgress(JSON.stringify(item));
+      applyItem(next.item, hostContextChanged || integrationAccountChanged);
     }
     if (returnSummary && ctx?.features?.deviceStorage !== next.features?.deviceStorage) {
       if (next.features?.deviceStorage !== true) retireReturnSummary();
@@ -1125,9 +1173,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     const nextSession = item.kind === 'target' ? { id: item.target.id, title: '', busy: false } : item.kind === 'invalid' ? null : hostSession;
     const nextDirectory = item.kind === 'target' ? item.target.directory : item.kind === 'invalid' ? null : hostDirectory;
     if (integrationAccountChanged) {
-      contextGeneration++;
+      contextGeneration++; cardSession = null;
       gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
-      failure = null; lastGoodAt = null; mentionDetail = null;
+      failure = null; lastGoodAt = null; mentionDetail = null; cardTarget = null;
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
@@ -1148,7 +1196,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const changed = hostSession?.id !== next?.id;
     hostSession = next ?? null;
     if (changed && ctx) {
-      if (item.kind === 'mention') resetProgress(JSON.stringify(item));
+      if (item.kind === 'mention' || item.kind === 'card') resetProgress(JSON.stringify(item));
       else if (sessionAction()) revalidateAction();
     }
     applyEffectiveContext();

@@ -3103,7 +3103,14 @@ process/location. No HTTP acknowledgement route or DTO/code-string change exists
 
 `agent_progress_report`, namespace agent_progress, codemode:false; guidance id
 agent-progress. Input Request / REPORT_SCHEMA in shared/progress.ts. Mutations
-require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`;
+require plan, oid and rev (start rev0). Receipt `{plan,rev,structuralRev,changed?}`,
+and for a committed plan mutation also the two facts its chat card shows: `title`
+(the plan title on one line, at most 80 code units, cut with …) and `done`
+(`"4/9"`: done of actionable tasks as saved by that report; absent without
+actionable tasks). They are stored with the receipt, so the same oid always
+returns the same answer, also after a later rename; receipts stored by older
+versions replay without them. `stage`, `handoff`, `delegate`, reads and errors
+never carry them;
 errors `{error,rev?,hint?}` (safe optional hint only for invalid tool requests).
 Read without page returns compact plan/revision/lifecycle/
 counts/documentState/detailPageSize without items; explicit 0-based page returns
