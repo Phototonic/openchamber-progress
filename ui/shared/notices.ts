@@ -74,7 +74,7 @@ export function partState(id: string, what: string, value: Loadable<unknown> | n
       b.type = 'button';
       b.addEventListener('click', retry);
       // The part's own line stays while it is read again: only its content is a recovery.
-      slot.append(recovers(b, { ...recovered, heading: root => root.querySelector(`[data-testid="${id}"]`) ? null : recovered.heading!(root) }));
+      slot.append(recovers(b, readAgain(id, recovered)));
     }
   }
   return slot;
@@ -250,6 +250,11 @@ export const setupRecovery: Handoff = { heading: root => root.querySelector<HTML
 export const readRecovery: Handoff = { heading: recoveredHeading, notice: recoveredNotice({}) };
 /** Where a recovered part of a plan leaves focus: the plan's title. */
 export const partRecovery: Handoff = { heading: root => root.querySelector<HTMLElement>('[data-testid="plan-title"]') ?? recoveredHeading(root), notice: recoveredNotice({}) };
+/** `recovered` for a part that is read again: focus rests on its line `loading` and goes on once that line is gone. */
+export const readAgain = (loading: string, recovered: Handoff = partRecovery): Handoff => {
+  const line = (root: HTMLElement) => root.querySelector<HTMLElement>(`[data-testid="${loading}"]`);
+  return { ...recovered, waiting: line, heading: root => line(root) ? null : recovered.heading!(root) };
+};
 export const retryRead = (vc: { handoff: (h: { heading: (root: HTMLElement) => HTMLElement | null; notice: (heading: HTMLElement, locale?: InterfaceLanguage) => string }) => void; retry: () => void; env?: Pick<Env, 'locale'> }, locale: InterfaceLanguage = 'en') => () => {
   vc.handoff({ heading: recoveredHeading, notice: recoveredNotice(vc, locale) });
   vc.retry();
