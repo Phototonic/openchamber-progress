@@ -50,13 +50,15 @@ try {
   const wait = async (condition: string) => {
     if (!await evaluate(`(async()=>{const end=performance.now()+20000;while(performance.now()<end){try{const w=frame('panel').contentWindow,d=w.document;if(${condition})return true}catch{}await new Promise(r=>requestAnimationFrame(r))}return false})()`)) throw Error(`Timeout: ${condition}; ` + await guest(`return JSON.stringify({text:d.body.innerText.slice(0,1200),loaded:qa.loaded,preferences:qa.railPreferences,storage:qa.storage.slice(-8),errors:qa.errors})`));
   };
-  /** Reload the rail with a stored plan choice and wait until the rail has applied it. The reply repaints as a
-   * selection change, which closes a plan picker opened before it arrives. */
+  const settle = () => guest(`return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
+  /** Reload the rail with a stored plan choice and wait until the rail has painted it. The choice repaints as a
+   * selection change, which closes a plan picker opened before then. */
   const reloadWithPlan = async (plan: string, locale: string, context = '') => {
     const { sequence, mark } = await evaluate<{ sequence: number; mark: number }>(`(()=>{const mark=qa.preferenceReplies.length;qa.locale=${js(locale)};qa.railPreferences={'rail-plan:M':${js(`source-alpha/${plan}`)}};const sequence=qa.reload('panel');${context}return {sequence,mark}})()`);
-    await wait(`qa.loaded.panel===${sequence}&&qa.preferenceReplies.slice(${mark}).some(r=>r.frame==='panel'&&r.key==='rail-plan:M'&&r.consumed)&&d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')`);
+    await wait(`qa.loaded.panel===${sequence}&&qa.preferenceReplies.slice(${mark}).some(r=>r.frame==='panel'&&r.key==='rail-plan:M'&&r.consumed)`);
+    await wait(`d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')&&(d.querySelector('[data-testid="plan-${plan}"]')||JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]')[6]===${js(plan)})`);
+    await settle();
   };
-  const settle = () => guest(`return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
   const key = async (key: string) => { for (const type of ['keyDown','keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: ({Enter:13,Escape:27,Tab:9} as Record<string,number>)[key] ?? 0, ...(type === 'keyDown' && key === 'Enter' ? {text:'\r'} : {}) }); };
   const activate = async (id: string) => { await guest(`d.querySelector('[data-testid="${id}"]').focus();return true`); await key('Enter'); await settle(); };
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format:'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data,'base64')); };
