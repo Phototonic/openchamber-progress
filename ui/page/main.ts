@@ -1091,7 +1091,7 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
 
 /** The project of the selected plan's main session, while that session is known to be this OpenCode's own. */
 function planOrigin(vc: ViewContext<Ui>, plan: PlanView | null) {
-  return plan && vc.read && trusted(plan, vc.env) ? vc.knowledge!.projectOf(plan.ownerSessionId, plan.directory, vc.live) : null;
+  return plan && vc.read && trusted(plan, vc.env) ? vc.knowledge?.projectOf(plan.ownerSessionId, plan.directory, vc.live) ?? null : null;
 }
 
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {

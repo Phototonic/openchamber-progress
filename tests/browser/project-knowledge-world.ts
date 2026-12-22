@@ -32,7 +32,8 @@ export async function knowledgeWorld(name: string) {
   const artifacts = option('--artifacts') ?? '';
   if (!artifacts) throw Error('Pass --artifacts <dir>');
   mkdirSync(artifacts, { recursive: true });
-  const reported = (id: string, title: string, sessionId: string, directory: string) => summary(id, P1_ITEMS, { title, sessionId, directory, reportedAt: new Date().toISOString() });
+  const reported = (id: string, title: string, sessionId: string, directory: string) => summary(id, P1_ITEMS, { title, sessionId, directory, reportedAt: new Date(Date.now() - 60_000).toISOString() });
+  // Alpha has the newest report, so the page selects it first.
   const plans = [{ ...P1, reportedAt: new Date().toISOString() }, reported('B1', 'Beta implementation', SESSION.beta, '/fixture/Beta'), reported('G1', 'Gamma implementation', SESSION.gamma, '/fixture/Gamma')];
   const checks: string[] = [], screenshots: string[] = [], serviceCalls: string[] = [];
   const shell = await startLanguageFixture({ source: process.argv.includes('--source'), async service(q) {
@@ -120,8 +121,10 @@ export async function knowledgeWorld(name: string) {
     async shot(file: string, options: { full?: boolean } = {}) {
       await settle();
       const tall = options.full ? Math.min(2400, await guest<number>('return d.documentElement.scrollHeight')) : height;
+      if (tall !== height) { await c.send('Emulation.setDeviceMetricsOverride', { width, height: tall, deviceScaleFactor: 1, mobile: phone }); await evaluate(`frame(${js(surface)}).style.height='${tall}px';true`); await settle(); }
       const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height: tall, scale: 1 } });
       writeFileSync(join(artifacts, `${file}.png`), Buffer.from(png.data, 'base64')); screenshots.push(`${file}.png`);
+      if (tall !== height) { await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone }); await evaluate(`frame(${js(surface)}).style.height='${height}px';true`); await settle(); }
     },
     /** Nothing sticks out of the frame, and every link or button of the view can be hit on a phone. */
     async fits(scope: string) {

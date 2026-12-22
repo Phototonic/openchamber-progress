@@ -111,6 +111,7 @@ await w.run(async () => {
     await w.open({ surface: 'page', width: 390, phone: true, dark: true, locale, books: many });
     await wait(`${w.by(more)}?.textContent===${js(rest)}`);
     assert.ok((await w.text(line))!.startsWith(label));
+    assert.ok(await w.guest(`const n=d.querySelectorAll(${js(`${link}>span`)})[1];return n.scrollWidth>n.clientWidth&&w.getComputedStyle(n).textOverflow==='ellipsis'`), 'a long title is cut with an ellipsis on touch too');
     await w.fits(line); await w.shot(`page-390-${locale}-dark`);
     await w.click(link); await wait('qa.planOpens.length===1');
   }

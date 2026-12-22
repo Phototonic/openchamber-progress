@@ -500,7 +500,7 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
 }
 
 /** The project of the selected session, whose OpenChamber plans may name it. */
-const sessionProject = (vc: ViewContext<Ui>) => vc.session ? vc.knowledge!.projectOf(vc.session.id, vc.directory ?? '', vc.live) : null;
+const sessionProject = (vc: ViewContext<Ui>) => vc.session ? vc.knowledge?.projectOf(vc.session.id, vc.directory ?? '', vc.live) ?? null : null;
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
   plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now));

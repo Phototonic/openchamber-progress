@@ -67,7 +67,9 @@ export function sessionPlanLink<U>(vc: ViewContext<U>, session: string, projectI
   const folded = plans.length > SHOWN && expanded !== session;
   for (const plan of folded ? plans.slice(0, SHOWN - 1) : plans) {
     const title = planName(plan, locale);
-    const link = testid(el('button', 'ap-link ap-origin-plan', title), 'session-plan');
+    const link = testid(el('button', 'ap-link ap-origin-plan'), 'session-plan');
+    // Its own box: the touch layout makes the button a flex box, which cuts text without an ellipsis.
+    link.append(el('span', '', title));
     link.type = 'button';
     link.dataset.focusKey = plan.id;
     link.title = t.open(title);
@@ -87,6 +89,7 @@ export function sessionPlanLink<U>(vc: ViewContext<U>, session: string, projectI
 export const SESSION_PLAN_CSS = `
 .ap-origin{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;max-width:100%;color:var(--oc-muted);font-size:11.5px}
 .ap-origin-label{flex:none}
-.ap-origin-plan{min-width:0;max-width:min(36ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-origin-plan{min-width:0;max-width:min(36ch,100%)}
+.ap-origin-plan>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:inherit}
 .ap-origin .ap-link:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px;box-shadow:none}
 `;
