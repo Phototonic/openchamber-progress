@@ -271,7 +271,10 @@ test('the version check names one refusal', () => {
   assert.deepEqual(check({ version: '1.3.4', latest_schema_migration: 66 }), { ok: false, reason: 'version-not-tested', version: '1.3.4' });
   assert.deepEqual(check({ version: '1.4.2-dev', latest_schema_migration: 74 }), { ok: false, reason: 'version-not-plain', version: null });
   assert.deepEqual(check({ version: '1.4.2', latest_schema_migration: 75 }), { ok: false, reason: 'schema-not-tested', version: null });
-  for (const data of [null, {}, { version: 1, latest_schema_migration: 74 }, { version: '1.4.2' }, { error: '/home/someone/x' }]) assert.deepEqual(check(data), { ok: false, reason: 'version-check-failed', version: null });
+  // As the real programs answer: 1.4.0 names no schema, 1.4.1 and 1.4.2 do.
+  assert.deepEqual(check({ version: '1.4.0', branch: 'HEAD', build: '98652e20e' }), { ok: true, version: '1.4.0' });
+  assert.deepEqual(check({ version: '1.4.0', latest_schema_migration: 75 }), { ok: false, reason: 'schema-not-tested', version: null });
+  for (const data of [null, {}, { version: 1, latest_schema_migration: 74 }, { version: '1.4.1' }, { version: '1.4.0', latest_schema_migration: null }, { version: '1.4.2' }, { error: '/home/someone/x' }]) assert.deepEqual(check(data), { ok: false, reason: 'version-check-failed', version: null });
 });
 
 test('the metadata file decides what may be read, and names that could be paths are refused', () => {

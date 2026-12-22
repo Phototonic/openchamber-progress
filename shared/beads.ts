@@ -383,23 +383,28 @@ function bdRows<T>(text: string, build: (rows: Rec[]) => T): BdReply<T> {
   });
 }
 
-export function parseBdVersion(text: string): BdReply<{ version: string; schemaMigration: number }> {
+/** `schemaMigration` is null when `bd` does not name it, as 1.4.0 does not. */
+export function parseBdVersion(text: string): BdReply<{ version: string; schemaMigration: number | null }> {
   const data = bdData(text);
   if (!data.ok) return data;
   return attempt('reply-unusable', () => {
     need(isRec(data.value));
     const { version, latest_schema_migration: schemaMigration } = data.value;
-    need(typeof version === 'string' && version.length <= 128 && isCount(schemaMigration));
+    need(typeof version === 'string' && version.length <= 128);
+    if (schemaMigration === undefined) return { version, schemaMigration: null };
+    need(isCount(schemaMigration));
     return { version, schemaMigration };
   });
 }
 /** Whether this bd may read a copy, and the refusal otherwise. */
-export function checkBdVersion(reply: BdReply<{ version: string; schemaMigration: number }>): { ok: true; version: BeadsRelease } | { ok: false; reason: BeadsCommandReason; version: string | null } {
+export function checkBdVersion(reply: BdReply<{ version: string; schemaMigration: number | null }>): { ok: true; version: BeadsRelease } | { ok: false; reason: BeadsCommandReason; version: string | null } {
   if (!reply.ok) return { ok: false, reason: 'version-check-failed', version: null };
   const { version, schemaMigration } = reply.value;
   if (!isPlainVersion(version)) return { ok: false, reason: 'version-not-plain', version: null };
   if (!isBeadsRelease(version)) return { ok: false, reason: 'version-not-tested', version };
-  return schemaMigration === BEADS_SCHEMA_MIGRATION ? { ok: true, version } : { ok: false, reason: 'schema-not-tested', version: null };
+  // Only 1.4.0 leaves its schema out; the later releases name it, so a missing one there is not the tested program.
+  if (schemaMigration === null && version !== '1.4.0') return { ok: false, reason: 'version-check-failed', version: null };
+  return schemaMigration === null || schemaMigration === BEADS_SCHEMA_MIGRATION ? { ok: true, version } : { ok: false, reason: 'schema-not-tested', version: null };
 }
 
 function bdName(value: unknown): string { need(typeof value === 'string' && value.length > 0 && value.length <= 1024); return value; }
