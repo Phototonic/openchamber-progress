@@ -2,7 +2,8 @@
 import { readPlanInsights } from '../shared/source.ts';
 import type { ViewContext } from '../shared/app.ts';
 import { button, el, testid } from '../shared/components.ts';
-import { loadingBlock } from '../shared/notices.ts';
+import { recovers } from '../shared/focus-handoff.ts';
+import { loadingBlock, recoveredNotice } from '../shared/notices.ts';
 import { elapsedText } from '../shared/format.ts';
 import type { PlanView } from '../shared/model.ts';
 import { derivedBoard, ownerOf, type Ui } from './board-state.ts';
@@ -43,8 +44,9 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) =
     });
   }
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
-  const head = lead(el('h2', '', words.title));
-  if (head) section.append(head); else section.append(el('h2', '', words.title));
+  const heading = testid(el('h2', '', words.title), 'insights-heading');
+  heading.tabIndex = -1;
+  section.append(lead(heading) ?? heading);
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
   else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
@@ -95,7 +97,10 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) =
     section.append(table);
   }
   const controls = el('div', 'ap-row');
-  if (insightPage.rows?.includes(null)) button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline');
+  if (insightPage.rows?.includes(null)) recovers(button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline'), {
+    heading: root => root.querySelector('.ap-insights [data-testid="state-loading"]') ? null : root.querySelector<HTMLElement>('[data-testid="insights-heading"]'),
+    notice: recoveredNotice(vc),
+  });
   if (offset) button(controls, 'insights-previous', words.previous, () => vc.setUi({ insightsPage: offset - 6 }), 'outline');
   if (offset + 6 < plans.length) button(controls, 'insights-next', words.next, () => vc.setUi({ insightsPage: offset + 6 }), 'outline');
   section.append(controls);

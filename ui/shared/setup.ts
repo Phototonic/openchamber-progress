@@ -5,7 +5,8 @@ import { mountBanner, mountCheckbox, mountTextField } from '@openchamber/sdk/ui'
 import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './app.ts';
 import { button, el, testid } from './components.ts';
-import { partState } from './notices.ts';
+import { recovers } from './focus-handoff.ts';
+import { partState, setupRecovery } from './notices.ts';
 import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
@@ -908,7 +909,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     const known = stepDriver?.state.progress;
     const details = known && known.state !== 'complete' ? setupStatusDetails(locale) : null;
     if (known && details) wrap.append(migrationCard(vc, stepsFor(vc), known, details));
-    wrap.append(partState('setup-loading',text.title,state,vc.requestSetup,vc.env.locale));
+    wrap.append(partState('setup-loading',text.title,state,vc.requestSetup,vc.env.locale,setupRecovery));
     if (details) wrap.append(details);
     return wrap;
   }
@@ -1135,7 +1136,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     }
     else if (info.captureEnabled === false && !unfinished && (!freshShown || progress?.state==='complete')) action('setup-enable',text.enable,'managed-enable');
   }
-  if (d.migration === 'unavailable') button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy);
+  if (d.migration === 'unavailable') recovers(button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy),setupRecovery);
   if (row.childElementCount) wrap.append(row);
   const disclosure=testid(el('div','ap-setup-disclose'),'setup-disclosure');
   if (slim) {

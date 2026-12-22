@@ -56,7 +56,7 @@ const snapshot=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[p
 addEventListener('message',async e=>{const node=[...document.querySelectorAll('iframe')].find(n=>n.contentWindow===e.source),m=e.data;if(!node||m.channel!=='openchamber.sdk')return;const f=node.dataset.frame,result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});qa.messages.push({type:m.type,payload:m.type==='open-session'?m.payload:undefined});
 if(m.type==='hello')ready(f);
 else if(m.type==='workspace-subscribe'){result();send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}})}
-else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;const panelDevice=f==='panel'&&k==='device:progress-view.v1';const reply=()=>{if(panelDevice&&(q.op==='get'&&qa.failDeviceRead||q.op==='set'&&qa.failDeviceWrite)){send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic device refusal'});return;}if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})};if(panelDevice&&q.op==='get'&&qa.holdStorage)qa.pendingStorage.push(reply);else reply()}
+else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;const viewDevice=k==='device:progress-view.v1',panelDevice=f==='panel'&&viewDevice;const reply=()=>{if(viewDevice&&q.op==='get'&&qa.failDeviceRead===f||panelDevice&&q.op==='set'&&qa.failDeviceWrite){send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic device refusal'});return;}if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})};if(panelDevice&&q.op==='get'&&qa.holdStorage)qa.pendingStorage.push(reply);else reply()}
 else if(m.type==='service-request'){qa.requests.push({frame:f,method:m.payload.method,path:m.payload.path,cursor:!!m.payload.query?.cursor,cursorToken:m.payload.query?.cursor});const r=await fetch('/service?frame='+f,{method:'POST',body:JSON.stringify(m.payload)});result(await r.json())}else if(m.id)result()});
 </script>${['panel','page','status'].map(f => `<section data-frame="${f}"><iframe data-frame="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</html>`;
 const server = createServer(async (req, res) => {
@@ -239,7 +239,7 @@ async function verifyRailRetries() {
   check('retry-success-focuses-entry-with-notice', await guest('panel', `return d.querySelector('[data-testid="focus-handoff-notice"]')?.textContent.includes('Progress loaded again')`));
 
   await announceLog();
-  await evaluate('qa.failDeviceRead=true;true');
+  await evaluate(`qa.failDeviceRead='panel';true`);
   await wait('panel', `!!d.querySelector(${js(saved)})`);
   for (const [index, locale] of locales.entries()) {
     await evaluate(`qa.locale=${js(locale)};qa.holdStorage=true;qa.ready();true`);
@@ -263,6 +263,54 @@ async function verifyRailRetries() {
   await wait('panel', `${focusAt('[data-testid="needs-you-toggle"]')} && ${live}?.textContent.includes('Choices on this device')`);
   await painted();
   check('device-retry-recovers-once', await guest('panel', `return w.outcomes.length===${locales.length + 1} && !d.querySelector(${js(saved)})`));
+}
+
+/** A problem that clears on an ordinary refresh takes its retry away unpressed: a focused one hands focus on as a press would. */
+async function verifyUnpressedRecovery() {
+  const toggle = '[data-testid="needs-you-toggle"]', saved = '[data-testid="needs-you-device-retry"] button', banner = '[data-testid="stale-banner"] button';
+  const notice = `d.querySelector('[data-testid="focus-handoff-notice"]')`;
+  const loaded = 'Progress loaded again', choices = 'Choices on this device are available again';
+  const cases = [
+    { id: 'rail-device', f: 'panel', device: true, control: saved, landing: toggle, says: choices },
+    { id: 'rail-list', f: 'panel', device: false, control: footerRetry, landing: toggle, says: loaded },
+    { id: 'rail-banner', f: 'panel', device: false, control: banner, landing: '[data-testid="plan-title"]', says: loaded },
+    { id: 'board-device', f: 'page', device: true, control: saved, landing: toggle, says: choices },
+    { id: 'board-list', f: 'page', device: false, control: '[data-testid="needs-you-retry"] button', landing: toggle, says: loaded },
+    { id: 'board-banner', f: 'page', device: false, control: banner, landing: '[data-testid="plan-list-heading"]', says: loaded },
+    { id: 'status-banner', f: 'status', device: false, control: '[data-testid="status-retry"] button', landing: '[data-testid="status-plan-title"]', says: loaded },
+  ];
+  const wide = { panel: 600, page: 1200, status: 390 } as Record<string, number>;
+  const breaks = async (f: string, device: boolean) => { if (device) await evaluate(`qa.failDeviceRead=${js(f)};true`); else fail = true; };
+  const clears = async (f: string, control: string) => {
+    fail = false; await evaluate('qa.failDeviceRead=null;true');
+    await wait(f, `!d.querySelector(${js(control)})`);
+    await guest(f, 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
+  };
+  for (const { id, f, device, control, landing, says } of cases) {
+    await evaluate(`qa.show(${js(f)},${wide[f]});true`);
+    const open = (is: boolean) => `d.querySelector(${js(toggle)})?.getAttribute('aria-expanded')===${js(String(is))}`;
+    // The board shows its inbox only while open, and it closes when the saved choice cannot be read.
+    if (f === 'page' && !device && !await guest<boolean>(f, `return ${open(true)}`)) { await click(f, toggle, false, undefined, true); await wait(f, open(true)); }
+    await breaks(f, device);
+    if (f === 'page' && device) { await wait(f, open(false)); await click(f, toggle, false, undefined, true); }
+    await wait(f, `!!d.querySelector(${js(control)})`);
+    await tabTo(f, control);
+    await clears(f, control);
+    const facts = await guest<{ at: string; said: string | null; role: string | null }>(f, `return {at:d.activeElement?.dataset.testid??d.activeElement?.tagName,said:${notice}?.textContent??null,role:${notice}?.getAttribute('role')??null}`);
+    check(`unpressed-recovery-${id}`, await guest<boolean>(f, `return !!${focusAt(landing)}`) && facts.said?.startsWith(says) === true && facts.role === 'status', facts);
+    await shot(`unpressed-recovery-${id}`);
+  }
+  await evaluate(`qa.show('panel',600);true`);
+  // Focus the reader moved elsewhere, or gave up, stays where it is.
+  const elsewhere = '[data-testid="plan-view-history"] button';
+  for (const away of ['control', 'nothing'] as const) {
+    await breaks('panel', true);
+    await wait('panel', `!!d.querySelector(${js(saved)})`);
+    await tabTo('panel', saved);
+    if (away === 'control') await tabTo('panel', elsewhere, true); else await guest('panel', 'd.activeElement.blur()');
+    await clears('panel', saved);
+    check(`unpressed-recovery-leaves-focus-on-${away}`, await guest<boolean>('panel', `return ${away === 'control' ? focusAt(elsewhere) : 'd.activeElement===d.body'} && !${notice}`));
+  }
 }
 
 async function verifyStaleControlContrast() {
@@ -603,6 +651,7 @@ try {
   check('quiet-link-explicitly-widens', true);
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
   await verifyRailRetries();
+  await verifyUnpressedRecovery();
   failFirstContinuation.add('panel'); failFirstContinuation.add('page');
   real.partial(); await wait('panel', `d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='false'`);
   for (const surface of ['panel', 'page']) {

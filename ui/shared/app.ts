@@ -1124,6 +1124,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     const presentation = spec.prepareUi?.(context());
     if (presentation) { const next = { ...ui, ...presentation }; spec.beforeUiChange?.(ui, next); ui = next; versions.ui++; }
     const sameContext = contextGeneration === paintedContextGeneration && identity === paintedFocusIdentity;
+    // A first read that failed had no store yet, so its recovery is not a change of store.
+    const sameStore = sameContext || contextGeneration === paintedContextGeneration && !paintedFocusIdentity;
     paintedFocusIdentity = identity;
     paintedKey = `${versions.data}|${versions.live}|${versions.ui}|${versions.ctx}`;
     paintedUi = versions.ui;
@@ -1202,7 +1204,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     alignMotion(root);
     place.restoreScroll(root);
     place.restoreFocus(root);
-    const revealHeading = handoffs.resolve(root, place.focus);
+    const revealHeading = handoffs.resolve(root, place.focus, sameStore ? place.active : null);
     handoffs.showNote(root);
     place.restoreAnchor();
     if (revealHeading) { const r = revealHeading.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) revealHeading.scrollIntoView({ block: 'nearest' }); }

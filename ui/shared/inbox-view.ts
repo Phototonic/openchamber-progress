@@ -9,6 +9,8 @@ import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, type BlockerCategory, type InboxRowView, type PlanView } from './model.ts';
 import type { Handoff, ReadingView } from './app.ts';
+import { recovers } from './focus-handoff.ts';
+import { deviceRecoveredNotice, recoveredHeading, recoveredNotice } from './notices.ts';
 import { warningLine } from './primitives.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 
@@ -229,6 +231,7 @@ export interface CompactInboxOptions {
   /** Board owns the opener in its top bar, above the one inline reading. */
   triggerMount?: HTMLElement;
 }
+const entryHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="needs-you-toggle"]') ?? recoveredHeading(root);
 /**
  * The board's one disclosure (its trigger mounts in the top bar), scoped rows and one in-place
  * reading. The rail uses `railInbox`, its footer entry and sheet. No task or host composer writes.
@@ -251,6 +254,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   box.setAttribute('aria-labelledby', 'ap-inbox-h');
   const toggle = testid(el('button', 'ap-inbox-toggle'), 'needs-you-toggle');
   toggle.type = 'button'; toggle.id = 'ap-inbox-h';
+  toggle.dataset.handoffName = t.heading;
   toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', 'ap-inbox-content');
   toggle.append(el('span', '', t.heading));
   const oldestWait = () => oldestWaitOf(m, env);
@@ -276,12 +280,12 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   if (!expanded) return box;
   if (m.availability !== 'ready') {
     box.append(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'));
-    if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
+    if (options.retry) recovers(button(box, 'needs-you-retry', t.retry, options.retry, 'ghost'), { heading: entryHeading, notice: recoveredNotice({ env }) });
     return box;
   }
   if (options.stale !== null) {
     box.append(testid(warningLine(t.stale(clockTime(options.stale, env.locale)), 'warning', 'p'), 'needs-you-stale'));
-    if (options.retry) button(box, 'needs-you-retry', t.retry, options.retry, 'ghost');
+    if (options.retry) recovers(button(box, 'needs-you-retry', t.retry, options.retry, 'ghost'), { heading: entryHeading, notice: recoveredNotice({ env }) });
   }
   // Recording state belongs to the surface's one non-dismissible recording line.
   const wait = oldestWait();
@@ -290,7 +294,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   box.append(body);
   if (device?.error) {
     box.append(testid(warningLine(device.error === 'read' ? c.readFailed : c.savedFailed, 'warning', 'p'), 'needs-you-device-error'));
-    button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost');
+    recovers(button(box, 'needs-you-device-retry', t.retry, () => { void device.refresh(true); }, 'ghost'), { heading: entryHeading, notice: deviceRecoveredNotice({ env }) });
   }
   return box;
 }
