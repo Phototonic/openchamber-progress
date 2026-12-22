@@ -8,15 +8,15 @@
 
 - It reads `/v1/plans?session=<id>` only for an explicit selected session. Without one it reads health only. A successful empty read is **No plan yet**.
 - The service includes plans the session takes part in; the chooser marks another owner's plan with **helping**. A fork without recorded membership inherits nothing.
-- Without a visible manual choice the rail uses the [Automatic rule](work-status.md#which-plan). An automatic choice is never saved. A manual choice is saved per session (`rail-plan:<sessionId>`). A late preference reply never overrides a newer choice and waits while the picker is open. The rail and Work Status do not change each other's choice.
+- Without a visible manual choice the rail uses the [Automatic rule](work-status.md#which-plan). An automatic choice is never saved. A manual choice is saved per session (`rail-plan:<sessionId>`). The frame also remembers recent choices by source-qualified key, until account, store or source changes. A late preference reply never overrides a newer choice and waits while the picker is open. The rail and Work Status do not change each other's choice.
 - Nothing on the rail opens or synchronises with the board; the host has no page opener. The panel ID stays `agent-progress-probe`.
 - A new reading below 320 px starts on List. Later resizes do not change the view.
 
 ## Order and panels
 
 - Reading order: chooser and More, plan header, turn note, optional [Since you last looked](document-history.md#since-you-last-looked), bar, view switch, view, count indicator, footer bar.
-- **More** holds Copy update, Handoff note, Preview completions, Sessions, OpenSpec changes, Hide quiet plans, Settings, and last Finish as cancelled. Without a plan it keeps OpenSpec changes, Hide quiet plans and Settings, so Language, Setup and Troubleshooting are always reachable.
-- Sessions, Setup, Troubleshooting and OpenSpec changes are temporary panels with **Back**, not views. Leaving Setup retires its step display but does not cancel an operation or change its journal ([setup](setup.md)).
+- **More** holds Copy update, Handoff note, Preview completions, Sessions, OpenSpec changes, Hide quiet plans, Settings, and last Finish as cancelled. Without a plan it keeps OpenSpec changes, Hide quiet plans and Settings, so Language, Setup and Troubleshooting are always reachable. If Preview completions is no longer possible when chosen, focus moves to the note that says why.
+- Sessions, Setup, Troubleshooting and OpenSpec changes are temporary panels with **Back**, not views. Back or Escape returns focus to the control that opened the panel. Leaving Setup retires its step display but does not cancel an operation or change its journal ([setup](setup.md)).
 
 ![The rail's More menu open over a plan in dark theme: Copy update, Handoff note, Preview completions, Sessions with its count of 3, OpenSpec changes, then a separator, the checked Hide quiet plans row, Settings, and Finish as cancelled last (synthetic example)](../images/rail-more-menu-openspec.png)
 

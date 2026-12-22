@@ -9,17 +9,17 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 ### Preview and copy
 
 - Opening never copies. The read-only box shows the exact Markdown that **Copy Markdown** copies.
-- "Markdown copied." shows only after the clipboard write resolves. A missing, throwing or refusing clipboard says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it.
+- "Markdown copied." shows only after the clipboard write resolves. A missing, throwing or refusing clipboard says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it. If the reading moved on before the menu choice, the dialog tries once with the new reading, else does not open. It is never blank.
 - A refresh with the same text keeps selection, scroll and feedback. The copy result is announced once and never takes focus back.
-- Titles that contain Markdown or HTML stay text.
+- Titles that contain Markdown or HTML stay text. Line breaks in titles are flattened.
 - A copy checks its binding synchronously and captures the displayed text before the clipboard call. It never waits for a read and copies later. A write already started cannot be recalled, but a retired one announces nothing.
 
 ### Content
 
 - One accepted detail read supplies the summary, all items and all contributions. Loading is not an empty summary. A failed or cut read never passes as full detail, and a list row is never joined to older detail.
 - Counts come from the service. Groups are not tasks, and skipped tasks are outside the total. The remaining breakdown shows only when the rows agree with the service's count.
-- **Progress update**: plan, lifecycle, progress, last report (absolute UTC), current work, explicitly blocked work and any freshness warnings. **Handoff** adds origin session, coverage with revision, not-started tasks (first 10, with the full count when cut), report counts by mode, and a suggested next step. Report counts are records, not agents.
-- Blocked tasks say that blocker details are omitted. Reasons, next actions, provenance and waits stay out.
+- **Progress update**: plan, lifecycle, progress, last report (absolute UTC), current work, explicitly blocked work and any freshness warnings. **Handoff** adds origin session, coverage with revision, not-started tasks (first 10, with the full count when cut; no other list is cut), report counts by mode, and a suggested next step. Report counts are records, not agents.
+- Blocked tasks say that blocker details are omitted. Reasons, next actions, provenance and waits stay out. A pending task that waits on prerequisites stays under not started, never blocked.
 - Prerequisites appear in recorded order with their status. A skipped one "does not count as done"; a group is not a task prerequisite; an unresolved one gives no ID; an empty list says `No prerequisites recorded`.
 - **Suggested next step** is the first ready task from the shared readiness result, on an active plan with complete detail. It is always labelled a suggestion. An unresolved or group prerequisite on a listed pending or blocked task suppresses it.
 - Freshness warnings use fixed copy for known codes and a generic line for unknown ones, never raw errors, paths or hashes. A captured document is called "not rechecked"; age alone proves nothing.
@@ -27,7 +27,7 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 
 ### Failures and privacy
 
-- A failure names its real category; it is never replaced by "plan changed". **Preview summary only** is offered only after a failed read that has a validated first page for this identity. That output is labelled a historical snapshot and has no task lists, origin session or suggestion.
+- A failure names its real category; it is never replaced by "plan changed". **Preview summary only** is offered only after a failed read that has a validated first page for this identity. That output is labelled a historical snapshot and has no task lists, origin session or suggestion. It is never relabelled with a newer revision, and Retry stays available.
 - Generated text never includes document bodies, transcripts, tool output, history, machine paths, hashes, or source, store, item, capture, assignee or reporter IDs. The only identifiers are the plan ID and, in a full handoff, the origin session ID. Escaping is **not redaction**: recorded titles can hold sensitive text, so the person reviews before sharing.
 - There is no persistent cache, background generation or automatic clipboard write.
 - A change of account, store, binding, scope, plan or revision retires reads, text and buttons before a new selection can copy. A plan missing from Current plans is not proof of deletion; only a not-found reply is.
@@ -44,14 +44,14 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 ## Native session entry and optional host context
 
 - **Open Agent Progress** in the session menu opens the rail for the clicked session, even when another chat is visible. Its explicit session and directory must match host coverage and the verified source. Titles, similar paths and same-spelled IDs never substitute. Loading, missing, ambiguous, denied and failed are explicit states, never the visible chat or a certified empty result.
-- The clicked scope stays pinned through chat changes. A new action replaces it. Opening the panel normally follows the current chat: OpenChamber clears the action item when the rail closes. Account, runtime and source changes retire old replies. Opening uses no compose, send, status request, background frame or guessed URL.
-- **Show current session** resets the pin in this frame, also when the target is unavailable. It writes nothing. Focus moves to the resulting heading. Chat changes and visibility never unpin. A repeated delivery of the retained item does not undo the reset. The host item has no per-click ID, so choosing the same session again while the rail stays open can look like a repeat; close the rail first. Never infer a new action from visibility, size or chat changes.
-- Session details may show a **Host-reported agent** (80 code units) and up to five linked issue or change titles (200 each). They are literal, plain-text context, not assignment, authority or completion. Malformed optional data is dropped without losing the session. No URL is fetched.
+- The clicked scope stays pinned through chat changes. A new action replaces it. Opening the panel normally follows the current chat: OpenChamber clears the action item when the rail closes. Account, runtime and source changes retire old replies. A session that moved to another project or worktree is checked again. Opening uses no compose, send, status request, background frame or guessed URL.
+- **Show current session** resets the pin in this frame, also when the target is unavailable. It writes nothing. Focus moves to the resulting heading. Chat changes and visibility never unpin. A repeated delivery of the retained item does not undo the reset. A different or cleared item ends that protection. The host item has no per-click ID, so choosing the same session again while the rail stays open can look like a repeat; close the rail first. Never infer a new action from visibility, size or chat changes.
+- Session details may show a **Host-reported agent** (80 code units) and up to five linked issue or change titles (200 each). They are literal, plain-text context, not assignment, authority or completion. Nothing in the Sessions list is a link. Malformed optional data is dropped without losing the session. No URL is fetched.
 - There is no **Open Workflows** action, because the SDK has no supported destination for it.
 
 ### Linked work chips
 
-- The board's meta line and the rail's state line show the links of the plan's **main session** only: the recorded owner, resolved without ambiguity, in the verified source. The visible chat, contributors and other sources never supply chips. Work Status, list rows and the Sessions list have none.
+- The board's meta line and the rail's state line show the links of the plan's **main session** only: the recorded owner, resolved without ambiguity, in the verified source. The visible chat, contributors and other sources never supply chips. Work Status, list rows and the Sessions list have none. The group has no visible label but the accessible name **Linked in OpenChamber**; each chip's name is its host-given kind and full title.
 - A chip needs an address that passes the document link policy: absolute HTTP(S), at most 2,048 code units, a host, and no credentials, whitespace, controls or backslashes.
 - Activation asks `host.openUrl` once. There is no `href`, `window.open`, preview fetch or fallback; a refusal shows a toast. A link is context, not proof that work shipped, and no state, number or provider is inferred from it.
 - Chips keep to one row (`linked-work`, `linked-work-link`). One overflow control (`linked-work-more`) names those hidden and opens a menu of all. With more than five host links the count has a **+** and never claims a total.

@@ -6,7 +6,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 
 - The title appears once: in the chooser, or as text when there is one plan. A long title is shortened visually and keeps its full text. `plan-title` stays as a focus target. The rail chooser's name includes the position.
 - The DOM order is state word, count, linked-work chips, so the label is read just before the count. The whole-plan count is the header's only fraction; there is no counts line under the bar.
-- The meta line holds location (board), a quiet or stale age, a closed plan's reported span and source warnings. Items wrap whole. Separators are decoration and never start or end a line or enter a control's name.
+- The meta line holds location (board), a quiet or stale age, a closed plan's reported span and source warnings. Only an active plan with a report older than one hour shows an age. Items wrap whole. Separators are decoration and never start or end a line or enter a control's name.
 - The header keeps its height while detail loads; a failed read releases the reserved line.
 
 ## Plan status word
@@ -28,10 +28,10 @@ One word describes the plan's **report**. `plan-status.ts` decides it once. The 
 
 ## Plans with no recent reports
 
-- An active plan is quiet seven full 24-hour days after its stored report, by the browser clock. Invalid and future times do not count. The label **No reports for N days** describes a timestamp, not activity or an outcome.
+- An active plan is quiet seven full 24-hour days after its stored report, by the browser clock. Invalid and future times do not count. The label **No reports for N days** describes a timestamp, not activity or an outcome. Its tooltip has the absolute time.
 - **Hide quiet** is on at first. It applies to the rail's and board's choices, lists and search, never to Work Status or Needs you. If it hides the saved rail plan, the Automatic rule chooses among the rest and the saved choice is kept.
 - When it leaves nothing, the view says so and offers **Show all plans**, which turns off only this filter.
-- Changing it retires a search and offers **Refresh search**. Bulk cleanup is unavailable for that search until it is refreshed.
+- Changing it retires a search and offers **Refresh search**. Bulk cleanup is unavailable for that search until it is refreshed. Changing the choice back does not restore it. In search, quiet hits are removed before they are counted, with one cutoff time for the whole search.
 - Its record and failures are described in [device records](needs-you.md#device-records).
 
 ## Turn ended with tasks still marked working
@@ -45,7 +45,7 @@ A valid [turn observation](../contracts.md#turn-observation-additive-v2-read) ad
 
 **More → Finish as cancelled** is separate from archive and delete. It shows only for the selected, visible, active plan of the verified source, with recording on and `planUserCancel: 1`. See the [contract](../contracts.md#quiet-plans-and-user-cancellation-additive-revision-1).
 
-- The confirmation names the plan and says that unfinished tasks and history stay, running agents are not stopped, and the coordinator can reopen the plan on request. Focus starts on **Keep plan active**. Keeping it, or Escape, sends nothing.
+- The confirmation names the plan and says that unfinished tasks and history stay, running agents are not stopped, and the coordinator can reopen the plan on request. Focus starts on **Keep plan active**. Keeping it, or Escape, sends nothing. Focus then returns to **More**.
 - The confirmation is bound to account, store, binding, selection, scope and both revisions. A change, hiding or a lost capability retires it. There is one request at a time, and a late reply changes nothing.
 - A refusal and an unconfirmed result have different messages, and neither retries. Success makes one ordinary refresh.
 - History says **Cancelled by user** only for a recorded user cancellation. Reopening is a coordinator report, not a UI action.

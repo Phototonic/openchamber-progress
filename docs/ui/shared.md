@@ -11,7 +11,7 @@ These rules hold for every view. Each frame (rail, board, Work Status) is a sepa
 - `dependencies`, when present, must be an array of nonempty strings, or the reply is refused. Optional annotations (blocker, timing, delegation) are validated again and dropped when doubtful; the plain fact stays, and a dropped delegation never reads as "unassigned".
 - **Document** pages pin the first reply's capture and are checked against store, binding and source. A mismatch discards the text.
 - **Optional features** depend on the exact health capability. Without it the view explains or hides the feature and sends no request.
-- **Source trust.** Host titles, live state and live placement apply only to plans of the verified bound source. Other plans use plain "Session …" labels, "from another OpenCode setup", and their recorded location, even when a host session has the same ID. **Open session** also needs the session in this host's current snapshot.
+- **Source trust.** Host titles, live state and live placement apply only to plans of the verified bound source. Other plans use plain "Session …" labels, "from another OpenCode setup", and their recorded location, even when a host session has the same ID. A session this window does not list keeps the plain label with "Not open in this window" or "Live state unavailable". **Open session** also needs the session in this host's current snapshot.
 - **Paths.** Drive-qualified Windows paths compare equal across slash direction and drive-letter case. Folder-name case is kept, similar prefixes prove nothing, and POSIX backslashes are ordinary characters. Paths are shown as received.
 - Reported text is always set as text, never as HTML.
 - An item ID matches rows only within its store, source and plan. It is not a lifetime token ([item identity](../contracts.md#item-identity-and-structural-revisions)).
@@ -23,7 +23,7 @@ Every state below is distinct. An empty result is claimed only after a successfu
 | State | Shown as | Hook |
 | --- | --- | --- |
 | Loading | "Loading progress" | `state-loading` |
-| Not set up | "Agent Progress is not set up yet" with **Set up** | `setup-needed` |
+| Not set up | "Agent Progress is not set up yet" with **Set up**, which only opens Setup and reads its status (from Work Status it opens the rail) | `setup-needed` |
 | Setup refused with a conflict | "Progress couldn’t verify this setup"; points to Settings → Setup and reads no plans | `state-setup-refused` |
 | Not approved, paused, disconnected, unavailable, busy, damaged, incompatible or unreadable | banner with **Try again** | `state-<kind>` |
 | Refresh failed after good data | the last data with its time and "may be out of date" | `stale-banner` |
@@ -55,12 +55,12 @@ Every state below is distinct. An empty result is claimed only after a successfu
 ## Repainting
 
 - A repaint replaces the root, and only when data, live state, context or view state changed.
-- **Background paints wait** while a kit popup is open, a control is pressed, or text is selected (at most 15 seconds, `SELECTION_HOLD_MS`). Context, scope and authority changes paint at once, so retired content cannot stay usable. Use the background lane (`invalidate()`) for data and an explicit view update for a person's action.
+- **Background paints wait** while a kit popup is open, a control is pressed, or text is selected (at most 15 seconds, `SELECTION_HOLD_MS`). The frame's own live popups (More, and Filters with its dropdowns) do not hold paints: they update in place, so freshness, capture and deletion are never delayed. Context, scope and authority changes paint at once, so retired content cannot stay usable. Use the background lane (`invalidate()`) for data and an explicit view update for a person's action.
 - Focus, scroll, disclosures and typed fields survive. A repaint alone never moves focus to a heading and never takes focus into a frame that does not own it. Focus returns only within the same plan and source.
 - **Reading identity** is account, store, binding, view scope and plan key. A revision keeps it. A new identity clears filters, disclosures, positions and explanations, and equal IDs never carry them over. This state is frame-local and never stored. A control from a retired identity does nothing.
 - **Restoration.** Focus on a removed task falls back to the nearest shown ancestor, then the Tasks heading, never an unrelated task, with a short notice. During a loading gap focus waits at the Tasks heading. A visible task row keeps its viewport offset, within the page's scroll range.
 - **Controls that remove themselves** hand focus once to their section heading with a short notice (`focus-handoff-notice`). The hand-off is dropped if focus moved or the store changed.
-- Every reveal (jumps, prerequisites, search hits, History) uses one navigation path inside the current plan article. A target hidden by a filter clears the task filters and says so once.
+- Every reveal (jumps, prerequisites, search hits, History) uses one navigation path inside the current plan article. It scrolls instantly. A target that no longer exists gives a local notice. A target hidden by a filter clears the task filters and says so once.
 - **Element.moveBefore** keeps focused rows and cards connected where the browser has it.
 
 ## What may be stored
@@ -81,12 +81,12 @@ Device records need `features.deviceStorage`. There is no browser-storage, insta
 
 `primitives.ts` pieces only present. They read nothing, store nothing and start no timer.
 
-- **Tokens.** Only host `--oc-*` tokens; no fixed palette or font. Orange is kept for Blocked, primary actions and focus.
+- **Tokens.** Only host `--oc-*` tokens; no fixed palette or font. Orange is kept for Blocked, primary actions and focus. Selection uses the neutral selection token.
 - **Status marks** have one shape per state. A mark without words has a name; one beside words is hidden from assistive technology. Working is named **In progress**, never "Running".
-- **Segmented bar.** Segments are done, working and blocked over the total. Skipped is outside the total. No bar is drawn for a zero total. Its label names every nonzero count.
+- **Segmented bar.** Segments are done, working and blocked over the total. Each is at least 3 px wide, so a small count stays visible. Skipped is outside the total. No bar is drawn for a zero total. Its label names every nonzero count.
 - **State chips** show the count they are given and never recount. Zero draws nothing. Only an interactive chip is a button.
-- **ⓘ disclosures** are for general explanations, never warnings. They open on keyboard focus or click and are no dialog. A pointer press opens on the click only, so one press cannot open and close it. Escape closes it, keeps focus and leaves it closed until a new focus or click. Whoever removes or replaces their root must call `dispose()`, also for those never opened. Disposal is not a close by the person: the same reading opens them again on the next paint.
-- **Menus** (`moreMenu`) use native buttons with roving focus, arrows, Home/End and type-ahead. Only one popup is open per frame. A refresh keeps the menu and its level open. Escape returns focus to the trigger.
+- **ⓘ disclosures** are for general explanations, never warnings. They open on keyboard focus or click and are no dialog. They have no `aria-haspopup`, so they never hold a repaint, and the closed text still describes the trigger to screen readers. A pointer press opens on the click only, so one press cannot open and close it. Escape closes it, keeps focus and leaves it closed until a new focus or click. Whoever removes or replaces their root must call `dispose()`, also for those never opened. Disposal is not a close by the person: the same reading opens them again on the next paint.
+- **Menus** (`moreMenu`) use native buttons with roving focus, arrows, Home/End and type-ahead. Only one popup is open per frame. A refresh keeps the menu and its level open. Focus stays on the same row, or goes to the first enabled row if that one is disabled. The menu closes when its trigger goes or a new reading starts. The accessible label of a text trigger begins with its visible text. Escape returns focus to the trigger.
 - **Warnings** are visible lines whose words carry the meaning.
 
 ### Overlays

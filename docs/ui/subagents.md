@@ -48,7 +48,7 @@ None is inferred from another. A finished run is not a finished task, and a clai
 - A pending handoff adds **Next sub-agent will take this** (or **Waiting for sub-agent handoff** with a label) to its declared tasks only. A refused one says **Sub-agent handoff refused** with its reason and recovery. No work has started and nobody is assigned. Notes never change status, assignment, counts, readiness, filters, summaries or Needs you.
 - Bound, cancelled, invalidated or absent declarations show nothing. Doubtful, mismatched or unreadable proof never becomes a waiting claim. Cancelling one label clears only its own tasks.
 - Rail and board ask for `delegationIntent=2` on the list and first detail read only when health advertises `labelledDelegations: 1`. With only `delegationIntent: 1` they ask for the older single view and never present it as one of several. Work Status never asks.
-- A changed `delegationToken` retires the old note and reads detail again. During search only the open plan's head is read. A confirmed head updates only the token and overlay, and an unchanged poll needs one head. A cancelled note never outlives the head that retired it. There is no extra poll, write or dispatch. See the [contract](../contracts.md#waiting-delegation-projection-additive-v2-read).
+- A changed `delegationToken` retires the old note and reads detail again. During search only the open plan's head is read. A confirmed head updates only the token and overlay, and an unchanged poll needs one head. A cancelled note never outlives the head that retired it. An overtaken head never overwrites newer detail. There is no extra poll, write or dispatch. See the [contract](../contracts.md#waiting-delegation-projection-additive-v2-read).
 
 ## Incomplete counts
 

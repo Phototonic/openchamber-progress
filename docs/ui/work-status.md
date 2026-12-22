@@ -6,11 +6,12 @@
 
 - **Automatic** features the most recently reported active plan with working task IDs. Otherwise it uses the scoped order: owned first, then active, then recent, with closed plans as a fallback. Live Running or Idle labels never decide.
 - A position picker offers Automatic and every plan. A manual choice survives refreshes and newer reports, returns to Automatic when its plan is gone, and is cleared when store, binding or account changes. It is frame-local and never stored.
+- Session streams go to the selected session's own project first, then the featured plan's, within the cap of two.
 
 ## Rows
 
-1. Title and position, with a plus for a partial total.
-2. [State word](plan-header.md#plan-status-word), whole-plan count and bar.
+1. Title and position, with a plus for a partial total. The title takes two lines at most; its full text is in the tooltip and the picker's name.
+2. [State word](plan-header.md#plan-status-word), whole-plan count and bar. The fraction never breaks across lines.
 3. Activity (`status-activity`), only when nonzero: running sub-agents, waiting sub-agents, and the **session's** Needs you count. That count can be positive while the featured plan is In progress. Working tasks never become running agents.
 4. Only when needed: the last report's age for an active plan older than one hour, or **Recording is off**.
 5. **Open progress**, which opens the rail (`openSurface`). It selects nothing there.

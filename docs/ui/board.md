@@ -11,7 +11,7 @@
 ## Plan list
 
 - Each project is one listbox. A row has a named status mark, title, whole-plan count and a decorative bar. Location, owner session and live state are in its name. Failed, Cancelled, Unverified setup and Other setup stay visible as badges.
-- In Current plans each project's Finished and Cancelled plans fold into **Finished · N**, closed at first. N counts loaded plans, not the library. Failed plans stay outside the fold. Selecting a folded plan opens its fold once; closing the fold never deselects, archives or filters.
+- In Current plans each project's Finished and Cancelled plans fold into **Finished · N**, closed at first. N counts loaded plans, not the library. The list header counts active plans only, so failed ones are left out. Failed plans stay outside the fold. Selecting a folded plan opens its fold once; closing the fold never deselects, archives or filters. A new scope or search starts with folds closed. Archived plans has no folds.
 - **Continuity.** A background paint keeps the same connected list. Recency, counts, age and live text update inside it, and arrow keys follow the new order. Only membership, selection, title, group, language or badge changes rebuild a listbox. The selected option itself is never moved. A new account, store, binding, filter, mode or search replaces the reading at once.
 - A listbox takes its active option only from a selected plan in that exact list. Enter without an active option does nothing. When a focused plan moves into a closed Finished fold, focus moves once to the fold's button with one explanation.
 - **Needs you badges** count visible, count-authoritative inbox rows. Zero has none. The plus means that this plan's items may not all be read, never that older plans are unloaded.
