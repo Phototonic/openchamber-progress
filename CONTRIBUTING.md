@@ -197,8 +197,32 @@ installed from its lock folder with scripts off, and the upstream Windows x64
 archive installed after verification against the reviewed pins in
 `tests/fixtures/openspec-windows-x64-sha256.json`. The job sets
 `AP_OPENSPEC_REAL_ROOT` and `AP_OPENSPEC_WINDOWS_STANDALONE_ROOT`; absent
-installations fail rather than skip. In `ci.yml`, weekly and manual runs target Windows only; the Linux
+installations fail rather than skip. In `ci.yml`, weekly and manual runs target only this Windows job; the Linux
 jobs retain their PR/push coverage. See [native Windows verification](docs/compatibility.md#native-windows-verification).
+
+The **Real bd** job runs the opt-in Beads tests (`tests/backend/beads-*-real.test.ts`)
+against the official `bd` releases that the service accepts, on Linux, Windows and
+macOS. It runs only for a pull request that changes Beads files, the shared command
+runner or run folder, the scripts and fixtures of these tests, or `ci.yml`, whatever
+its base and head; an empty or failed listing runs it too. Pushes, the weekly run and
+manual dispatch do not. To run the same thing on your own system:
+
+```sh
+node --experimental-strip-types scripts/beads-real.ts [--cache <folder>]
+```
+
+The script downloads the archives named in `tests/fixtures/beads-releases/releases.json`
+(version, release day, URL and SHA-256 for each system), verifies each one before
+unpacking it and sets `AP_BEADS_REAL_ROOT`, a folder with one program per release
+(`<root>/<release>/bd`, `bd.exe` on Windows). Without that variable the tests are
+skipped; with it, a tested release that is missing fails. The two cases that need the
+untested 1.3.4 are skipped unless you add that program yourself. Like the host pins, a
+new pin waits two weeks unless the maintainer writes an `earlyReason` beside its release
+day, and `tests/automation/beads-real.test.ts` fails until then. `bd` runs with a
+disposable home and metrics off. Linux runs it without a network in unprivileged
+namespaces and fails if they are not allowed (Ubuntu 24.04 refuses them, so the job uses
+22.04). macOS uses `sandbox-exec`. On Windows only CI blocks the programs, with
+firewall rules; a local run there warns that `bd` can reach the network.
 
 The native files run at the same time as one user, so a test there must end only
 processes it still holds a handle to (`tests/fixtures/windows-started-processes.ts`),
