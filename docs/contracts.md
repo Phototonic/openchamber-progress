@@ -1907,6 +1907,9 @@ bd --readonly blocked --json
 bd --readonly statuses --json
 ```
 
+The reads of one copy run one after another, because each `bd` takes an exclusive
+lock on it.
+
 The environment is built from nothing: `BEADS_DIR` is the copy, the home, working
 and temporary folders are the run folder's, and `BEADS_ENVIRONMENT` turns metrics
 off, asks for the enveloped reply and lifts `bd`'s own row limit. Error output is
