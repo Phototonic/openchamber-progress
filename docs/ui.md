@@ -91,6 +91,8 @@ paint the frame asks the view's `wantKnowledge` for the project on screen.
 
 - The subscription carries only the first 200 plans and to-dos. A longer project is read page by page before
   anything is shown, and again after a change, at most once per ordinary refresh. If that read fails, the
-  last full one stays as not current, or the first page as incomplete.
+  last full one stays as not current and the read is tried again. Without one, what was read stands as incomplete.
+- A session change only registers again (`restart`). A new account, store or binding calls `reset`, which drops
+  everything read before at once, also for the same project ID.
 - `projectOf` places a session. After a restart it keeps the same session's project until the host's list is back.
 - Open a plan with `openPlan` only. It says once why OpenChamber did not open it.

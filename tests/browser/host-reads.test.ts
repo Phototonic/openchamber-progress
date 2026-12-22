@@ -166,7 +166,7 @@ test('full reads join pages, bound them and say when a list is incomplete', asyn
 test('a later page that fails keeps the first as partial; a lost permission or project does not', async () => {
   const second = (outcome: () => Promise<any>) => { let n = 0; return listKnowledge({ listKnowledge: async (id: string) => n++ ? outcome() : knowledge(id, { plans: Array.from({ length: 200 }, (_, i) => plan(`p${i}`)), plansTotal: 300, complete: false }) } as any, A, yes); };
   const kept = (await second(async () => { throw failure('HOST_UNAVAILABLE'); }))!;
-  assert.equal(kept.status, 'ready'); assert.equal(kept.data!.coverage, 'partial');
+  assert.equal(kept.status, 'failed', 'the reader of a full list can keep that one and ask again'); assert.equal(kept.data!.coverage, 'partial');
   assert.deepEqual(await second(async () => { throw failure('NOT_GRANTED'); }), { status: 'not-approved', data: null });
   assert.deepEqual(await second(async () => { throw failure('NOT_FOUND'); }), { status: 'missing', data: null });
 });
