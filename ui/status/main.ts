@@ -1,6 +1,8 @@
 import { mountSelect } from '@openchamber/sdk/ui';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
-import { age, allDone, button, el, emptyBlock, failureBlock, loadingBlock, planStatusWord, retryRead, statusSeparator, testid } from '../shared/components.ts';
+import { age, button, el, testid } from '../shared/components.ts';
+import { emptyBlock, failureBlock, loadingBlock, retryRead } from '../shared/notices.ts';
+import { allDone, planStatusWord, statusSeparator } from '../shared/plan-header.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';
 import { clockTime, formatCount, plural } from '../shared/format.ts';
 import { planProject } from '../shared/live.ts';

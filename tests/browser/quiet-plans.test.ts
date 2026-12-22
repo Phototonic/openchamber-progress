@@ -17,7 +17,7 @@ test('the board list leaves a quiet-filter empty state to the detail pane', () =
   const { internals } = loadSurface('page', { state: {
     frame: viewContext(), derivedBoard: () => derive.get({ ...input, excluded: new Set([plans[0]!.key]) }),
   } });
-  const paintList = () => !!internals.planList(internals.derivedBoard().plans, null, { locale: 'en' }, () => {}, false, { key: 'fixture' }, null).hook('list-empty');
+  const paintList = () => !!internals.planList(internals.derivedBoard().plans, null, { locale: 'en' }, () => {}, false, { key: 'fixture' }, () => null).hook('list-empty');
   assert.equal(paintList(), false, 'the generic note must not compete with the quiet-filter message');
   internals.derivedBoard = () => derive.get({ ...input, plans: [], filters: { ...NO_FILTERS, session: 'fixture-session' } });
   assert.equal(paintList(), true, 'keep the generic note when the quiet filter is not the cause');

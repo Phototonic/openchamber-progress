@@ -1,9 +1,13 @@
-import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
-import { taskHistoryReading } from '../shared/task-history-reading.ts';
-import { revisionHistory } from '../shared/revision-history-reading.ts';
+import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { button, el, narrowSurface, testid } from '../shared/components.ts';
+import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, quietNotice, deviceRecoveredNotice, recoveredHeading, recoveredNotice, retryRead, staleBlock, quietEmpty } from '../shared/notices.ts';
+import { planDetail } from '../shared/plan-detail.ts';
+import { planPane } from '../shared/plan-pane.ts';
+import { planPicker } from '../shared/plan-header.ts';
+import { peopleBlock } from '../shared/plan-links.ts';
+import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
@@ -22,7 +26,6 @@ import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
-import { listFilterFor, quietEmpty } from '../shared/components.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
@@ -43,11 +46,6 @@ const ACTION_READ_REFUSED = {
   ru: 'Не удалось подтвердить полный отчёт о прогрессе выбранной сессии и его установку OpenCode.',
   'zh-CN': '无法验证所选会话的完整进度及其 OpenCode 配置。',
 } satisfies Record<InterfaceLanguage, string>;
-const ACTION_CHOICE = {
-  en: { chosen: 'Chosen plan', automatic: 'Plan chosen automatically' },
-  ru: { chosen: 'Выбранный план', automatic: 'План выбран автоматически' },
-  'zh-CN': { chosen: '已选择的计划', automatic: '自动选择的计划' },
-} satisfies Record<InterfaceLanguage, { chosen: string; automatic: string }>;
 const MENTION_UNAVAILABLE = {
   en: { text: "This plan isn't available right now.", retry: 'Try again' },
   ru: { text: 'Сейчас этот план недоступен.', retry: 'Попробовать снова' },
@@ -433,47 +431,13 @@ startView<Ui>({
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
       });
       if (returnBlock) root.append(returnBlock);
-      if (plan) root.dataset.readingMode = vc.ui.presentation === 'list' ? 'progress' : vc.ui.presentation;
-      const navigation = plan && historyMapReading(vc, plan, item => { railMap.enter(item); chooseView(vc, 'map'); }, () => chooseView(vc, 'history'));
-      const change = (mode: DetailView) => {
-        if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
-        navigation?.cancel();
-        if (mode === 'list' && mapShown) { railMap.leave(true); return; }
-        if (mode === 'map') railMap.enter(); else railMap.leave();
-        chooseView(vc, mode);
-      };
-      const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'), navigation?.link);
-      const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language, listFilterFor(vc.reading, plan, vc.detail(plan), viewChoice.current.pending)) : undefined;
-      if (viewSwitch && !mapShown) root.append(viewSwitch);
-      if (plan && mapShown && session) {
-        // The map keeps its own header and title; the compact picker stays above it.
-        const host = testid(el('div', 'ap-map-host'), 'map-host');
-        root.append(host);
-        const result = railMap.paint(host, vc, { plan, viewSwitch, scope: `rail:${session}`, runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(session, vc.directory, vc.live) });
-        navigation?.map(host, result);
-        root.append(cleanupBlock(vc, plan));
-      } else if (plan && vc.ui.presentation === 'document') {
-        const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
-        root.append(documentView(root, env.locale, shell.documentBack(change), documentBlock(plan, env, 'inline', docHooks)), cleanupBlock(vc, plan));
-      } else if (plan && vc.ui.presentation === 'history') {
-        const notice = navigation?.historyNotice();
-        if (notice) root.append(notice);
-        if (!vc.history(plan)) vc.requestHistory(plan);
-        const current = vc.detail(plan);
-        const task = current?.state === 'ready' && retrospective!.taskPicker(current.value);
-        if (task) root.append(task);
-        root.append(revisionHistory(vc, plan, navigation?.link), cleanupBlock(vc, plan));
-      } else if (plan) {
-        // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
-        // only the loading placeholder paints (no complete rows) until List or Map is settled.
-        const article = planDetail(plan, env, { ...hooks(vc, plan), taskHistory: retrospective?.open }, {
-          document: 'omit', compareSession: scope.kind === 'session' ? scope.sessionId : null, reading: vc.reading, shell: true,
-          pending: viewChoice.current.pending,
-        });
-        // An explicit task focus/reveal or pointer selection here is what Map opens on.
-        railMap.listTargets(article);
-        root.append(article, cleanupBlock(vc, plan));
-      }
+      if (plan) planPane(root, vc, plan, {
+        view: vc.ui.presentation, choose: view => chooseView(vc, view),
+        pending: viewChoice.current.pending, shell, map: railMap, mapShown, switchable: !!session, scope: `rail:${session}`,
+        compareSession: scope.kind === 'session' ? scope.sessionId : null,
+        runs: runRequest ? { request: runRequest.request, panel: runs } : null,
+        census: () => censusFor(session!, vc.directory, vc.live),
+      });
     }
     // The footer bar: sub-agents of the selected session (only with a plan in scope) and the
     // session-scoped Needs you, each opening its list in a sheet. Surface chrome, not reading content:
@@ -553,14 +517,6 @@ function current(vc: ViewContext<Ui>) {
   if (!vc.read) return null;
   const scope = contextScope(vc.read.plans, vc.session?.id, vc.directory);
   return scope.kind === 'none' ? null : shownPlan(visibleChoices(scope.plans, vc), vc.ui.selected);
-}
-
-function hooks(vc: ViewContext<Ui>, plan: PlanView) {
-  return {
-    detail: vc.detail(plan),
-    retryDetail: vc.retry,
-    document: { get: () => vc.document(plan), request: () => vc.requestDocument(plan) },
-  };
 }
 
 /** The title-picker: every scoped plan with its done/total or lifecycle, and the helping role. */

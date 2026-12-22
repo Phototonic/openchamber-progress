@@ -211,7 +211,6 @@ span.ap-ready-ref{font-family:inherit;font-size:inherit}
 @media(forced-colors:active){.ap-mark,.ap-icon{forced-color-adjust:none}.ap-mark[data-status],.ap-icon[data-icon]{color:CanvasText}.ap-mark .ap-mark-cut{stroke:Canvas}.ap-mark circle.ap-mark-cut{fill:Canvas}}
 
 /* State chips: legend and (as toggle buttons) filter. Selection is neutral, not orange. */
-.ap-state-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .ap-state-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:26px;padding:2px 10px 2px 7px;border:1px solid var(--oc-border);border-radius:999px;background:transparent;color:var(--oc-muted);font:inherit;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums;text-align:start}
 .ap-state-chip .ap-mark{width:14px;height:14px}
 .ap-state-chip-n{color:var(--oc-fg);font-weight:600}
@@ -420,7 +419,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-census .ap-sub-card-line:focus-visible{box-shadow:inset 0 0 0 2px var(--oc-focus);border-radius:7px}
 .ap-census .ap-sub-quiet .ap-sub-card-line:focus-visible{border-radius:0}
 @media(forced-colors:active){.ap-census :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open):focus-visible{outline:2px solid Highlight;outline-offset:-2px}}
-.ap[data-surface="status"] .ap-census{gap:4px;border-top:1px solid var(--oc-border);padding-top:6px}
 /* Forced colours: marks keep a visible system-colour shape; the word carries the state. */
 @media(forced-colors:active){.ap-obs-mark{forced-color-adjust:none;border-color:CanvasText!important;background:Canvas!important}:is(.ap-sub-part[data-kind="running"],.ap-sub-chip[data-state="running"]) .ap-obs-mark{background:radial-gradient(circle,CanvasText 0 2px,Canvas 2.5px)!important}:is(.ap-sub-part[data-kind="failed"],.ap-sub-chip[data-state="failed"],.ap-sub-part[data-kind="finished"],.ap-sub-chip[data-state="finished"]) .ap-obs-mark{background:CanvasText!important}}
 
@@ -583,7 +581,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-setup-facts{margin-top:0}
 .ap-setup-disclose{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--oc-muted);border-left:2px solid var(--oc-border);padding-left:10px}
 .ap-footer{display:flex;flex-direction:column;gap:8px}
-.ap-language{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
 .ap-footer>.ap-details+.ap-details{border-top:0;padding-top:0}
 
 /* Quiet diagnostics */
@@ -769,11 +766,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
 @media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
-.ap-rcopy-open{display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%;white-space:normal;text-align:start;min-height:26px;padding:0 9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px;cursor:pointer}
-.ap-rcopy-open:hover{background:var(--oc-hover)}
-.ap-rcopy-open .ap-icon{width:14px;height:14px;color:var(--oc-muted)}
-.ap-rcopy-open:focus-visible,.ap-rcopy .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
-.ap-rcopy-preview{background:var(--oc-bg);border:1px solid var(--oc-border)}
 /* Plan order: the recorded hierarchy, indented under its groups */
 .ap-tree{display:flex;flex-direction:column;margin-left:8px;padding-left:12px;border-left:1px solid var(--oc-border)}
 .ap-tgroup>summary{font-weight:600}
@@ -792,8 +784,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-link:focus-visible{box-shadow:0 0 0 2px var(--oc-focus)}
 /* Calm roster (rail and board): cards by state, finished and unknown records in the quiet group */
 .ap-census-calm{gap:6px}
-.ap-census-calm .ap-census-head{flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:2px 10px}
-.ap-census-title{display:inline-flex;align-items:center;gap:2px}
 .ap-census-calm .ap-sub-summary{flex:1 1 auto}
 .ap-warn-list{display:flex;flex-direction:column;gap:3px;padding:0}
 .ap-warn-list>li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
@@ -808,9 +798,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-sub-cue[data-tone="warning"]{padding-left:5px;border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-sub-cue[data-tone="warning"]:hover,.ap-sub-cue[data-tone="warning"][aria-expanded="true"]{background:color-mix(in srgb,var(--oc-warning) 24%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-census .ap-sub-cue:focus-visible{border-radius:999px}
-.ap-census-title>.ap-h[tabindex]:focus{outline:none}
-.ap-census-title>.ap-h[tabindex]:focus-visible{box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
-@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible,.ap-census-title>.ap-h[tabindex]:focus-visible{outline:2px solid Highlight;outline-offset:1px}}
+@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible{outline:2px solid Highlight;outline-offset:1px}}
 
 /* Status section */
 /* Work Status is auto-height inside the sidebar: the host owns gutters and scrolling. */
@@ -843,7 +831,6 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
 /* Work Status has no side padding (the host owns its gutters): roster lines keep inside the frame */
-.ap[data-surface="status"] .ap-census-calm{gap:4px}
 
 /* Five-row Work Status only; rail and board keep their existing layout. */
 .ap[data-surface="status"] .ap-status-head{flex-wrap:nowrap;align-items:start}

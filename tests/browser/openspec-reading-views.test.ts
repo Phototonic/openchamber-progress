@@ -198,19 +198,18 @@ test('evidence attaches only where the data layer attached it, as a separate lin
 // --- Document ------------------------------------------------------------------------------------------
 
 test('the chooser lists the documents in order, by capability, with not-written and not-read entries', () => {
-  assert.deepEqual(mod.documentLabels(DOCUMENTS, 'en').map((d: any) => [d.label, d.selectable]), [
-    ['Proposal', true], ['Design · not written yet', false],
-    ['Spec change: note-formats · not read, larger than 256 KB', false], ['Spec change: workspace-export', true],
-    ['Tasks: tasks/ui.md', true], ['Tasks: tasks/backend.md', true],
+  const labels = (documents: DocumentEntry[]) => { doc(slot({ change: reading({ documents }) }).slot); return selects.at(-1).options.map((o: any) => o.label); };
+  assert.deepEqual(labels(DOCUMENTS), [
+    'Proposal', 'Design · not written yet',
+    'Spec change: note-formats · not read, larger than 256 KB', 'Spec change: workspace-export',
+    'Tasks: tasks/ui.md', 'Tasks: tasks/backend.md',
   ]);
-  const linked = mod.documentLabels([{ ...DOCUMENTS[4]!, reason: 'file-linked' }], 'en');
-  assert.equal(linked[0].label, 'Spec change: note-formats · not read');
-  const custom = mod.documentLabels([
+  assert.equal(labels([DOCUMENTS[3]!, { ...DOCUMENTS[4]!, reason: 'file-linked' }])[1], 'Spec change: note-formats · not read');
+  assert.deepEqual(labels([
     { id: 'a1', path: 'adr/one.md', kind: 'artifact', capability: null, artifact: 'decision-record', state: 'listed' },
     { id: 'a2', path: 'adr/two.md', kind: 'artifact', capability: null, artifact: 'decision-record', state: 'listed' },
     { id: 'a3', path: 'checklist.md', kind: 'artifact', capability: null, artifact: 'checklist', state: 'listed' },
-  ], 'en');
-  assert.deepEqual(custom.map((d: any) => d.label), ['checklist', 'decision-record · adr/one.md', 'decision-record · adr/two.md'], 'a custom schema names files by artifact');
+  ]), ['checklist', 'decision-record · adr/one.md', 'decision-record · adr/two.md'], 'a custom schema names files by artifact');
 });
 
 test('Document opens the first readable document once, offers the others, and goes back to Map', () => {

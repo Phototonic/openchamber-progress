@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
-import type * as components from '../../ui/shared/components.ts';
+import type { Env } from '../../ui/shared/components.ts';
+import type * as history from '../../ui/shared/history-view.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
 import type { PlanActivityAction } from '../../ui/shared/model.ts';
@@ -9,10 +10,10 @@ import type { FakeElement } from './fake-page.ts';
 import { loadUi } from './ui-modules.ts';
 import { P1, plansPage } from './fixtures.ts';
 
-const view = loadUi('ui/shared/components.ts').exports as typeof components;
+const view = loadUi('ui/shared/history-view.ts').exports as typeof history;
 const plan = { ...parsePlansPage(JSON.stringify(plansPage([P1]))).data[0], revision: 24 };
 const time = '2026-04-22T00:00:00.000Z';
-const env = (locale: InterfaceLanguage): components.Env => ({
+const env = (locale: InterfaceLanguage): Env => ({
   locale, now: Date.parse(time), mono: 0, live: EMPTY_LIVE, boundSource: null, unverifiedSources: new Set(),
   view: { fresh: true, captureEnabled: true }, openSession() {},
 });

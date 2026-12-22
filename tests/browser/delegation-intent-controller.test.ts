@@ -9,7 +9,6 @@ import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import { currentIntent } from '../../ui/shared/intent.ts';
-import { readingRequest, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
 import { INTENT_CANCELLED, INTENT_PENDING, INTENT_REFUSED } from '../fixtures/attention-contracts.ts';
 import { HEALTH, S, SRC, planPage, plansPage, setupRead, summary } from './fixtures.ts';
@@ -51,11 +50,11 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
   };
   let vc!: ViewContext<Ui>;
   let paints = 0;
-  const reading: InboxReading = { token: 1, target: { storeId: 'store-1', source: SRC, plan: 'plan-alpha', task: 'task-a', revision: 3, cleanupRev: 0 }, task: 'Draft', planTitle: 'Plan alpha', coordinator: 'A', group: 'needs-you', rowKey: 'task-a' };
-  const inboxPlan = (c: ViewContext<Ui>) => {
-    const request = readingRequest(reading);
-    return readingRequest(reading, null, c.detailPlan(request));
-  };
+  // A plan the list no longer owns: identity and revision only, then the metadata its own detail read brought.
+  const requested = { key: `${SRC}/plan-alpha`, id: 'plan-alpha', sourceId: SRC, title: 'Plan alpha', ownerSessionId: 'A', revision: 3, structuralRevision: 0,
+    lifecycle: 'active', reportedAt: new Date(0).toISOString(), directory: '', counts: null, working: [], cleanup: { state: 'visible', revision: 0 },
+    document: { state: 'unbound', checklistSynchronized: false, currentFile: 'not-rechecked' } } as PlanView;
+  const inboxPlan = (c: ViewContext<Ui>) => c.detailPlan(requested) ?? requested;
   // Search selection metadata deliberately omits the list's delegation token.
   // `listOwned` keeps the list's token on the request, as the board's Plans list does when it shows the open plan.
   const searchPlan = (c: ViewContext<Ui>): PlanView[] => (c.read?.plans.slice(0, 1) ?? []).map(({ delegationToken: token, ...p }) => listOwned ? { ...p, delegationToken: token } : p);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { failureCopy } from '../../ui/shared/components.ts';
+import { failureCopy } from '../../ui/shared/notices.ts';
 import * as searchModel from '../../ui/shared/search.ts';
 import { readChangeDigest, readSearchWindow } from '../../ui/shared/source.ts';
 import { loadUi } from './ui-modules.ts';

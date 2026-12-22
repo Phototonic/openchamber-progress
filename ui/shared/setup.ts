@@ -4,7 +4,8 @@
 import { mountBanner, mountCheckbox, mountTextField } from '@openchamber/sdk/ui';
 import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './app.ts';
-import { button, el, partState, testid } from './components.ts';
+import { button, el, testid } from './components.ts';
+import { partState } from './notices.ts';
 import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';

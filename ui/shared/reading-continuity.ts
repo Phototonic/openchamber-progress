@@ -1,6 +1,6 @@
 // The reader's place across paints of one frame: focus, scroll, disclosures, typed values, text selections and the
 // task-reading state (docs/ui/shared.md, Repainting).
-import { retireReadingUi } from './components.ts';
+import { retireReadingUi } from './reading-ui.ts';
 import type { ReadingState } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { anchorOf, applyAnchor, COMPLETE_TASKS, coverageFocus, coverageLanding, emptyFocus, FOCUSABLE, focusKey, focusOwner, LIST_FILTER, logicalOf, READING, restoreLogical, TASKS_HEADING, type Anchor, type FocusKey, type Logical } from './focus-targets.ts';
@@ -72,7 +72,6 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
   }
 
   // A detail refresh may paint a loading gap before rebuilding the same task preview.
-  let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
   let scrolls = new Map<string, { top: number; beforeGap: number }>();
 
   /**
@@ -94,8 +93,6 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
     const supportSelection = supportText ? {value:supportText.value,observation:supportText.dataset.observation,start:supportText.selectionStart,end:supportText.selectionEnd,direction:supportText.selectionDirection,top:supportText.scrollTop} : null;
     const oldText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
     const textSelection = oldText && deps.previewShown(oldText.dataset.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
-    const taskText = root.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-    if (taskText) taskSelection = { reading: paintedReading, item: taskText.dataset.testid, generation: taskText.dataset.taskCopyGeneration, value: taskText.value, start: taskText.selectionStart, end: taskText.selectionEnd, direction: taskText.selectionDirection, top: taskText.scrollTop };
     // Plan-reading disclosures, logical focus and anchor belong to the reading they were painted
     // under; a loading paint without the task list keeps what an earlier paint recorded.
     let logical: Logical | null = null;
@@ -248,12 +245,6 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
         const nextSupport = painted.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
         if(nextSupport && supportSelection && nextSupport.dataset.observation===supportSelection.observation && nextSupport.value===supportSelection.value){nextSupport.setSelectionRange(supportSelection.start,supportSelection.end,supportSelection.direction);nextSupport.scrollTop=supportSelection.top;}
         if (nextText && textSelection) { nextText.setSelectionRange(textSelection.start, textSelection.end, textSelection.direction); nextText.scrollTop = textSelection.top; }
-        const nextTask = painted.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-        if (sameReading && taskSelection?.reading === reading && nextTask && nextTask.dataset.testid === taskSelection.item && nextTask.dataset.taskCopyGeneration === taskSelection.generation && nextTask.value === taskSelection.value) {
-          nextTask.setSelectionRange(taskSelection.start, taskSelection.end, taskSelection.direction);
-          nextTask.scrollTop = taskSelection.top;
-        }
-        if (!sameReading || complete) taskSelection = null;
       },
       /** Last: the paint stands, so what waited for it runs. */
       finish(painted: HTMLElement) {

@@ -6,10 +6,12 @@ import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { MapInteractionBinding } from '../../ui/shared/dependency-map-canvas.ts';
 import { createDependencyMapView } from '../../ui/shared/dependency-map-view.ts';
 import { DependencyMapInteraction, type MapInteractionCommand, type MapInteractionEvent } from '../../ui/shared/dependency-map-interaction.ts';
-import { button, planDetail, revealCurrentTask, recordedLabel } from '../../ui/shared/components.ts';
+import { button, recordedLabel } from '../../ui/shared/components.ts';
+import { planDetail } from '../../ui/shared/plan-detail.ts';
+import { revealCurrentTask } from '../../ui/shared/task-rows.ts';
 import { mapAttribution, type MapTaskAttribution } from '../../ui/shared/dependency-map-attribution.ts';
 import { censusFor, planFacts } from '../../ui/shared/census.ts';
-import { runClaim, subagentsBlock } from '../../ui/shared/census-view.ts';
+import { runClaim, subagentLine } from '../../ui/shared/census-view.ts';
 type Ui = { plan: string; source?: string; selected: string | null; group: string | null; presentation: 'list' | 'map' };
 const flags = globalThis as typeof globalThis & { __mapInteraction?: boolean; __mapLarge?: boolean; __mapAttribution?: boolean; mapPreview?: unknown };
 const interactive = !!flags.__mapInteraction;
@@ -85,7 +87,7 @@ startView<Ui>({
     const verified = vc.read.binding.verified && vc.read.binding.sourceId === p.sourceId;
     const runs = request && verified ? vc.runs(request) : null;
     const census = censusFor(rootId ?? null, p.directory, vc.live);
-    const roster = subagentsBlock({ surface: rail ? 'panel' : 'page', plan: p, facts: planFacts(p, vc.detail(p), vc.env.boundSource), census, runs, verified, currentSession: rail ? vc.session?.id ?? null : null, liveSeq: vc.live.seq, env: vc.env });
+    const roster = subagentLine({ surface: rail ? 'panel' : 'page', plan: p, facts: planFacts(p, vc.detail(p), vc.env.boundSource), census, runs, verified, currentSession: rail ? vc.session?.id ?? null : null, liveSeq: vc.live.seq, env: vc.env });
     if (roster) root.append(roster);
     const claim: MapClaim = { account: vc.ctx.connection?.account ?? '', scope: rail ? `rail:${vc.session?.id}` : 'board:all', read: vc.read, plan: p, detail: vc.detailResult(p), health: vc.health, refreshSerial: vc.refreshSerial, active: !interactive || vc.ui.presentation === 'map', visible: document.visibilityState !== 'hidden', failure: vc.failure };
     if (interactive) {

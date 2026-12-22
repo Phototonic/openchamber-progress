@@ -52,7 +52,7 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
   const slots: Record<string, any[]> = { stage: [], header: [], map: [], list: [], document: [], history: [], drafts: [] };
   const view = (name: string, tag = 'section') => (slot: unknown) => { slots[name]!.push(slot); const node = page.el(tag); node.dataset.testid = `slot-${name}`; return node; };
   const { exports } = loadUi('ui/shared/openspec-shell.ts', { page, stubs: {
-    'ui/shared/components.ts': () => ({ surfaceViewSwitch: (view: string, _change: unknown, _locale: string, newHistory: boolean, filter: unknown) => {
+    'ui/shared/plan-header.ts': () => ({ surfaceViewSwitch: (view: string, _change: unknown, _locale: string, newHistory: boolean, filter: unknown) => {
       switches.push({ view, newHistory, filter });
       const n = page.el('div'); n.dataset.testid = 'plan-view'; n.dataset.view = view; return n;
     } }),
@@ -802,7 +802,7 @@ test('the indicator is shown beside the stage board or a change only for an inco
 
 function railFixture(options: { board?: boolean; locale?: string } = {}) {
   const page = surfacePage(), { menus, stub } = recordMenus();
-  const { exports } = loadUi('ui/shared/components.ts', { page, stubs: {
+  const { exports } = loadUi('ui/shared/progress-shell.ts', { page, stubs: {
     'ui/shared/primitives.ts': stub,
     'ui/shared/change-digest-checkpoint.ts': () => ({ CheckpointStore: class { async read() { return { state: 'absent' }; } } }),
   } });

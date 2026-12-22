@@ -150,25 +150,6 @@ export function searchFilterOptions(plans: (Pick<PlanView, 'ownerSessionId' | 'd
   };
 }
 
-/** Drops project/worktree values that no longer exist (e.g. after a store change). */
-export function normalizeFilters(plans: PlanView[], live: LiveSnapshot, f: Filters, bound?: Bound): Filters {
-  if (f.project === ALL && f.worktree === ALL) return f;
-  const o1 = filterOptions(plans, live, f, plans, bound);
-  const project = o1.projects.some((o) => o.id === f.project) ? f.project : ALL;
-  const o2 = filterOptions(plans, live, { ...f, project }, plans, bound);
-  const worktree = o2.worktrees.some((o) => o.id === f.worktree) ? f.worktree : ALL;
-  return { project, worktree, session: f.session };
-}
-
-/** Client-side project/worktree narrowing of a (possibly session-scoped) server list. */
-export function applyFilters(plans: PlanView[], live: LiveSnapshot, f: Filters, bound?: Bound) {
-  if (f.project === ALL && f.worktree === ALL) return orderPlans(plans);
-  return orderPlans(plans.filter((plan) => {
-    const place = placeOf(plan, live, bound);
-    return (f.project === ALL || place.projectKey === f.project) && (f.worktree === ALL || place.worktreeKey === f.worktree);
-  }));
-}
-
 interface BoardInput {
   plans: PlanView[]; live: LiveSnapshot; filters: Filters; bound?: Bound;
   locale: InterfaceLanguage; archived: boolean; reading: string;

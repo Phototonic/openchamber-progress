@@ -4,7 +4,7 @@ import { loadUi } from './ui-modules.ts';
 import type { FakeElement } from './fake-page.ts';
 
 function fixture() {
-  const { page, exports, internals } = loadUi('ui/shared/components.ts');
+  const { page, exports, internals } = loadUi('ui/shared/reading-ui.ts');
   const handles: { root: FakeElement; readonly open: boolean; focus(): void; blur(): void }[] = [];
   return {
     exports, page, handles,

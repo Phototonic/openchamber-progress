@@ -14,7 +14,7 @@ test('Insights coalesces page changes, including a hidden visit, while measureme
       return new Promise<null>(resolve => pending.push(() => resolve(null)));
     },
   } });
-  const paint = () => page.root.replaceChildren(internals.insightsPage(vc));
+  const paint = () => page.root.replaceChildren(internals.insightsPage(vc, () => null, () => {}));
   const vc = viewContext({
     ui: { insightsPage: 0 }, read: { storeId: 'store', binding: {} }, invalidate: paint,
     setUi(patch: { insightsPage: number }) { Object.assign(vc.ui, patch); paint(); },

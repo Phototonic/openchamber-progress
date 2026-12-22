@@ -2,7 +2,8 @@ import type { HistoryMapLink } from './history-map-reading.ts';
 import type { ReadingView } from './app.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusLabel, type PlanDetail, type TaskReportWindow } from './model.ts';
-import { el, reportPhrase } from './components.ts';
+import { el } from './components.ts';
+import { reportPhrase } from './history-view.ts';
 import { absoluteTime } from './format.ts';
 import type { SessionLabel } from './live.ts';
 

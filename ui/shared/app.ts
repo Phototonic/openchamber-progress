@@ -22,7 +22,8 @@ import { connectHost, type HostClient, type HostReadyContext, type SessionSnapsh
 import { applyHostReady } from '@openchamber/sdk/ui';
 import type { SetupAction } from './adapter.ts';
 import type { SelectionRequest, CleanupPlan, CleanupScan, CleanupState, CleanupTarget } from './cleanup.ts';
-import { beginInfoPaint, commitInfoPaint, el, refreshLabels, type Env } from './components.ts';
+import { el, refreshLabels, type Env } from './components.ts';
+import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem, type ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
@@ -385,7 +386,6 @@ export function startView<U>(spec: ViewSpec<U>) {
   let renderQueued = false;
   let languageSignature = '';
   let localLanguageAction = false;
-  let languageFocus = false;
   let paintedLanguage: InterfaceLanguage | null = null;
   let paintedLanguageSignature = '';
   let languagePaint = false;
@@ -1009,7 +1009,6 @@ export function startView<U>(spec: ViewSpec<U>) {
         return pin && cancellation ? cancellation.view(pin) : null;
       },
       language: { ...language.snapshot(), choose: (preference) => {
-        languageFocus = !!mount!.querySelector('[data-testid="interface-language"]')?.contains(document.activeElement);
         localLanguageAction = true;
         language.choose(preference);
         localLanguageAction = false;
@@ -1210,13 +1209,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyCleanupFocus(root, !!vc.read && !vc.failure && !vc.cleanup.pending);
     place.restoreSelections(root);
     previews.applyFocus(root);
-    if (languageFocus && !vc.language.pending) {
-      const active = document.activeElement;
-      if ((document.hasFocus?.() ?? true) && (!active || active === document.body || active.closest('[data-testid="interface-language"]'))) {
-        root.querySelector<HTMLButtonElement>('[data-testid="interface-language"] button')?.focus({ preventScroll: true });
-      }
-      languageFocus = false;
-    }
     const targetProject = item.kind === 'target' ? projectFor(item.target.directory, live.snapshot) : undefined;
     live.want(targetProject ? [targetProject.id, ...spec.wantProjects(vc)] : spec.wantProjects(vc));
     if (vc.read) details.load(spec.wantDetails(vc));
