@@ -54,7 +54,7 @@ import { directoryKey } from './path.ts';
 import { LanguageController, type LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
-import { anchorOf, applyAnchor, COMPLETE_TASKS, coverageFocus, coverageLanding, CSS_ESCAPE, FOCUSABLE, focusKey, focusOwner, LIST_FILTER, logicalOf, preserveFocusedTaskRow, READING, restoreLogical, TASKS_HEADING, type Anchor, type FocusKey, type Logical } from './focus-targets.ts';
+import { anchorOf, applyAnchor, COMPLETE_TASKS, coverageFocus, coverageLanding, CSS_ESCAPE, emptyFocus, FOCUSABLE, focusKey, focusOwner, LIST_FILTER, logicalOf, preserveFocusedTaskRow, READING, restoreLogical, TASKS_HEADING, type Anchor, type FocusKey, type Logical } from './focus-targets.ts';
 import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
@@ -83,8 +83,6 @@ const withoutTurnObservations = (r: StoreRead): StoreRead => r.plans.some(p => p
   ? { ...r, plans: r.plans.map(({ turnObservation: _turn, ...p }) => p) } : r;
 export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
-/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
-export const SELECTION_HOLD_MS = 15_000;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
 const LABEL_TICK_MS = 30_000;
 // A repaint replaces the root, which would restart each reported-progress animation. Starting them
@@ -337,7 +335,14 @@ export interface ViewSpec<U> {
 
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
 
-export function startView<U>(spec: ViewSpec<U>) {
+/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
+const SELECTION_HOLD_MS = 15_000;
+
+/**
+ * Holds background paints while a person is using what they would replace: a pressed control, an open picker, text
+ * being selected. `recheck` asks for the held paint once the reason may have ended; it may be held again.
+ */
+function createPaintHold(root: HTMLElement, recheck: () => void) {
   // SDK options select on pointerenter, including boundary events caused by layout/scroll
   // beneath a stationary pointer. Such an event must not overwrite arrow-key selection.
   let pointer: { x: number; y: number } | null = null;
@@ -355,7 +360,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   let textPress: object | null = null, textHold: TextHold = null, pressHold: TextHold = null;
   const textSelected = () => {
     const s = document.getSelection?.();
-    return !!s && !s.isCollapsed && s.rangeCount > 0 && s.getRangeAt(0).intersectsNode(mount!);
+    return !!s && !s.isCollapsed && s.rangeCount > 0 && s.getRangeAt(0).intersectsNode(root);
   };
   /** Milliseconds a background paint still waits for the reader's text selection; 0 paints now. */
   function selectionWait() {
@@ -380,7 +385,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const releasePress = (event?: Event) => {
     const press = textPress;
     // pointerup precedes click: the row under it stays until its own handler has run.
-    if (press) requestAnimationFrame(() => { if (textPress === press) { textPress = null; schedule(); } });
+    if (press) requestAnimationFrame(() => { if (textPress === press) { textPress = null; recheck(); } });
     if (!pressedTarget) return;
     const target = pressedTarget;
     if (event?.type === 'pointerup') {
@@ -391,7 +396,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!target.closest(CLICK_CONTROL)?.contains(hit)) cancelledClick = e.pointerId;
     }
     // pointerup precedes click. Keep its target alive through native click dispatch.
-    requestAnimationFrame(() => { if (pressedTarget === target) { pressedTarget = null; cancelledClick = null; schedule(); } });
+    requestAnimationFrame(() => { if (pressedTarget === target) { pressedTarget = null; cancelledClick = null; recheck(); } });
   };
   document.addEventListener('click', e => {
     if (cancelledClick !== null && (e as PointerEvent).pointerId === cancelledClick) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -403,13 +408,13 @@ export function startView<U>(spec: ViewSpec<U>) {
   document.addEventListener('selectionchange', () => {
     const held = textHold;
     textHold = textPress || textSelected() ? { since: performance.now(), over: false } : null;
-    if (held && !textHold) schedule();
+    if (held && !textHold) recheck();
   }, { signal: popupInput.signal });
   // Using a control ends the hold, so its result is never kept waiting by text left selected elsewhere. A press that
   // itself selected the text (a drag across a row's title) is not such a use; a keyboard click (detail 0) is.
   const endTextHold = (e: Event) => {
     if (!textHold || textHold.over || !(e.target as Element | null)?.closest?.(CLICK_CONTROL) || e.type === 'click' && (e as MouseEvent).detail > 0 && textHold !== pressHold) return;
-    textHold.over = true; schedule();
+    textHold.over = true; recheck();
   };
   for (const type of ['click', 'input', 'change'] as const) document.addEventListener(type, endTextHold, { capture: true, signal: popupInput.signal });
   const pointerMoved = (e: PointerEvent) => {
@@ -425,14 +430,49 @@ export function startView<U>(spec: ViewSpec<U>) {
     pointerMoved(e);
     if (keyboardPopup && (e.target as Element)?.matches?.('[role="menuitem"],[role="option"]')) e.stopImmediatePropagation();
   }, { capture: true, signal: popupInput.signal });
+  /** The one timer that re-checks a held background paint. */
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  function wakeAfter(ms: number) {
+    if (holdTimer) clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { holdTimer = null; recheck(); }, ms);
+  }
+  /** Whether a background paint must wait now. */
+  function waits() {
+    // Replacing a pressed control suppresses its native click.
+    if (pressedTarget?.isConnected) return true;
+    // A background change must not close a picker the user has open; it paints once the
+    // popup closes, including same-session metadata. Navigation and authority/UI
+    // changes paint immediately; versions.ctx also includes non-navigation updates.
+    // View-owned live popups (More and Filters) update their controls across paints. Unlike an
+    // independent SDK picker, they must not stall freshness/capture/cleanup updates,
+    // including while one of their nested SDK selects is expanded.
+    if ([...root.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
+      wakeAfter(300);
+      return true;
+    }
+    // Nor may it wipe text the reader is selecting or about to copy; that hold is limited in time.
+    const left = selectionWait();
+    if (left > 0) wakeAfter(left);
+    return left > 0;
+  }
+
+  return {
+    waits,
+    /** A paint goes ahead: nothing is held any more. */
+    clear() { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } },
+    dispose() { popupInput.abort(); if (holdTimer) clearTimeout(holdTimer); },
+  };
+}
+
+export function startView<U>(spec: ViewSpec<U>) {
   const host = connectHost();
   const mount = document.getElementById('root');
   if (!mount) throw new Error('Missing #root');
+  const hold = createPaintHold(mount, () => schedule());
   // An unfocused document can still remember its former active control. Calling
   // focus() there would take focus from the host/sibling frame, so retain only a
   // target in the current paint until this frame genuinely regains focus.
   let deferredFocus: HTMLElement | null = null;
-  const emptyFocus = (active: Element | null) => !active || active === document.body || !active.isConnected;
   const returnFocus = () => {
     if (!emptyFocus(document.activeElement)) { deferredFocus = null; return; }
     // Window focus can precede focusin on the control the user actually chose.
@@ -443,7 +483,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (target?.isConnected && mount.contains(target) && emptyFocus(document.activeElement)) target.focus({ preventScroll: true });
     });
   };
-  document.addEventListener('focusin', returnFocus, { signal: popupInput.signal });
+  const focusReturn = new AbortController();
+  document.addEventListener('focusin', returnFocus, { signal: focusReturn.signal });
 
   let ctx: HostReadyContext | null = null;
   let session: SessionSnapshot | null = null;
@@ -1329,12 +1370,6 @@ export function startView<U>(spec: ViewSpec<U>) {
   // A detail refresh may paint a loading gap before rebuilding the same task preview.
   let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
   let scrolls = new Map<string, { top: number; beforeGap: number }>();
-  /** The one timer that re-checks a held background paint. */
-  let holdTimer: ReturnType<typeof setTimeout> | null = null;
-  function wakeAfter(ms: number) {
-    if (holdTimer) clearTimeout(holdTimer);
-    holdTimer = setTimeout(() => { holdTimer = null; schedule(); }, ms);
-  }
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -1342,26 +1377,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     // An unchanged successful poll already matches the last painted claim. Otherwise
     // wait until the replacement paint claims its list; never refresh the old claim.
     if (key === paintedKey) { refreshReturnSummary(); return; }
-    // Replacing a pressed control suppresses its native click. Defer only background
-    // paints; navigation, authority changes and explicit UI actions still retire now.
+    // Navigation, authority changes and explicit UI actions still retire the painted state now.
     const background = contextGeneration === paintedContextGeneration && versions.ui === paintedUi;
     // A hidden frame shows no one its background changes: they paint once, when it is visible again.
-    if (background && document.visibilityState === 'hidden') return;
-    if (background && pressedTarget?.isConnected) return;
-    // A background change must not close a picker the user has open; it paints once the
-    // popup closes, including same-session metadata. Navigation and authority/UI
-    // changes paint immediately; versions.ctx also includes non-navigation updates.
-    // View-owned live popups (More and Filters) update their controls across paints. Unlike an
-    // independent SDK picker, they must not stall freshness/capture/cleanup updates,
-    // including while one of their nested SDK selects is expanded.
-    if (background && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
-      wakeAfter(300);
-      return;
-    }
-    // Nor may it wipe text the reader is selecting or about to copy; that hold is limited in time.
-    const hold = background ? selectionWait() : 0;
-    if (hold > 0) { wakeAfter(hold); return; }
-    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+    if (background && (document.visibilityState === 'hidden' || hold.waits())) return;
+    hold.clear();
     // A passive default resolution is a background paint, not an explicit UI
     // activation: honor the existing open-picker boundary before applying it.
     const presentation = spec.prepareUi?.(context());
@@ -1379,7 +1399,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const ownsFocus = document.hasFocus?.() ?? true;
     const previousFocus = ownsFocus ? document.activeElement : null;
     const active = !ownsFocus && !retainDeferredFocus ? null : deferredFocus && emptyFocus(document.activeElement) ? deferredFocus : document.activeElement as HTMLElement | null;
-    const applyCleanupFocus = cleanup.captureFocus(active, emptyFocus(active));
+    const applyCleanupFocus = cleanup.captureFocus(active);
     const focus = focusKey(mount!, active);
     const coverage = coverageFocus(mount!, active);
     deferredFocus = null;
@@ -1859,7 +1879,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   // Focus return re-reads only the shared review checkpoint of an open digest (coalesced).
   window.addEventListener('focus', () => { returnFocus(); language.refresh(); digests?.focus(); });
   window.addEventListener('pagehide', () => {
-    popupInput.abort();
+    hold.dispose(); focusReturn.abort();
     disposed = true;
     details.dispose(); documents.dispose(); cleanup.dispose();
     activity = null;
@@ -1876,7 +1896,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     html.dataset.apHidden = '';
     gate.stop();
     if (timer) clearTimeout(timer);
-    if (holdTimer) clearTimeout(holdTimer);
     planLabels();
     live.dispose();
     memory.clear();

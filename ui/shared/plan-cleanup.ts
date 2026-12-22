@@ -5,6 +5,7 @@ import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialC
 import type { HealthView, PlanView, StoreRead } from './model.ts';
 import type { CheckpointIdentity } from './change-digest-checkpoint.ts';
 import { cleanupCall, type ReadFailure, type ServiceHost } from './source.ts';
+import { emptyFocus } from './focus-targets.ts';
 import type { ViewContext, ViewSpec } from './app.ts';
 
 /** The hooks a view offers for archiving, restoring and deleting its plans. */
@@ -325,8 +326,8 @@ export function createPlanCleanup<U>(deps: PlanCleanupDeps<U>) {
      * Judges what had focus before the root is replaced: a rebuilt control is detached afterwards, and that must not
      * read as "no focus". The result moves focus to the control a step asked for, once the new root is in place.
      */
-    captureFocus(active: Element | null, activeEmpty: boolean) {
-      const activeId = cleanupFocusFrom ? controlId(active) : '';
+    captureFocus(active: Element | null) {
+      const activeEmpty = emptyFocus(active), activeId = cleanupFocusFrom ? controlId(active) : '';
       /** `settled`: the paint shows a complete current read. */
       return (root: HTMLElement, settled: boolean) => {
         if (!cleanupFocus) return;

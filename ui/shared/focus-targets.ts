@@ -23,6 +23,8 @@ const planScope = (n: Element | null | undefined) => {
   const article = n?.closest<HTMLElement>('article[data-testid^="plan-"]');
   return article ? `${article.dataset.testid}|${article.dataset.source ?? ''}` : null;
 };
+/** Nothing has focus: a paint removed it, or nothing ever did. */
+export const emptyFocus = (active: Element | null) => !active || active === document.body || !active.isConnected;
 export type FocusKey = NonNullable<ReturnType<typeof focusKey>>;
 export const focusKey = (root: HTMLElement, active = document.activeElement as HTMLElement | null) => {
   if (!active || !root.contains(active)) return null;
