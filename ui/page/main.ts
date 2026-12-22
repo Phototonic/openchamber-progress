@@ -183,6 +183,8 @@ function boardPlan(vc: ViewContext<Ui>) {
 function emptyBoard(vc: ViewContext<Ui>) {
   return !vc.read!.plans.length && vc.ui.filters.session === ALL && !heldOutsideList(vc);
 }
+/** No plan could be shown so far, so the first one replaces nothing. */
+const awaitingPlans = (vc: ViewContext<Ui>, plan: PlanView | null) => !plan && (!vc.read || emptyBoard(vc));
 /** The plan opened from a change while the board's list does not hold it. */
 function heldOutsideList(vc: ViewContext<Ui>): PlanView | null {
   const held = heldLink(vc);
@@ -409,7 +411,7 @@ startView<Ui>({
     const openspecShown = !!(vc.openspec?.available && vc.openspec.checked);
     if (openspecShown) closeProjectPlans();
     const knowledge = showingProjectPlans(vc);
-    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc) });
+    shell.reconcile(vc, openspecShown ? null : mapPlan, { board: true, scope: readingScope(vc), awaiting: awaitingPlans(vc, mapPlan) });
     boardMap.sync(vc, mapPlan, readingScope(vc), ui.tab === 'map' && !!mapPlan && !shell.activePanel && !vc.openspec?.checked);
     const modes = testid(el('div', 'ap-row'), 'cleanup-modes');
     const mode = (archived: boolean) => {
@@ -1159,7 +1161,7 @@ function planOrigin(vc: ViewContext<Ui>, plan: PlanView | null) {
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
   const t = copy(vc.env.locale);
   return shell.paint(root, vc, plan, {
-    board: true, scope: readingScope(vc), picker: null, archived: vc.ui.archived,
+    board: true, scope: readingScope(vc), awaiting: awaitingPlans(vc, plan), picker: null, archived: vc.ui.archived,
     origin: plan ? sessionPlanLink(vc, plan.ownerSessionId, planOrigin(vc, plan)) : null,
     // While searching, the list is not re-read: only the selection's freshness row is current.
     ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
