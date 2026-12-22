@@ -1185,6 +1185,58 @@ test('HTTP two-process writer fence refuses overlapping migration and ordinary c
   }finally{if(child){const exited=once(child,'exit');child.kill('SIGTERM');await exited;}await fresh.close();await f.close();}
 });
 
+/** Holds the next worker until `release`, so that another request can arrive while it runs. */
+async function heldRead(f:Awaited<ReturnType<typeof fixture>>){
+  fs.rmSync(f.env.TEST_READY_FILE!,{force:true});fs.rmSync(f.env.TEST_RELEASE_FILE!,{force:true});
+  f.fault({hold:true});const reading=f.http('/v1/setup');
+  const deadline=Date.now()+5000;while(!fs.existsSync(f.env.TEST_READY_FILE!)&&Date.now()<deadline)await delay(10);
+  assert.ok(fs.existsSync(f.env.TEST_READY_FILE!));f.fault({});
+  return {reading,release:()=>fs.writeFileSync(f.env.TEST_RELEASE_FILE!,'release')};
+}
+
+test('HTTP setup action waits for a running status read, inside its own budget',async()=>{
+  const f=await fixture();try{
+    const p=(await f.begin()).body.progress!;
+    const read=await heldRead(f),started=performance.now();
+    const pausing=f.control('pause',p);await delay(300);
+    assert.equal(readManagedStepJournal(f.env)!.migration.sequence,p.sequence,'nothing starts while the read runs');
+    read.release();
+    const paused=await pausing;
+    assert.equal(paused.status,200,JSON.stringify(paused.body.error));assert.equal(paused.body.progress!.state,'paused');
+    assert.ok(paused.body.accounting.elapsedMs>=250&&paused.body.accounting.elapsedMs<=performance.now()-started,'the wait is charged to the action');
+    assert.equal((await read.reading).status,200);
+  }finally{await f.close();}
+});
+
+test('HTTP setup action that waited is checked against the state after the read',async()=>{
+  const f=await fixture('receipt');try{
+    let p=(await f.begin()).body.progress!;while(p.state!=='complete')p=(await f.advance(p)).body.progress!;
+    const read=await heldRead(f),disabling=f.http('/v1/capture/disable',{});await delay(100);
+    read.release();assert.equal((await read.reading).status,200);assert.equal((await disabling).status,200);assert.equal(f.capture(),false);
+    const later=await heldRead(f),changed=f.http('/v1/capture/enable',{});await delay(100);
+    fs.appendFileSync(path.join(f.targets.dataRoot,'agent-progress-managed','progress-binding.json'),' ');
+    later.release();await later.reading;
+    const refused=await changed;assert.equal(refused.status,409);assert.equal(refused.body.error,'managed-binding-modified');assert.equal(f.capture(),false);
+  }finally{await f.close();}
+});
+
+test('HTTP setup action never waits behind another action, and gives up on a read that stays',async()=>{
+  const f=await fixture();try{
+    const p=(await f.begin()).body.progress!;
+    const read=await heldRead(f),waiting=f.control('pause',p);await delay(100);
+    for(const second of [await f.control('abandon',p),await f.step({version:1,action:'status',operationId})]){
+      assert.equal(second.status,503);assert.deepEqual(second.body.error,{stage:'lock',code:'managed-step-unsettled'},'one action may wait, a second is refused at once');
+    }
+    assert.equal((await f.http('/v1/capture/disable',{})).body.error,'managed-step-unsettled');
+    const refused=await waiting;
+    assert.equal(refused.status,503);assert.deepEqual(refused.body.error,{stage:'lock',code:'managed-step-unsettled'});
+    assert.ok(refused.body.accounting.elapsedMs>=1900&&refused.body.accounting.elapsedMs<5000,'it waited, and only briefly');
+    read.release();assert.equal((await read.reading).status,200);
+    assert.equal((await f.status()).sequence,p.sequence,'a refused action never starts later');
+    assert.equal((await f.control('pause',p)).status,200,'the next action has its own turn');
+  }finally{await f.close();}
+});
+
 test('HTTP response deadline retains writer exclusion until the late worker exits',async()=>{
   const f=await fixture();try{
     const p=(await f.begin()).body.progress!,dispatch=f.setup.request.bind(f.setup);

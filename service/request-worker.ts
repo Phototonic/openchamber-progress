@@ -1,6 +1,7 @@
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {SetupController} from './setup-controller.ts';
 import {PlatformRequestBudget,withPlatformRequestBudget} from '../shared/platform.ts';
 import {MANAGED_STEP_LIMITS,MANAGED_FRESH_INSPECTION_STEPS,managedSetupStepRequest,type ManagedStepAccounting,type ManagedSetupStepResponse,type ManagedSetupStepRequest,type ManagedSetupStepProgress,type ManagedStepDiagnostic,type ManagedFreshStepDiagnostic,type ManagedInspection,type ManagedFreshInspection} from '../shared/managed-steps.ts';
@@ -165,18 +166,32 @@ export function runSetupRequestWorker():void {
   parentPort.close();
 }
 
+/** How long a setup action may wait for a status read that is already running. */
+const STATUS_WAIT_MS=2000;
+
 /** One run at a time (identical payload-free status reads may share its reply),
- * no autonomous continuation and no terminate-on-timeout.
+ * no autonomous continuation and no terminate-on-timeout. An action may first take `statusTurn`.
  * A timeout settles the reply, NOT the worker: busy remains true until exit.
  * The TCP writer slot is retained over that whole interval. */
 export class SetupRequestWorker {
   private active=false;
   private statusRun?:{context:string;promise:Promise<SetupWorkerResult>};
+  private waiting=false;
   private readonly entry:URL;
   private inspection?:{scope:string;context:string;session:InspectionSession};
   private journal?:{context:string;value:ManagedSetupStepJournal};
   constructor(entry:URL) {this.entry=entry;}
   get busy(){return this.active;}
+  /** A short wait for the running status read, for one action at a time; undefined when there is nothing to wait for.
+   * It admits nothing: `run` decides afresh afterwards, and refuses if a worker still runs. Behind an action nobody waits. */
+  statusTurn():Promise<void>|undefined {
+    const reading=this.statusRun?.promise;
+    if(!reading||this.waiting)return;
+    this.waiting=true;
+    const wait=new AbortController();
+    return Promise.race([reading,delay(STATUS_WAIT_MS,undefined,{signal:wait.signal,ref:false}).catch(()=>{})])
+      .then(()=>{}).finally(()=>{this.waiting=false;wait.abort();});
+  }
   run(env:NodeJS.ProcessEnv,payload:Payload|undefined,request:SetupWorkerRequest,startedAt=process.hrtime.bigint()):Promise<SetupWorkerResult> {
     const budget=new PlatformRequestBudget(startedAt);
     const refused=(code:string):SetupWorkerResult=>({ok:false,code,accounting:{securitySpawns:budget.securitySpawns,elapsedMs:budget.elapsedMs}});
