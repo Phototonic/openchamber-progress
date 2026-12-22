@@ -15,6 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { OpenCode } from '@opencode/client';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
 import { isolatedEnvironment } from './managed.ts';
+import { nativeOpenCode } from './native-opencode.ts';
 import { managedBindingFile, readManagedBinding } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
 import { writeGuestGitRemote } from './guest-git-remote.ts';
@@ -86,15 +87,8 @@ async function lifecycle() {
   const { startWebUiServer } = await import(pathToFileURL(path.resolve(path.dirname(options.hostModule), '../../index.js')).href);
   server = await startWebUiServer({ port: 0, host: '127.0.0.1', apiOnly: false, attachSignals: false });
   await wait(async () => server.isReady(), Boolean, 'host ready', 100_000);
-  const port: number = server.getOpenCodePort();
-  // From 2.9.0 the host no longer names its OpenCode process, so look for it: the process namespace holds no other.
-  const natives = fs.readdirSync('/proc').filter(entry => /^\d+$/.test(entry)).map(Number).filter(pid => {
-    try { return fs.realpathSync(`/proc/${pid}/exe`) === fs.realpathSync(options.opencode) && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes('serve'); } catch { return false; }
-  });
-  assert.equal(natives.length, 1, 'the host runs exactly the supplied OpenCode');
-  nativePid = natives[0]!;
-  const vars = Object.fromEntries(fs.readFileSync(`/proc/${nativePid}/environ`, 'utf8').split('\0').filter(Boolean).map(entry => [entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)]));
-  assert.equal(vars.HOME, env.HOME);
+  const { pid, port, env: vars } = nativeOpenCode(server, options.opencode, env.HOME!);
+  nativePid = pid;
 
   const location = { directory: project };
   const client = OpenCode.make({ baseUrl: `http://127.0.0.1:${port}`, headers: { authorization: `Basic ${Buffer.from(`opencode:${vars.OPENCODE_PASSWORD || vars.OPENCODE_SERVER_PASSWORD}`).toString('base64')}` } });

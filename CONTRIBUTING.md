@@ -373,14 +373,59 @@ a network, with a synthetic home, and with this account's own application folder
 (`scripts/offline.ts`). To move a pin, change `releases.json`, create the lock file from the
 verified archive with `npm install --package-lock-only --ignore-scripts`, and rehearse.
 
+**The two-week wait.** An automated check refuses a pin younger than 14 days, so that a bad release is
+noticed before Agent Progress vouches for it. The wait gates merging and releasing, not development:
+build and test against a newer host as early as you like, for example with the check below. Only the
+maintainer may decide to skip the wait. That decision is written into the one pin it is for, beside
+`released`, and applies to nothing else:
+
+```json
+"earlyReason": "Fixes a security problem in the release it replaces"
+```
+
+An empty reason fails the check. Contributors and coding agents propose an early pin; they do not add
+the field themselves. Remove it when the pin next moves.
+
 It does not cover the browser interface, desktop builds, Windows or macOS, the desktop and
 third-party plugin profiles of the sub-agent test, or access to a real Git server.
 
+#### Check against the newest OpenChamber
+
+`bun run verify:newest` answers one question before a release: does this build work, and look right, on
+the OpenChamber people install today? It is **advisory**. It is not part of CI or of `verify:host`, never
+changes the pins, and a failure is something to look into, not a gate.
+
+```sh
+git fetch --tags origin main
+bun run verify:newest --chromium "$CHROMIUM"                  # tests HEAD, like verify:host
+bun run verify:newest --chromium "$CHROMIUM" --only pictures  # only the pictures
+```
+
+1. **With the network**, it asks GitHub for the newest stable OpenChamber release, reads from that
+   archive which OpenCode it is built with, and downloads both from their official releases. Each file
+   must match the SHA-256 that GitHub publishes for it.
+2. **Offline**, it runs the rehearsal above against that pair. It then installs Agent Progress through
+   the real web interface and takes a picture of the Work Status section, the side panel and the
+   full-page board, each in light and dark.
+
+It ends with a pass or fail for the rehearsal and for the pictures, and names every check that failed.
+A passing picture shows the right plan in the right theme; whether it looks right is for a person to
+judge, so open them. Everything is in `build/newest-host/<version>/`, which Git ignores: `pictures/`,
+`rehearsal.json`, and `pins/` with the versions, dates, digests and lock file. `pins/` has the layout of
+`tests/fixtures/host-releases/`, so it is also the starting point for moving a pin.
+
+No one has reviewed the lock file of an unpinned release, so the command creates one and treats it as
+untrusted. npm only resolves versions at that point. Every package must then come from the npm registry
+with a SHA-512 digest, or the run stops; `npm ci` installs exactly those with package scripts off; and
+the host first runs inside the offline sandbox, without this account's files or logins. The digests show
+that the files are what was published, not that the release is good.
+
 The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
-an isolated OpenChamber 2.8.2 host module, an independent OpenCode 2.2.7 binary,
-and Chromium. Never use a live profile: the fixture creates synthetic HOME/XDG
-directories and uses a credential-free scripted provider, not paid models.
+the host module and OpenCode binary of the pinned `minimum` pair, unpacked outside any live
+installation, and Chromium. With `AGENT_PROGRESS_HOST_VERSION` set to the OpenChamber version of
+another pinned pair, they expect that pair instead; the `--release-journeys` stages are written for the
+`minimum` pair. Never use a live profile: the fixture creates synthetic HOME/XDG directories and uses a credential-free scripted provider, not paid models.
 
 ```sh
 timeout -k 10 900 node --experimental-strip-types tests/fixtures/managed-companion-host.ts \
@@ -415,7 +460,9 @@ removed. For a real release, check out the promotion branch and complete the
 supported native-host Git/folder/ZIP, companion lifecycle and release-journey
 gates **before its PR merges into `main`**. Portable CI is not a substitute.
 Start with a [rehearsal on real hosts](#rehearse-a-release-on-real-hosts) of the accepted `dev`
-revision, before creating the promotion.
+revision, before creating the promotion. Then run the advisory
+[check against the newest OpenChamber](#check-against-the-newest-openchamber), look at its pictures, and
+tell the maintainer about anything that failed or looks wrong.
 After acceptance, the maintainer pushes only the promotion branch and opens its
 PR into `main`; checks validate the merge result. Use a merge commit (or an
 explicitly approved fast-forward), not a squash that loses the source ancestry.
