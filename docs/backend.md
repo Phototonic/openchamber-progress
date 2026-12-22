@@ -1008,6 +1008,29 @@ by a stopped command may outlive it. A native launcher that starts another
 program cannot be told from the command; what covers it is the working-directory
 rule, the fixed arguments and the process-group or tree stop, not the form check.
 
+## Directory-filtered plan reads
+
+Plan lists and the OpenSpec plan lookup select a plan by its own directory or by the
+recorded directory of its coordinator, a linked session or a session credited with
+a contribution, always within the plan's source. The filter starts from each plan's
+own sessions and looks each one up by primary key. It must not start from the
+sessions recorded in the directory: that costs plans × sessions × contributions on
+a query every open view repeats. `tests/backend/plan-directory-filter.test.ts`
+checks results against a plain reference and the SQLite query plan, not wall time.
+
+## Staged upload retention
+
+A commit needs every chunk staged at the plan's current revision, so a chunk staged
+at an earlier one is dead. Each accepted report deletes its own plan's dead chunks
+(a commit's own included) and examines at most 32 others from a random place in the
+table, deleting those whose plan has moved on. Chunks at the current revision stay.
+
+Only an upload whose plan was never created is dated, because chunks have no time:
+it goes once the first report accepted after the plan's last stage receipt is 30
+days old. Stage and delegation receipts name a revision they did not create and do
+not count. The lookup is bounded; without an answer the upload stays. There is no
+timer, no work on reads and no schema change. See `shared/staged-uploads.ts`.
+
 ## Receipt lookup index
 
 The ordinary, non-unique `receipts_source_oid ON receipts(source, oid)` index
