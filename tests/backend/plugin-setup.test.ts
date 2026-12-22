@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { setupLegacy } from '../../plugin/index.ts';
+import companion, { setupLegacy } from '../../plugin/index.ts';
 import { lifecycle } from '../../setup/lifecycle.ts';
+import { managedBindingFile } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
 import { SetupController } from '../../service/setup-controller.ts';
-import { isolatedEnvironment } from '../fixtures/managed.ts';
+import { hookedHost } from '../fixtures/companion-host.ts';
+import { createFixtureBinding, isolatedEnvironment } from '../fixtures/managed.ts';
 import { holdStoreCommit, progressRows } from '../fixtures/store-contention.ts';
 
 function fixture(){
@@ -160,4 +162,68 @@ test('companion retries only the detail read under an independent SQLite lock', 
     } finally { release(); }
     assert.deepEqual(progressRows(observer.db), before);
   } finally { observer.close(); await disposer?.(); f.cleanup(); }
+});
+
+const firstReport = { op: 'start', plan: 'late', oid: 'start', rev: 0, title: 'Synthetic', items: [{ id: 'a', title: 'Task', kind: 'task' }] };
+
+test('a companion that starts while the Store is locked answers busy and works once the lock is gone', async t => {
+  // Where the lock appears: before the Store opens, or after registration has begun.
+  for (const stage of ['open', 'register', 'record']) await t.test(stage, async t => {
+    const f = fixture(), host = hookedHost(`${f.root}/project`), database = `${f.root}/store/progress.sqlite`;
+    let release: (() => void) | undefined, dispose: any;
+    const lock = () => { release ??= holdStoreCommit(database); };
+    if (stage !== 'open') {
+      const name = stage === 'register' ? 'installSubagentRuns' : 'observeLoaded', original = Store.prototype[name] as any;
+      let first = true;
+      t.mock.method(Store.prototype, name, function (this: Store, ...args: any[]) { if (first) { first = false; lock(); } return original.apply(this, args); });
+    } else lock();
+    try {
+      dispose = await setupLegacy(host.ctx, f.binding);
+      assert.equal(typeof dispose, 'function', 'the host keeps the companion');
+      assert.equal(host.count(), 1, 'only the dormant boundary hook stays registered');
+      assert.equal(host.skills.size, 0);
+      assert.deepEqual(await host.report(firstReport), { error: 'busy' });
+      const started = performance.now();
+      for (let i = 0; i < 5; i++) await host.context();
+      assert.ok(performance.now() - started < 500, 'context boundaries do not wait for the lock one after another');
+      release!(); release = undefined;
+      assert.equal((await host.report(firstReport)).rev, 1, 'the identical retry is accepted');
+      assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+      await dispose(); assert.equal(host.count(), 0); assert.equal(f.fds(), 0);
+    } finally { release?.(); await dispose?.(); f.cleanup(); }
+  });
+});
+
+test('a companion held by a lock at its start resumes at a later context boundary without a report', async t => {
+  const f = fixture(), host = hookedHost(`${f.root}/project`), release = holdStoreCommit(`${f.root}/store/progress.sqlite`);
+  let dispose: any, held = true;
+  try {
+    dispose = await setupLegacy(host.ctx, f.binding);
+    release(); held = false;
+    const now = performance.now.bind(performance);
+    t.mock.method(performance, 'now', () => now() + 60_000);
+    await host.context();
+    assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
+  } finally { if (held) release(); await dispose?.(); f.cleanup(); }
+});
+
+test('a passing failure to open the Store on a late start does not retire the companion', { skip: process.platform === 'win32' }, async t => {
+  // The start is late because Setup came after the companion, or because the Store was locked at first.
+  for (const late of ['binding', 'lock']) await t.test(late, async () => {
+    const f = fixture(), root = `${f.root}/managed`; fs.mkdirSync(root);
+    const { env, binding } = createFixtureBinding(root), file = managedBindingFile(env), host = hookedHost(`${f.root}/project`);
+    Object.assign(process.env, env); // Restored by the fixture's own cleanup.
+    let dispose: any, release: (() => void) | undefined;
+    try {
+      if (late === 'binding') fs.renameSync(file, `${file}.later`); else release = holdStoreCommit(binding.database);
+      dispose = await (companion as any).setup(host.ctx);
+      assert.equal(host.count(), 1, 'dormant');
+      if (late === 'binding') fs.renameSync(`${file}.later`, file); else { release!(); release = undefined; }
+      // Refused by the Store's own admission, as an unmounted folder or too many open files would be.
+      fs.chmodSync(binding.database, 0o400);
+      assert.ok((await host.report(firstReport)).error); assert.equal(host.count(), 1, 'still dormant');
+      fs.chmodSync(binding.database, 0o600);
+      assert.equal((await host.report(firstReport)).rev, 1);
+    } finally { release?.(); await dispose?.(); f.cleanup(); }
+  });
 });

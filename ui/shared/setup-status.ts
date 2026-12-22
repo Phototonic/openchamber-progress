@@ -3,7 +3,7 @@
 import type { SetupAction } from './adapter.ts';
 import type { SetupTargets, SetupView } from './model.ts';
 import { setupCall, type ServiceHost, type SetupResult } from './source.ts';
-import type { Loadable } from './app.ts';
+import type { Loadable } from './view-context.ts';
 
 /** What the setup status needs to know of the frame, and what it tells it. */
 interface SetupStatusDeps {

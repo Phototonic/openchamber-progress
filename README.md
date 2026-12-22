@@ -37,7 +37,7 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
   </tr>
   <tr>
     <td align="center"><img src="docs/images/readme/rail.png" alt="Right rail in dark theme: the plan title with its picker and More, the Waiting for you state word with the 3/13 bar, the Map, List, Document and History switch with its filter menu, the List with Now, Blocked and Up next tasks, and a footer bar with Nothing running now and Needs you" width="390"></td>
-    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the In progress state word with the 3/8 count and bar, the running count and Open progress" width="322"></td>
+    <td align="center"><img src="docs/images/readme/work-status.png" alt="Work Status: plan title with position picker, the Waiting for you state word with the 3/7 count and bar, the running and Needs you counts and Open progress" width="322"></td>
   </tr>
   <tr>
     <td>The current session's plan, right beside your chat.</td>

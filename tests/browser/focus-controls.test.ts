@@ -5,7 +5,7 @@ import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
-import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import {
   ALL_PARTICIPANTS, blockedWork, currentWork, jumpTargets, nextJump, participantIndex, participantMatch, participants, relationsOf, statusMatch, summarize, taskMatch, taskProjection,

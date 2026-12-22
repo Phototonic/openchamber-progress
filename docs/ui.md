@@ -40,7 +40,8 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 
 | Module in `ui/shared` | Role |
 | --- | --- |
-| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh, when to paint, and the `ViewSpec`/`ViewContext` contract |
+| `app.ts`, `refresh.ts` | Frame lifecycle, list refresh and when to paint |
+| `view-context.ts` | The types between a surface and the frame: `ViewSpec`, `ViewContext` and the parts they name |
 | `plan-details.ts`, `plan-documents.ts`, `plan-activity.ts`, `plan-cleanup.ts`, `summary-preview.ts`, `setup-status.ts` | One job of the frame each: its state, limits and disposal |
 | `paint-hold.ts`, `reading-continuity.ts`, `focus-handoff.ts`, `focus-targets.ts` | What a repaint must not disturb |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |
@@ -54,5 +55,5 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
-| `setup*.ts`, `managed-copy.ts`, `reporting-health*.ts` | Setup and Troubleshooting |
+| `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |

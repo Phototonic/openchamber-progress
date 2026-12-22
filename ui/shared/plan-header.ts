@@ -1,7 +1,7 @@
 // A plan's heading: its title, status and place, the progress bar with its counts, the plan chooser and
 // the Map, List, Document and History switch with the List filter.
 import { mountBadge, mountSelect, type SelectOption, type Tone } from '@openchamber/sdk/ui';
-import type { Loadable, ReadingView } from './app.ts';
+import type { Loadable, ReadingView } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import type { LiveSnapshot } from './live.ts';
 import { lifecycleLabel, summaryText, type PlanDetail, type PlanSummary, type PlanView } from './model.ts';

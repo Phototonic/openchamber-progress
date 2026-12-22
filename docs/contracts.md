@@ -74,6 +74,40 @@ The board's explicit reporting check performs one setup GET and at most one firs
 
 Support text reconstructs fixed status fields and a bounded numeric version only. Paths, source/store/plan/session identifiers, timestamps, fingerprints, user text, arbitrary diagnostics and raw errors are excluded. Platform and per-session tool availability remain unknown. Preview and explicit copy are local; clipboard failure offers manual selection. Context changes, close, hide and disposal retire pending observations and copy feedback.
 
+## Storage care (`storageCare:1`)
+
+Ready health of a service with Setup advertises `storageCare:1` (`shared/storage-care.ts`).
+Protocol/schema remain 2. Routes are authenticated and strict: unknown fields,
+query strings and other methods are refused. Nothing here deletes a plan, a
+revision or a captured document, and nothing runs without a request.
+
+- **GET `/v1/setup/storage`** returns `storeId`, `bytes` (the database file),
+  `reclaimableBytes`, `backups` and `compaction`. `backups` holds at most 200
+  clean-up backups, oldest first, each with `name`, `bytes` and `createdAt`.
+  Guests ask only while Setup is open.
+- **POST `/v1/setup/compact`** `{storeId, confirmed:true}` rewrites the database
+  without its free space. It answers with the same shape once the work ends or
+  after about eight seconds. `compaction.state` is `idle`, `running` (with `phase`
+  `checking` or `compacting`), `done` (with `before` and `after` bytes),
+  `refused` (with a `code`) or `unknown`. A second request joins a running one. The state lives
+  in the service's memory and starts again at `idle`.
+- A refusal changed nothing. Codes: `busy`, `corrupt` (the full integrity or
+  foreign-key check failed, and no repair is attempted), `space` (with
+  `neededBytes`), `permission`, `journal-mode`, `conflict`, `binding`, `schema`
+  and `storage`. `unknown`, or `idle` after `running` because the service started
+  again, means that the Store is as before or already compacted, never between.
+- During the rewrite, data requests answer `503 {"error":"busy"}`, and so does
+  `GET /v1/setup` once it has waited five seconds. Reports wait
+  up to one second and then answer `busy`: not recorded, nothing lost, and the
+  same input with the same operation ID may be sent again.
+- **POST `/v1/setup/remove-backups`** `{storeId, names, confirmed:true}` deletes
+  listed backups for good. Each name must have the exact form
+  `cleanup-backup-<uuid>.sqlite`, must have been in this service's last list, and
+  must still be the same ordinary file (one name, no symlink, this account's) in
+  the Store folder. Otherwise the whole request is `409 conflict` and removes
+  nothing. An error reply means that nothing was removed. If the system stops
+  half-way, the reply is 200 and `backups` lists what is left. A guest asks for a confirmation that says it cannot be undone.
+
 ## Recorded document comparison (additive revision 1)
 
 `health.documentCaptureComparison:1` advertises the read-only DTOs in
@@ -1249,7 +1283,10 @@ turn the refusal into a version-check failure or a coverage gap.
   in `completeness`; it is never replaced by a file reading presented as
   complete. A command that was not started because the check below refused the
   root's files, or the files of the one change asked for, is told the same way:
-  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  `command`, `limitedToDefaultSchema` true and the reason. A failed command adds
+  its own reason (`command-failed`, `command-timed-out`, `output-too-large`,
+  `reply-unusable` or `request-timed-out`), which a refusal never does, so a
+  reader can tell the two apart; `bound-reached` alone says neither. On a page of the
   command route a single change read from files (a name outside the pattern, or
   a change the check refused) does not limit the page: a refused change names
   its file and reason in its own gaps. A file route reply for an untested or
@@ -2354,7 +2391,8 @@ latest-operation hash/receipt. Original source files, unrelated/source-isolated
 plans, shared sessions and installation history stay intact. **Not secure erasure:**
 SQLite free pages, journals, backups and filesystem snapshots may retain content.
 The first-use recovery backup may contain the deleted plan. Do not imply an undo
-button or silently purge those files.
+button or silently purge those files. The only removal is the confirmed action in
+Setup described under [Storage care](#storage-care-storagecare1).
 
 Persistent guards fence both already-loaded and newly opened older schema2
 writers regardless of lifecycle. While archived, every report operation (start,
@@ -3355,14 +3393,12 @@ Its explicit localized **Show current session** reset is frame-local: it retires
 pinned reads/selections and adopts the host's current session/directory without
 writing reports, host state or preferences. Retained-item replays must not undo
 that reset; a different valid target or cleared host item ends replay suppression.
-Visibility/chat changes alone never reset the pinned target. OpenChamber 2.8.2
-clears the action item on close
+Visibility/chat changes alone never reset the pinned target. OpenChamber clears
+the action item on close
 ([v2.8.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.8.2/packages/ui/src/components/layout/usePanelItem.ts#L13-L26)),
 so ordinary reopening returns to current-session scope without the local reset.
-OpenChamber 2.7.1 retained its item on ordinary reopening. The local reset
-remains available without closing the rail, and an identical item remains
-ambiguous until the host clears or changes it; see
-[upstream issue #6938](https://github.com/openchamber/openchamber/issues/6938) and
+While the rail stays open the local reset is the way back, and an identical item
+after it is ambiguous until the host clears or changes it; see
 [the UI contract](ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 
 ## Sub-agent runs revision 1 — read seam

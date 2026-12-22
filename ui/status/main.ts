@@ -1,7 +1,9 @@
 import { mountSelect } from '@openchamber/sdk/ui';
-import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
+import { RECENT_SCOPES, startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { age, button, el, testid } from '../shared/components.ts';
-import { emptyBlock, failureBlock, loadingBlock, retryRead } from '../shared/notices.ts';
+import { emptyBlock, failureBlock, loadingBlock, readRecovery, retryRead } from '../shared/notices.ts';
+import { recovers } from '../shared/focus-handoff.ts';
 import { allDone, planStatusWord, statusSeparator } from '../shared/plan-header.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';
 import { clockTime, formatCount, plural } from '../shared/format.ts';
@@ -234,7 +236,7 @@ startView<Ui>({
     if (failure) {
       const failed = testid(el('div', 'ap-note', t.stale(clockTime(vc.lastGoodAt ?? env.now, env.locale))), 'stale-banner');
       failed.setAttribute('role', 'status');
-      button(failed, 'status-retry', compact.retry, retryRead(vc), 'ghost');
+      recovers(button(failed, 'status-retry', compact.retry, retryRead(vc), 'ghost'), readRecovery);
       box.append(failed);
     }
     if (p.detailUnavailable) box.append(testid(el('p', 'ap-note', compact.detailFailed), 'status-detail-unavailable'));

@@ -1,7 +1,7 @@
 // A guest frame for tests, on the fake page: the host's side of the SDK connection, a view run by the
 // real frame controller (`startGuest`), and a surface's own view without that controller (`loadSurface`).
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
-import type { ViewSpec } from '../../ui/shared/app.ts';
+import type { ViewSpec } from '../../ui/shared/view-context.ts';
 import { EMPTY_LIVE, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { createOverlayOwner } from '../../ui/shared/overlay.ts';
 import { createPage, type FakePage } from './fake-page.ts';
