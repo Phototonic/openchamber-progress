@@ -211,8 +211,8 @@ OpenChamber adds a plan mention as an inline link, and adds nothing when a row h
   HTTP request.
 - The chip shows a short opaque ID and the title, never the local source or plan key.
 
-The [driver](../tests/browser/plan-composer-qa.ts) passed 27 of 27 checks at `7ce9cad` on isolated Linux
-web OpenChamber 2.8.2 with OpenCode 2.2.7. It covers the `@` rows, text resolved at selection, a removed
+The [driver](../tests/browser/plan-composer-qa.ts) passed 28 of 28 checks on isolated Linux web OpenChamber
+2.10.2 with OpenCode 2.2.4, and 2.11.1 with OpenCode 2.6.6. It covers the `@` rows, text resolved at selection, a removed
 target, both session actions, appending to a draft, switching chats during a read, a service refusal, a
 withdrawn permission and the text actually sent. To run it:
 
@@ -578,6 +578,10 @@ button therefore calls `openSurface` for this panel, which OpenChamber documents
 rail icon does; on 2.10.2 and 2.11.1 that ends the tie and sends the visible chat. The call acts on the
 pinned session's own project. If another project is on screen, it succeeds without effect, and the panel
 tells the user to close and reopen it. This limit has no upstream issue.
+
+If the host reloads the panel while it is tied, for example after its permissions were withdrawn and given
+back, it keeps the tie but no longer sends the item. The panel then shows the clicked session without saying
+so, and cannot tell. Closing and reopening it ends the tie. Clicking a mention or a report card also ends it.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
 SDK can open one known run but not the Workflows list. A session's runs are opened from

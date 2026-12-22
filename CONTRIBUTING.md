@@ -424,8 +424,8 @@ The release preparer runs the opt-in real-host journeys from the promotion
 checkout before its PR merges; ordinary CI does not run them. They require Linux isolation tools (`unshare -Urn`, `ip`),
 the host module and OpenCode binary of the pinned `minimum` pair (OpenChamber 2.10.2 with OpenCode
 2.2.4), unpacked outside any live installation, and Chromium. With `AGENT_PROGRESS_HOST_VERSION` set to
-the OpenChamber version of another pinned pair, they expect that pair instead; the `--release-journeys`
-stages are written for the `minimum` pair. Never use a live profile: the fixture creates synthetic
+the OpenChamber version of another pinned pair, they expect that pair instead; run
+the `--release-journeys` stages on both. Never use a live profile: the fixture creates synthetic
 HOME/XDG directories and uses a credential-free scripted provider, not paid models.
 
 ```sh
