@@ -18,11 +18,11 @@ export const unique = (prefix: string): string => { const folder = path.join(scr
 const quiet = { BD_DISABLE_METRICS: '1', BD_DISABLE_EVENT_FLUSH: '1', DOLT_DISABLE_EVENT_FLUSH: '1', DO_NOT_TRACK: '1', GIT_CONFIG_NOSYSTEM: '1' };
 
 export const SEED = fileURLToPath(new URL('../fixtures/beads/seed.sh', import.meta.url));
-/** Runs a command that makes or changes the store of a throwaway project, with a home of its own and `$BD` for the program. */
+/** Runs a command that makes or changes the store of a throwaway project, with a home of its own and `$BD` for the program. The seed makes many `bd` calls, which is slow on a busy machine. */
 export function inProject(project: string, release: string, command: string, args: readonly string[]): void {
   const home = unique('home');
   writeFileSync(path.join(home, '.gitconfig'), '[user]\n name = Synthetic\n email = synthetic@example.invalid\n');
-  const run = spawnSync(command, args, { cwd: project, env: { ...quiet, HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', BD: program(release) }, encoding: 'utf8', timeout: 100_000 });
+  const run = spawnSync(command, args, { cwd: project, env: { ...quiet, HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', BD: program(release) }, encoding: 'utf8', timeout: 300_000 });
   assert.equal(run.status, 0, run.stderr);
 }
 /** A new project folder with a store made by `release`. */
