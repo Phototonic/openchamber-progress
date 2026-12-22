@@ -127,7 +127,11 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
     note.setAttribute('role', 'status');
     note.append(el('span', '', text));
     if (retry) {
-      const landing: Handoff = { heading: root => vc.knowledge?.retrying ? null : root.querySelector<HTMLElement>('[data-testid="project-plans-heading"]'), notice: (_heading, language = locale) => PROJECT_PLANS_COPY[language].again };
+      const landing: Handoff = {
+        waiting: root => vc.knowledge?.retrying ? root.querySelector<HTMLElement>('[data-testid="project-plans-state"]') : null,
+        heading: root => vc.knowledge?.retrying ? null : root.querySelector<HTMLElement>('[data-testid="project-plans-heading"]'),
+        notice: (_heading, language = locale) => PROJECT_PLANS_COPY[language].again,
+      };
       recovers(button(note, 'project-plans-retry', t.retry, () => { vc.handoff(landing); vc.knowledge?.restart(); }, 'outline'), landing);
     }
     section.append(note);
