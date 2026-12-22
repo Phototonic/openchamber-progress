@@ -49,5 +49,5 @@ test('an agent hears about OpenSpec wherever it decides how to build a plan, and
     assert.match(text, /source/);
   }
   assert.match(REPORTING, /a group per section, a task per checkbox, same order and wording, ticked ones done/);
-  assert.match(REPORTING, /If the user asks for another layout, use it and still pass `source`\. Without an OpenSpec change, plan as usual\./);
+  assert.match(REPORTING, /If the user asks for another layout, use it and still pass `source`\. Without a change, plan as usual\./);
 });

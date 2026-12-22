@@ -5,7 +5,7 @@
 3. Mark actual work start: op=change with status=working.
 4. Finish, cancel or fail explicitly: op=finish with outcome=finished, cancelled or failed.
 
-Agent Progress mirrors your canonical planner or task workflow; it never replaces it, and original documents stay authoritative.
+Agent Progress mirrors your canonical planner or task workflow; it never replaces it, and its documents stay authoritative.
 
 ## When to report
 At a real start, change, delegation or finish, in batches; not on a timer, each turn or because guidance was repeated. Skip what is current. Tracker updates are not reports: mirror meaningful unreported state at PLAN_READY handoff (the structure, not completion), review approval, owner approval (separate, existing gates only) and actual work start. A file write is not readiness, a dispatch is not work start, and worker completion is not accepted handoff. Never invent review tasks.
@@ -21,7 +21,7 @@ Then send only what changed: `{"op":"change","plan":"release","oid":"c-2","rev":
 Read with `{"op":"read","plan":"release"}`; add `page:0` for the items. `finish` as finished needs every actionable task done or skipped, and may carry the last `changes`.
 
 ## OpenSpec
-When the work follows an OpenSpec change (`openspec/changes/<name>/`), build the plan from that change's `tasks.md`, not from a layout of your own: a group per section, a task per checkbox, same order and wording, ticked ones done. Pass that file as `source`: it links the plan to the change. Add real prerequisites; work it does not list becomes a task of its own. Keep ticking the file as OpenSpec asks. If the user asks for another layout, use it and still pass `source`. Without an OpenSpec change, plan as usual.
+When the work follows an OpenSpec change (`openspec/changes/<name>/`), build the plan from that change's `tasks.md`, not from a layout of your own: a group per section, a task per checkbox, same order and wording, ticked ones done. Pass that file as `source`: it links the plan to the change. Add real prerequisites; work it does not list becomes a task of its own. Keep ticking the file as OpenSpec asks. If the user asks for another layout, use it and still pass `source`. Without a change, plan as usual.
 
 ## Blocked work
 Give `status:"blocked"` a `blocker:{category,reason,nextAction}`; categories: decision, dependency, review, external, other. A sub-agent that needs the person tells its parent, whose report reaches them.
