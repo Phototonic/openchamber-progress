@@ -84,19 +84,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if (url.origin !== 'http://127.0.0.1') return answer(404,{error:'not-found'});
         if (req.method !== 'POST') return answer(405,{error:'method-not-allowed'});
         if (req.url?.includes('?') || req.url?.includes('#')) return answer(400,{error:'invalid'});
-        let size = 0;
-        const chunks: Buffer[] = [];
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-          const bytes = Buffer.from(chunk);
-          size += bytes.length;
-          if (size > LIMITS.requestBytes) {
-            return answer(413,{error:'request-too-large'});
-          }
-          chunks.push(bytes);
-        }
+        const bytes = await readBody(req,LIMITS.requestBytes);
+        if (!bytes) return answer(413,{error:'request-too-large'});
         let event;
         try {
-          event = decodeTurnEvent(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));
+          event = decodeTurnEvent(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
         } catch {
           return answer(400,{error:'invalid'});
         }
@@ -116,9 +108,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(req.method!=='POST')return refuse('wrong-method');
         // The directory is a body field, never a query: a path does not belong in a URL.
         if(url.search||req.url?.includes('#'))return refuse('invalid');
-        let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return refuse('invalid');chunks.push(b);}
-        let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks)));}catch{return refuse('invalid');}
+        const bytes=await readBody(req,LIMITS.requestBytes);if(!bytes)return refuse('invalid');
+        let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));}catch{return refuse('invalid');}
         const request=parseOpenSpecRequest(openspecRoute,body);
         if(request===null)return refuse('invalid');
         let result;
@@ -133,9 +124,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(url.origin!=='http://127.0.0.1')return answer(404,{error:'not-found'});
         if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
         if(url.search)throw new ProgressError('invalid');
-        let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
-        let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{throw new ProgressError('invalid');}
+        const bytes=await readBody(req,LIMITS.requestBytes);if(!bytes)return answer(413,{error:'request-too-large'});
+        let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new ProgressError('invalid');}
         const search=url.pathname===MENTIONS_SEARCH_PATH,body=mentionBody(text,search?'search':'resolve');
         const active=setup?await setup.currentForRequest():{store,error:unavailableCode};if(!active.store)return answer(503,{error:active.error??'storage'});
         const alive=()=>!req.aborted&&!req.socket.destroyed&&!res.destroyed;
@@ -155,9 +145,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(url.pathname!=='/v1/subagent-runs') {
           if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
           if(url.search)return answer(404,{error:'not-found'});
-          let size=0;const chunks:Buffer[]=[];
-          for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>RUN_LIMITS.queryBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
-          let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{throw new ProgressError('invalid');}
+          const bytes=await readBody(req,RUN_LIMITS.queryBytes);if(!bytes)return answer(413,{error:'request-too-large'});
+          let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new ProgressError('invalid');}
           return answer(200,url.pathname.endsWith('/dismiss-loss')?active.store.dismissRunLoss(parseDismissLossBody(text)):active.store.requestRunReconciliation(parseReconcileBody(text)));
         }
         if(req.method!=='GET')return answer(405,{error:'method-not-allowed'});
@@ -179,14 +168,9 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if (req.method !== 'POST') return answer(405,{error:'method-not-allowed'});
         if (req.url?.includes('?') || req.url?.includes('#')) return answer(400,{error:'invalid'});
         try {
-          let size=0;const chunks:Buffer[]=[];
-          for await(const chunk of req.iterator({destroyOnReturn:false})){
-            const bytes=Buffer.from(chunk);size+=bytes.length;
-            if(size>PLAN_USER_CANCEL_MAX_BYTES)return answer(413,{error:'request-too-large'});
-            chunks.push(bytes);
-          }
+          const bytes=await readBody(req,PLAN_USER_CANCEL_MAX_BYTES);if(!bytes)return answer(413,{error:'request-too-large'});
           let body:unknown;
-          try { body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks))); }
+          try { body=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)); }
           catch { throw new ProgressError('invalid'); }
           const request=parseUserCancel(body);
           const active=setup?await setup.currentForRequest():{store,error:unavailableCode};
@@ -206,9 +190,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       if(cleanupRoute) {
         if(req.method!=='POST')return answer(405,{error:'method-not-allowed'});
         if(url.search)return answer(404,{error:'not-found'});
-        let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>LIMITS.requestBytes)return answer(413,{error:'request-too-large'});chunks.push(b);}
-        let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}catch{throw new ProgressError('invalid');}
+        const bytes=await readBody(req,LIMITS.requestBytes);if(!bytes)return answer(413,{error:'request-too-large'});
+        let body:unknown;try{body=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{throw new ProgressError('invalid');}
         const action=url.pathname.endsWith('/archive')?'archive':url.pathname.endsWith('/restore')?'restore':'delete';
         const request=parseCleanup(action,body);
         const active=setup?await setup.currentForRequest():{store,error:unavailableCode};
@@ -233,9 +216,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
           return answer(409,{error:'managed-action-required'});
         }
         stepRoute=url.pathname===MANAGED_STEP_ROUTE;
-        let size=0;const chunks:Buffer[]=[];
-        for await(const chunk of req.iterator({destroyOnReturn:false})){const b=Buffer.from(chunk);size+=b.length;if(size>(stepRoute?MANAGED_STEP_LIMITS.requestBytes:LIMITS.requestBytes))return answer(413,{error:'request-too-large'});chunks.push(b);}
-        let body:unknown;try{const text=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));body=text?JSON.parse(text):{};}catch{throw new ProgressError('invalid');}
+        const bytes=await readBody(req,stepRoute?MANAGED_STEP_LIMITS.requestBytes:LIMITS.requestBytes);if(!bytes)return answer(413,{error:'request-too-large'});
+        let body:unknown;try{const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);body=text?JSON.parse(text):{};}catch{throw new ProgressError('invalid');}
         if(stepRoute){
           stepVersion=(body as {version?:unknown}|null)?.version===2?2:1;
           const parsed=managedSetupStepRequest(body);if(!parsed)return stepRefusal('invalid');
@@ -421,6 +403,19 @@ export function createProgressServer(store: Store | undefined, token: string, un
   // fully received fresh setup request may legitimately take longer than 5s.
   server.requestTimeout=5000;server.headersTimeout=5000;
   return server;
+}
+
+/** Undefined past the limit, with the socket left open: the caller still has to answer the request. */
+async function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer | undefined> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > limit) return undefined;
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
 }
 
 function cancelStorageCode(code: string | undefined) {

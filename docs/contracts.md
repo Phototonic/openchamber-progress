@@ -3370,7 +3370,8 @@ one validated transaction. Missing extension means **unavailable**, not zero
 certified runs. Partial, foreign or future definitions fail closed without repair.
 `/health` advertises `subagentRuns:1` only for a valid supported extension.
 
-The authoritative TypeScript read contract is `shared/subagent-runs.ts`:
+The authoritative TypeScript read contract is `shared/run-contract.ts`, imported
+through `shared/subagent-runs.ts`:
 `RunRequest`, `ReconcileRequest`, `DismissLossRequest`, `DismissLossReply`,
 `LossNotice`, `RunRow`, `RunRead`, and `RUN_LIMITS`.
 `tests/fixtures/subagent-activity-runs.ts` builds a deterministic representative

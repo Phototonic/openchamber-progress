@@ -5,7 +5,7 @@ import { publishPrivateJson } from '../shared/managed-binding.ts';
 import { privatePaths, windows, windowsPath } from '../shared/platform.ts';
 import { identifier, LIMITS, type Envelope, type PlanSummaryRead, type SearchStateRow, type TurnObservation, type TurnObservationRead } from '../shared/progress.ts';
 import { digest, type Store } from '../shared/store.ts';
-import { fitsEvent, integer, liveTurnPin, matchedTurnPlans, readTurnFacts, record, turnActor, turnScope, TURN_OBSERVATION_LIMITS as L } from './turn-observation-evidence.ts';
+import { fitsEvent, integer, liveTurnPin, matchedTurnPlans, record, turnActor, turnScope, TURN_OBSERVATION_LIMITS as L } from './turn-observation-evidence.ts';
 import type { TurnEventMetadata } from './turn-event-ingress.ts';
 
 const FILE = 'turn-observations.json';
@@ -145,7 +145,7 @@ export class TurnObservations {
     const file = cacheLocation(this.directory);
     const disk = this.load(file);
     let changed: State | undefined;
-    readTurnFacts(store, () => {
+    store.read(() => {
       const scope = turnScope(store);
       const state = this.scoped(disk, scope?.key ?? null);
       if (state !== disk && disk !== undefined) changed = state;
@@ -176,7 +176,7 @@ export class TurnObservations {
       const disk = this.load(file);
       if (disk === undefined) return rows;
       let changed: State | undefined;
-      const result = readTurnFacts(store, () => {
+      const result = store.read(() => {
         const scope = turnScope(store, identity);
         const state = this.scoped(disk, scope?.key ?? null);
         if (state !== disk) changed = state;
