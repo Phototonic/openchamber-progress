@@ -29,6 +29,7 @@ The map shows one reported plan as task cards with arrows from each prerequisite
 - The accessible name has the full title, state and direct relationship counts. The non-live description gives the current unlock count.
 - While a picture revalidates, the focused card keeps its name until focus leaves or the picture settles. Stale unlock guidance is withdrawn at once.
 - Shape and words carry the meaning; colour only supports it.
+- The map region's accessible name has the plan title, the number of tasks and the count of each state. The plan header above it shows progress, so the map adds no second heading, count row, participant filter or roster.
 
 | Words | When | Mark |
 | --- | --- | --- |
@@ -43,7 +44,7 @@ The map shows one reported plan as task cards with arrows from each prerequisite
 
 **States.** Loading shows no partial cards. **Updating…** keeps the last consistent picture, names its revision, hides Ready and unlock guidance and offers **Try again**. A read failure keeps the picture under the same rules with a warning. Unavailable (no capability or usable identity) and not found show no diagram, even if an older picture is held, and report no revision and zero counts.
 
-A plan without recorded prerequisites says so and places cards in list order without arrows. Group-only prerequisites are named as group context, never drawn or inherited. A filter that matches nothing offers **Show all tasks**. A chosen group that was removed is reported, not widened.
+A plan without recorded prerequisites says so and places cards in list order without arrows. Group-only prerequisites are named as group context, never drawn or inherited. A filter that matches nothing offers **Show all tasks**. A chosen group that was removed is reported, not widened. **Group context** lists every group's path and recorded prerequisites as text, and opens by itself when there are no task cards or arrows.
 
 ## Arrows
 
@@ -58,7 +59,7 @@ A plan without recorded prerequisites says so and places cards in list order wit
 
 - **Beads** mean the prerequisite is reported in progress, not progress made. **A stop bar** is a warning-coloured line with a bar; it never moves and does not say that the dependent is blocked. Selected-chain arrows keep the chain colour; off-chain beads fade and stand still.
 - **Motion** needs the eligible picture, the reported-work gate (`showsLiveness`), a visible Map, no reduced motion and every cost bound. The region then has `data-motion="on"`. Otherwise beads stay still with the same meaning. Hiding, leaving or disposal revokes it in place; only a repaint after revalidation restores it. Speed never depends on arrow length, age or counts.
-- **Cost bounds** (`MAP_MOTION_LIMITS`): at most 300 recorded task arrows in the full plan (filters do not lower it), at most 24 visible working arrows (only the chain's while a task is selected), and zoom of at least 50%. Past any bound every bead stands still (`data-motion-fallback`); an arbitrary subset never moves. The bounds exist because moving beads repaint their layer on every frame.
+- **Cost bounds** (`MAP_MOTION_LIMITS`): at most 300 recorded task arrows in the full plan (filters do not lower it), at most 24 visible working arrows (only the chain's while a task is selected), and zoom of at least 50%. Past any bound every bead stands still (`data-motion-fallback`); an arbitrary subset never moves. The bounds exist because moving beads repaint their layer on every frame. Coming back within every bound resumes the beads without a new read.
 - Each arrow stays one `path[data-from][data-to]`. Moving beads are separate decorative paths in the `.ap-map-flows` layer, without pointer events.
 
 ## Opening view and canvas
@@ -66,22 +67,22 @@ A plan without recorded prerequisites says so and places cards in list order wit
 - **Opening**, once per reading after the canvas is measured: the whole plan if it fits at 70% or more; else 80% on current work (in-progress and Needs you cards with direct neighbours) if that fits; else the first in-progress card, then Needs you, then ready. With no current work, fit all. A coarse pointer uses 100% for current work. A plan without arrows is first packed to its measured width. Opening never selects, moves focus or repeats on polls.
 - **Staying on the plan** (`clampedFrame`). An axis that fits is centred. Otherwise the target is centred horizontally with its first row at the 16 px top margin, clamped so that no empty canvas shows past the content. Content means the visible cards. Opening and **Focus current work** give the same frame.
 - A card with one visible prerequisite names it on its own line, so an off-screen prerequisite is still reachable.
-- **Fit** shows every visible card without changing filters and never magnifies past 100% on the board or fine-pointer rail, or for a single touch row. Its accessible name carries the count.
-- **Height.** With a fine pointer, a full-page plan map at least 760 px wide reserves four card rows, and leaves 88 px outside the canvas on a short page; taller maps grow to 64% of the viewport. The fine-pointer rail grows from 320 px to 60% of its viewport, within the footer's room; the floor wins on a short rail without a footer. The rail does not ask the host for content height. A coarse pointer is capped at 300 px on both, so the page keeps scroll handles.
+- **Fit** shows every visible card without changing filters and never magnifies past 100% on the board or fine-pointer rail, or for a single touch row. It leaves 32 px around the cards on the fine-pointer rail and 16 px elsewhere. Its accessible name carries the count.
+- **Height.** With a fine pointer, a full-page plan map at least 760 px wide reserves four card rows, and leaves 88 px outside the canvas on a short page; taller maps grow to 64% of the viewport. The fine-pointer rail grows from 320 px to 60% of its viewport, within the footer's room; the floor wins on a short rail without a footer. The rail does not ask the host for content height. A coarse pointer is capped at 300 px on both, so the page keeps scroll handles. On the board and on touch, a single row of cards gets 48 px above and below where the height allows, so there is room to start a pan.
 - **Edge fade.** Content fades over 36 px where it continues past the left or right edge. The mask is on `.ap-map-layer`, never on `map-viewport`. It clears under the selection panel and for a focused or selected card that reaches the strip, so a focus ring is never dimmed. Forced colours use no mask.
-- **Selection panel.** At 760 px or wider on the board, `map-inspector` overlays the right edge (up to 340 px and 42%); elsewhere it stacks below. Its size depends only on measured widths, so selecting never resizes the canvas, repacks cards or changes zoom. Selection, Fit, Focus current work and resizes keep the target clear of the panel.
+- **Selection panel.** At 760 px or wider on the board, `map-inspector` overlays the right edge (up to 340 px and 42%); elsewhere it stacks below. Its size depends only on measured widths, so selecting never resizes the canvas, repacks cards or changes zoom. Selection, Fit, Focus current work and resizes keep the target clear of the panel. Cards under the panel stay reachable with the keys, by panning, through its relationships and by closing it.
 - When a repaint changes the header height on a scrolled page, the canvas stays where it was on screen.
 
 ## Selecting and moving
 
-- **State lifetime.** One controller per frame lives outside the replaced root, keyed by `mapReadingKey`. A new revision keeps transform, selection, roving card and filters; a new identity forgets them and any pending list target. A structural change keeps the selected card's screen position where possible. A removed selection moves to the next surviving visible card, then the previous one, then the heading, with one notice only if the frame owned focus.
-- **Canvas semantics.** It is a named region of native buttons with exactly one `tabindex="0"`. It has no application, tree, grid or listbox role. Tabbing to an off-screen card pans to it without selecting. Passive focus restoration never pans. `overflow: clip` stops focus from scrolling the canvas under its transform.
-- **Keys** work only while a card or the empty target has focus, never with Ctrl, Cmd or Alt and never in fields: arrows move to the nearest visible card without wrapping; `[` and `]` go to the first recorded prerequisite or dependent and reveal it; Escape clears; `F` fits; `+` and `-` zoom by 1.2. Tab and Shift+Tab leave normally.
-- **Mouse and pen.** A click on empty canvas clears the selection; the clear waits for the click, and a click displaced by the page moving is swallowed once. A drag of 5 px or more pans and never clears. Wheel and trackpad pan; Ctrl/Cmd wheel stays browser zoom. Panning stops while a shown card is still within 48 px (`MAP_REACH`), so the plan cannot be lost. Cards never drag. A cancelled gesture never clears.
-- **Touch.** The event's own `pointerType` decides. One finger pans from background or card; under 10 px (`MAP_TOUCH.slop`) it is a tap. Two fingers pinch around their middle, up to 200% and not below 10% or an already lower zoom. A third finger is ignored. Lifting one finger never jumps or clears. A click after a pan or pinch is ignored; keyboard clicks never are. A long press opens no callout. The page scrolls normally outside the canvas.
+- **State lifetime.** One controller per frame lives outside the replaced root, keyed by `mapReadingKey`. A new revision keeps transform, selection, roving card and filters; a new identity forgets them and any pending list target. A structural change keeps the selected card's screen position where possible. A removed selection moves to the next surviving visible card, then the previous one, then the heading, with one notice only if the frame owned focus. A resize keeps the zoom, the selection and its visibility, or the centre point when nothing is selected.
+- **Canvas semantics.** It is a named region of native buttons, described by the key help, with exactly one `tabindex="0"`: the selected card, else the last one used, else the first visible one. A plan without task cards makes the canvas itself one named target; when filters match nothing, **Show all tasks** is the only target. It has no application, tree, grid or listbox role. Tabbing to an off-screen card pans to it without selecting. Passive focus restoration never pans. `overflow: clip` stops focus from scrolling the canvas under its transform.
+- **Keys** work only while a card or the empty target has focus, never with Ctrl, Cmd or Alt and never in fields: arrows move to the nearest visible card without wrapping; `[` and `]` go to the first recorded prerequisite or dependent and reveal it; Escape clears; `F` fits; `+` and `-` zoom by 1.2. Tab and Shift+Tab leave normally. The page scrolls only when the focused card is outside the frame.
+- **Mouse and pen.** A click on empty canvas clears the selection; the clear waits for the click, and a click displaced by the page moving is swallowed once. A drag of 5 px or more pans and never clears. Wheel and trackpad pan; Ctrl/Cmd wheel stays browser zoom. Panning stops while a shown card is still within 48 px (`MAP_REACH`), so the plan cannot be lost; a filter or layout change never moves the view for this. Cards never drag. A drag survives a repaint, and ends without jumping back on release, cancel, lost capture, leaving Map or hiding. A cancelled gesture never clears.
+- **Touch.** The event's own `pointerType` decides. One finger pans from background or card; under 10 px (`MAP_TOUCH.slop`) it is a tap. The canvas captures a finger on a card only once it pans, so a tap keeps the card's own click. Two fingers pinch around their middle, up to 200% and not below 10% or an already lower zoom. A third finger is ignored. Lifting one finger never jumps or clears. A click after a pan or pinch is ignored; keyboard clicks never are. A long press opens no callout and clears nothing. The page scrolls normally outside the canvas.
 - **Coarse pointer.** The host hint wins when it is `coarse` or `fine`; otherwise the media query decides, the same rule as the root `data-device-pointer` hook. It affects presentation only, never identity or permission. Map controls are then at least 44 × 44 px, and the group select uses 16 px text.
-- **Selection chain.** Every direct or indirect prerequisite is tagged **Upstream** and every dependent **Downstream**, with different outlines and stronger arrows. Unrelated cards recede.
-- **Focus ownership.** Focus commands carry a generation. A stale one, or one for a frame whose document lacks focus, is dropped. A focus action ends with its turn, so a later poll never pulls focus back.
+- **Selection chain.** Every direct or indirect prerequisite is tagged **Upstream** and every dependent **Downstream**, with different outlines and stronger arrows. Unrelated cards recede. The card's accessible name says the same. Outlines and focus rings grow as the map zooms out, so they stay visible.
+- **Focus ownership.** Focus commands carry a generation. A stale one, or one for a frame whose document lacks focus, is dropped. Focus elsewhere or a window blur retires a pending handoff. A focus action ends with its turn, so a later poll never pulls focus back.
 - **Native focus.** Where `Element.moveBefore` exists, a repaint keeps the focused card connected, so a refresh causes no blur and focus pair. The canonical List row has the same rule. Older engines use the logical fallback.
 
 ### Handoff with List
@@ -90,18 +91,18 @@ Opening Map uses the latest explicit task target from List once: it selects and 
 
 ## Toolbar, filters and help
 
-- Tools are zoom out, zoom in, Fit, Focus current work, Follow work and **Map help and filters**. Tab reaches them in page order, before the canvas. Zoom feedback is brief. Focus current work changes no selection, focus or filter; with nothing current it fits all and announces that.
+- Tools are zoom out, zoom in, Fit, Focus current work, Follow work and **Map help and filters**. Tab reaches them in page order, before the canvas. The view switch stays available above the message when no picture can be drawn. Zoom feedback is brief. Focus current work changes no selection, focus or filter; with nothing current it fits all and announces that.
 - Unfinished uses the list's predicate. The group filter follows containment only, never prerequisites. An active filter marks the help trigger and shows one shown/total line with **Clear** outside it.
 - Help holds the key reference, arrow meanings, filters and a touch line. It starts closed, fits without its own scrollbar from 320 px in all three languages, stays open over repaints of the same reading, and closes on Escape (focus returns to its trigger), outside activation or leaving Map.
-- **Follow work** keeps a reported in-progress task in view, and stays with it until its report changes. Panning, zooming, choosing another task or leaving Map ends it. Selection and focus stay with the reader.
+- **Follow work** keeps a reported in-progress task in view, and stays with it until its report changes. Any other map action ends it: a pan, zoom, Fit, filter or selection, or leaving Map. Selection and focus stay with the reader.
 
 ![Map toolbar with Follow work enabled](../images/follow-reported-work.png)
 
 ## Selected-task summary
 
-`map-inspector` is not modal, never resizes the canvas and keeps its scroll for the same task. It shows the title, state, literal blocker reason and next action, a proven running assignee, child-plan progress and the direct relationships. It has no explanatory sentences, relationship counts or empty sections.
+`map-inspector` is not modal, never resizes the canvas and keeps its scroll for the same task. It follows the canvas in Tab order and can be scrolled with the keyboard. It shows the title, state, literal blocker reason and next action, a proven running assignee, child-plan progress and the direct relationships. It has no explanatory sentences, relationship counts or empty sections.
 
-- Every direct prerequisite and dependent is a button. It clears only the filter hiding that task, selects it and focuses its card. Hidden tasks say so.
+- Every direct prerequisite and dependent is a button. It clears only the filter hiding that task, selects it and focuses its card. Hidden tasks say so. A dependent's routine state word (waiting or not started) is for screen readers only; every other state is visible.
 - **Ready after this** marks a dependent that this task would unlock. It is guidance from recorded prerequisites, not permission to start.
 - `Prerequisite information is incomplete.` shows when a pending task records a group or missing local ID. Missing or invalid blocker parts stay qualified.
 - Ancestor groups' own prerequisites are listed as group metadata. Report authorship, assignment binding and links are in Advanced details.
@@ -112,18 +113,18 @@ Opening Map uses the latest explicit task target from List once: it selects and 
 The map is stricter than the list. A name needs a verified delegation for the displayed revision that matches assignee and coordinator in the verified source, or the current host-backed assignment ([task assignments](tasks.md#verified-task-assignments)), which takes precedence. An unverified assignee, a link or a report author is never a card row. Missing proof shows no line, never "unassigned".
 
 - Assignment and activity never change status, readiness, counts, filters, geometry or Needs you.
-- The small square on the session name (filled for active, outlined for waiting for input) needs a current picture and the bound child's loaded, consistently latest, verified run in this frame's own run visit. It describes the session, not which task it works on. It never animates or moves the card, and its accessible name says "session activity only".
+- The small square on the session name (filled for active, outlined for waiting for input) needs a current picture and the bound child's loaded, consistently latest, verified run in this frame's own run visit. An ended run shows no square unless a resume was observed. It describes the session, not which task it works on. It never animates or moves the card, and its accessible name says "session activity only".
 - A rail rooted in a contributing child shows nothing for a child outside its subtree, even if the board does.
 - **Open session** also needs the source-bound host-session gate. It sends no message and changes no status.
 
 ## Announcements
 
-One polite `map-announcer` per map-capable frame lives outside the replaced root. A deliberate selection speaks once: through the card's name when focus moves, otherwise through the live region. Clearing, filters, Fit, zoom and a finished pinch announce once. Polls, motion, repaints, unchanged selections and other frames say nothing. A newer action, leaving, hiding or disposal retires a queued message.
+One polite `map-announcer` per map-capable frame lives outside the replaced root. A deliberate selection speaks once: through the card's name when focus moves, otherwise through the live region. Clearing, filters, Fit, zoom and a finished pinch announce once. Clearing an empty selection is silent. A repeated message is emptied and set again on the next frame, or a screen reader would skip it. Polls, motion, repaints, unchanged selections and other frames say nothing. A newer action, leaving, hiding or disposal retires a queued message.
 
 ## Accessibility and layout limits
 
 - At 200% and 400% zoom the header, tools, inspector and list wrap without page-level horizontal scrolling. Only the canvas scrolls in two directions. No task or arrow is dropped at any width.
-- Six tools share one row on 320–430 px phones; if six touch targets do not fit, a second row is used. Help keeps its own column. The rail's view switch stacks when two touch targets cannot fit.
+- Six tools share one row on 320–430 px phones; if six touch targets do not fit, a second row is used. Help keeps its own column. Below 320 px of map width, Follow work shows an icon and keeps its full accessible name. The rail's view switch stacks when two touch targets cannot fit.
 - Forced colours keep distinct shapes, a `Highlight` selection and chain, round beads, bars and dashes. Pans, zooms and fits are instant. Beads are the only animation, and reduced motion stops them.
 - Map styles are one `<style data-map-style>` in the document head, so repaints do not duplicate them.
 
@@ -137,7 +138,7 @@ When a coordinator links a separate plan to a task, List and Map show **Child pl
 
 ## Completion preview
 
-In an active plan, **More → Preview completions** opens the preview in List. On Map, select an unfinished task and choose **Preview completion**. Assumed completions show which tasks **Would become ready**, which are **Already ready** and which are **Still waiting**.
+In an active plan, **More → Preview completions** opens the preview in List. On Map, select an unfinished task and choose **Preview completion**. Assumed completions show which tasks **Would become ready**, which are **Already ready** and which are **Still waiting**. Dashed arrows mark assumed prerequisites and solid emphasised ones what still remains.
 
 - The preview is read-only and changes nothing reported. A dependent that would become ready is not itself assumed complete.
 - Map and List share the assumptions within one reading. A new revision or changed relations closes it.
