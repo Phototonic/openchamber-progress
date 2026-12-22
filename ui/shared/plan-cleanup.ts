@@ -1,5 +1,5 @@
 // Closed-plan cleanup of one frame: which confirmation, count, run or result is open, the one request that may be under
-// way, and what each step does to focus (docs/ui.md, Closed-plan cleanup). Targets, scans and wording are in cleanup.ts.
+// way, and what each step does to focus (docs/ui/cleanup.md). Targets, scans and wording are in cleanup.ts.
 import type { CleanupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupTarget } from './cleanup.ts';
 import type { HealthView, PlanView, StoreRead } from './model.ts';

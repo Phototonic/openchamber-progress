@@ -181,7 +181,7 @@ export interface ViewContext<U> {
   reading: ReadingView | null;
   /**
    * One-shot focus hand-off for an action that removes or replaces the control it was activated from
-   * (docs/ui.md Restoration). Captured from the current focus: `to` once it is painted (a
+   * (docs/ui/shared.md, Repainting). Captured from the current focus: `to` once it is painted (a
    * confirmation's Cancel or opener), otherwise, once that control is gone and focus was lost, the
    * owning section heading with a short notice. Focus moved elsewhere, another frame owning focus or
    * a context change cancels it; it never applies twice.
@@ -1160,7 +1160,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // The indicator is absent beside the stage board and a change, except for an incomplete zero; with the existing panels it is absent too.
     if (spec.surface !== 'status' && (openspec?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
       // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
-      // the content, directly above the bar (docs/ui.md, Surfaces › Rail footer bar).
+      // the content, directly above the bar (docs/ui/rail.md, Rail footer bar).
       const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
       footer?.remove();
       try {

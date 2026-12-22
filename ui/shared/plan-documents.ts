@@ -1,4 +1,4 @@
-// Recorded documents and histories one frame has open, kept by capture and by revision (docs/ui.md, Controller).
+// Recorded documents and histories one frame has open, kept by capture and by revision (docs/ui/document-history.md).
 import type { DocumentBody, HistoryEntry, PlanView, StoreRead } from './model.ts';
 import { PlanReadingMemory } from './refresh.ts';
 import { readDocument, readHistory, type ServiceHost } from './source.ts';

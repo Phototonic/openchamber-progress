@@ -1,5 +1,5 @@
 // When a background paint waits for the person using the frame, and pointer and keyboard input that must not be lost to
-// one (docs/ui.md, Task view › Popup keyboard ownership, Pointer activation, Text selection).
+// one (docs/ui/shared.md, Repainting and Shared primitives › Menus).
 
 /** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
 const SELECTION_HOLD_MS = 15_000;

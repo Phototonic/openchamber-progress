@@ -1,5 +1,5 @@
 // The summary preview of one frame: progress update or handoff Markdown of the plan being read, bound to the exact
-// reading, revision and capture state it was made from (docs/ui.md, Previewable summaries).
+// reading, revision and capture state it was made from (docs/ui/summaries-sessions.md, Preview and copy).
 import type { PlanView, StoreRead } from './model.ts';
 import type { DetailResult, DetailSnapshot } from './source.ts';
 import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';

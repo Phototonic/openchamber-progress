@@ -1,5 +1,5 @@
 // Setup status of one frame: the last answer, when it is asked for again, and setup actions, which never overlap a
-// status read of the same frame (docs/ui.md, Setup UI).
+// status read of the same frame (docs/ui/setup.md).
 import type { SetupAction } from './adapter.ts';
 import type { SetupTargets, SetupView } from './model.ts';
 import { setupCall, type ServiceHost, type SetupResult } from './source.ts';

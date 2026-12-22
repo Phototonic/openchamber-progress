@@ -1,4 +1,4 @@
-// Focus hand-off after a control that removes itself by acting (docs/ui.md, Task view › Self-removing controls).
+// Focus hand-off after a control that removes itself by acting (docs/ui/shared.md, Repainting).
 import type { InterfaceLanguage } from './i18n.ts';
 import { CSS_ESCAPE, FOCUSABLE, focusKey, focusOwner, type FocusKey } from './focus-targets.ts';
 import type { Handoff } from './app.ts';

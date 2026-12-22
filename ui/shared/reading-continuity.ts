@@ -1,5 +1,5 @@
 // The reader's place across paints of one frame: focus, scroll, disclosures, typed values, text selections and the
-// task-reading state (docs/ui.md, Controller › Repaint and Task view › Restoration).
+// task-reading state (docs/ui/shared.md, Repainting).
 import { retireReadingUi } from './components.ts';
 import type { ReadingState } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';

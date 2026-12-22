@@ -1,5 +1,5 @@
 // What had focus and what was being read in one paint, found again in the paint that replaces it. DOM lookups only: when
-// to restore, and the state kept between paints, belong to the frame (docs/ui.md, Task view › Restoration).
+// to restore, and the state kept between paints, belong to the frame (docs/ui/shared.md, Repainting).
 import type { InterfaceLanguage } from './i18n.ts';
 
 const FOCUS_EN = {

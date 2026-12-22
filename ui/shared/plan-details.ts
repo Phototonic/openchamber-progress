@@ -1,5 +1,5 @@
 // Plan details of one frame: entries and their limit, the queue that reads them, retries of a failed read, the heads
-// that check an open plan between list changes, and which reply may still land (docs/ui.md, Controller).
+// that check an open plan between list changes, and which reply may still land (docs/ui/shared.md, Refresh and memory).
 import type { HealthView, PlanDetail, PlanView, StoreRead } from './model.ts';
 import { checkedRelations, readDetail, readPlanHead, type DetailResult, type DetailSnapshot, type ReadFailure, type RelationFreshness, type ServiceHost } from './source.ts';
 import { delegationVersion } from './adapter.ts';
