@@ -58,6 +58,27 @@ comparison of the two plugin versions found:
 These runs use a fake host, not an OpenCode process: before a release, run the native
 OpenCode gates in the [contributor guide](../CONTRIBUTING.md#package-and-integration-checks).
 
+### Host release rehearsal — 2026-12-22
+
+[`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64
+against `dev` source of 1.12.1, promoted in a disposable clone, updating from 1.12.0. Each
+pair used the official release builds, without a network, browser or model.
+
+- **OpenChamber 2.8.2 with OpenCode 2.2.4, the oldest supported pair:** all 17 checks passed.
+  They cover the folder, ZIP and Git installers, first install, update and uninstall on a
+  running host, the native-only backend tests, and refusal of three damaged packages.
+- **OpenChamber 2.9.0 with OpenCode 2.4.5:** 15 of 17 passed, including every install, update,
+  uninstall and refusal. Two native tests fail because of changes in OpenCode's own tools:
+  - `write` and `edit` now return text instead of a structured result. The companion no longer
+    recognizes a successful plan-document edit, so its reminder to report progress is not
+    added. Reporting itself works.
+  - A tool call made inside Code Mode has its own call ID, which the test does not expect.
+  - The `subagent` tool returns at once and continues in the background. Interrupting the parent
+    right after a dispatch therefore no longer stops the child, and the dispatch is recorded.
+
+The newer pair stays red until those are resolved. The rehearsal does not cover the browser
+interface, desktop builds, Windows or macOS.
+
 ### Git install and update transport
 
 From OpenChamber 2.8.2, the host intentionally accepts private and loopback Git

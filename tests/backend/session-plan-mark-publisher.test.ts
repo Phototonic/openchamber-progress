@@ -16,6 +16,7 @@ import { MARK_OVER_CAP, MARK_SCOPE, MARK_SNAPSHOTS, MARK_TIME } from '../fixture
 import { createFixtureBinding } from '../fixtures/managed.ts';
 import { SessionPlanMarkPublisher, type MarkSource } from '../../service/session-plan-mark-publisher.ts';
 import { SessionPlanMarkSource } from '../../service/session-plan-mark-source.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 const saved = { saved: true } as const;
 function heldReply() {
@@ -286,7 +287,7 @@ test('201 committed sessions coalesce through the SDK at 60 changed writes/rolli
   const manifestPath = findPackageJSON(pathToFileURL(moduleFile).href, import.meta.url);
   assert.ok(manifestPath);
   const hostPackage = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(hostPackage.version, MINIMUM_HOST);
+  assert.equal(hostPackage.version, expectedHost());
   const [{ createGuestMarks }, { createServiceHostApi }] = await Promise.all([
     import(pathToFileURL(path.join(hostPath, 'marks.js')).href),
     import(pathToFileURL(path.join(hostPath, 'service-host-api.js')).href),
