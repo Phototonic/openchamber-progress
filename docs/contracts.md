@@ -1364,7 +1364,7 @@ turn the refusal into a version-check failure or a coverage gap.
   same order on both routes; the command's own order is not used. The time is
   the newest modification time of the change's folder, of its `specs/`, of the
   first 20 folders directly in that by name, and of the regular files directly
-  in each of these. Files elsewhere below it, links and files with a second name
+  in each of these (in a `specs/` with over 50 entries, of the ones listed). Files elsewhere below it, links and files with a second name
   do not count, no file is opened for it, and at most 50 entries of a folder are
   listed (`tasks.md`, `proposal.md`, `design.md` and a spec folder's `spec.md`
   are looked at even in a fuller one). Times are compared by the minute, so the changes of a

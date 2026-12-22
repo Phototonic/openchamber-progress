@@ -725,7 +725,7 @@ const SPEC_FOLDERS = 20;
 async function workedOn(root: ConfinedRoot, name: string): Promise<number | null> {
   const folder = `changes/${name}`, newest = await root.modifiedAt(folder, WORK_FILES);
   if (newest === null) return null;
-  const specs = await root.list(`${folder}/specs`);
+  const specs = await root.list(`${folder}/specs`, OPENSPEC_LIMITS.workedOnEntries);
   if (specs.state !== 'listed') return newest;
   const inside = specs.entries.filter(entry => entry.kind === 'directory').map(entry => entry.name).sort(byCodeUnit).slice(0, SPEC_FOLDERS);
   let time = Math.max(newest, await root.modifiedAt(`${folder}/specs`) ?? 0);

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createConfinedReader } from '../../service/openspec-root.ts';
 import {
   LIST_CURSOR_MAX, createFileRoute, fileRoute, headingsAt, isListCursor, parseTaskFile, parseTaskItems, parseTasks,
+  recentPage,
 } from '../../service/openspec-files.ts';
 import {
   OPENSPEC_LIMITS, TESTED_RELEASES, TEXT_CAPS, findForbiddenKeys, isChangeIdentity, stageOf,
@@ -793,6 +794,18 @@ test('the change last worked on is listed first: the newest of its folder, its s
   utimesSync(path.join(dir, 'openspec/changes/h-deeper/specs/export'), PAST, PAST);
   const root = await open(dir);
   assert.deepEqual(namesOf(await fileRoute.listChanges(root, { archived: false, cursor: null })), ['f-spec', 'g-spec-folder', 'e-tasks', 'd-folder', 'b-tie', 'c-tie', 'a-old', 'h-deeper']);
+});
+
+test('no more than fifty entries of a change\'s specs are listed to tell when it was worked on', async () => {
+  const dir = project(changeFiles('many', Object.assign({ 'proposal.md': 'x\n' }, ...Array.from({ length: 60 }, (_, i) => ({ [`specs/s${i}/spec.md`]: 'x\n' })))));
+  const real = await open(dir), specs = 'changes/many/specs';
+  const bounded = await real.list(specs, 50), whole = await real.list(specs);
+  assert.ok(bounded.state === 'listed' && bounded.entries.length === 50 && !bounded.complete);
+  assert.ok(whole.state === 'listed' && whole.entries.length === 60 && whole.complete);
+  const asked: (number | undefined)[] = [];
+  const root: ConfinedRoot = Object.create(real, { list: { value: (relative: string, entries?: number) => { if (relative === specs) asked.push(entries); return real.list(relative, entries); } } });
+  await recentPage(root, ['many'], null);
+  assert.deepEqual(asked, [50]);
 });
 
 test('a time in the future counts as now, and one that cannot be told puts the change last without failing the list', async () => {
