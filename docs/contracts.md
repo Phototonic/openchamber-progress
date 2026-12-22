@@ -132,8 +132,7 @@ Setup and the loaded tool report their respective package versions; `/health`
 Canonical DTO: `shared/progress.ts` (protocolVersion=2, schemaVersion=2).
 Changes to shared contract files (`shared/progress.ts`, `docs/contracts.md`) require
 an announced contract revision before consumers update; consumers must switch
-sequentially. The old `shared/contract.ts` ProbeRead is historical fixture code,
-never a production fallback.
+sequentially.
 
 ## Plan activity (additive revision 1)
 
@@ -157,7 +156,7 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The package requires **OpenChamber >=2.8.2** and is built against SDK **2.8.2**
+The package requires **OpenChamber >=2.8.2** and is built against SDK **2.9.0**
 (this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
 rather than installing with omitted contributions. This floor does not certify
 every newer host or mobile/Electron configuration.
@@ -933,7 +932,7 @@ host lookup ignoring cancellation cannot start another hop or later inject its
 retired result. Its outstanding call can temporarily suppress further recovery.
 The request-scoped deadline timer is cleared after use; no background poller exists.
 
-OpenCode **2.2.2** scripted-provider integration with the unchanged **2.1.4**
+OpenCode **2.2.2** scripted-provider integration with the then-current **2.1.4**
 plugin/client adapter verifies source-built and emitted-companion production recovery at
 the actual outgoing boundary, not model compliance or desktop-native behavior.
 Earlier2.1.4 integration evidence remains historical, not freshly recertified.
@@ -1071,6 +1070,7 @@ Fixed in `shared/openspec.ts`:
 | Name limits | directory 4,096 characters, relative path 1,024, folder entry name 255 |
 | Gaps listed on one summary | 4 (the last stands for the rest) |
 | Command | 10 s deadline, 4 MiB output, 2 at once across all roots |
+| Files a command reads by itself | each settings file 262,144 bytes; the files of one change 32 MiB together |
 | Request | 15 s |
 
 A task row uses `textTruncated` for a length cut and the optional boolean `lossy`
@@ -1083,7 +1083,10 @@ A reply is assembled up to the budget in a fixed order; what does not fit is
 left out, shortened text is marked, and the reply is marked incomplete with
 `budget-reached` and, where one exists, a continuation. A large change is never
 refused as too large. The request ends on its own timer, not on the command's
-exit, and returns what it has with `request-timed-out`. Reads happen only when
+exit, and returns what it has with `request-timed-out`. A page of changes the
+timer cut continues after the last change it dealt with, so a continuation
+always moves forward; a page that got to no change has no continuation and is
+only incomplete. Reads happen only when
 the reader opens a list or a change or refreshes; no timer, watcher or polling
 exists for OpenSpec and the plan views' idle traffic is unchanged.
 
@@ -1234,8 +1237,13 @@ turn the refusal into a version-check failure or a coverage gap.
   facts are shown, because the file route cannot see a user-level schema
   override. A command that was used and failed stays `command`, with its reason
   in `completeness`; it is never replaced by a file reading presented as
-  complete. A file route reply for an untested or mismatched release may carry
-  the plain version that was found.
+  complete. A command that was not started because the check below refused the
+  root's files, or the files of the one change asked for, is told the same way:
+  `command`, `limitedToDefaultSchema` true and the reason. On a page of the
+  command route a single change read from files (a name outside the pattern, or
+  a change the check refused) does not limit the page: a refused change names
+  its file and reason in its own gaps. A file route reply for an untested or
+  mismatched release may carry the plain version that was found.
 - **File route.** Default schema only (`spec-driven`: `proposal.md`,
   `specs/**/*.md` after proposal, `design.md` after proposal, `tasks.md` after
   specs and design; apply requires tasks and tracks `tasks.md`). It reads two
@@ -1273,6 +1281,8 @@ turn the refusal into a version-check failure or a coverage gap.
   the last entry name, for the active and the archived list); the command route's
   are `c1.` plus the same; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
+  file listing shown because the root's files were refused continues in the
+  command's form, and the next page makes the check again. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
@@ -1312,6 +1322,40 @@ through the same no-link read under a base the caller names: a package manifest
 an executable, and the worktree's `.git` file (at most 4 KiB), used only to
 exclude a linked worktree's common checkout from the search path. None of them is
 returned to a reader.
+
+**Files the command reads by itself.** The command opens some files without going
+through the confined reader. Before a command that reads a root is started
+(`list`, `status` and `instructions apply`, for a worktree or a store), the
+service looks at those files through the confined reader, without opening them,
+and holds them to its own rules:
+
+- *For the root:* `config.yaml` and `config.yml`, every
+  `schemas/<name>/schema.yaml` and, for a store, `.openspec-store/store.yaml`
+  beside its `openspec` folder. Each is absent or a regular file with a single
+  hard link, no link on the way to it, within 262,144 bytes. Which schema a root
+  uses is written in YAML the service does not parse, so every project schema
+  has to pass. Otherwise no command that reads the root is started, and its
+  changes are shown from files.
+- *For a change:* its `.openspec.yaml` (also in a folder below it) by the same
+  rule; `tasks.md` and the Markdown files in `specs` other than `spec.md` as
+  regular files with a single hard link; the `specs` folder not a link; and all
+  its files within 32 MiB together. The walk is the
+  reader's own (2,000 entries, depth 8); a change it could not walk whole, or
+  that holds a name the service cannot address, is refused. A refused change is
+  read from files, and no command is started for it.
+
+`list` and `status --all` read every change, so they are used only when every
+change passes and none holds another link, such as one in the place of `design.md`
+(the command may refuse such a link and fail as a whole). Otherwise the names come from the service's own listing and each
+change of the page is read with `status --change` and `instructions apply`, so one
+change never costs the others the command. The reasons are the existing ones
+(`file-linked`, `file-oversized`, `file-unreadable`, `path-refused`,
+`bound-reached`). `version` and `store list` read no root and are not checked.
+
+This protects against the content of a repository. It does not protect against a
+local process that changes a file between the check and the command's own read.
+Files outside the root are not checked: the user's own OpenSpec configuration and
+schemas, and another registered store the root's configuration names.
 
 ### Command route: permission and enforcement
 
@@ -1507,7 +1551,8 @@ that parsed (an error entry or error object included) are final and never
 retried, and the second start is never retried. The retry runs inside the same
 per-command deadline, output limit and request timer (an ended request starts
 nothing), and the first attempt's output is already gone, so the reply budget is
-unchanged. A read therefore starts exactly the commands of its plan when nothing
+unchanged. A page of changes reads two changes at a time, in a fixed order. A read
+therefore starts exactly the commands of its plan when nothing
 fails; a failure that persists is `command-failed` after two starts of that one
 command. The public reply is the same either way. The reason behind a
 `command-failed` (exit status, time taken, size of the output, never its text) is
@@ -2736,7 +2781,17 @@ Before configuration it keeps only dormant boundary-driven registration, with no
 Store, capture, delegation observation or verified guidance. Concurrent eligible
 context/report boundaries coalesce initialization. A runtime pins its verified
 selection; changed/disappeared identity retires it rather than selecting another
-Store. Disposal retires authority synchronously before awaiting hook teardown;
+Store. Every report, status read and recorded host event reads that selection again
+first; events and calls the companion never records are dropped before the read.
+Retirement needs a read that finished and proved the selection changed, removed
+(including a path missing part-way through the read) or invalid. A read the system
+refused for now (`EMFILE`, `ENFILE`, `EIO`, `EAGAIN`, `EBUSY`, and on Windows
+`EPERM`/`EACCES`, which it also reports for a file being replaced or held open)
+proves neither: that call is refused and writes nothing, a report returns `busy`,
+advisory guidance is withheld as if capture were off, and a later call verifies
+again. A recordable event refused this way is disclosed as capture loss once the
+selection is verified. Any other failure retires. A failure while the companion is
+still verifying and registering its selection ends that load. Disposal retires authority synchronously before awaiting hook teardown;
 held initialization and reports recheck authority before publishing a load or
 appending report/capture data. This preserves fixed report failures, not graceful
 session cancellation. Restricted effective tools remain restricted.
@@ -3031,8 +3086,13 @@ or imply execution enforcement. This is guidance, not a new data contract.
 - stage: upload/chunk/items, max50 items per chunk, chunk0..31. Durable chunks
   alone do NOT publish a plan or alter its revision. A closed plan requires
   coordinator reopen=true on staging AND commit; staging itself keeps it closed.
+  Chunks staged at an earlier revision can never be committed and are removed, as is
+  an upload for a plan never created that got no new chunk for at least 30 days. A
+  commit then answers `stage-incomplete`; a retried stage returns its original receipt.
 - commit: upload/chunks/title?/reopen?; requires all numbered chunks and rev;
   publishes the complete new/revised structure atomically. New plan needs title.
+  The same transaction removes the chunks; an identical retry returns the original
+  receipt. A refused commit leaves every chunk in place.
 - link: child/assign item IDs; empty assign unlinks. Parent structure/finish only;
   children may change assigned tasks only. Relays explicitly name attributed child.
 - bind: source path/confirm?; source path stays bound across directory moves.
@@ -3575,17 +3635,32 @@ budget). Each attempt still admits at most 2,000 records/64 calls/10 seconds.
 A page interrupted by the budget retains its cursor, so continuation deduplicates
 the accepted prefix without dropping the unconsumed tail. Skipped or out-of-scope
 metadata leaves coverage partial while recovery advances to later pages and parents.
+Recovered sessions are published at most 25 to a transaction, each of which checks
+the claim, capture generation and binding under its own write lock before writing;
+the host's event loop runs between them. Stopping between batches writes nothing
+more and saves no continuation past an unpublished session, so a retry reaches it.
 Once the remaining work is exhausted, an explicit retry can revisit gaps from the
 root. A pending root from another location retains its request while other roots
 take their turns. Only an offered explicit token
 advances partial/failed history. A local producer lease fences abandoned claims;
 its 10-second takeover threshold is queue ownership, not model liveness or a
-Running-state expiry. Unresolved retained runs get one metadata recovery attempt
+Running-state expiry. Its owner checks the lease about every three seconds and
+renews it once it is four seconds old, so one whole missed check still leaves it
+current; a check with nothing to renew, claim or take over takes no write lock.
+Unresolved retained runs get one metadata recovery attempt
 per producer generation. Recovered native idle/outcome cannot identify an unseen
 resumed execution: ambiguous evidence is a separate historical session observation,
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+Capture loss means a host event or hook could not be recorded. A Store lock that
+refuses recovery-queue maintenance or publication missed no event: it records no
+loss, keeps the current observation and is retried on a later check, which also
+ends a claim whose last write was refused. A lock that refuses an event or hook
+write does record loss. When the lock refuses that record too, the owner keeps it
+and writes it before its next observation, so the gap is delayed, never dropped,
+while that owner lives.
 
 ## Task discovery origins
 

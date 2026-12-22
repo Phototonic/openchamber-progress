@@ -1062,10 +1062,22 @@ function refreshGapOutcome(db:DatabaseSync,r:StoredRunRow,e:ExecutionObservation
   if(old?.state!=='running')db.prepare('DELETE FROM runs_recovery_work WHERE source=? AND root=?').run(r.source,r.parentSessionId);
   db.prepare("UPDATE runs_rows SET payload=json_set(payload,'$._refresh',json(?)) WHERE id=?").run(marker,r.id);bump(db);
 }
+/** Another producer takes over after 10 s without a renewal. The owner renews from
+ * 4 s: with a 3 s tick the lease is still current when one whole tick is missed. */
+const LEASE_TAKEOVER_MS=10_000,LEASE_RENEW_MS=4_000;
+const recoveryLease=(db:DatabaseSync,source:string,directory:string)=>db.prepare('SELECT producer,at FROM runs_recovery_lease WHERE source=? AND location=?').get(source,hash(directory));
+/** Read only: false proves this producer has nothing to write on this tick. */
+export function recoveryMaintenanceDue(db:DatabaseSync,source:string,directory:string,producer:string,now:number):boolean {
+  if(!runControl(db).enabled)return false;
+  const lease=recoveryLease(db,source,directory);if(!lease)return true;
+  const age=now-Number(lease.at);
+  // A lease stamped ahead of a corrected clock is the owner's to repair.
+  return lease.producer===producer?age<0||age>=LEASE_RENEW_MS:age>=LEASE_TAKEOVER_MS;
+}
 export function recoveryMaintenance(db:DatabaseSync,source:string,directory:string,producer:string,now:number) {
-  if(!runControl(db).enabled)return;
-  const location=hash(directory),lease=db.prepare('SELECT producer,at FROM runs_recovery_lease WHERE source=? AND location=?').get(source,location);
-  if(lease&&lease.producer!==producer&&now-Number(lease.at)<10000)return;
+  // Decided again under the write lock: another producer may have moved first.
+  if(!recoveryMaintenanceDue(db,source,directory,producer,now))return;
+  const location=hash(directory),lease=recoveryLease(db,source,directory);
   if(!lease&&!capacity(db))return;
   if(!lease||lease.producer!==producer) {
     db.prepare("UPDATE runs_jobs SET state='partial',claim=NULL,reason='capture-unavailable',token=? WHERE source=? AND state='running' AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)").run(randomUUID(),source,source,directory);
@@ -1105,8 +1117,14 @@ export function recoveryAlive(db:DatabaseSync,j:RecoveryJob) {
   const c=runControl(db);return c.enabled&&c.generation===j.generation&&!!db.prepare("SELECT 1 FROM runs_jobs WHERE source=? AND root=? AND request_id=? AND claim=? AND state='running'").get(j.source,j.root,j.requestId,j.claim);
 }
 export interface HistoricalSession { id:string; parent:string; agent:string|null; title:string|null; createdAt:number; updatedAt:number; idleAt:number|null; outcome:'succeeded'|'failed'|'interrupted'|null }
-export function publishHistory(db:DatabaseSync,j:RecoveryJob,s:HistoricalSession) {
-  if(!recoveryAlive(db,j))return;
+/** One batch under one write lock. False means the claim or the caller's authority
+ * ended before this batch, which then wrote nothing. */
+export function publishHistory(db:DatabaseSync,j:RecoveryJob,sessions:HistoricalSession[],authorized:()=>boolean) {
+  if(!recoveryAlive(db,j)||!authorized())return false;
+  for(const s of sessions)publishSession(db,j,s);
+  return true;
+}
+function publishSession(db:DatabaseSync,j:RecoveryJob,s:HistoricalSession) {
   need(identifier(s.id)&&identifier(s.parent)&&integer(s.createdAt)&&integer(s.updatedAt)&&(s.idleAt===null||integer(s.idleAt)));
   const recorded=db.prepare('SELECT payload FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL ORDER BY at DESC LIMIT 2').all(j.source,s.id).map(v=>row(v.payload));
   if(recorded.length){

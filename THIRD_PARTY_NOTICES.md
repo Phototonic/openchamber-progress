@@ -7,11 +7,11 @@ distributions. It inventories code actually bundled, not every development depen
 
 | Bundled package | Version | Where its code is included |
 | --- | --- | --- |
-| @openchamber/sdk | 2.8.2 | Three guest views and host service |
+| @openchamber/sdk | 2.9.0 | Three guest views and host service |
 | zod | 4.6.7 | Host service |
-| @opencode/plugin | 2.1.4 | Companion |
-| @opencode/schema | 2.1.4 | Companion |
-| effect | 4.0.1 | Companion |
+| @opencode/plugin | 2.4.5 | Companion |
+| @opencode/schema | 2.4.5 | Companion |
+| effect | 4.1.0 | Companion |
 | markdown-it | 15.0.3 | Sidebar and board document preview |
 | entities, linkify-it, mdurl, punycode.js, uc.micro | 8.1.0, 6.1.0, 2.1.0, 2.3.1, 3.0.0 | Markdown parser dependencies |
 
@@ -19,10 +19,10 @@ The extension includes the service, guests, companion and setup. The companion
 installer includes the companion and setup; setup itself has no bundled vendor code.
 Both distributions carry this complete notice file so that credits are not lost.
 
-## @openchamber/sdk 2.8.2 — MIT
+## @openchamber/sdk 2.9.0 — MIT
 
 Source: https://github.com/openchamber/openchamber/tree/main/packages/sdk
-Notice: the installed 2.8.2 package's `LICENSE`.
+Notice: the installed 2.9.0 package's `LICENSE`.
 
 ```text
 MIT License
@@ -123,12 +123,12 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## @opencode/plugin and @opencode/schema 2.1.4 — MIT
+## @opencode/plugin and @opencode/schema 2.4.5 — MIT
 
 Both installed packages declare MIT but omit a packaged LICENSE file. Their
-upstream version `v2.1.4` resolves to commit
-`68bc26b7da1990ce10ffecfbc1e09eb13aa5d824`; the following root grant applies to both.
-Source: https://github.com/anomalyco/opencode/blob/68bc26b7da1990ce10ffecfbc1e09eb13aa5d824/LICENSE
+upstream version `v2.4.5` resolves to commit
+`891bb1ba27226896e237752663fa4d9e5067ed1d`; the following root grant applies to both.
+Source: https://github.com/anomalyco/opencode/blob/891bb1ba27226896e237752663fa4d9e5067ed1d/LICENSE
 
 ```text
 MIT License
@@ -154,10 +154,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## effect 4.0.1 — MIT, with cookie-source credits below
+## effect 4.1.0 — MIT, with cookie-source credits below
 
 Source: https://github.com/Effect-TS/effect
-Notice: the installed 4.0.1 package's `LICENSE`.
+Notice: the installed 4.1.0 package's `LICENSE`.
 
 ```text
 MIT License

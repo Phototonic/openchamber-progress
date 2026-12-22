@@ -834,6 +834,7 @@ this section records who owns what.
 | --- | --- | --- |
 | `service/openspec-root.ts`, the **confined reader** | Validating a named directory, requiring a real `openspec` folder directly inside it, and every read, listing and walk below it; the bounded no-link reads the command route needs outside a root; root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
 | `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents and the pure task and heading parser (also applied by the facade to the command's tasks) | Import a file-system or process module (a source scan in its test keeps it so); write |
+| `service/openspec-precheck.ts`, the **check before a command** | Deciding whether the files a command reads by itself, for a root and for one change, are ones the service would read | Open a file; import a file-system, path or process module; decide the route |
 | `service/openspec-resolve.ts`, **command resolution** | Deciding which program file would be started and in which form, or a fixed refusal | Start anything; open a file except through the confined reader's bounded read |
 | `service/openspec-runfolder.ts`, **run folders** | Creating, validating and removing the runtime folder, its `runs` parent and each run folder with its link; clearing leftovers | Start anything; remove recursively (its file-system interface has no tree removal and a source scan asserts it) |
 | `service/openspec-cli.ts`, the **command runner** | Starting and stopping the command, the environment, version verdicts, and mapping replies after checking every reported path. The only module that refers to a process-starting interface | Open a file itself; receive an archived name; use a shell |
@@ -866,6 +867,21 @@ starts nothing.
   and shows file facts beside it as limited to the default schema, never as a
   complete reading. Without a command route (`command-disabled`) the file route
   answers and stores are unavailable.
+- **Check before a command.** After the route is chosen and before the first
+  command that reads the root, the facade checks the files that command reads by
+  itself (the rules are in
+  [the contract guide](contracts.md#confinement)). A list checks the root and
+  then every change; a single change checks the root and that change only, so it
+  is never held back by another one. When every change passes, a page is `list`,
+  `status --all` and one `instructions apply` per change. When one does not, or
+  holds a link the command may refuse, the page takes its names from the service's
+  own listing and runs `status --change` and `instructions apply` per change; the
+  refused change is read through the files with the reason among its gaps. A
+  refusal of the root shows the whole list from files, under `c1.` continuations,
+  so that every change stays reachable and each page makes the check again. The
+  check looks at entries and does not open them, stops with the request's timer
+  and is made once per request: a local process that swaps a file after it is
+  outside what it protects against.
 - **Version probe memory.** Requests share an in-flight check of the same
   installation. A final exit or start failure, command timeout, output
   overflow or unusable reply is remembered for 30 seconds in the existing
@@ -877,7 +893,9 @@ starts nothing.
 - **Concurrency.** With a command route, one read per root runs at a time: an
   identical request joins it, a different one is refused `busy`. A stale token
   never waits for a valid one. Worktree document reads are file reads and take no
-  slot. At most two commands run at once across all roots.
+  slot. At most two commands run at once across all roots. A list page reads two
+  changes at a time and takes their rows in the page's order; both have ended
+  before a conflict is answered.
 - **Mapping.** Counts come from the apply reply's `progress`, never from the
   number of listed tasks; headings come from the file route's parser applied to
   each tracked task file, read through a view of the confined reader that can
@@ -912,8 +930,10 @@ starts nothing.
   includes requirements dropped from the retained apply-requires list. Task
   rows keep their own source paths even if task-file entries are omitted.
 - **Timer.** A request that runs out of time returns what it has, marked
-  `request-timed-out`; a command is not started once the timer has ended. The
-  request's timer is handed to the probe and the store list as an abort signal.
+  `request-timed-out`. A list page that dealt with at least one change continues
+  after the last of them; with none there is no continuation, because the same
+  one would lead to the same place. A command is not started once the timer has
+  ended. The request's timer is handed to the probe and the store list as an abort signal.
   It detaches that request from a shared version probe without disturbing other
   waiters; the probe keeps its own command deadline. A command owned by an
   ended request is stopped and its slot freed.
@@ -1007,6 +1027,29 @@ and opening is a remaining race. When `taskkill` is unusable, a process started
 by a stopped command may outlive it. A native launcher that starts another
 program cannot be told from the command; what covers it is the working-directory
 rule, the fixed arguments and the process-group or tree stop, not the form check.
+
+## Directory-filtered plan reads
+
+Plan lists and the OpenSpec plan lookup select a plan by its own directory or by the
+recorded directory of its coordinator, a linked session or a session credited with
+a contribution, always within the plan's source. The filter starts from each plan's
+own sessions and looks each one up by primary key. It must not start from the
+sessions recorded in the directory: that costs plans × sessions × contributions on
+a query every open view repeats. `tests/backend/plan-directory-filter.test.ts`
+checks results against a plain reference and the SQLite query plan, not wall time.
+
+## Staged upload retention
+
+A commit needs every chunk staged at the plan's current revision, so a chunk staged
+at an earlier one is dead. Each accepted report deletes its own plan's dead chunks
+(a commit's own included) and examines at most 32 others from a random place in the
+table, deleting those whose plan has moved on. Chunks at the current revision stay.
+
+Only an upload whose plan was never created is dated, because chunks have no time:
+it goes once the first report accepted after the plan's last stage receipt is 30
+days old. Stage and delegation receipts name a revision they did not create and do
+not count. The lookup is bounded; without an answer the upload stays. There is no
+timer, no work on reads and no schema change. See `shared/staged-uploads.ts`.
 
 ## Receipt lookup index
 
@@ -1590,7 +1633,8 @@ unlinked/restricted child, finished-only work, failed/empty compaction, disable,
 archive/delete before delivery, and real native plugin reload. No observer emits
 recovery in regression mode; the provider does not choose or execute report tools.
 
-The plugin/client adapter remains pinned **2.1.4**, separate from the host pin.
+That adapter was plugin/client **2.1.4**; the build now pins `@opencode/plugin`
+**2.4.5**, separate from the host pin.
 Source-built and verbatim emitted-companion native runs pass all21 existing
 resume scenarios, including `unique-current-r2` and one-shot consumption. Focused
 A2 activation also passes on2.2.2. Local evidence is under

@@ -41,17 +41,16 @@
     "package": "bun run build:all && node --experimental-strip-types scripts/package.ts",
     "verify:package": "bun run build:all && node --experimental-strip-types scripts/verify-package.ts",
     "bundle:guest": "openchamber-guest-bundle",
-    "prepare:probe": "bun run build:all && bun scripts/prepare-probe.ts",
     "setup": "bun run build:all && node build/setup/main.js",
     "check": "bun run build:all && bun run typecheck && node --experimental-strip-types --test tests/backend/*.test.ts && node --experimental-strip-types scripts/package.ts && node --experimental-strip-types scripts/verify-package.ts"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.8.2",
-    "@opencode/plugin": "2.1.4",
+    "@openchamber/sdk": "2.9.0",
+    "@opencode/plugin": "2.4.5",
     "markdown-it": "15.0.3"
   },
   "overrides": {
-    "gaxios": "7.3.1",
+    "cross-spawn": "7.1.2",
     "glob": "13.0.7"
   },
   "devDependencies": {

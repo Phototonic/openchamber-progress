@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { readBinding, verifyStore, type Binding } from '../shared/binding.ts';
 import { readManagedBinding, managedSourceRoots } from '../shared/managed-binding.ts';
+import { transientReadError } from '../shared/platform.ts';
 import { RELEASE } from '../shared/release.ts';
 import { Store, storageError, canonical } from '../shared/store.ts';
 import { parseReportRequest, REPORT_SCHEMA, ProgressError, requireProgress as need, type Actor, type DocumentRef } from '../shared/progress.ts';
@@ -44,7 +45,12 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
   function guard() {
     need(alive()&&active&&store,'storage');
     try { need(canonical(read())===canonical(b),'binding'); }
-    catch(e) { retired=true;abort.abort();void cleanup();throw e; }
+    catch(e) {
+      // A read the system refused proves nothing either way: refuse this call only.
+      // Everything else read the binding and found it changed, removed or invalid.
+      if(transientReadError(e))throw new ProgressError('busy');
+      retired=true;abort.abort();void cleanup();throw e;
+    }
   }
   function authorized() { try{guard();return true;}catch{return false;} }
   async function readDetail(current: Store, source: string, plan: string, page: number) {
