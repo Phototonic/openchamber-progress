@@ -245,7 +245,8 @@ test('review terminal ownership follows native sequence and never falls back on 
     const next={...key,message:'next-message',call:'next-call'};
     f.store.beforeRun(next,f.actor(),'subagent',{},4000);f.store.afterRun(next,0,f.actor('C1'),'returned');f.store.observeExecution({...start,id:'next-start',sequence:12,at:5000});
     f.store.observeExecution({...start,...event,id:'contradictory-end',state:'succeeded'});
-    const result=read(f);assert.equal(result.counts.running,2);assert.equal(result.counts.succeeded,0);
+    const result=read(f);assert.equal(result.counts.running,1,'one child, whose newer run stands for it');assert.equal(result.counts.succeeded,0);
+    assert.deepEqual(result.data.map((r:RunRow)=>[r.dispatch!.callId,r.ran.state,r.superseded]),[['next-call','running',false],['call','running',true]]);
     assert.ok(result.data.every((r:RunRow)=>r.ran.endedAt===null));assert.equal(result.capture.loss,true);
     assert.equal(result.availability,'ready');assert.equal(result.capture.enabled,true);
   });

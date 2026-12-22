@@ -49,6 +49,9 @@ export interface StoredRunRow {
 export interface RunRow extends StoredRunRow {
   /** Read-only winner across the retained root scope, before view/page filtering. */
   latestForChild:boolean;
+  /** Read-only: an open run whose end was never recorded and that a later record of the same child
+   * session replaces. Its stored state is unchanged, but it is not running and is in no state count. */
+  superseded:boolean;
 }
 export type RecoveryState = 'not-requested'|'pending'|'running'|'complete'|'partial'|'failed'|'unavailable';
 export interface RunRead {

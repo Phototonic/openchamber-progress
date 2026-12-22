@@ -25,7 +25,7 @@ const COPY = {
     turnFailed: 'Turn failed', turnEnded: 'Turn ended', finished: 'Finished', failed: 'Failed',
     failure: (code: string) => `Failed: ${code}`, interrupted: (reason: string) => `Interrupted: ${reason}`,
     updated: 'last updated ', started: 'started ', dispatched: 'request sent ', idle: 'Idle now; outcome unknown', running: 'Running', outcome: 'Outcome unknown',
-    pending: 'Launch requested; not confirmed yet', dispatchFailed: 'Launch request failed before a run was confirmed', unconfirmed: 'Not confirmed by the host', noOutcome: 'Outcome unknown',
+    replaced: 'Replaced by a newer record', pending: 'Launch requested; not confirmed yet', dispatchFailed: 'Launch request failed before a run was confirmed', unconfirmed: 'Not confirmed by the host', noOutcome: 'Outcome unknown',
     unavailable: 'Current activity unavailable', subagent: 'Sub-agent',
     summary: { waiting: n => `${n} waiting for you`, running: n => `${n} running`, finished: n => `${n} finished`, failed: n => `${n} failed`, interrupted: n => `${n} interrupted`, unknown: n => `${n} unknown` },
   },
@@ -35,7 +35,7 @@ const COPY = {
     turnFailed: 'Ход завершился с ошибкой', turnEnded: 'Ход завершён', finished: 'Завершён', failed: 'Ошибка',
     failure: (code: string) => `Ошибка: ${code}`, interrupted: (reason: string) => `Прерван: ${reason}`,
     updated: 'обновлён ', started: 'начат ', dispatched: 'запрос отправлен ', idle: 'Сейчас бездействует; результат неизвестен', running: 'Выполняется', outcome: 'Результат неизвестен',
-    pending: 'Запуск запрошен; ещё не подтверждён', dispatchFailed: 'Ошибка запроса до подтверждения запуска', unconfirmed: 'Не подтверждён хостом', noOutcome: 'Результат неизвестен',
+    replaced: 'Заменён более новой записью', pending: 'Запуск запрошен; ещё не подтверждён', dispatchFailed: 'Ошибка запроса до подтверждения запуска', unconfirmed: 'Не подтверждён хостом', noOutcome: 'Результат неизвестен',
     unavailable: 'Текущая активность недоступна', subagent: 'Субагент',
     summary: {
       waiting: (n, count, partial) => `${n} ${russianCountWord(count, partial, 'ждёт вас', 'ждут вас', 'ждут вас')}`,
@@ -52,7 +52,7 @@ const COPY = {
     turnFailed: '轮次失败', turnEnded: '轮次结束', finished: '已结束', failed: '失败',
     failure: (code: string) => `失败：${code}`, interrupted: (reason: string) => `已中断：${reason}`,
     updated: '上次更新于 ', started: '开始于 ', dispatched: '请求发送于 ', idle: '当前空闲，结果未知', running: '运行中', outcome: '结果未知',
-    pending: '已请求启动，尚未确认', dispatchFailed: '运行确认前启动请求失败', unconfirmed: '宿主尚未确认', noOutcome: '结果未知',
+    replaced: '已由较新的记录取代', pending: '已请求启动，尚未确认', dispatchFailed: '运行确认前启动请求失败', unconfirmed: '宿主尚未确认', noOutcome: '结果未知',
     unavailable: '当前活动不可用', subagent: '子智能体',
     summary: { waiting: n => `${n} 个等待你处理`, running: n => `${n} 个运行中`, finished: n => `${n} 个已结束`, failed: n => `${n} 个失败`, interrupted: n => `${n} 个已中断`, unknown: n => `${n} 个结果未知` },
   },
@@ -60,7 +60,7 @@ const COPY = {
   reasons: Record<NonNullable<RunRow['ran']['interruptionReason']>, string>; activity: Record<ObservedRow['activity'], string>;
   turnFailed: string; turnEnded: string; finished: string; failed: string; failure: (code: string) => string; interrupted: (reason: string) => string;
   updated: string; started: string; dispatched: string; idle: string; running: string; outcome: string;
-  pending: string; dispatchFailed: string; unconfirmed: string; noOutcome: string; unavailable: string; subagent: string;
+  replaced: string; pending: string; dispatchFailed: string; unconfirmed: string; noOutcome: string; unavailable: string; subagent: string;
   summary: Record<SummaryPart['kind'], (number: string, count: number, partial: boolean) => string>;
 }>;
 
@@ -76,9 +76,9 @@ export type RanKind = 'active' | 'waiting' | 'idle' | 'finished' | 'failed' | 'i
 /**
  * The one state chip a sub-agent card shows (presentation only; never a count, rank or selection
  * input). Language-neutral: the view words it. A pending, unconfirmed or failed launch shares the
- * `unknown` kind with an unknown outcome, so only the chip tells them apart.
+ * `unknown` kind with an unknown outcome, and so does a replaced run, so only the chip tells them apart.
  */
-export type SubagentChip = 'waiting' | 'running' | 'failed' | 'interrupted' | 'finished' | 'idle' | 'unconfirmed' | 'unknown';
+export type SubagentChip = 'waiting' | 'running' | 'failed' | 'interrupted' | 'finished' | 'idle' | 'unconfirmed' | 'replaced' | 'unknown';
 /** What a Ran time is: a proven start, a launch request, a recorded end or a last update. */
 export type RanTimeKind = 'start' | 'request' | 'end' | 'update';
 export interface Ran {
@@ -213,6 +213,8 @@ export function ranOf(row: RunRow, host: ObservedRow | null, evidence: { idleAft
   // Open run (or no outcome yet): the host's current activity may say more, never less.
   const o = host ? observe(host) : null;
   const started = r.startedAt !== null ? { at: r.startedAt, prefix: c.started, kind: 'start' as const } : row.dispatch ? { at: row.dispatch.at, prefix: c.dispatched, kind: 'request' as const } : null;
+  // Its end was never recorded and a later record of the same child stands for it: not live, no outcome claimed.
+  if (r.state === 'running' && row.superseded) return { kind: 'unknown', chip: 'replaced', label: c.replaced, time: started, duration: null, source };
   if (o?.kind === 'waiting') return { kind: 'waiting', chip: 'waiting', label: observationLabel(host!, language), time: started, duration: null, source: 'host' };
   if (r.state === 'running') {
     // An idle/completed snapshot alone may be the cached result of the child's previous execution:
@@ -269,7 +271,10 @@ export function latestChildRuns(runRows: readonly RunRow[]): Map<string, RunRow>
   for (const [child, rows] of byChild) {
     if (rows.some(r => typeof r.latestForChild !== 'boolean')) continue;
     const marked = rows.filter(r => r.latestForChild);
-    if (marked.length !== 1 || rows.some(r => r !== marked[0] && newer(r, marked[0]) > 0)) continue;
+    if (marked.length !== 1 || marked[0].superseded) continue;
+    // A session summary outranks dispatches only where it replaced an open one, and only those that started before its end.
+    const summary = !marked[0].dispatch && rows.some(r => r.superseded) ? marked[0] : null;
+    if (rows.some(r => r !== marked[0] && !r.superseded && (summary ? (r.ran.startedAt ?? r.dispatch?.at ?? 0) > (summary.ran.endedAt ?? 0) : newer(r, marked[0]) > 0))) continue;
     latest.set(child, marked[0]);
   }
   return latest;
@@ -345,7 +350,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     // "Again" needs an idle → active change seen after the terminal fact: a still-cached Running
     // snapshot of the same execution is not a resume and is not shown or counted.
     const { ran, now } = runActivity(r, h, baselines, seq, language);
-    if (r.ran.state === 'running' && sessionId && current && isComplete(v.census) && !listed.has(sessionId)) ran.notSeen = true;
+    if (r.ran.state === 'running' && !r.superseded && sessionId && current && isComplete(v.census) && !listed.has(sessionId)) ran.notSeen = true;
     const name = r.description || (sessionId ? titles.get(sessionId) : null) || r.agent;
     const titleSuffix = !name && sessionId ? shortId(sessionId) : undefined;
     return {
@@ -379,7 +384,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
 
   const read = runs?.state === 'ready' ? runs.read : null;
   const unpagedChildren = !!read && read.counts.children > covered.size;
-  const recordedRunning = new Set(runRows.filter((r) => r.ran.state === 'running').map((r) => r.id));
+  const recordedRunning = new Set(runRows.filter((r) => r.ran.state === 'running' && !r.superseded).map((r) => r.id));
   const waiting = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'waiting');
   const activeHost = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'active' &&
     (e.runId === null ? !unpagedChildren : !recordedRunning.has(e.runId)));
