@@ -1,8 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {isolatedEnvironment} from '../fixtures/managed.ts';
 import {fixedRequestErrorCode,nativeService,NativeHarnessError,nativeHarnessCode,type Observation} from '../fixtures/windows-service-driver.ts';
+import {startedProcesses} from '../fixtures/windows-started-processes.ts';
 
 function assertTiming(...timings:unknown[]){
   for(const ms of timings)assert.ok(typeof ms==='number'&&Number.isSafeInteger(ms)&&ms>=0,'expected a non-negative millisecond count');
@@ -120,4 +123,18 @@ test('request error classifier reads only a string code on the error or its imme
   assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:{code:'ECONNRESET'}})),undefined);
   assert.equal(fixedRequestErrorCode(new Error('wrapper',{cause:new Error('nested',{cause:refused})})),undefined);
   assert.equal(fixedRequestErrorCode(new DOMException('private abort reason','AbortError')),undefined);
+});
+
+test('ending started processes never touches a process that took over an exited one\'s id',{timeout:15000},async()=>{
+  const script=['-e','setInterval(()=>{},1000)'],bystander=spawn(process.execPath,script,{stdio:'ignore'}),running=spawn(process.execPath,script,{stdio:'ignore'}),exited=spawn(process.execPath,['-e',''],{stdio:'ignore'});
+  try{
+    const processes=startedProcesses();processes.add(running);processes.add(exited);
+    await once(exited,'exit');
+    // What Windows does soon after an exit: the same id now names another process.
+    Object.defineProperty(exited,'pid',{value:bystander.pid});
+    const ended=once(running,'exit');processes.endAll();await ended;
+    assert.equal(processes.reusedIds(),1);
+    await new Promise(resolve=>setTimeout(resolve,200));
+    assert.deepEqual([bystander.exitCode,bystander.signalCode],[null,null],'the other process keeps running');
+  }finally{bystander.kill('SIGKILL');running.kill('SIGKILL');}
 });

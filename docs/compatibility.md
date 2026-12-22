@@ -884,11 +884,16 @@ prepared for the native runner; Linux checks alone do **not** establish that it
 passes or identify a reporter's particular Windows syscall failure. A passing
 run does not certify Windows desktop host installation or managed companion delivery.
 
-The intermittent Setup connection reset remains open: six dispatch runs after
-[#368](https://github.com/Phototonic/openchamber-progress/pull/368) added tracing
-did not reproduce it. The separate OpenSpec exit-1 diagnostics landed in
-[#364](https://github.com/Phototonic/openchamber-progress/pull/364) after a command
-exited 1 despite producing valid JSON; the cause is still unknown.
+The intermittent Setup connection reset and the OpenSpec command that exited 1
+after a valid or empty reply are attributed to the test job, not the product.
+When `windows-openspec` finished, it ended every process id it had ever started,
+including ids of processes that had already exited. Windows had given some of those
+ids to processes of the native files running beside it. In all ten failed runs
+examined, the failure falls within two seconds of that file finishing. The
+clean-up now goes through process handles, and the file prints `exitedIdsInUse`,
+the number of processes the old clean-up would have ended. The attribution rests
+on that timing and the matching exit code; it was not reproduced on a local
+Windows machine.
 
 The native implementation adds no separate binary or compilation requirement for
 users. It uses the existing bundled JavaScript, ordinary Windows file identity

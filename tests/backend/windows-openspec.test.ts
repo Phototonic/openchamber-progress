@@ -18,6 +18,7 @@ import {
   copyRoot, disposableEnv, installStandin, isAlive, killIfAlive, readRecords, snapshotTree, testedReleases,
   type RootCopy, type StandinInstall, type StandinVariant,
 } from './openspec-fixture.ts';
+import { startedProcesses } from '../fixtures/windows-started-processes.ts';
 
 // Native Windows proof of the OpenSpec command runner. It drives the runner directly (not the wired service) with the
 // recording stand-in in its Node-script form, laid out as a global npm installation, through the real resolver, the
@@ -64,7 +65,7 @@ async function until(check: () => boolean, ms = 20_000): Promise<boolean> {
 
 let scratchRoot: string | null = null;
 let counter = 0;
-const startedPids = new Set<number>();
+const processes = startedProcesses();
 function scratch(): string {
   if (scratchRoot === null) {
     // A fresh folder under the drive root, as the other native files do: never an existing shared temporary folder.
@@ -75,7 +76,9 @@ function scratch(): string {
   return scratchRoot;
 }
 after(() => {
-  for (const pid of startedPids) killIfAlive(pid);
+  processes.endAll();
+  // Counts only. Ending those ids instead of the handles would have hit another native file's processes.
+  if (onWindows) console.log(`OPENSPEC_NATIVE_TRACE ${JSON.stringify({ exitedIdsInUse: processes.reusedIds() })}`);
   if (scratchRoot !== null) rmSync(scratchRoot, { recursive: true, force: true });
 });
 
@@ -160,7 +163,7 @@ function rig(options: RigOptions = {}): Rig {
     if (options.shortState && isNodeProgram(program)) entry.startedIn = win.join(stateSpelling, win.relative(state, spawnOptions.cwd));
     const child = nodeSpawn(program, [...args], { ...spawnOptions, cwd: entry.startedIn });
     entry.pid = child.pid;
-    if (child.pid !== undefined) startedPids.add(child.pid);
+    processes.add(child);
     started.push(entry);
     return child as unknown as ChildLike;
   };
@@ -403,7 +406,6 @@ for (const childStdio of ['ignore', 'inherit'] as const) {
       const records = readRecords(r.record).filter(item => item.argv[0] === 'list');
       parent = records[0]!.pid;
       child = records.find(item => item.childPid !== undefined)!.childPid!;
-      startedPids.add(child);
       assert.equal(isAlive(parent), true);
       assert.equal(isAlive(child), true);
 
@@ -425,9 +427,10 @@ for (const childStdio of ['ignore', 'inherit'] as const) {
 
       assert.equal(await until(() => !isAlive(parent!)), true, 'the command process is gone');
       assert.equal(await until(() => !isAlive(child!)), true, 'the child it started is gone too');
+      child = undefined; // Its id may belong to another process from here on.
       assert.deepEqual(readdirSync(r.runsDir), [], 'the run folder was removed after the exit');
     } finally {
-      killIfAlive(parent);
+      processes.endAll();
       killIfAlive(child);
       copy.remove();
     }
