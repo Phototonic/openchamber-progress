@@ -523,6 +523,7 @@ class FakeMediaQuery extends FakeEventTarget {
 export class FakeWindow extends FakeEventTarget {
   innerWidth = 1024; innerHeight = 768; devicePixelRatio = 1;
   frameElement: unknown = null;
+  ResizeObserver: unknown = null;
   readonly #selection = new FakeSelection();
   readonly #document: FakeDocument = new FakeDocument(this);
   readonly #queries = new Map<string, FakeMediaQuery>();
@@ -578,6 +579,7 @@ export function createPage() {
     unobserve(n: FakeElement) { this.targets.delete(n); }
     disconnect() { this.targets.clear(); }
   }
+  window.ResizeObserver = ResizeObserver;
   const globals: Record<string, unknown> = {
     window, document, navigator: {}, innerWidth: window.innerWidth, innerHeight: window.innerHeight,
     addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window), dispatchEvent: window.dispatchEvent.bind(window),
