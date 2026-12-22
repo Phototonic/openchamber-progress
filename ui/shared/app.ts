@@ -61,22 +61,16 @@ import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, matchesSnapshot, withFreshRelations } from './plan-details.ts';
 
 const APP_EN = {
-  loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
-  copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
   sessionFailed: 'That session could not be opened here.',
   linkFailed: 'Could not open this link.',
   focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.`,
 };
 const APP_RU: typeof APP_EN = {
-  loading: 'Загрузка полного плана…', copying: 'Копирование…', copied: 'Markdown скопирован.',
-  copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
   sessionFailed: 'Не удалось открыть эту сессию здесь.',
   linkFailed: 'Не удалось открыть ссылку.',
   focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».`,
 };
 const APP_ZH: typeof APP_EN = {
-  loading: '正在加载完整计划…', copying: '正在复制…', copied: '已复制 Markdown。',
-  copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
   sessionFailed: '无法在此处打开该会话。',
   linkFailed: '无法打开此链接。',
   focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。`,
@@ -341,6 +335,180 @@ export interface ViewSpec<U> {
 }
 
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
+
+const PREVIEW_EN = {
+  loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
+  copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
+};
+const PREVIEW_RU: typeof PREVIEW_EN = {
+  loading: 'Загрузка полного плана…', copying: 'Копирование…', copied: 'Markdown скопирован.',
+  copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
+};
+const PREVIEW_ZH: typeof PREVIEW_EN = {
+  loading: '正在加载完整计划…', copying: '正在复制…', copied: '已复制 Markdown。',
+  copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
+};
+const PREVIEW_COPY: Record<InterfaceLanguage, typeof PREVIEW_EN> = { en: PREVIEW_EN, ru: PREVIEW_RU, 'zh-CN': PREVIEW_ZH };
+
+/** `selection`: the reading a preview belongs to. `key`: that reading at one plan revision, detail generation and capture state. */
+type PreviewBinding = { selection: string; key: string; plan: PlanView };
+/** What the summary previews need to know of the frame, and what they tell it. */
+interface SummaryPreviewDeps {
+  /** What a preview of `p`, or of the plan now read in full, is bound to; null when it has no summary. */
+  binding: (p?: PlanView) => PreviewBinding | null;
+  read: () => StoreRead | null;
+  language: () => InterfaceLanguage;
+  settled: (p: PlanView) => { result: DetailResult; historical?: DetailSnapshot } | null;
+  /** Another plan was selected: reads for the one before it must not land or hold the queue. */
+  retireReads: () => void;
+  /** The reader asked for the complete plan again. */
+  reload: (p: PlanView) => void;
+  /** The reader acted: paint now. */
+  repaint: () => void;
+  announce: (text: () => string, current: () => boolean) => void;
+}
+
+/** The Markdown preview of the selected plan: what it shows, what it is bound to, and copying it. */
+function createSummaryPreview(deps: SummaryPreviewDeps) {
+  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | 'copied' | 'failed'; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
+  let preview: Preview | null = null;
+  let previewGeneration = 0;
+  let previewScopeKey: string | null = null;
+  let previewSelection: string | null = null;
+  let previewFocus: { selection: string; hook: string; generation?: number } | null = null;
+  // A disabled replacement loses focus to body. Recover only that gap, and only
+  // while this frame still owns focus.
+  const canReturnCopyFocus = () => (document.hasFocus?.() ?? true) &&
+    (!document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy');
+
+  function fresh(binding: PreviewBinding, mode: SummaryMode, opener = 'plan-actions'): Preview {
+    const locale = deps.language();
+    return { binding, mode, opener, language: locale, generation: ++previewGeneration, text: null, message: PREVIEW_COPY[locale].loading, canRetry: false, canSummaryOnly: false, copying: false, copyState: 'idle' };
+  }
+  /** Synchronous retirement also covers two selection changes before the next paint. */
+  function reconcile() {
+    let binding = deps.binding();
+    if ((binding?.selection ?? null) !== previewSelection) {
+      // An obsolete selected-plan read must not hold the next selection behind its queue,
+      // nor issue more continuation pages when a held reply is released.
+      if (previewSelection !== null) { deps.retireReads(); binding = deps.binding(); }
+      previewSelection = binding?.selection ?? null;
+    }
+    if ((binding?.key ?? null) !== previewScopeKey) { previewScopeKey = binding?.key ?? null; previewGeneration++; }
+    if (!preview) return;
+    if (!binding || binding.selection !== preview.binding.selection) { preview = null; previewFocus = null; previewGeneration++; }
+    else if (binding.key !== preview.binding.key) preview = fresh(binding, preview.mode, preview.opener);
+  }
+  /** Before each paint: adopts the detail this preview waited for, and the current language. */
+  function prepare() {
+    reconcile();
+    let bound = preview;
+    if (!bound) return;
+    const locale = deps.language();
+    if (bound.language !== locale) {
+      const r = bound.result;
+      const text = bound.summaryOnly && bound.historical && r && !r.ok ? formatSummaryOnly(bound.historical, r.cause, locale)
+        : r?.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, bound.binding.plan) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+      const message = !r ? PREVIEW_COPY[locale].loading : !r.ok ? describeDetailFailure(r.cause, locale) : text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '';
+      preview = bound = { ...bound, language: locale, text, message, generation: ++previewGeneration, copying: false, copyState: 'idle' };
+    }
+    const p = bound.binding.plan;
+    const settled = deps.settled(p);
+    if (!settled || settled.result === bound.result) return;
+    const r = settled.result;
+    // A complete read ahead of the list waits for the list, without another read per paint.
+    if (r.ok && (r.plan.revision !== p.revision || (r.plan.cleanup?.revision ?? 0) !== (p.cleanup?.revision ?? 0))) return;
+    if (deps.binding()?.key !== bound.binding.key) return;
+    // An explicit historical choice stays selectable through further background failures.
+    // User actions and binding changes create a fresh preview; a complete read replaces it.
+    if (bound.summaryOnly && !r.ok) return;
+    const valid = settled.historical && matchesSnapshot(deps.read(), settled.historical, p) ? settled.historical : undefined;
+    const text = r.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+    const refreshed = { result: r, historical: valid, text, summaryOnly: false,
+      message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
+    // A same-binding poll may replace the detail (e.g. confirm its delegation token)
+    // without changing the Markdown. Keep the copy callback and selection's generation.
+    if (text !== null && text === bound.text) Object.assign(bound, refreshed);
+    else preview = { ...bound, ...refreshed, generation: ++previewGeneration, copying: false, copyState: 'idle' };
+  }
+  function view(p: PlanView): SummaryView | null {
+    reconcile();
+    const binding = deps.binding(p);
+    if (!binding) return null;
+    const bound = preview;
+    const generation = previewGeneration;
+    const current = () => generation === previewGeneration && deps.binding()?.key === binding.key;
+    const active = () => current() && !!bound && preview === bound;
+    const shown = bound?.binding.key === binding.key ? bound : null;
+    const text = shown?.text ?? null;
+    const copy = PREVIEW_COPY[deps.language()];
+    const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
+    return {
+      preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
+      open: (mode, opener) => {
+        if (!current()) return false;
+        preview = fresh(binding, mode, opener); deps.repaint();
+        return true;
+      },
+      retire: () => {
+        if (!active()) return;
+        preview = null; previewGeneration++;
+      },
+      close: () => {
+        if (!active()) return;
+        previewFocus = { selection: binding.selection, hook: bound!.opener };
+        preview = null; previewGeneration++; deps.repaint();
+      },
+      retry: () => {
+        if (!active() || !bound!.canRetry) return;
+        // Reuse the existing detail queue; preserve only its validated historical summary.
+        preview = fresh(binding, bound!.mode, bound!.opener); deps.reload(p);
+      },
+      summaryOnly: () => {
+        if (!active() || !bound!.canSummaryOnly || !bound!.historical || !bound!.result || bound!.result.ok || !matchesSnapshot(deps.read(), bound!.historical, p)) return;
+        preview = { ...bound!, generation: ++previewGeneration, text: formatSummaryOnly(bound!.historical, bound!.result.cause, bound!.language), summaryOnly: true, canSummaryOnly: false, copyState: 'idle' };
+        deps.repaint();
+      },
+      copy: () => {
+        // The user click authorizes exactly this immutable displayed string, never a later read.
+        if (!active() || text === null || bound!.copying) return;
+        bound!.copying = true; bound!.copyState = 'copying'; deps.repaint();
+        const finish = (success: boolean) => {
+          if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
+          bound!.copying = false;
+          bound!.copyState = success ? 'copied' : 'failed';
+          deps.announce(() => success ? copy.copied : copy.copyFailed, active);
+          if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
+          deps.repaint();
+        };
+        try {
+          const clipboard = globalThis.navigator?.clipboard;
+          if (!clipboard?.writeText) { finish(false); return; }
+          void clipboard.writeText(text).then(() => finish(true), () => finish(false));
+        } catch { finish(false); }
+      },
+    };
+  }
+
+  return {
+    reconcile, prepare, view,
+    /** The detail reads were retired: an open preview waits for a new one. */
+    renew() { if (preview) preview = fresh(preview.binding, preview.mode, preview.opener); },
+    /** Whether a painted preview text is the current one, so its selection can be carried over. */
+    shows: (generation: string | undefined) => !!preview && generation === String(preview.generation),
+    /** Gives back the focus a closed preview or a finished copy left without a place, once. */
+    applyFocus(root: HTMLElement) {
+      if (!previewFocus) return;
+      const copyCurrent = previewFocus.generation === undefined || (preview?.generation === previewFocus.generation && canReturnCopyFocus());
+      if (copyCurrent && deps.binding()?.selection === previewFocus.selection) {
+        const owner = root.querySelector<HTMLElement>(`[data-testid="${previewFocus.hook}"]`);
+        (owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+      }
+      previewFocus = null;
+    },
+    dispose() { preview = null; previewFocus = null; previewGeneration++; },
+  };
+}
 
 export function startView<U>(spec: ViewSpec<U>) {
   // SDK options select on pointerenter, including boundary events caused by layout/scroll
@@ -615,18 +783,6 @@ export function startView<U>(spec: ViewSpec<U>) {
   const digestIdentity = (p: Pick<PlanView, 'sourceId' | 'id'>, r: Pick<StoreRead, 'storeId' | 'binding'>): CheckpointIdentity => ({ integrationAccount: ctx?.connection?.account || null, storeId: r.storeId, binding: { sourceId: r.binding.sourceId, verified: r.binding.verified }, source: p.sourceId, plan: p.id });
   /** Scope the current read generation is for; context changes that keep it do not re-read. */
   let requestedScope = '';
-  type PreviewBinding = { selection: string; key: string; plan: PlanView };
-  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | 'copied' | 'failed'; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
-  let preview: Preview | null = null;
-  let previewGeneration = 0;
-  let previewScopeKey: string | null = null;
-  let previewSelection: string | null = null;
-  let previewFocus: { selection: string; hook: string; generation?: number } | null = null;
-  // A disabled replacement loses focus to body. Recover only that gap, and only
-  // while this frame still owns focus.
-  const canReturnCopyFocus = () => (document.hasFocus?.() ?? true) &&
-    (!document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy');
-
   function previewBinding(vc: ViewContext<U>, p: PlanView): PreviewBinding | null {
     const target = spec.reading?.(vc);
     if (disposed || spec.surface === 'status' || !vc.read || !target || target.plan !== p.key || !vc.read.plans.includes(p)) return null;
@@ -640,113 +796,16 @@ export function startView<U>(spec: ViewSpec<U>) {
     const p = target && vc.read?.plans.find((p) => p.key === target.plan);
     return p ? previewBinding(vc, p) : null;
   }
-  function freshPreview(binding: PreviewBinding, mode: SummaryMode, opener = 'plan-actions'): Preview {
-    const locale = language.snapshot().language;
-    return { binding, mode, opener, language: locale, generation: ++previewGeneration, text: null, message: APP_COPY[locale].loading, canRetry: false, canSummaryOnly: false, copying: false, copyState: 'idle' };
-  }
-  /** Synchronous retirement also covers two selection changes before the next paint. */
-  function reconcilePreview() {
-    let binding = currentPreviewBinding();
-    if ((binding?.selection ?? null) !== previewSelection) {
-      // An obsolete selected-plan read must not hold the next selection behind its queue,
-      // nor issue more continuation pages when a held reply is released.
-      if (previewSelection !== null) { retireParts(); binding = currentPreviewBinding(); }
-      previewSelection = binding?.selection ?? null;
-    }
-    if ((binding?.key ?? null) !== previewScopeKey) { previewScopeKey = binding?.key ?? null; previewGeneration++; }
-    if (!preview) return;
-    if (!binding || binding.selection !== preview.binding.selection) { preview = null; previewFocus = null; previewGeneration++; }
-    else if (binding.key !== preview.binding.key) preview = freshPreview(binding, preview.mode, preview.opener);
-  }
-  function preparePreview() {
-    reconcilePreview();
-    let bound = preview;
-    if (!bound) return;
-    const locale = language.snapshot().language;
-    if (bound.language !== locale) {
-      const r = bound.result;
-      const text = bound.summaryOnly && bound.historical && r && !r.ok ? formatSummaryOnly(bound.historical, r.cause, locale)
-        : r?.ok && r.snapshot && matchesSnapshot(read, r.snapshot, bound.binding.plan) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
-      const message = !r ? APP_COPY[locale].loading : !r.ok ? describeDetailFailure(r.cause, locale) : text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '';
-      preview = bound = { ...bound, language: locale, text, message, generation: ++previewGeneration, copying: false, copyState: 'idle' };
-    }
-    const p = bound.binding.plan;
-    const settled = details.settled(p);
-    if (!settled || settled.result === bound.result) return;
-    const r = settled.result;
-    // A complete read ahead of the list waits for the list, without another read per paint.
-    if (r.ok && (r.plan.revision !== p.revision || (r.plan.cleanup?.revision ?? 0) !== (p.cleanup?.revision ?? 0))) return;
-    if (currentPreviewBinding()?.key !== bound.binding.key) return;
-    // An explicit historical choice stays selectable through further background failures.
-    // User actions and binding changes create a fresh preview; a complete read replaces it.
-    if (bound.summaryOnly && !r.ok) return;
-    const valid = settled.historical && matchesSnapshot(read, settled.historical, p) ? settled.historical : undefined;
-    const text = r.ok && r.snapshot && matchesSnapshot(read, r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
-    const refreshed = { result: r, historical: valid, text, summaryOnly: false,
-      message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
-    // A same-binding poll may replace the detail (e.g. confirm its delegation token)
-    // without changing the Markdown. Keep the copy callback and selection's generation.
-    if (text !== null && text === bound.text) Object.assign(bound, refreshed);
-    else preview = { ...bound, ...refreshed, generation: ++previewGeneration, copying: false, copyState: 'idle' };
-  }
-  function summaryView(p: PlanView): SummaryView | null {
-    reconcilePreview();
-    const binding = previewBinding(context(), p);
-    if (!binding) return null;
-    const bound = preview;
-    const generation = previewGeneration;
-    const current = () => !disposed && generation === previewGeneration && currentPreviewBinding()?.key === binding.key;
-    const active = () => current() && !!bound && preview === bound;
-    const shown = bound?.binding.key === binding.key ? bound : null;
-    const text = shown?.text ?? null;
-    const copy = APP_COPY[language.snapshot().language];
-    const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
-    return {
-      preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
-      open: (mode, opener) => {
-        if (!current()) return false;
-        preview = freshPreview(binding, mode, opener); versions.ui++; schedule();
-        return true;
-      },
-      retire: () => {
-        if (!active()) return;
-        preview = null; previewGeneration++;
-      },
-      close: () => {
-        if (!active()) return;
-        previewFocus = { selection: binding.selection, hook: bound!.opener };
-        preview = null; previewGeneration++; versions.ui++; schedule();
-      },
-      retry: () => {
-        if (!active() || !bound!.canRetry) return;
-        // Reuse the existing detail queue; preserve only its validated historical summary.
-        preview = freshPreview(binding, bound!.mode, bound!.opener); details.load([p], true); versions.ui++; schedule(); retry();
-      },
-      summaryOnly: () => {
-        if (!active() || !bound!.canSummaryOnly || !bound!.historical || !bound!.result || bound!.result.ok || !matchesSnapshot(read, bound!.historical, p)) return;
-        preview = { ...bound!, generation: ++previewGeneration, text: formatSummaryOnly(bound!.historical, bound!.result.cause, bound!.language), summaryOnly: true, canSummaryOnly: false, copyState: 'idle' };
-        versions.ui++; schedule();
-      },
-      copy: () => {
-        // The user click authorizes exactly this immutable displayed string, never a later read.
-        if (!active() || text === null || bound!.copying) return;
-        bound!.copying = true; bound!.copyState = 'copying'; versions.ui++; schedule();
-        const finish = (success: boolean) => {
-          if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
-          bound!.copying = false;
-          bound!.copyState = success ? 'copied' : 'failed';
-          announceStatus(() => success ? copy.copied : copy.copyFailed, active);
-          if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
-          versions.ui++; schedule();
-        };
-        try {
-          const clipboard = globalThis.navigator?.clipboard;
-          if (!clipboard?.writeText) { finish(false); return; }
-          void clipboard.writeText(text).then(() => finish(true), () => finish(false));
-        } catch { finish(false); }
-      },
-    };
-  }
+  const previews = createSummaryPreview({
+    binding: p => p ? previewBinding(context(), p) : currentPreviewBinding(),
+    read: () => read,
+    language: () => language.snapshot().language,
+    settled: p => details.settled(p),
+    retireReads: () => retireParts(),
+    reload: p => { details.load([p], true); versions.ui++; schedule(); retry(); },
+    repaint: () => { versions.ui++; schedule(); },
+    announce: (text, current) => announceStatus(text, current),
+  });
   /**
    * Task-reading state of the current reading identity (spec.reading). Replaced, never carried
    * over, when the identity changes; cleared with the caches on authority resets and disposal.
@@ -826,7 +885,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const retireParts = () => {
     activity = null;
     details.retire(); documents.retire();
-    if (preview) preview = freshPreview(preview.binding, preview.mode, preview.opener);
+    previews.renew();
   };
   const resetCaches = (sameReturnVisit = false) => {
     cancellation?.retire(); retireParts(); details.clear(); documents.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
@@ -955,7 +1014,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // receipt must never revive the captured state object used by current().
     if (cleanup.tidy && cleanup.tidy.context !== tidyContext()) cleanup = { ...initialCleanup(), pending: cleanupBusy };
     if (scopeMoved()) retry();
-    reconcilePreview();
+    previews.reconcile();
     reconcileParts();
   }
   let partsKey: string | null = null;
@@ -1601,7 +1660,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       confirmDelete: () => { if (confirmation && confirmation === cleanup.target) void runCleanup('delete', confirmation); },
       runCleanup: (action, plan) => { if (read && actionContext === cleanupContext()) void runCleanup(action, cleanupTarget(plan, read.storeId, actionContext)); },
       reading: readingView(),
-      summary: summaryView,
+      summary: previews.view,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;
         digests ??= new DigestController({
@@ -1721,7 +1780,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (cleanup.target && !cleanupBusy && !validTarget(cleanup.target)) cleanup = initialCleanup();
     if (cleanup.tidy && cleanup.tidy.context !== tidyContext()) cleanup = { ...initialCleanup(), pending: cleanupBusy };
     paintedResult = cleanup.tidy?.result ?? null;
-    preparePreview();
+    previews.prepare();
     let vc = context();
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
@@ -1740,7 +1799,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const supportText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
     const supportSelection = supportText ? {value:supportText.value,observation:supportText.dataset.observation,start:supportText.selectionStart,end:supportText.selectionEnd,direction:supportText.selectionDirection,top:supportText.scrollTop} : null;
     const oldText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
-    const textSelection = oldText && preview && oldText.dataset.generation === String(preview.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
+    const textSelection = oldText && previews.shows(oldText.dataset.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
     const taskText = mount!.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
     if (taskText) taskSelection = { reading: paintedReading, item: taskText.dataset.testid, generation: taskText.dataset.taskCopyGeneration, value: taskText.value, start: taskText.selectionStart, end: taskText.selectionEnd, direction: taskText.selectionDirection, top: taskText.scrollTop };
     // Plan-reading disclosures, logical focus and anchor belong to the reading they were painted
@@ -1967,14 +2026,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       nextTask.scrollTop = taskSelection.top;
     }
     if (!sameReading || complete) taskSelection = null;
-    if (previewFocus) {
-      const copyCurrent = previewFocus.generation === undefined || (preview?.generation === previewFocus.generation && canReturnCopyFocus());
-      if (copyCurrent && currentPreviewBinding()?.selection === previewFocus.selection) {
-        const owner = root.querySelector<HTMLElement>(`[data-testid="${previewFocus.hook}"]`);
-        (owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
-      }
-      previewFocus = null;
-    }
+    previews.applyFocus(root);
     if (languageFocus && !vc.language.pending) {
       const active = document.activeElement;
       if ((document.hasFocus?.() ?? true) && (!active || active === document.body || active.closest('[data-testid="interface-language"]'))) {
@@ -2053,7 +2105,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
-    reconcilePreview();
+    previews.reconcile();
     // While not set up, the read-only setup reply (folder hints) is refreshed on navigation; the
     // form keeps every field the user touched.
     if (!setup || setup.state !== 'ready' || !setup.value.configured) loadSetup();
@@ -2253,7 +2305,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     live.dispose();
     memory.clear();
     clearReading();
-    preview = null; previewFocus = null; previewGeneration++;
+    previews.dispose();
     overlay.dispose();
   });
 }
