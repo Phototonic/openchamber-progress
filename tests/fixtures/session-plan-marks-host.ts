@@ -237,7 +237,7 @@ process.exit(child.status??1);
     const pending = await wait(row, r => r?.version === '1.9.0', 'real host Git replacement');
     // The released service could start no other program. The candidate's may, so the host asks about the service again.
     assert.deepEqual([...pending.capabilities.granted].sort(), ['opencodePlugin', 'sessions']);
-    assert.deepEqual([...pending.capabilities.requested].sort(), ['marks', ...[...previous.capabilities.granted].sort()]);
+    assert.deepEqual([...pending.capabilities.requested].sort(), ['knowledge', 'marks', ...[...previous.capabilities.granted].sort(), 'workflows']);
     check('old-grants-do-not-authorize-marks', (await hostMarks()).length === 0);
     await openReview();
     await wait(() => evaluate<string>('document.body.innerText'), s => s.includes('Show marks in the sidebar'), 'new permission disclosure');
@@ -250,7 +250,7 @@ process.exit(child.status??1);
     await click(text('Allow and enable'));
     await settledPermissionDialog(false);
     const approved = await wait(row, r => r?.capabilities?.granted.includes('marks'), 'accepted marks grant');
-    check('one-release-approval', approved.capabilities.granted.length === 4);
+    check('one-release-approval', approved.capabilities.granted.length === pending.capabilities.requested.length);
     await browser.shot('permission-accepted');
     await key('Escape');
     write('approval', { path: 'actual release Git package to candidate via native update with loopback-only fixture mapping', old: previous.capabilities,

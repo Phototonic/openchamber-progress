@@ -19,7 +19,9 @@ function rail(rows: Row[]) {
   const page = surfacePage(), requests: GuestRequest[] = [], stored = new Map<string, unknown>();
   const service: { down: boolean; held: Promise<void> | null } = { down: false, held: null };
   const reply = (value: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(value) });
+  const asked: string[] = [];
   const connection = guestHost({
+    openSurface: async (id: string) => { asked.push(id); },
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
       if (service.held && q.path === '/v1/search-state') await service.held;
@@ -41,7 +43,7 @@ function rail(rows: Row[]) {
   loadUi('ui/panel/main.ts', { page, stubs: { '@openchamber/sdk': real => ({ isGuestToolItem: real.isGuestToolItem, connectHost: () => connection.host }), 'ui/shared/live.ts': stub } });
   const text = (id: string) => page.root.querySelector(`[data-testid="${id}"]`)?.textContent ?? null;
   return {
-    page, requests, service, stored, send: connection.send, text,
+    page, requests, asked, service, stored, send: connection.send, text,
     ready: (session: string | null, item: unknown = null, extra: object = {}) => connection.send('ready', { session: session ? { id: session } : null, directory: '/fixture/Alpha', connection: { connected: true, account: 'account-example' },
       locale: 'en', surface: 'panel', settings: {}, item, theme: { mode: 'light', tokens: {} }, features: { deviceStorage: true }, ...extra }),
     title: () => text('plan-title'), scope: () => text('mention-plan-scope'), problem: () => text('mention-plan-unavailable'),
@@ -113,6 +115,24 @@ test('a plan of another session opens by its own address and Show current sessio
     assert.equal(f.title(), 'Title of elsewhere');
     f.send('session', { id: 'B' }); await settle();
     assert.equal(f.scope(), null, 'changing chats returns to the chat in view');
+  } finally { f.stop(); }
+});
+
+test('a card opened over a pinned session leads back to the chat on screen, also after a chat switch', async () => {
+  const f = rail([...two(), { plan: plan('elsewhere', 'B') }, { plan: plan('kept', 'A'), state: 'archived' }]);
+  const pin = { kind: 'session', action: 'open-progress', sessionId: 'B', directory: '/fixture/Alpha' };
+  try {
+    for (const id of ['elsewhere', 'kept']) for (const leave of ['reset', 'switch']) {
+      // The session action ties the open rail to B; the card's click ends that, so the host names the visible chat again.
+      f.ready('B', pin); await settle(); assert.ok(f.text('session-action-scope'), `${id}/${leave}`);
+      f.ready('A', card(id)); await settle();
+      assert.equal(f.title(), `Title of ${id}`); assert.match(f.scope()!, new RegExp(CARD_COPY.en.scope));
+      if (leave === 'reset') { f.click('session-action-reset'); await settle(); assert.match(f.title()!, /first|second/, 'the visible chat, not the pinned one'); }
+      f.send('session', { id: 'B' }); await settle();
+      assert.equal(f.scope(), null); assert.equal(f.title(), 'Title of elsewhere', 'the open rail follows the chat');
+      f.ready('A'); await settle();
+    }
+    assert.deepEqual(f.asked, [], 'the host is asked only for a pin of its own');
   } finally { f.stop(); }
 });
 

@@ -158,6 +158,9 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
   first ordinary data read. Status reads made only by Setup can show the old one until then.
 - **Not now** on a new permission leaves the new files installed and the whole extension off. It is not a
   rollback: the old version does not come back.
+- **Between a Git update and the new approval** the host hides every entry and mark, unloads the companion
+  and stops the old service, but keeps the permissions it had granted. On 2.10.2 a direct call to the host's
+  service route can therefore still start the new service. Nothing the user sees makes that call.
 - **Update offers.** The host decides them. A fixed tag or branch does not follow others, a new commit
   with the same version gives no offer, and a check installs nothing. A failed update keeps the old
   bytes and state. Agent Progress makes no version request of its own. The compatibility route from
@@ -166,6 +169,7 @@ Normal setup approves **Add a plugin to OpenCode** and then chooses a private St
 The real web journeys run with `tests/fixtures/managed-companion-host.ts` and
 `tests/fixtures/native-extension-updates-host.ts`, each with a fresh synthetic home, a loopback-only
 network and a scripted provider. They passed on Linux web, not on desktop or Windows.
+The update journey starts from the released 1.12.2 package, so the repository needs its `v1.12.2` tag.
 
 ## Real-host checks
 
@@ -211,8 +215,8 @@ OpenChamber adds a plan mention as an inline link, and adds nothing when a row h
   HTTP request.
 - The chip shows a short opaque ID and the title, never the local source or plan key.
 
-The [driver](../tests/browser/plan-composer-qa.ts) passed 27 of 27 checks at `7ce9cad` on isolated Linux
-web OpenChamber 2.8.2 with OpenCode 2.2.7. It covers the `@` rows, text resolved at selection, a removed
+The [driver](../tests/browser/plan-composer-qa.ts) passed 28 of 28 checks on isolated Linux web OpenChamber
+2.10.2 with OpenCode 2.2.4, and 2.11.1 with OpenCode 2.6.6. It covers the `@` rows, text resolved at selection, a removed
 target, both session actions, appending to a draft, switching chats during a read, a service refusal, a
 withdrawn permission and the text actually sent. To run it:
 
@@ -570,9 +574,18 @@ without a report. Restricted tools and unproved ancestry or source still get no 
 The session action uses the open-mode panel item and needs no extra permission. It pins the clicked
 session after checking its source and location. OpenChamber clears the item when the rail
 closes, so opening the panel normally follows the current chat. While the rail stays open, **Show current
-session** is the way back. It resets the scope without a host write or saved state. The SDK gives no ID per
-click, so after that reset the same session's action looks like a repeat and does not pin again until the
-rail closes or another session's action is used. This limit has no upstream issue.
+session** is the way back.
+
+From 2.10 the host ties the open rail to the clicked session: `ready.session` names that session, not the
+visible chat, until the rail is opened normally again. The SDK has no other source for the visible chat. The
+button therefore calls `openSurface` for this panel, which OpenChamber documents as opening it the way its
+rail icon does; on 2.10.2 and 2.11.1 that ends the tie and sends the visible chat. The call acts on the
+pinned session's own project. If another project is on screen, it succeeds without effect, and the panel
+tells the user to close and reopen it. This limit has no upstream issue.
+
+If the host reloads the panel while it is tied, for example after its permissions were withdrawn and given
+back, it keeps the tie but no longer sends the item. The panel then shows the clicked session without saying
+so, and cannot tell. Closing and reopening it ends the tie. Clicking a mention or a report card also ends it.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
 SDK can open one known run but not the Workflows list. A session's runs are opened from

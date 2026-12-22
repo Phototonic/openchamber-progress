@@ -3426,16 +3426,23 @@ the stricter identity/location requirements for automatic dispatch binding.
 ## Native session reading reset
 
 The panel's native session action is a reading context, not report authority.
-Its explicit localized **Show current session** reset is frame-local: it retires
-pinned reads/selections and adopts the host's current session/directory without
-writing reports, host state or preferences. Retained-item replays must not undo
-that reset; a different valid target or cleared host item ends replay suppression.
+Its explicit localized **Show current session** reset retires pinned
+reads/selections and adopts the host's current session/directory without writing
+reports, stored host state or preferences. It may claim the current session only
+when the host's own `session` is not the pinned one, or after the host has cleared
+the item. From 2.10 the host ties an open rail to the clicked session and names it
+in `ready.session`, so the reset then asks the host to open this panel again
+(`openSurface`) and stays pinned until the item is cleared. If the host answers
+without clearing it, as for a session of another project, or refuses, the reset is
+withdrawn and the view says to close and reopen the panel. In the other cases,
+including a mention and a report card, the reset is frame-local; retained-item replays must not undo
+it, and a different valid target or cleared host item ends replay suppression.
 Visibility/chat changes alone never reset the pinned target. OpenChamber clears
 the action item on close
 ([v2.10.2 `usePanelItem.ts`](https://github.com/openchamber/openchamber/blob/v2.10.2/packages/ui/src/components/layout/usePanelItem.ts#L28-L33)),
 so ordinary reopening returns to current-session scope without the local reset.
-While the rail stays open the local reset is the way back, and an identical item
-after it is ambiguous until the host clears or changes it; see
+After a frame-local reset an identical item is ambiguous until the host clears or
+changes it; see
 [the UI contract](ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 
 ## Sub-agent runs revision 1 — read seam
