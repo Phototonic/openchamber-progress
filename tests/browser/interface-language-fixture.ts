@@ -84,7 +84,7 @@ addEventListener('message',async e=>{
    const r=await fetch('/service',{method:'POST',body:JSON.stringify({...q,mode:qa.mode})});reply(await r.json())};
   const hold=qa.holds.find(h=>matches(h,'service',s,q));if(hold)qa.held.push({tag:hold.tag,surface:s,path:q.path,go});else await go();return
  }
- if(m.type==='resize'&&s==='status'&&q.height>0)f.style.height=q.height+'px';
+ if(m.type==='resize'&&s==='status'&&q.height>0&&!qa.fixedStatusHeight)f.style.height=q.height+'px';
  if(m.type==='toast')qa.toasts.push({surface:s,...q});
  if(m.type==='open-url'){qa.opens.push({surface:s,url:q.url});if(qa.refuseOpens>0){qa.refuseOpens--;reject()}else result();return}
  if(m.id)result();
