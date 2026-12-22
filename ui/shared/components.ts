@@ -94,13 +94,8 @@ const RUSSIAN = {
   'No reported blockers were recorded. Capture is off, so newer reports aren’t recorded.': 'Блокировки не записаны. Сбор отключён, новые отчёты не записываются.',
   'two tasks share an ID': 'две задачи имеют один ID', 'a task lists itself as a prerequisite': 'задача указывает себя как предпосылку', 'some tasks list each other as prerequisites': 'задачи указывают друг друга как предпосылки',
   'Now': 'Сейчас', 'Reported working': 'По отчёту в работе', 'Up next': 'Далее', 'Pending': 'Ожидает', 'Done': 'Выполнено', 'Skipped': 'Пропущено',
-  'in progress': 'в работе', 'blocked': 'заблокировано', 'ready': 'готово', 'waiting': 'ожидает предпосылок', 'pending': 'ожидает', 'done': 'выполнено', 'skipped': 'пропущено',
+  'in progress': 'в работе', 'blocked': 'заблокировано', 'ready': 'готово', 'waiting': 'ожидает предпосылок', 'done': 'выполнено', 'skipped': 'пропущено',
   'Ready to start': 'Готова к началу', 'Waiting on prerequisites': 'Ожидает предпосылок',
-  'Filter tasks by state': 'Фильтр задач по состоянию', 'About these counts': 'Об этих количествах',
-  'Counts cover every task in this plan, whatever filter is shown.': 'Количество учитывает все задачи плана независимо от фильтра.',
-  'Ready and waiting come from recorded prerequisites only. Other prerequisites may not be recorded, and “No prerequisites recorded” doesn’t mean there are none. Ready is not permission to start.': 'Готовность и ожидание определяются только записанными предпосылками. Другие предпосылки могут быть не записаны; «Предпосылки не записаны» не означает их отсутствия. Готовность не является разрешением начать.',
-  'Blocked lists every task reported as blocked. Each stays there until an agent reports otherwise; a wait can be for another session or person. Needs you shows only reported decision and review waits.': '«Заблокировано» показывает все задачи, отмеченные как заблокированные. Они остаются здесь до нового отчёта агента; ожидание может относиться к другой сессии или человеку. «Нужно ваше участие» показывает только ожидающие решения и проверки.',
-  'Counts cover every task in this plan, whatever filter is shown. They are the statuses last reported; a closed plan, or one whose recorded prerequisites can’t be read, gets no ready or waiting advice.': 'Количество учитывает все задачи плана независимо от фильтра. Это последние записанные статусы; для закрытого плана или нечитаемых предпосылок советы о готовности и ожидании не даются.',
   'Readiness is unavailable for this report: {reason}. The tasks are shown as reported.': 'Готовность для этого отчёта недоступна: {reason}. Задачи показаны как записано.',
   'Last reported readiness. It may be out of date and isn’t a current recommendation.': 'Последняя записанная готовность. Она может быть устаревшей и не является текущей рекомендацией.',
   'Capture is off: these are the last reported blockers, not current guidance.': 'Сбор отключён: это последние записанные блокировки, а не текущие рекомендации.',
@@ -130,9 +125,7 @@ const RUSSIAN = {
   'Details and task {report}': 'Сведения и задача: {report}', 'Details {report}': 'Сведения: {report}', 'Task {report}': 'Задача: {report}',
   'Last reported by {name} · report mode unavailable': 'Последний отчёт от {name} · режим отчёта недоступен', 'Reported': 'По отчёту',
   'Reported by': 'Автор отчёта', 'Last reported by': 'Автор последнего отчёта', '{reporter}, relayed for {attributed}': '{reporter}, передано за {attributed}', '{name} · report mode unavailable': '{name} · режим отчёта недоступен',
-  'Copy details…': 'Копировать сведения…', 'Review before sharing: this is the recorded text exactly as shown.': 'Проверьте перед отправкой: это записанный текст в точности как показано.',
-  'Task details (read-only)': 'Сведения о задаче (только чтение)', 'Copied.': 'Скопировано.', 'Clipboard unavailable. Select and copy the text above.': 'Буфер обмена недоступен. Выделите и скопируйте текст выше.',
-  'Copy': 'Копировать', 'Close': 'Закрыть', 'kept in view': 'оставлена на виду', 'shown for context': 'показана для контекста',
+  'Close': 'Закрыть', 'kept in view': 'оставлена на виду', 'shown for context': 'показана для контекста',
   'Last reported: ': 'По последнему отчёту: ', '{tasks} hidden by filters': 'Скрыты фильтрами: {tasks}', '{tasks} shown for context': 'Для контекста: {tasks}', '{tasks} folded': 'Свёрнуты: {tasks}',
   'Tasks': 'Задачи', 'This plan has no tasks yet.': 'В этом плане пока нет задач.', 'No task rows are recorded in this plan, only groups.': 'В плане записаны только группы, без задач.',
   'Tasks in {title}, in plan order': 'Задачи плана {title} в порядке плана',
@@ -211,13 +204,8 @@ const CHINESE: Record<CopyKey, string> = {
   'No reported blockers were recorded. Capture is off, so newer reports aren’t recorded.': '没有记录报告的阻塞。采集已关闭，因此不会记录较新的报告。',
   'two tasks share an ID': '两个任务共用一个 ID', 'a task lists itself as a prerequisite': '任务将自身列为前置任务', 'some tasks list each other as prerequisites': '部分任务互相列为前置任务',
   'Now': '当前', 'Reported working': '报告为进行中', 'Up next': '接下来', 'Pending': '未开始', 'Done': '已完成', 'Skipped': '已跳过',
-  'in progress': '进行中', 'blocked': '受阻', 'ready': '就绪', 'waiting': '等待中', 'pending': '未开始', 'done': '已完成', 'skipped': '已跳过',
+  'in progress': '进行中', 'blocked': '受阻', 'ready': '就绪', 'waiting': '等待中', 'done': '已完成', 'skipped': '已跳过',
   'Ready to start': '可以开始', 'Waiting on prerequisites': '等待前置任务',
-  'Filter tasks by state': '按状态筛选任务', 'About these counts': '关于这些计数',
-  'Counts cover every task in this plan, whatever filter is shown.': '无论显示何种筛选条件，计数均涵盖此计划中的所有任务。',
-  'Ready and waiting come from recorded prerequisites only. Other prerequisites may not be recorded, and “No prerequisites recorded” doesn’t mean there are none. Ready is not permission to start.': '就绪和等待仅依据已记录的前置任务。其他前置任务可能未记录，“未记录前置任务”不代表不存在。就绪并非开始许可。',
-  'Blocked lists every task reported as blocked. Each stays there until an agent reports otherwise; a wait can be for another session or person. Needs you shows only reported decision and review waits.': '“受阻”列出所有报告为受阻的任务，直到智能体另行报告；等待对象可能是其他会话或人员。“需要你处理”仅显示报告中等待决策和审阅的事项。',
-  'Counts cover every task in this plan, whatever filter is shown. They are the statuses last reported; a closed plan, or one whose recorded prerequisites can’t be read, gets no ready or waiting advice.': '无论显示何种筛选条件，计数均涵盖此计划中的所有任务。这些是上次报告的状态；已关闭的计划或无法读取已记录前置任务的计划不会获得就绪或等待建议。',
   'Readiness is unavailable for this report: {reason}. The tasks are shown as reported.': '此报告的就绪状态不可用：{reason}。任务按报告内容显示。',
   'Last reported readiness. It may be out of date and isn’t a current recommendation.': '这是上次报告的就绪状态，可能已过期，并非当前建议。',
   'Capture is off: these are the last reported blockers, not current guidance.': '采集已关闭：这些是上次报告的阻塞，并非当前建议。',
@@ -247,9 +235,7 @@ const CHINESE: Record<CopyKey, string> = {
   'Details and task {report}': '详情与任务：{report}', 'Details {report}': '详情：{report}', 'Task {report}': '任务：{report}',
   'Last reported by {name} · report mode unavailable': '上次报告者：{name} · 报告模式不可用', 'Reported': '报告',
   'Reported by': '报告者', 'Last reported by': '上次报告者', '{reporter}, relayed for {attributed}': '{reporter}，为 {attributed} 转述', '{name} · report mode unavailable': '{name} · 报告模式不可用',
-  'Copy details…': '复制详情…', 'Review before sharing: this is the recorded text exactly as shown.': '分享前请检查：这是与显示内容完全一致的记录文本。',
-  'Task details (read-only)': '任务详情（只读）', 'Copied.': '已复制。', 'Clipboard unavailable. Select and copy the text above.': '剪贴板不可用，请选择并复制上方文本。',
-  'Copy': '复制', 'Close': '关闭', 'kept in view': '保留显示', 'shown for context': '作为上下文显示',
+  'Close': '关闭', 'kept in view': '保留显示', 'shown for context': '作为上下文显示',
   'Last reported: ': '上次报告：', '{tasks} hidden by filters': '被筛选隐藏：{tasks}', '{tasks} shown for context': '作为上下文显示：{tasks}', '{tasks} folded': '已折叠：{tasks}',
   'Tasks': '任务', 'This plan has no tasks yet.': '此计划尚无任务。', 'No task rows are recorded in this plan, only groups.': '此计划没有记录任务行，只有分组。',
   'Tasks in {title}, in plan order': '{title} 中按计划顺序排列的任务',
@@ -1711,7 +1697,7 @@ const GROUP_TITLE: Record<ProgressSection, [guided: CopyKey, reported: CopyKey]>
 
 const STATE_WORD: Record<ProgressState, CopyKey> = { working: 'In progress', blocked: 'Blocked', ready: 'Ready to start', waiting: 'Waiting on prerequisites', pending: 'Pending', done: 'Done', skipped: 'Skipped' };
 
-/** Frame-local, never stored: which ⓘ explanations and plan panels are open, and a task copy preview. */
+/** Frame-local, never stored: which ⓘ explanations and which plan panel is open. */
 const openInfo = new Set<string>();
 // Handles belong to a DOM paint, not to its persistent open-state key. Keep the
 // current owner after commit too: task facts can create explanations on toggle.
@@ -1735,8 +1721,6 @@ export function disposeInfoWithin(root: HTMLElement) {
 }
 type PanelKind = 'task-view' | 'document' | 'sessions';
 let panel: { plan: string; kind: PanelKind } | null = null;
-let copy: { plan: string; item: string; generation: number; status: 'copied' | 'failed' | ''; text?: string } | null = null;
-let copyGeneration = 0;
 let readingEpoch = 0;
 /** Called by the reading owner, including transitions that never paint a plan detail. */
 export function retireReadingUi() {
@@ -1746,7 +1730,6 @@ export function retireReadingUi() {
   infoPaint = null;
   openInfo.clear();
   panel = null;
-  copy = null;
 }
 
 /** An ⓘ explanation whose open state survives this frame's repaints (same key), never stored. */
@@ -1863,7 +1846,7 @@ function prerequisitesOf(p: Paint, item: ItemView): Prerequisite[] {
 }
 
 /**
- * The expanded facts of one task, each labelled, and their plain text for Copy details. Reason,
+ * The expanded facts of one task, each labelled, and their plain text. Reason,
  * next step and wait for a reported blocker; recorded prerequisites (with what "none recorded"
  * means behind ⓘ); Unlocks next; group; assignee (or "Not recorded"); every distinct report.
  */
@@ -2010,43 +1993,6 @@ function rowFacts(p: Paint, row: ProgressRow) {
   }
   if (p.who && p.who.filter.kind !== 'all' && row.visibility === 'match') add(say('Participant', locale), reasonsLine(item, p.who, locale), relationsOf(p.who.index, item.id, p.who.filter).map((r) => say(RELATION_TEXT[r], locale)).join('; ') || say('No participant recorded', locale));
   return { dl, text };
-}
-
-/** Copy details: a local preview of this row's displayed facts, explicit copy, manual-copy recovery. */
-function copyBox(p: Paint, item: ItemView, text: [string, string][]) {
-  const holder = el('div', 'ap-rcopy');
-  const open = copy?.plan === p.plan.key && copy.item === item.id;
-  if (!open) {
-    const b = testid(el('button', 'ap-rcopy-open', say('Copy details…', p.env.locale)), `task-copy-${item.id}`);
-    b.type = 'button';
-    b.prepend(icon('copy'));
-    b.addEventListener('click', () => { if (!p.reading?.current()) return; copy = { plan: p.plan.key, item: item.id, generation: ++copyGeneration, status: '' }; repaint(p, focusIn(p.plan, `[data-testid="task-copy-text-${CSS.escape(item.id)}"]`)); });
-    holder.append(b);
-    return holder;
-  }
-  const body = [item.title, ...text.map(([k, v]) => `${k}: ${v}`)].join('\n');
-  // A changed displayed text is a new preview generation, even within one reading.
-  // A held clipboard write for the old text may finish, but cannot confirm this text.
-  if (copy!.text !== body) copy = { plan: p.plan.key, item: item.id, generation: ++copyGeneration, status: '', text: body };
-  const box = testid(el('div', 'ap-summary-preview ap-rcopy-preview'), `task-copy-preview-${item.id}`);
-  const status = testid(el('p', 'ap-note', say(copy!.status === 'copied' ? 'Copied.' : copy!.status === 'failed' ? 'Clipboard unavailable. Select and copy the text above.' : 'Review before sharing: this is the recorded text exactly as shown.', p.env.locale)), `task-copy-status-${item.id}`);
-  status.setAttribute('role', 'status');
-  const label = el('label', 'ap-summary-label', say('Task details (read-only)', p.env.locale));
-  const area = testid(el('textarea', 'ap-summary-text'), `task-copy-text-${item.id}`);
-  area.readOnly = true; area.value = body; area.rows = Math.min(10, body.split('\n').length + 1); area.spellcheck = false;
-  area.dataset.taskCopyGeneration = String(copy!.generation);
-  label.append(area);
-  const controls = el('div', 'ap-row');
-  const preview = copy;
-  const finish = (ok: boolean) => { if (!preview || copy !== preview || !p.reading?.current()) return; preview.status = ok ? 'copied' : 'failed'; repaint(p); };
-  button(controls, `task-copy-confirm-${item.id}`, say('Copy', p.env.locale), () => {
-    if (copy !== preview || !p.reading?.current()) return;
-    try { const c = globalThis.navigator?.clipboard; if (!c?.writeText) { finish(false); return; } void c.writeText(body).then(() => finish(true), () => finish(false)); } catch { finish(false); }
-  }, 'outline');
-  button(controls, `task-copy-close-${item.id}`, say('Close', p.env.locale), () => { if (copy !== preview || !p.reading?.current()) return; copy = null; repaint(p, focusIn(p.plan, `[data-testid="task-copy-${CSS.escape(item.id)}"]`)); }, 'ghost');
-  box.append(status, label, controls);
-  holder.append(box);
-  return holder;
 }
 
 const REFUSAL_COPY: Record<IntentRefusal, CopyKey> = {
@@ -2471,7 +2417,6 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
   // Its task disclosures, logical focus and anchor follow this reading identity (app.ts).
   if (reading) { root.dataset.reading = ''; READINGS.set(root, reading); }
   if (panel && panel.plan !== plan.key) panel = null;
-  if (copy && copy.plan !== plan.key) copy = null;
   const value = hooks.detail?.state === 'ready' && hooks.detail.value.revision === plan.revision ? hooks.detail.value : null;
   const ready = options.pending ? null : value;
   const proj = ready && reading ? progressProjection(plan, ready, reading) : ready ? progressProjection(plan, ready, { status: 'all', participant: ALL_PARTICIPANTS, cursor: { working: null, blocked: null } }) : null;

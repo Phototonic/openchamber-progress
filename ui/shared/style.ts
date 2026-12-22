@@ -766,11 +766,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
 @media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
-.ap-rcopy-open{display:inline-flex;align-items:center;gap:6px;width:fit-content;max-width:100%;white-space:normal;text-align:start;min-height:26px;padding:0 9px;border:1px solid var(--oc-border);border-radius:6px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;font-size:12px;cursor:pointer}
-.ap-rcopy-open:hover{background:var(--oc-hover)}
-.ap-rcopy-open .ap-icon{width:14px;height:14px;color:var(--oc-muted)}
-.ap-rcopy-open:focus-visible,.ap-rcopy .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
-.ap-rcopy-preview{background:var(--oc-bg);border:1px solid var(--oc-border)}
 /* Plan order: the recorded hierarchy, indented under its groups */
 .ap-tree{display:flex;flex-direction:column;margin-left:8px;padding-left:12px;border-left:1px solid var(--oc-border)}
 .ap-tgroup>summary{font-weight:600}
