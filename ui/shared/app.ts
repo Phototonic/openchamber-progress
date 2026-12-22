@@ -159,6 +159,8 @@ export interface ViewContext<U> {
   planActivity: (plan: PlanView) => PlanActivityView | null;
   setup: Loadable<SetupView> | null;
   requestSetup: () => void;
+  /** Runs Setup work outside `runSetup`; this frame's status reads wait until it has settled. */
+  holdSetup: <T>(run: () => Promise<T>) => Promise<T>;
   runSetup: (action: SetupAction, targets: SetupTargets | null, confirmed: boolean, expected?: string, current?: () => boolean) => Promise<SetupResult>;
   storage: HostClient['storage'];
   identity: string;
@@ -1030,7 +1032,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
         return activity.claim(p, r, JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope]));
       },
-      setup: setup.value, requestSetup: setup.load, runSetup: setup.run,
+      setup: setup.value, requestSetup: setup.load, runSetup: setup.run, holdSetup: setup.trackAction,
       storage: host.storage,
       identity,
       ...cleanup.controls(actionContext),

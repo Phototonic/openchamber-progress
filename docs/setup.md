@@ -635,7 +635,9 @@ contain sensitive text and paths. Treat stores, backups and screenshots as priva
 Disable/removal does not purge or securely erase anything. Explicit archive/restore
 and confirmed permanent plan deletion are separate progress-view actions; original
 plan files remain untouched. First cleanup creates a private recovery snapshot.
-Deletion does not erase backups, journals or free pages. Preserve cleanup guards,
+Deletion does not erase backups, journals or free pages. **Storage** in Setup can
+compact the database, which keeps all history and frees that space, and can
+permanently remove the recovery snapshots after a confirmation. Preserve cleanup guards,
 tombstones and run records through rollback; never reset schema or automatically
 restore a snapshot to undo cleanup.
 
