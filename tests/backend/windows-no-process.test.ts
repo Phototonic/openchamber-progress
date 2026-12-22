@@ -96,6 +96,9 @@ test('no product source starts a process or imports child_process, except the on
   for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
   // Exactly this module may refer to a process-starting interface; no other one, and not none either.
   assert.deepEqual(offenders,['service/command-process.ts']);
+  // The program names it may start are one literal list. A new name is a deliberate change here, and in the manifest's permissions.
+  const names=[...fs.readFileSync(path.resolve('service/command-process.ts'),'utf8').matchAll(/STARTABLE_PROGRAMS\s*=\s*(.*)/g)].map(match=>match[1]);
+  assert.deepEqual(names,["['openspec', 'node'] as const;"]);
 });
 
 test('Windows setup, service and companion paths start no process',{skip:process.platform==='win32'},async t=>{

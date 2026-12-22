@@ -1,34 +1,49 @@
-// Command resolution for the OpenSpec command route. It decides which program file would be started for
-// `openspec` and returns its full path and form, or a fixed refusal. It starts nothing and opens a file
+// Command resolution. It decides which program file would be started for a tool the caller describes
+// and returns its full path and form, or a fixed refusal. It starts nothing and opens a file
 // only through the confined reader's bounded, no-link read; resolving a path and looking at an entry
 // (`realpath`, `lstat`) open nothing and are made through the same file-system dialect as the reader.
 //
 // The rules, in order of importance:
 //   - only absolute local search-path entries outside every excluded root are searched; the first match
-//     decides, for `openspec` and for `node`, and a match in an unsupported form is a refusal, never a skip;
+//     decides, for the tool and for `node`, and a match in an unsupported form is a refusal, never a skip;
 //   - a program is native when its leading bytes say so (the system's executable format), never by its name;
-//   - the only other form is OpenSpec's own Node entry script, found through the package manifest, and
-//     started through a native `node` resolved by the same rules;
-//   - the manifest is read through the bounded no-link read and must name `@fission-ai/openspec`, a plain
+//   - the only other form is the Node entry script of the tool's npm package, found through the package
+//     manifest. It is started through a native `node` resolved by the same rules, unless the tool says that
+//     its package holds a native program: then that file is the program, and the script is never started;
+//   - the manifest is read through the bounded no-link read and must name the tool's package, a plain
 //     tested version and an entry that stays inside the package.
 // Every refusal is a fixed reason code of the shared contract, never a message of the system.
 import { createHash } from 'node:crypto';
 import { constants, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import {
-  OPENSPEC_LIMITS, isPlainVersion, isRelativePath, isTestedRelease,
-  type BoundedRead, type CommandResolver, type ConfinedReader, type ResolveInput, type ResolvedCommand, type RouteReason,
+  OPENSPEC_LIMITS, isPlainVersion, isRelativePath,
+  type BoundedRead, type ConfinedReader, type ResolveInput, type ResolvedCommand, type RouteReason,
 } from '../shared/openspec.ts';
 import { confinedReader, nodeDialect, type DialectStat, type FsDialect } from './openspec-root.ts';
 
-export const PACKAGE_NAME = '@fission-ai/openspec';
-/** The first line of an OpenSpec entry script on Linux and macOS (trailing blanks and a carriage return are ignored). */
+/** The first line of a package's entry script on Linux and macOS (trailing blanks and a carriage return are ignored). */
 export const NODE_SHEBANG = '#!/usr/bin/env node';
 /** Search-path entries looked at. Later ones are never needed for a first match; fewer is the safe direction. */
 export const MAX_SEARCH_ENTRIES = 256;
 /** A folder with this name holds version-manager shims, never the program itself. */
 const SHIM_FOLDER = 'shims';
 
+/** What the resolver knows about one tool. */
+export interface CommandTool {
+  /** The name looked up on the search path, which is also the name of the manifest's `bin` entry and of a native program. */
+  readonly name: string;
+  readonly packageName: string;
+  /** Whether a plain version from the manifest is a tested release. */
+  isTested(version: string): boolean;
+  /**
+   * For a package whose entry script only starts a native program it ships: where that program lies, relative to the
+   * package folder with `/` between parts. When omitted the entry script itself is the program, run through `node`.
+   */
+  nativeFile?(platform: 'posix' | 'windows'): string;
+}
+/** The refusals of this module. Each is a code of the shared contract. */
+export type ResolveRefusal = Extract<RouteReason, 'command-not-found' | 'form-not-supported' | 'version-not-plain' | 'version-not-tested'>;
 export type ResolvedProgram = Extract<ResolvedCommand, { ok: true }>;
 /** Resolves one tool. `Refusal` holds that tool's own reason codes. */
 export interface ToolResolver<Refusal extends string> {
@@ -144,11 +159,11 @@ export interface ResolverOptions {
 
 /** A refusal that carries its fixed reason up to `resolve`. */
 class Refused extends Error {
-  readonly reason: RouteReason;
+  readonly reason: ResolveRefusal;
   readonly version: string | undefined;
-  constructor(reason: RouteReason, version?: string) { super(reason); this.reason = reason; this.version = version; }
+  constructor(reason: ResolveRefusal, version?: string) { super(reason); this.reason = reason; this.version = version; }
 }
-const refuse = (reason: RouteReason = 'form-not-supported', version?: string): never => { throw new Refused(reason, version); };
+const refuse = (reason: ResolveRefusal = 'form-not-supported', version?: string): never => { throw new Refused(reason, version); };
 
 interface Match {
   /** The canonical search-path folder the match was found in. */
@@ -166,14 +181,14 @@ interface Program {
   stat: DialectStat;
 }
 
-export function createCommandResolver(options: ResolverOptions = {}): CommandResolver {
+export function createToolResolver(tool: CommandTool, options: ResolverOptions = {}): ToolResolver<ResolveRefusal> {
   const dialect = options.dialect ?? systemResolverDialect();
   const reader = options.reader ?? (options.dialect === undefined ? confinedReader : undefined);
   if (reader === undefined) throw new TypeError('a custom dialect needs the reader that uses it');
   return {
-    async resolve(input: ResolveInput): Promise<ResolvedCommand> {
+    async resolve(input) {
       try {
-        return await resolveWith(dialect, reader, input);
+        return await resolveWith(tool, dialect, reader, input);
       } catch (error) {
         if (!(error instanceof Refused)) return { ok: false, reason: 'form-not-supported' };
         return { ok: false, reason: error.reason, ...(error.version === undefined ? {} : { version: error.version }) };
@@ -182,10 +197,7 @@ export function createCommandResolver(options: ResolverOptions = {}): CommandRes
   };
 }
 
-/** The service's resolver: the system's dialect and the service's confined reader. */
-export const commandResolver: CommandResolver = createCommandResolver();
-
-async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: ResolveInput): Promise<ResolvedCommand> {
+async function resolveWith(tool: CommandTool, d: ResolverDialect, reader: ConfinedReader, input: ResolveInput): Promise<ResolvedProgram> {
   if (typeof input !== 'object' || input === null || (input.platform !== 'posix' && input.platform !== 'windows')) return refuse();
   const windows = input.platform === 'windows';
   const flavor: Flavor = windows ? 'win32' : 'posix';
@@ -314,9 +326,9 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     return program;
   };
 
-  // --- OpenSpec ------------------------------------------------------------------------------------
+  // --- The tool ------------------------------------------------------------------------------------
 
-  const first = await findFirst('openspec');
+  const first = await findFirst(tool.name);
   if (first === null) return refuse('command-not-found');
 
   const fingerprintOf = async (files: readonly string[], extra: string): Promise<string> => {
@@ -329,7 +341,7 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     return hash.digest('hex');
   };
 
-  /** The package manifest at `dir`: parsed, with the package's name, version and `openspec` entry checked. */
+  /** The package manifest at `dir`: parsed, with the package's name, version and `bin` entry checked. */
   const checkManifest = async (dir: string): Promise<{ version: string; entry: string } | 'missing'> => {
     const read = await readIn(dir, 'package.json', OPENSPEC_LIMITS.manifestBytes, 'whole');
     if (read.state === 'missing') return 'missing';
@@ -339,18 +351,18 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     try { manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(read.bytes)); } catch { return refuse(); }
     if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return refuse();
     const m = manifest as Record<string, unknown>;
-    if (m.name !== PACKAGE_NAME) return refuse();
+    if (m.name !== tool.packageName) return refuse();
     if (!isPlainVersion(m.version)) return refuse('version-not-plain');
-    if (!isTestedRelease(m.version)) return refuse('version-not-tested', m.version);
+    if (!tool.isTested(m.version)) return refuse('version-not-tested', m.version);
     const bin = m.bin;
     const named = typeof bin === 'string' ? bin
-      : typeof bin === 'object' && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, 'openspec') ? (bin as Record<string, unknown>).openspec : undefined;
+      : typeof bin === 'object' && bin !== null && !Array.isArray(bin) && Object.hasOwn(bin, tool.name) ? (bin as Record<string, unknown>)[tool.name] : undefined;
     const entry = packageEntry(named);
     if (entry === null) return refuse();
     return { version: m.version, entry };
   };
 
-  /** The entry script must be a regular file inside the package with no link along the way, outside every root. */
+  /** The entry script, or a native program beside it, must be a regular file inside the package with no link along the way, outside every root. */
   const checkEntry = async (packageDir: string, entry: string): Promise<string> => {
     // The script lies in the package folder, so a package folder inside the root puts the script there too.
     const found = await reader.inspect(packageDir, entry);
@@ -360,25 +372,39 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
     return script;
   };
 
-  // Windows: a native `openspec.exe`, or the launcher of a global npm installation.
+  /** The native program a package ships, when the tool says it does. The package's version goes with it. */
+  const packagedNative = async (packageDir: string, relative: string, version: string): Promise<ResolvedProgram> => {
+    if (!isRelativePath(relative)) return refuse();
+    const file = await checkEntry(packageDir, relative);
+    if (!hasName(file, tool.name)) return refuse();
+    if (!windows && !(await d.executable(file).catch(() => false))) return refuse();
+    if (nativeFormat(await head(file, OPENSPEC_LIMITS.executableHeadBytes), input.platform) === null) return refuse();
+    return {
+      ok: true, form: 'native', program: file, leadingArguments: [], manifestVersion: version,
+      fingerprint: await fingerprintOf([file, P.join(packageDir, 'package.json')], 'native'),
+    };
+  };
+
+  // Windows: a native program, or the launcher of a global npm installation.
   if (windows) {
     if (first.extension === '.exe') {
       const program = await target(first);
       outsideShims(first.file, program.file);
-      if (!hasName(program.file, 'openspec')) return refuse();
+      if (!hasName(program.file, tool.name)) return refuse();
       if (nativeFormat(await head(program.file, OPENSPEC_LIMITS.executableHeadBytes), 'windows') === null) return refuse();
       return { ok: true, form: 'native', program: program.file, leadingArguments: [], manifestVersion: null, fingerprint: await fingerprintOf([program.file], 'native') };
     }
-    // Only `openspec.cmd`: `.bat`, `.com`, `.ps1` and every other extension are refused. The launcher is never
+    // Only the `.cmd` launcher: `.bat`, `.com`, `.ps1` and every other extension are refused. The launcher is never
     // read or run: the manifest lies at one fixed place beside it. It must be the plain file `npm` leaves, not a
     // link, and not a local `.bin` launcher.
     if (first.extension !== '.cmd' || first.stat.kind !== 'file' || first.stat.reparse) return refuse();
     if (P.basename(first.dir).toLowerCase() === '.bin') return refuse();
     outsideShims(first.file);
-    const packageDir = P.join(first.dir, 'node_modules', '@fission-ai', 'openspec');
+    const packageDir = P.join(first.dir, 'node_modules', ...tool.packageName.split('/'));
     const manifest = await checkManifest(packageDir);
     if (manifest === 'missing') return refuse();
     const script = await checkEntry(packageDir, manifest.entry);
+    if (tool.nativeFile !== undefined) return packagedNative(packageDir, tool.nativeFile('windows'), manifest.version);
     const node = await resolveNode();
     return {
       ok: true, form: 'node-script', program: node.file, leadingArguments: [script], manifestVersion: manifest.version,
@@ -391,7 +417,7 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
   outsideShims(first.file, program.file);
   const lead = await head(program.file, OPENSPEC_LIMITS.scriptHeadBytes);
   if (nativeFormat(lead, 'posix') !== null) {
-    if (!hasName(program.file, 'openspec')) return refuse();
+    if (!hasName(program.file, tool.name)) return refuse();
     return { ok: true, form: 'native', program: program.file, leadingArguments: [], manifestVersion: null, fingerprint: await fingerprintOf([program.file], 'native') };
   }
 
@@ -413,6 +439,7 @@ async function resolveWith(d: ResolverDialect, reader: ConfinedReader, input: Re
   const script = await checkEntry(packageDir, manifest.entry);
   // The first match must itself be the manifest's entry: a package cannot vouch for another file.
   if (!sameText(flavor, script, program.file)) return refuse();
+  if (tool.nativeFile !== undefined) return packagedNative(packageDir, tool.nativeFile('posix'), manifest.version);
   const node = await resolveNode();
   return {
     ok: true, form: 'node-script', program: node.file, leadingArguments: [program.file], manifestVersion: manifest.version,

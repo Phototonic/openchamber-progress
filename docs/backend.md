@@ -688,7 +688,7 @@ owns what.
 | `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
 | `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
 | `service/openspec-precheck.ts`, the **check before a command** | Deciding whether the files a command reads by itself are ones the service would read | Open a file; import a file-system, path or process module; choose the route |
-| `service/command-resolve.ts`, **command resolution**; `service/openspec-resolve.ts` names OpenSpec to it | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
+| `service/command-resolve.ts`, **command resolution**; `service/openspec-resolve.ts` describes OpenSpec to it | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
 | `service/openspec-runfolder.ts`, **run folders** | Creating, checking and removing the runtime folder, `runs`, each run folder and its link; clearing leftovers | Start anything; remove recursively (its interface has no tree removal; a source scan checks this) |
 | `service/command-process.ts`, the **command runner** | Starting and stopping a command, its environment, deadlines, output limits and slots. The only module that refers to a process-starting interface | Know a command's arguments or replies; open a file; use a shell |
 | `service/openspec-cli.ts`, the **OpenSpec commands** | The fixed arguments and environment values, version verdicts, mapping replies after checking every reported path | Start anything itself; open a file itself; receive an archived name |
@@ -743,8 +743,8 @@ to stop it may start, and only for an OpenSpec read. See
 
 - Health, Setup, permission checks, capture control, reporting, the companion, every Store read and
   every OpenSpec read answered from files start no process on any system. A static check allows only
-  `service/command-process.ts` to name a process interface, and running tests watch every process entry
-  point, worker threads included.
+  `service/command-process.ts` to name a process interface and holds its list of program names to the
+  exact text. Running tests watch every process entry point, worker threads included.
 - **One retry.** The runner starts a command once more when it failed within two seconds with no JSON on
   stdout. It was added for early exits of OpenSpec 2.2.0 on Windows. It waits a tenth of a second.
   Deadline, output-limit and request stops, start failures, refused forms and parsed replies are never
