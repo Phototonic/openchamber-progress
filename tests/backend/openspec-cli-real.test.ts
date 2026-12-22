@@ -131,15 +131,17 @@ const recordingSpawn: SpawnFunction = (program, args, options) => {
         : /^node:internal\//m.test(prefix) ? 'node-exception'
           : /^\s+at\s/m.test(prefix) ? 'stack-trace' : 'other';
     const elapsed = Date.now() - started;
-    let stdoutJson = false;
+    // The command prints an error envelope before it exits 1 on purpose. A normal reply, or none with an empty stderr,
+    // followed by a non-zero exit is not something its own code produces: look for a stop from outside.
+    let reply = stdoutBytes === 0 ? 'none' : 'incomplete';
     if (failed && stdoutChunks.length > 0) {
       try {
-        JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdoutChunks)));
-        stdoutJson = true;
+        const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdoutChunks)));
+        reply = Array.isArray(parsed?.status) && parsed.status.some((entry: any) => entry?.severity === 'error') ? 'error' : 'normal';
       } catch { /* no complete JSON reply */ }
     }
     stdoutChunks.length = 0;
-    const output = failed ? `; stdoutJson=${stdoutJson ? 'yes' : 'no'}` : '';
+    const output = failed ? `; stdoutBytes=${stdoutBytes}; reply=${reply}` : '';
     const line = `${executable} ${command}: ${what} after ${elapsed} ms; stderrBytes=${stderrBytes}; stderrKind=${stderrKind}${output}`;
     keep(line);
     if (failed) failedSpawns.push(line);
