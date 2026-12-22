@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DependencyMapInteraction, MAP_FADE, MAP_ZOOM, mapFade, zoomAt, fitProjection, mapAnnouncementText, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_FADE, MAP_REACH, MAP_ZOOM, outOfReach, mapFade, zoomAt, fitProjection, mapAnnouncementText, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
 import { DependencyMapLayout, neighbour } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { graphItems } from '../../shared/plan-graph.ts';
@@ -339,4 +339,73 @@ test('edge fade: per side, only where content continues, clear for a focused or 
   assert.deepEqual(mapFade(t, content, frame, false, [{ x: 618.75, y: 0 }], card), { left: true, right: true }, 'card left edge 5 px beyond the frame: its ring stays outside');
   assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -102.5 }], card), { left: true, right: false }, 'card bottom 2 px above the frame: its ring reaches 2 px in');
   assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -106.25 }], card), { left: true, right: true }, 'card bottom 5 px above the frame: its ring stays outside');
+});
+
+/** How much of the best-placed shown card is in view, in CSS px on its worse axis (negative: none). */
+function reach(c: DependencyMapInteraction, input: MapInteractionInput, ids: readonly string[] = c.visible) {
+  const { x, y, zoom } = c.value.transform, { width, height } = input.viewport, m = input.layout.metrics;
+  return Math.max(...ids.map(id => {
+    const p = input.layout.positions.get(id)!, l = x + p.x * zoom, t = y + p.y * zoom;
+    return Math.min(Math.min(width, l + m.width * zoom) - Math.max(0, l), Math.min(height, t + m.height * zoom) - Math.max(0, t));
+  }));
+}
+const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < .05, `${actual} ≈ ${expected}`);
+
+test('panning in any direction, in small or large steps, always keeps a card in reach', () => {
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) for (const step of [7, 120, 5000]) {
+    const { c, input } = setup();
+    for (let n = 0; n < 6000 / step + 2; n++) assert.equal(c.dispatch({ type: 'pan', x: dx * step, y: dy * step }), true);
+    near(reach(c, input), MAP_REACH);
+    // Moving back responds at once: nothing past the edge was stored up.
+    const edge = c.value.transform;
+    c.dispatch({ type: 'pan', x: -dx * 5, y: -dy * 5 });
+    near(c.value.transform.x, edge.x - dx * 5); near(c.value.transform.y, edge.y - dy * 5);
+    c.dispatch({ type: 'fit' });
+    assert.deepEqual(c.value.transform, fitProjection(input.layout, c.visible, input.viewport));
+  }
+});
+test('a plan whose bounds have an empty corner cannot be left there', () => {
+  // One card, then ten, then one: below the first and last columns there is nothing.
+  const fan = [task('S'), ...Array.from({ length: 10 }, (_, n) => task(`M${n}`, ['S'])), task('E', Array.from({ length: 10 }, (_, n) => `M${n}`))];
+  const { c, cache, update } = setup(300);
+  const layout = cache.compute(graphItems(fan), metrics, 300), viewport = { width: 300, height: 300 };
+  update({ items: fan, layout, viewport, working: [], ready: [] });
+  c.dispatch({ type: 'select', id: 'M9' }); c.dispatch({ type: 'clear' });
+  for (const x of [40, -40]) {
+    for (let n = 0; n < 40; n++) c.dispatch({ type: 'pan', x, y: 0 });
+    near(reach(c, { layout, viewport } as MapInteractionInput), MAP_REACH);
+  }
+});
+test('a gap wider than the view can be crossed both ways', () => {
+  const layout = new DependencyMapLayout().compute(graphItems([task('A'), task('B')]), { width: 100, height: 100, columnGap: 900, rowGap: 25 }, 2000);
+  const viewport = { width: 300, height: 200 }, { c, update } = setup();
+  update({ items: [task('A'), task('B')], layout, viewport, working: ['A'], ready: [] });
+  c.dispatch({ type: 'select', id: 'A' }); c.dispatch({ type: 'clear' });
+  for (let n = 0; n < 100; n++) c.dispatch({ type: 'pan', x: -20, y: 0 });
+  near(c.value.transform.x + (1000 + 100) * c.value.transform.zoom, MAP_REACH); // stopped at B's far side
+  for (let n = 0; n < 25; n++) c.dispatch({ type: 'pan', x: 20, y: 0 });
+  const middle = c.value.transform;
+  assert.equal(outOfReach(layout, ['A', 'B'], middle, viewport), null);
+  for (let n = 0; n < 40; n++) c.dispatch({ type: 'pan', x: 0, y: 20 });
+  assert.equal(outOfReach(layout, ['A', 'B'], c.value.transform, viewport), null, 'leaving the gap sideways stops, without a jump');
+  assert.equal(c.value.transform.x, middle.x);
+});
+test('zooming keeps a card in reach, and leaves its anchor alone while one is', () => {
+  const { c, input } = setup();
+  c.dispatch({ type: 'pan', x: 5000, y: 0 });
+  for (let n = 0; n < 8; n++) { c.dispatch({ type: 'zoom', factor: MAP_ZOOM.step }); assert.ok(reach(c, input) >= MAP_REACH - .05); }
+  c.dispatch({ type: 'fit' });
+  const before = c.value.transform, point = { x: 300, y: 200 };
+  c.dispatch({ type: 'zoom', factor: 1.1, point });
+  assert.deepEqual(c.value.transform, zoomAt(before, 1.1, point));
+});
+test('a view a filter left empty is not pulled back, and moves only towards the shown cards', () => {
+  const { c, input } = setup(300);
+  c.dispatch({ type: 'select', id: 'A' }); c.dispatch({ type: 'clear' });
+  c.dispatch({ type: 'pan', x: 150, y: 0 });
+  c.dispatch({ type: 'filters', status: 'unfinished' }); // hides A, the only card in view
+  assert.ok(reach(c, input) < 0);
+  const start = c.value.transform;
+  c.dispatch({ type: 'pan', x: 30, y: 0 }); assert.deepEqual(c.value.transform, start);
+  c.dispatch({ type: 'pan', x: -30, y: 0 }); assert.equal(c.value.transform.x, start.x - 30);
 });
