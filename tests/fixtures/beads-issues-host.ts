@@ -81,7 +81,7 @@ async function journey() {
   await session('Setup fixture');
   publish(options.previousBranch);
   browser = await nativeUpdatesBrowser({ chromium: options.chromium, root, artifacts: options.artifacts, url: host.url });
-  const ui = browser, { guestClick, openRail, openBoard, guestContext, click, evaluate, text } = ui.nativeControls;
+  const ui = browser, { guestClick, openRail, openBoard, guestContext, evaluate } = ui.nativeControls;
   const active = () => wait(() => pluginState(COMPANION), state => state === 'active', 'companion active');
   await ui.install(GIT_SOURCE);
   await active();
@@ -104,9 +104,11 @@ async function journey() {
   await ui.shot('update-review');
   const waiting = await row(), names = (list: string[]) => [...list].sort().join();
   const review = pressed.text.slice(pressed.text.indexOf('wants to:'), pressed.text.indexOf('Allow and enable'));
-  seen.approval = { opensByItself: pressed.opened, review: review.split('\n').map(line => line.trim()).filter(Boolean), grantedBefore: before.capabilities.granted, requested: waiting.capabilities.requested, grantedWhileWaiting: waiting.capabilities.granted };
+  seen.approval = { opensByItself: pressed.opened, review: review.split('\n').map(line => line.trim()).filter(Boolean), grantedBefore: before.capabilities.granted, added: waiting.capabilities.requested.filter((name: string) => !before.capabilities.requested.includes(name)), grantedWhileWaiting: waiting.capabilities.granted };
   check('the review opens by itself after Update', waiting.version === options.candidateVersion && pressed.opened);
-  check('the only new thing is the program bd', names(waiting.capabilities.requested) === names(before.capabilities.requested) && /\bbd\b/.test(review));
+  check('the review names the program bd', /^Runs:.*\bbd\b/m.test(review.replace(/Runs:\s+/, 'Runs: ')));
+  // 1.13.0 asks for everything else already; from an older release the review brings more.
+  if (options.previousVersion === '1.13.0') check('nothing else is new', names(waiting.capabilities.requested) === names(before.capabilities.requested));
   await ui.defer(); await ui.close();
   await wait(() => pluginState(COMPANION), state => state !== 'active', 'companion gone until approval');
   const entries = await ui.entries();
@@ -133,7 +135,8 @@ async function journey() {
   /** The first command after a start also asks `bd` for its version, and a busy machine is slow. */
   const settled = (surface: Surface) => until(surface, `!!document.querySelector(${literal(hook('beads-epics-list'))}+','+${literal(hook('beads-epic-header'))})&&!document.querySelector('.ap-beads [aria-busy="true"],.ap-beads '+${literal(hook('state-loading'))})`, 'the read has ended', 30_000);
   const press = (surface: Surface, selector: string) => guestClick(surface, selector);
-  const refresh = async (surface: Surface) => { await press(surface, `[data-testid$="-refresh"]`); await settled(surface); };
+  /** Refresh, then what it must bring: the state before the press can look settled too. */
+  const refresh = async (surface: Surface, outcome: string, label: string) => { await press(surface, `[data-testid$="-refresh"]`); await until(surface, outcome, label, 30_000); await settled(surface); };
   const openBeads = async (surface: Surface) => {
     const [trigger, entry] = surface === 'panel' ? ['more-trigger', 'more-beads'] : ['plans-trigger', 'board-beads'];
     await guestClick(surface, hook(entry), async () => { if (await read(surface, `document.querySelector(${literal(hook(trigger))})?.getAttribute('aria-expanded')==='false'`)) await guestClick(surface, hook(trigger)); });
@@ -155,7 +158,7 @@ async function journey() {
     }
     await ui.theme('light');
   };
-  const quiet = (what: string) => check(`${what}: every store keeps its bytes and no copy is left`, unchanged() && !copies()?.length);
+  const quiet = async (what: string) => { await wait(async () => copies() ?? [], left => left.length === 0, `${what}: the private copy is removed`); check(`${what}: every store keeps its bytes and no copy is left`, unchanged()); };
 
   // The board comes second, so its issues are what the change made during the first round has freed.
   const rounds = [
@@ -188,16 +191,15 @@ async function journey() {
     await show(surface, 'map');
     check(`${where}: Map keeps the chosen issue`, await read<string>(surface, `document.querySelector('.ap-map-card[aria-current="true"]')?.getAttribute('aria-label')`).then(name => !!name?.startsWith(chosen)));
     await picture(`${surface}-map-selected`);
-    quiet(where);
+    await quiet(where);
 
     // A person finishes an issue with their own `bd`; Refresh shows it and keeps the place.
     stage = `${where}: Refresh`;
     inProject(project, options.bd, 'close', finished);
     resting = stores.map(snapshot);
-    await refresh(surface);
-    await until(surface, `/Ready/.test((${labelled(chosen)})?.getAttribute('aria-label')??'')`, `${chosen} is ready`);
+    await refresh(surface, `/Ready/.test((${labelled(chosen)})?.getAttribute('aria-label')??'')`, `${chosen} is ready`);
     check(`${where}: Refresh shows a change made with bd and keeps the chosen issue`, !!await read(surface, `(${labelled(chosen)}).getAttribute('aria-current')==='true'`));
-    quiet(`${where} after a change`);
+    await quiet(`${where} after a change`);
   }
 
   // --- other folders, on the board --------------------------------------------------------------------------------
@@ -232,24 +234,26 @@ async function journey() {
   stage = 'board: bd is missing';
   await scope('Notes app');
   fs.unlinkSync(installed);
-  await refresh('page');
+  await refresh('page', `!!document.querySelector(${literal(hook('beads-problem'))})`, 'the board says that bd is missing');
   const missing = await words('page', 'beads-problem');
   seen.missing = missing;
-  check('without bd the board says what to do and shows no old state as new', missing.length === 1 && /bd/.test(missing[0]!));
+  check('without bd the board says what to do and shows no old state as new', missing.length === 1 && /bd/.test(missing[0]!) && (await words('page', 'beads-epic-row')).length === 0);
   await picture('page-without-bd');
   installBd();
-  await refresh('page');
+  await refresh('page', `!!document.querySelector(${literal(hook('beads-epic-row'))})`, 'the epics are back');
   check('with bd back, Refresh reads again', (await words('page', 'beads-problem')).length === 0 && (await words('page', 'beads-epic-row')).length === 2);
-  quiet('other folders');
+  await quiet('other folders');
 
   stage = 'the end';
-  await click(text('Agent progress')).catch(() => undefined);
   await ui.selectSession('Managed acceptance');
+  // The side panel still shows the epic that was open; Back returns to the plan.
+  await openRail();
+  await press('panel', `${hook('surface-panel-back')} button`);
   await ui.view('panel', 1, 2, 2, 'end-panel');
   check('no Beads state became progress', history() === 2);
   const store = { directory: project };
   check('the service still answers', (await service(BEADS_ROUTES.roots, store)).status === 200);
-  quiet('the whole journey');
+  await quiet('the whole journey');
   check('no credentials, no provider and no browser error', (await client.credential.list()).length === 0
     && !fs.readFileSync(`${root}/events.jsonl`, 'utf8').includes('"forbidden-http"') && ui.console().exceptions === 0);
   await ui.stop(); browser = undefined;
