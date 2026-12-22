@@ -307,7 +307,10 @@ busy timeout. Callers import `shared/store.ts` only. The work behind it is split
   within the first budget and after it checks the binding again.
 - A companion that starts while the Store is locked undoes that start and stays dormant; it is not
   retired. The next report tries again once, and so does a context boundary at least five seconds after
-  the last refusal. Reports until then answer `busy`. No timer runs. Any other start failure stays final.
+  the last refusal. Reports until then answer `busy`. No timer runs.
+- If a late start cannot open the Store for another reason, for example too many open files or an
+  unmounted folder, it also stays dormant and the next report tries again. A failure other than a lock
+  after the Store is open is final.
 - Health, Setup, writer slots, transport failures, clean-up and every change are never retried.
 - A remaining `busy` is not a receipt and not a sign of lost data. Read current progress first. Send
   unchanged input again with the same operation ID, or changed input with a new ID and revision.

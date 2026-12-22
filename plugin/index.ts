@@ -88,8 +88,13 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
     starting=(async()=>{
       const selected=read();if(!selected)return false;
       b=selected;
+      // A lock says nothing about the Store, and neither does a failure to open it: too many open files, an unmounted
+      // folder. The companion stays dormant, and the next report or a later context boundary tries again, each once and
+      // within the ordinary SQLite wait. No timer retries.
+      const locked=()=>{retryAt=performance.now()+START_RETRY_MS;return new ProgressError('busy');};
+      try{store=new Store(b.database);}catch(e){throw storageError(e).code==='busy'?locked():e;}
       try {
-        store=new Store(b.database);verifyStore(store,b);store.bindReads(b.source.id,b.source.verified);
+        verifyStore(store,b);store.bindReads(b.source.id,b.source.verified);
         const check=()=>{need(alive(),'storage');need(canonical(read())===canonical(b),'binding');};
         skill=await ctx.skill.transform(editor => editor.add({ id:Skill.ID.make('agent-progress'),name:Skill.Name.make('Agent progress'),description:'Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.',path:Skill.Info.fields.path.make(fileURLToPath(new URL('./SKILL.md',import.meta.url))),content:GUIDANCE }));check();
         // Reuse the activation owner. Deliver its initial context even when the host
@@ -108,9 +113,8 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
         store.observeLoaded(b.source.id,b.installId,activationFingerprint({...b,version:managed?RELEASE:b.version},readFileSync(fileURLToPath(import.meta.url)),readFileSync(new URL('./SKILL.md',import.meta.url))));
         active=true;return true;
       } catch(e) {
-        // A lock says nothing about the Store. Undo this attempt and stay dormant: the next report or a later
-        // context boundary tries again, each once and within the ordinary SQLite wait. No timer retries.
-        if(alive()&&storageError(e).code==='busy'){await cleanup(true);retryAt=performance.now()+START_RETRY_MS;throw new ProgressError('busy');}
+        // Locked after the registration began: undo this attempt. Any other failure here is final.
+        if(alive()&&storageError(e).code==='busy'){await cleanup(true);throw locked();}
         retired=true;abort.abort();await cleanup();throw e;
       }
     })();

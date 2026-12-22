@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { setupLegacy } from '../../plugin/index.ts';
+import companion, { setupLegacy } from '../../plugin/index.ts';
 import { lifecycle } from '../../setup/lifecycle.ts';
+import { managedBindingFile } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
 import { SetupController } from '../../service/setup-controller.ts';
 import { hookedHost } from '../fixtures/companion-host.ts';
-import { isolatedEnvironment } from '../fixtures/managed.ts';
+import { createFixtureBinding, isolatedEnvironment } from '../fixtures/managed.ts';
 import { holdStoreCommit, progressRows } from '../fixtures/store-contention.ts';
 
 function fixture(){
@@ -204,4 +205,25 @@ test('a companion held by a lock at its start resumes at a later context boundar
     await host.context();
     assert.equal(host.skills.size, 1); assert.equal(f.fds(), 1);
   } finally { if (held) release(); await dispose?.(); f.cleanup(); }
+});
+
+test('a passing failure to open the Store on a late start does not retire the companion', { skip: process.platform === 'win32' }, async t => {
+  // The start is late because Setup came after the companion, or because the Store was locked at first.
+  for (const late of ['binding', 'lock']) await t.test(late, async () => {
+    const f = fixture(), root = `${f.root}/managed`; fs.mkdirSync(root);
+    const { env, binding } = createFixtureBinding(root), file = managedBindingFile(env), host = hookedHost(`${f.root}/project`);
+    Object.assign(process.env, env); // Restored by the fixture's own cleanup.
+    let dispose: any, release: (() => void) | undefined;
+    try {
+      if (late === 'binding') fs.renameSync(file, `${file}.later`); else release = holdStoreCommit(binding.database);
+      dispose = await (companion as any).setup(host.ctx);
+      assert.equal(host.count(), 1, 'dormant');
+      if (late === 'binding') fs.renameSync(`${file}.later`, file); else { release!(); release = undefined; }
+      // Refused by the Store's own admission, as an unmounted folder or too many open files would be.
+      fs.chmodSync(binding.database, 0o400);
+      assert.ok((await host.report(firstReport)).error); assert.equal(host.count(), 1, 'still dormant');
+      fs.chmodSync(binding.database, 0o600);
+      assert.equal((await host.report(firstReport)).rev, 1);
+    } finally { release?.(); await dispose?.(); f.cleanup(); }
+  });
 });
