@@ -156,7 +156,7 @@ checkpoints keep their existing contract. Older guests make no activity read.
 
 ## Plan composer handoff revision 1
 
-The package requires **OpenChamber >=2.8.2** and is built against SDK **2.8.2**
+The package requires **OpenChamber >=2.8.2** and is built against SDK **2.9.0**
 (this section was introduced when the floor was 2.7.1). Older hosts refuse installation with their normal host-version feedback,
 rather than installing with omitted contributions. This floor does not certify
 every newer host or mobile/Electron configuration.
@@ -932,7 +932,7 @@ host lookup ignoring cancellation cannot start another hop or later inject its
 retired result. Its outstanding call can temporarily suppress further recovery.
 The request-scoped deadline timer is cleared after use; no background poller exists.
 
-OpenCode **2.2.2** scripted-provider integration with the unchanged **2.1.4**
+OpenCode **2.2.2** scripted-provider integration with the then-current **2.1.4**
 plugin/client adapter verifies source-built and emitted-companion production recovery at
 the actual outgoing boundary, not model compliance or desktop-native behavior.
 Earlier2.1.4 integration evidence remains historical, not freshly recertified.

@@ -1633,7 +1633,8 @@ unlinked/restricted child, finished-only work, failed/empty compaction, disable,
 archive/delete before delivery, and real native plugin reload. No observer emits
 recovery in regression mode; the provider does not choose or execute report tools.
 
-The plugin/client adapter remains pinned **2.1.4**, separate from the host pin.
+That adapter was plugin/client **2.1.4**; the build now pins `@opencode/plugin`
+**2.4.5**, separate from the host pin.
 Source-built and verbatim emitted-companion native runs pass all21 existing
 resume scenarios, including `unique-current-r2` and one-shot consumption. Focused
 A2 activation also passes on2.2.2. Local evidence is under

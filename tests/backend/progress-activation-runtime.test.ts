@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { lifecycle } from '../../setup/lifecycle.ts';
 import { RELEASE } from '../../shared/release.ts';
 import { Store } from '../../shared/store.ts';
+import { PLUGIN_VERSION } from '../../scripts/supported-versions.ts';
 import { requireRuntimeVersion } from '../fixtures/runtime-version.ts';
 import { publishFixtureBinding } from '../fixtures/managed.ts';
 
@@ -32,7 +33,7 @@ test('progress resume successful host compaction reaches the next primary only',
   try {
     assert.ok(phase === 'gate' || regression, 'explicit gate or regression phase required');
     requireRuntimeVersion('node', process.version);
-    assert.equal(report.pluginVersion, '2.1.4');
+    assert.equal(report.pluginVersion, PLUGIN_VERSION);
     const binary = '/tmp/opencode/agent-progress-probe-cli/opencode';
     assert.equal(process.env.OPENCODE_BINARY || binary, binary, 'no launcher/PATH fallback');
     assert.ok(fs.statSync(binary).isFile()); fs.accessSync(binary, fs.constants.X_OK);

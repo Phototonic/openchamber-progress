@@ -22,7 +22,7 @@ Larger changes to behaviour, storage or compatibility are proposed under `opensp
 
 ## Local development
 
-Use **Node.js 24.x >= 24.19.0** and **Bun 1.4.5**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.8.2**. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
+Use **Node.js 24.x >= 24.19.0** and **Bun 1.4.5**; dependencies are pinned in `package.json` and `bun.lock`. This distribution requires **OpenChamber 2.8.2 or later** and builds with exactly **`@openchamber/sdk` 2.9.0**. `package.json` is the only source for both versions (`engines.openchamber` and `dependencies`); checks and fixtures read them through `scripts/supported-versions.ts`, and host acceptance runs against the oldest supported host, not the SDK's version. Node 24.19.0 is the tested baseline and CI's release gate uses exactly 24.19.0 and a second job runs the newest 24.x; later 24.x releases are accepted but not separately certified. Historical Linux integration used OpenCode 2.1.4 and OpenChamber 2.5.1; historical native Windows validation used OpenCode 2.1.4 and OpenChamber 2.5.2. Current native runtime tests use the OpenCode baseline below. These are tested configurations, not proof of every newer runtime. Linux package checks also need system `zip` and `unzip`.
 
 For native Windows development, use local NTFS storage. No native helper or compiler is part of the runtime, and its only child processes are the ones an OpenSpec read may start, on every system: the declared `openspec` command, `node` when `openspec` is a Node script, and on Windows `taskkill` to stop a command the service started (see [OpenSpec change reading](docs/backend.md#openspec-change-reading)); health, Setup and every permission check start none. Windows permission checks are plain Node filesystem calls, and state relies on the user profile's default permissions. After the frozen dependency install, run `node --experimental-strip-types --test tests/backend/windows-platform.test.ts`, the root/UI typechecks, and the relevant browser tests. The Windows suite creates and cleans isolated fixtures under a fresh drive-root folder; it does not use a live profile or model. One fixture sets an owner-only ACL with the built-in `icacls` to prove that existing ACLs keep working and are never modified; the product never applies or queries an ACL. The existing Linux isolation/auth/performance helpers are not Windows tests. ZIP production can remain on Linux; Windows consumers install the built outputs without compiling.
 
@@ -240,20 +240,29 @@ Only `main` pushes can publish releases. A `dev` push runs portable checks but i
 
 ### Security scans and action updates
 
-Gitleaks checks pushes and pull requests to `main` and `dev` for secrets; its weekly scan re-checks the default branch's full history. CodeQL analyzes JavaScript and TypeScript on those same events for security problems without a build step. Dependabot checks GitHub Actions versions weekly and opens update PRs; npm/Bun version updates are not configured.
+Gitleaks checks pushes and pull requests to `main` and `dev` for secrets; its weekly scan re-checks the default branch's full history. CodeQL analyzes JavaScript and TypeScript on those same events for security problems without a build step. Dependabot checks GitHub Actions and the direct dependencies in `package.json` weekly and opens update PRs into `dev`. It proposes a package version once it is two weeks old. It does not cover security updates for Bun projects, so a weekly **Dependency audit** workflow runs `bun audit` on `dev` and writes the result to its run summary. That workflow is advisory and never blocks a PR.
 
 The same duplicate-PR job conditions above apply to security scans; neither push nor weekly coverage is removed. CodeQL includes test drivers as well as shipped source, generated bundles and tooling. Data embedded in executable JavaScript must be encoded as a complete literal (use `javascriptLiteral` for code that may also appear in an HTML script element); do not wrap interpolated data in quotes. Deliberate executable test snippets are code, not data to sanitize. Test-only findings should be reviewed in that context, not dismissed by excluding shipped paths or broadly disabling queries.
 
 If Gitleaks flags a synthetic test fixture, confirm it cannot be a real credential, then add a narrowly scoped allowlist in `.gitleaks.toml` with a comment naming the file and explaining why the value is synthetic. Never disable the scan or broadly exempt tests. Treat a potentially real credential as a security issue: do not publish it, and arrange private reporting and rotation rather than allowlisting it.
 
-`bun audit` currently reports two moderate findings in the source-install
-dependency tree: [glob GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)
-and [minimatch GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249).
-Neither package is bundled or imported by the shipped extension or companion.
-The `glob` 13.0.7 pin still fixes the earlier abort-handling advisory. The fixes
-for the remaining findings require majors outside the consumers' declared
-ranges and change matching behavior. Keep the findings visible and revisit the
-pins when compatible fixes are available or upstream adopts the patched majors.
+Run `bun audit` for the current findings. Those that remain come from packages that
+`@opencode/plugin` installs through `@opencode/util`, such as its npm client and
+process helpers. The extension and companion do not import or bundle them, so
+they exist only in a dependency tree installed from source. A finding stays when
+its fix is outside the range or exact version that a parent package declares;
+forcing a new major there could break that parent. Do not hide findings. Take
+fixes that fit the declared ranges with `bun audit fix`, which changes only
+`bun.lock`, and review the diff.
+
+Two overrides replace releases with known advisories that `@opencode/util` brings
+in: `glob` (abort handling) and `cross-spawn` (command injection when starting
+batch files on Windows). Both stay on the same major version. Remove an override
+once the audit result is the same without it.
+
+When updating `@openchamber/sdk` or `@opencode/plugin`, compare the new version
+with the oldest supported host, then update `THIRD_PARTY_NOTICES.md` and the
+versions in [compatibility](docs/compatibility.md#current-use-and-development).
 
 ### Build locally, commit source only
 

@@ -137,7 +137,8 @@ async function fixture(run: (f: any) => Promise<void>, options: { adapter?: bool
         skill: { transform: (c: any) => Effect.sync(() => { c({ add() {} }); return { dispose: Effect.void }; }) },
         rpc: Object.assign(() => {}, { register: () => Effect.succeed({ dispose: Effect.void, events: { emit: () => Effect.void } }) }),
       };
-      const host: any = new Proxy({}, { get: (_, name) => domains[name] ?? unused });
+      const partial = (domain: any) => new Proxy(domain, { get: (target, key) => key in target ? target[key] : unused });
+      const host: any = new Proxy({}, { get: (_, name) => domains[name] ? partial(domains[name]) : unused });
       const adapted = fromPromise({ ...plugin, async setup(context) { dispose = await plugin.setup(context) as () => Promise<void>; return dispose; } });
       f.context = (e: any) => hooks.get('session:context')(e);
       f.aux = async (name: string, e: any) => { f.tick(); const h = hooks.get(`session:${name}`); if (h) await h(e); };
@@ -255,7 +256,7 @@ test(`durable refusal is refreshed after ${recovery} recovery on eligible coordi
   f.store.setEnabled(false);assert.equal(parts(await f.next()).length,0);
 }));
 
-test('V1/V2 pinned 2.1.4 adapter transports paired compaction and production current Store pointer', { timeout: 10000 }, async () => {
+test('V1/V2 pinned adapter transports paired compaction and production current Store pointer', { timeout: 10000 }, async () => {
   for (const order of ['start-first', 'hook-first']) await fixture(async f => {
     f.seed(); assert.equal(capsule(await f.next()), ''); assert.equal(f.reads, 0);
     await f.compact('ses_M', 'manual', order);

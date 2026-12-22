@@ -11,8 +11,10 @@ not current development-branch installation support. See the
 [promotion guide](../CONTRIBUTING.md#versioned-main-promotions-and-releases).
 
 The current distribution requires **OpenChamber 2.8.2 or later** and builds with
-exactly **`@openchamber/sdk` 2.8.2**. The plugin SDK remains 2.1.4; the host floor
-does not change the independent OpenCode requirements. The installer enforces
+exactly **`@openchamber/sdk` 2.9.0**. The build SDK and the host floor are separate
+values, both read from `package.json`: a newer SDK does not raise the floor. The
+companion builds with exactly **`@opencode/plugin` 2.4.5**; neither value changes the
+independent OpenCode requirements. The installer enforces
 the declared floor; use an earlier supported Agent Progress release if you
 cannot upgrade OpenChamber.
 
@@ -22,6 +24,39 @@ or platform has been tested. The isolated Linux web 2.7.1 / independent OpenCode
 Earlier global-companion runs do not certify managed delivery. Installer, web UI
 and native results retain distinct scopes; no Windows/Electron certification
 is implied.
+
+### Build SDK newer than the host floor
+
+Guests and service built with SDK 2.9.0 keep to the 2.8.2 host protocol. An offline
+comparison drove both SDK versions' guest clients through the calls this extension
+makes and read every message with the 2.8.2 host schema:
+
+- Loading sends one unprompted message, `hello`, as before; nothing further follows a
+  2.8.2 `ready`. This extension calls none of the features added after 2.8.2, such as
+  provider accounts, session unlinking or project icons.
+- The one difference in a sent message is an undefined `messageId` in `open-session`,
+  which the 2.8.2 schema drops.
+- Values delivered to the guest, the service callback request for marks, session-event
+  parsing and the UI component library are unchanged. Both manifest parsers read the
+  manifest identically and derive the same grants.
+
+This is a contract check, not a host run: before a release, run the isolated 2.8.2
+host gates in the [contributor guide](../CONTRIBUTING.md#package-and-integration-checks).
+
+### Companion build newer than the oldest OpenCode
+
+The companion bundles small parts of `@opencode/plugin` 2.4.5: its plugin and RPC
+definitions and the skill ID schemas. It still targets OpenCode 2.2.4. An offline
+comparison of the two plugin versions found:
+
+- Every hook, event and registration the companion uses exists in 2.2.4. The optional
+  tool details that newer versions add to tool hooks are not read.
+- The activation tests pass with the companion source on both the 2.2.4 and 2.4.5
+  adapters. Companions built with 2.1.4 and 2.4.5 give the same results on the 2.2.4
+  adapter.
+
+These runs use a fake host, not an OpenCode process: before a release, run the native
+OpenCode gates in the [contributor guide](../CONTRIBUTING.md#package-and-integration-checks).
 
 ### Git install and update transport
 
@@ -1060,7 +1095,7 @@ releases are accepted but not separately certified. The test requires Node 24.x
 wrong-version binary fails closed; do not substitute the managed PATH launcher,
 download a runtime, or select the older installer-based native case for this check.
 
-The OpenCode runtime range is distinct from `@opencode/plugin`/client **2.1.4**
+The OpenCode runtime range is distinct from the build-time `@opencode/plugin` **2.4.5**
 and from the OpenChamber floor and build SDK listed under
 [current use and development](#current-use-and-development).
 Verified independent2.2.2 archive SHA-256:
@@ -1207,8 +1242,8 @@ The extracted independent executable reports `opencode v2.2.2`; its SHA-256 is
 The archive remains `cli.tar.gz` and the executable remains `opencode` in the
 disposable `/tmp/opencode/agent-progress-probe-cli` fixture directory. Native runtime
 tests require OpenCode 2.x >= 2.2.2; later 2.x releases are accepted but not
-separately certified. Installed plugin/client SDK packages remain pinned to
-2.1.4, independently of the runtime binary. Earlier observations in this guide
+separately certified. The installed plugin SDK is pinned to
+2.4.5, independently of the runtime binary. Earlier observations in this guide
 remain historical and do not certify the new host.
 
 A subsequent restart lost the temporary 2.1.4 executable. Parent recovery searches
@@ -1753,7 +1788,7 @@ desktop, relay, macOS or Windows; see the isolated test records for actual cover
 
 The labelled hook uses the existing native `subagent.description` input and
 session/message/call tuple, covered by the OpenChamber 2.8.2 / OpenCode 2.2.7
-isolated scripted fixture. The build-time plugin API stays at 2.1.4. Older
+isolated scripted fixture. The build-time plugin API was 2.1.4 for that run. Older
 companions reject the `label` report field and cannot reserve labelled
 assignments. Older readers cannot show plural notes; the capable service's
 singleton read is explicitly unavailable in labelled mode.
