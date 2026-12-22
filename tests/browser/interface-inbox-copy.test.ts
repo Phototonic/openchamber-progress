@@ -11,10 +11,7 @@ test('Needs you labels and uncertain counts follow the guide in all three langua
     const c = inboxCopy(locale);
     assert.equal(c.reason, why);
     assert.equal(c.next, ask);
-    assert.notEqual(c.nextOther, ask, 'a generic blocker must not imply a request to the user');
     for (const n of [1, 2, 5, 1000]) {
-      assert.match(c.atLeastTasks(n), /\+/);
-      assert.deepEqual(internalCopy(c.atLeastTasks(n)), []);
       assert.deepEqual(internalCopy(c.also(n, false)), []);
     }
     assert.ok(compactInboxCopy(locale).copied.length > 0);

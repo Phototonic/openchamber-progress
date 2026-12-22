@@ -787,18 +787,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-census-calm .ap-sub-summary{flex:1 1 auto}
 .ap-warn-list{display:flex;flex-direction:column;gap:3px;padding:0}
 .ap-warn-list>li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
-/* Rail and board: the muted "Partial" cue, last in the counts' row; it expands the routine coverage
-   notes inline below the header. Neutral now; a later tone can key off a data attribute. */
-.ap-sub-cue{position:relative;display:inline-flex;align-items:center;gap:2px;flex:none;max-width:100%;min-height:20px;padding:0 3px 0 7px;border:1px solid var(--oc-border);border-radius:999px;background:var(--oc-muted-surface,transparent);color:var(--oc-muted);font:inherit;font-size:11px;font-weight:500;line-height:18px;cursor:pointer}
-.ap-sub-cue:hover{background:var(--oc-hover);color:var(--oc-fg)}
-.ap-sub-cue[aria-expanded="true"]{background:var(--oc-selection,var(--oc-hover));color:var(--oc-selection-fg,var(--oc-fg))}
-.ap-sub-cue>.ap-icon{width:12px;height:12px}
-.ap-sub-cue[aria-expanded="true"]>.ap-icon[data-icon="chevron-down"]{transform:rotate(180deg)}
-/* A recording gap that needs attention: the warning tone and a triangle; muted otherwise. */
-.ap-sub-cue[data-tone="warning"]{padding-left:5px;border-color:color-mix(in srgb,var(--oc-warning) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-warning) 14%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
-.ap-sub-cue[data-tone="warning"]:hover,.ap-sub-cue[data-tone="warning"][aria-expanded="true"]{background:color-mix(in srgb,var(--oc-warning) 24%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
-.ap-census .ap-sub-cue:focus-visible{border-radius:999px}
-@media(forced-colors:active){.ap-sub-cue{border-color:ButtonText;color:ButtonText}.ap-sub-cue[aria-expanded="true"]{border-width:2px;padding:0 2px 0 6px}.ap-census .ap-sub-cue:focus-visible{outline:2px solid Highlight;outline-offset:1px}}
 
 /* Status section */
 /* Work Status is auto-height inside the sidebar: the host owns gutters and scrolling. */
