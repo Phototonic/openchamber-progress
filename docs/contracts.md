@@ -3022,13 +3022,13 @@ or imply execution enforcement. This is guidance, not a new data contract.
 - stage: upload/chunk/items, max50 items per chunk, chunk0..31. Durable chunks
   alone do NOT publish a plan or alter its revision. A closed plan requires
   coordinator reopen=true on staging AND commit; staging itself keeps it closed.
-  A later accepted report may remove an upload that got no new chunk for at least 30
-  days; its commit then answers `stage-incomplete`, and a retried stage still returns
-  its original receipt.
+  Chunks staged at an earlier revision can never be committed and are removed, as is
+  an upload for a plan never created that got no new chunk for at least 30 days. A
+  commit then answers `stage-incomplete`; a retried stage returns its original receipt.
 - commit: upload/chunks/title?/reopen?; requires all numbered chunks and rev;
   publishes the complete new/revised structure atomically. New plan needs title.
-  The same transaction removes the upload's chunks; an identical retry returns the
-  original receipt. A refused commit leaves every chunk in place.
+  The same transaction removes the chunks; an identical retry returns the original
+  receipt. A refused commit leaves every chunk in place.
 - link: child/assign item IDs; empty assign unlinks. Parent structure/finish only;
   children may change assigned tasks only. Relays explicitly name attributed child.
 - bind: source path/confirm?; source path stays bound across directory moves.

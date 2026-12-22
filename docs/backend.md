@@ -1016,18 +1016,16 @@ checks results against a plain reference and the SQLite query plan, not wall tim
 
 ## Staged upload retention
 
-A commit deletes its own chunks in the transaction that publishes them. Every
-accepted report then looks at the four oldest uploads left in the store (at most 128
-chunks) and deletes any untouched for 30 days: ones never committed, ones whose
-plan was never created, and those that earlier versions kept after commit. There is
-no timer, no work on reads and no schema change, and older versions can share the
-store.
+A commit needs every chunk staged at the plan's current revision, so a chunk staged
+at an earlier one is dead. Each accepted report deletes its own plan's dead chunks
+(a commit's own included) and examines at most 32 others from a random place in the
+table, deleting those whose plan has moved on. Chunks at the current revision stay.
 
-Chunks have no time of their own. `shared/staged-uploads.ts` dates an upload by the
-first report accepted, on any plan, after the last stage receipt it could own. That
-report was stored later than every chunk, so the estimate can only make an upload
-look younger than it is. Stage and delegation receipts name a revision they did not
-create and never count. With no such report the upload stays.
+Only an upload whose plan was never created is dated, because chunks have no time:
+it goes once the first report accepted after the plan's last stage receipt is 30
+days old. Stage and delegation receipts name a revision they did not create and do
+not count. The lookup is bounded; without an answer the upload stays. There is no
+timer, no work on reads and no schema change. See `shared/staged-uploads.ts`.
 
 ## Receipt lookup index
 

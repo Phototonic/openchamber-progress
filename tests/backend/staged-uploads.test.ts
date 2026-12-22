@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UPLOAD_EXPIRY_BATCH, UPLOAD_EXPIRY_MS } from '../../shared/staged-uploads.ts';
+import { pruneUploads, UPLOAD_EXPIRY_MS, UPLOAD_SWEEP } from '../../shared/staged-uploads.ts';
 import type { Actor } from '../../shared/progress.ts';
 import { productionFixture } from '../fixtures/production.ts';
 
 const task = (id: string) => ({ id, title: 'Task', kind: 'task' });
+const hour = 60 * 60 * 1000;
 function fixture() {
   const f = productionFixture(), { db } = f.store;
   let sequence = 0;
@@ -12,8 +13,12 @@ function fixture() {
     apply(plan: string, request: Record<string, unknown>, actor: Actor = f.actor) {
       return f.store.apply({ plan, oid: `op-${++sequence}`, rev: f.store.get(actor.sourceId, plan)?.revision ?? 0, ...request }, actor);
     },
+    start(plan: string) { return this.apply(plan, { op: 'start', title: plan, items: [task('a')] }); },
+    touch(plan: string) { return this.apply(plan, { op: 'change', changes: [{ id: 'a', status: 'working' }] }); },
     stage(plan: string, upload: string, chunk = 0, actor?: Actor) { return this.apply(plan, { op: 'stage', upload, chunk, items: [task(`${upload}-${chunk}`)] }, actor); },
-    uploads: () => db.prepare('SELECT DISTINCT plan,upload FROM chunks ORDER BY rowid').all().map(r => `${r.plan}/${r.upload}`),
+    /** A chunk as an earlier version left it, with no receipt of its own. */
+    leave(plan: string, upload: string, expected: number, chunk = 0) { db.prepare('INSERT INTO chunks VALUES(?,?,?,?,?,?,?)').run(f.source.id, plan, 'M', upload, chunk, expected, '[]'); },
+    chunks: () => db.prepare('SELECT plan,upload,chunk FROM chunks ORDER BY plan,upload,chunk').all().map(r => `${r.plan}/${r.upload}/${r.chunk}`),
     /** Move every stored report time back; nothing else in the store records one for a chunk. */
     age(ms: number) {
       for (const row of db.prepare('SELECT rowid,payload FROM contributions').all()) {
@@ -24,50 +29,116 @@ function fixture() {
     },
   };
 }
-const hour = 60 * 60 * 1000;
 
-test('a commit removes only its own chunks, and identical retries still return the original receipts', () => {
+test('a commit removes its chunks, a refused one keeps them, and identical retries return the original receipts', () => {
   const f = fixture();
   try {
     const stage = { op: 'stage', plan: 'P', oid: 'stage', rev: 0, upload: 'one', chunk: 0, items: [task('a')] };
     const staged = f.store.apply(stage, f.actor);
-    f.stage('P', 'two'); f.stage('P', 'one', 0, { ...f.actor, sessionId: 'other-owner' }); f.stage('Q', 'one');
-    const incomplete = { op: 'commit', plan: 'P', oid: 'short', rev: 0, title: 'Plan', upload: 'one', chunks: 2 };
-    assert.throws(() => f.store.apply(incomplete, f.actor), { code: 'stage-incomplete' });
-    // A later failure in the same transaction puts the chunks back.
+    f.stage('P', 'two', 0, { ...f.actor, sessionId: 'other-owner' }); f.stage('Q', 'one');
+    const short = { op: 'commit', plan: 'P', oid: 'short', rev: 0, title: 'Plan', upload: 'one', chunks: 2 };
+    assert.throws(() => f.store.apply(short, f.actor), { code: 'stage-incomplete' });
     assert.throws(() => f.store.apply({ op: 'commit', plan: 'P', oid: 'untitled', rev: 0, upload: 'one', chunks: 1 }, f.actor), { code: 'not-found' });
-    const count = () => f.db.prepare('SELECT count(*) AS n FROM chunks').get()!.n;
-    assert.equal(count(), 4);
-    const commit = { ...incomplete, oid: 'commit', chunks: 1 };
+    assert.deepEqual(f.chunks(), ['P/one/0', 'P/two/0', 'Q/one/0']);
+    const commit = { ...short, oid: 'commit', chunks: 1 };
     const receipt = f.store.apply(commit, f.actor);
     assert.deepEqual(receipt, { plan: 'P', rev: 1, structuralRev: 1 });
-    assert.deepEqual(f.db.prepare('SELECT plan,owner,upload FROM chunks ORDER BY plan,owner,upload').all().map(r => ({ ...r })), [
-      { plan: 'P', owner: 'M', upload: 'two' }, { plan: 'P', owner: 'other-owner', upload: 'one' }, { plan: 'Q', owner: 'M', upload: 'one' }]);
+    // The other session staged at the revision this commit replaced.
+    assert.deepEqual(f.chunks(), ['Q/one/0']);
+    assert.throws(() => f.store.apply({ ...commit, oid: 'late' }, { ...f.actor, sessionId: 'other-owner' }), { code: 'conflict' });
     assert.deepEqual(f.store.apply(commit, f.actor), receipt);
     assert.deepEqual(f.store.apply(stage, f.actor), staged);
-    assert.equal(count(), 3, 'a replayed stage stores nothing');
+    assert.deepEqual(f.chunks(), ['Q/one/0'], 'a replayed stage stores nothing');
     assert.throws(() => f.store.apply({ ...commit, title: 'Different' }, f.actor), { code: 'operation-reused' });
-    assert.equal(f.store.get('source-fixture', 'P')!.items[0]!.id, 'a');
+    assert.equal(f.store.get(f.source.id, 'P')!.items[0]!.id, 'a');
   } finally { f.cleanup(); }
 });
 
-test('an abandoned upload expires only once a report after it is older than the period', () => {
+test('a revision change between chunks still ends in conflict or stage-incomplete, then a whole new upload commits', () => {
   const f = fixture();
   try {
-    f.apply('Before', { op: 'start', title: 'Before', items: [task('a')] });
-    f.stage('Never', 'abandoned'); f.stage('Never', 'abandoned', 1); f.stage('Before', 'unfinished');
+    f.start('P');
+    const first = { op: 'stage', plan: 'P', oid: 'first', rev: 1, upload: 'u', chunk: 0, items: [task('a')] };
+    const receipt = f.store.apply(first, f.actor);
+    f.stage('P', 'u', 1); f.stage('P', 'kept', 0);
+    assert.deepEqual(f.chunks(), ['P/kept/0', 'P/u/0', 'P/u/1'], 'staging changes no revision');
+    f.touch('P');
+    assert.deepEqual(f.chunks(), []);
+    const commit = (rev: number, upload: string, chunks: number) => f.apply('P', { op: 'commit', rev, upload, chunks });
+    assert.throws(() => commit(1, 'u', 2), { code: 'conflict' });
+    assert.throws(() => commit(2, 'u', 2), { code: 'stage-incomplete' });
+    f.stage('P', 'u', 2);
+    for (const chunks of [1, 2, 3]) assert.throws(() => commit(2, 'u', chunks), { code: 'stage-incomplete' });
+    assert.deepEqual(f.store.apply(first, f.actor), receipt);
+    assert.deepEqual(f.chunks(), ['P/u/2'], 'the replay stored nothing');
+    f.stage('P', 'fresh', 0); f.stage('P', 'fresh', 1);
+    assert.equal(commit(2, 'fresh', 2).rev, 3);
+    assert.deepEqual(f.chunks(), []);
+  } finally { f.cleanup(); }
+});
+
+test('leftovers of finished plans go without dating; chunks at the current revision stay', () => {
+  const f = fixture();
+  try {
+    f.start('Done'); f.apply('Done', { op: 'finish', outcome: 'cancelled' });
+    f.start('Active'); f.start('Other');
+    f.leave('Done', 'committed', 0); f.leave('Done', 'committed', 0, 1); f.leave('Done', 'between', 1); f.leave('Done', 'reopening', 2);
+    f.leave('Active', 'committed', 0); f.leave('Active', 'current', 1);
+    f.touch('Other');
+    assert.deepEqual(f.chunks(), ['Active/current/0', 'Done/reopening/0']);
+    f.store.list(); f.store.detail(f.source.id, 'Done');
+    f.age(10 * UPLOAD_EXPIRY_MS); f.touch('Other');
+    assert.deepEqual(f.chunks(), ['Active/current/0', 'Done/reopening/0'], 'they could still be committed at any age');
+  } finally { f.cleanup(); }
+});
+
+test('chunks that must stay cannot keep the sweep from any other chunk', () => {
+  const f = fixture();
+  try {
+    f.start('Kept'); f.start('Done'); f.touch('Done');
+    // Dead chunks in the middle of far more live ones than one report examines.
+    const live = UPLOAD_SWEEP.chunks * 3, dead = 5;
+    f.db.exec('BEGIN');
+    for (let i = 0; i < live; i++) f.leave('Kept', `before-${i}`, 1);
+    for (let i = 0; i < dead; i++) f.leave('Done', `dead-${i}`, 0);
+    for (let i = 0; i < live; i++) f.leave('Kept', `after-${i}`, 1);
+    f.db.exec('COMMIT');
+    const count = () => f.db.prepare('SELECT count(*) AS n FROM chunks').get()!.n;
+    const prune = (position: number) => pruneUploads(f.db, f.source.id, 'Kept', 1, Date.now(), position);
+    prune(0); prune(0);
+    assert.equal(count(), 2 * live + dead, 'the first window alone never gets there');
+    prune(0.45);
+    assert.equal(count(), 2 * live);
+    // A start near the end wraps to the beginning.
+    f.leave('Done', 'last', 0); f.db.prepare('UPDATE chunks SET rowid=0 WHERE upload=?').run('last');
+    prune(0.999999);
+    assert.equal(count(), 2 * live);
+    // Reports pick the place themselves: any one chunk is reached in time.
+    f.leave('Done', 'any', 0);
+    for (let i = 0; i < 2000 && f.chunks().includes('Done/any/0'); i++) prune(Math.random());
+    assert.equal(count(), 2 * live);
+  } finally { f.cleanup(); }
+});
+
+test('an upload for a plan never created expires once a report after it is old enough', () => {
+  const f = fixture();
+  try {
+    f.start('Before');
+    f.stage('Never', 'abandoned'); f.stage('Never', 'abandoned', 1);
     f.age(10 * UPLOAD_EXPIRY_MS);
-    // The only old times belong to reports stored before the chunks: they prove nothing.
-    f.apply('After', { op: 'start', title: 'After', items: [task('a')] });
-    assert.deepEqual(f.uploads(), ['Never/abandoned', 'Before/unfinished']);
-    f.age(UPLOAD_EXPIRY_MS - hour);
-    f.apply('After', { op: 'change', changes: [{ id: 'a', status: 'working' }] });
-    assert.deepEqual(f.uploads(), ['Never/abandoned', 'Before/unfinished']);
-    f.age(2 * hour);
-    f.store.list(); f.store.detail(f.source.id, 'After');
-    assert.equal(f.uploads().length, 2, 'reads never expire anything');
-    f.apply('After', { op: 'change', changes: [{ id: 'a', status: 'done' }] });
-    assert.deepEqual(f.uploads(), []);
+    // The only old time belongs to a report stored before the chunks: it proves nothing.
+    f.start('After');
+    assert.equal(f.chunks().length, 2);
+    f.age(UPLOAD_EXPIRY_MS - hour); f.touch('After');
+    assert.equal(f.chunks().length, 2);
+    f.age(2 * hour); f.touch('After');
+    assert.deepEqual(f.chunks(), []);
+    // A new chunk keeps an old upload whole, and it can still be committed.
+    f.stage('Slow', 'slow'); f.touch('After'); f.age(2 * UPLOAD_EXPIRY_MS);
+    f.stage('Slow', 'slow', 1); f.touch('After');
+    assert.equal(f.chunks().length, 2);
+    f.apply('Slow', { op: 'commit', title: 'Slow', upload: 'slow', chunks: 2 });
+    assert.equal(f.store.get(f.source.id, 'Slow')!.items.length, 2);
   } finally { f.cleanup(); }
 });
 
@@ -75,48 +146,45 @@ test('stage and delegation receipts carry an old revision and are not evidence o
   const f = fixture();
   try {
     f.store.installSubagentRuns(); f.store.installDelegationControl(); f.store.bindReads(f.source.id, true);
-    f.apply('Old', { op: 'start', title: 'Old', items: [task('a')] });
+    f.start('Old');
     f.age(10 * UPLOAD_EXPIRY_MS);
     f.stage('Never', 'fresh');
     f.stage('Old', 'later');
     f.store.declareDelegation({ op: 'delegate', plan: 'Old', oid: 'declare', rev: 1, assign: ['a'] }, f.actor);
     f.stage('Old', 'later', 1);
-    assert.deepEqual(f.uploads(), ['Never/fresh', 'Old/later']);
+    assert.deepEqual(f.chunks(), ['Never/fresh/0', 'Old/later/0', 'Old/later/1']);
   } finally { f.cleanup(); }
 });
 
-test('a new chunk keeps an old upload whole, and it can still be committed', () => {
+test('the work of one report is bounded, whatever the history', t => {
   const f = fixture();
   try {
-    f.stage('Slow', 'slow');
-    f.apply('Other', { op: 'start', title: 'Other', items: [task('a')] });
-    f.age(2 * UPLOAD_EXPIRY_MS);
-    f.stage('Slow', 'slow', 1);
-    f.apply('Other', { op: 'change', changes: [{ id: 'a', status: 'done' }] });
-    assert.deepEqual(f.uploads(), ['Slow/slow']);
-    f.apply('Slow', { op: 'commit', title: 'Slow', upload: 'slow', chunks: 2 });
-    assert.equal(f.store.get(f.source.id, 'Slow')!.items.length, 2);
-    assert.deepEqual(f.uploads(), []);
-  } finally { f.cleanup(); }
-});
-
-test('leftovers of already committed uploads go a few per report, oldest first', () => {
-  const f = fixture();
-  try {
-    const names = Array.from({ length: UPLOAD_EXPIRY_BATCH * 2 + 1 }, (_, i) => `plan-${i}`);
-    for (const plan of names) {
-      f.stage(plan, 'u');
-      const kept = f.db.prepare('SELECT * FROM chunks WHERE plan=?').get(plan)!;
-      f.apply(plan, { op: 'commit', title: plan, upload: 'u', chunks: 1 });
-      // Earlier versions kept the chunks of a committed upload.
-      f.db.prepare('INSERT INTO chunks VALUES(?,?,?,?,?,?,?)').run(...Object.values(kept));
+    f.start('Long'); f.stage('Never', 'u'); f.touch('Long'); f.age(2 * UPLOAD_EXPIRY_MS);
+    const receipt = f.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+    f.db.exec('BEGIN');
+    for (let i = 0; i < UPLOAD_SWEEP.staged; i++) receipt.run(f.source.id, 'Endless', `stage-${i}`, 'h', JSON.stringify({ plan: 'Endless', rev: 0, structuralRev: 0, staged: 0 }));
+    f.leave('Endless', 'u', 0); f.leave('Long', 'current', 2);
+    f.db.exec('COMMIT');
+    const statements: string[] = [], prepare = f.db.prepare.bind(f.db);
+    t.mock.method(f.db, 'prepare', (sql: string) => { statements.push(sql); return prepare(sql); });
+    pruneUploads(f.db, f.source.id, 'Long', 2, Date.now(), 0);
+    t.mock.restoreAll();
+    assert.deepEqual(f.chunks(), ['Endless/u/0', 'Long/current/0']);
+    assert(statements.some(sql => sql.includes('contributions')));
+    for (const sql of new Set(statements)) {
+      const steps = f.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(r => String(r.detail));
+      // r and the unnamed subquery are the LIMITed windows; every stored table is searched by key.
+      for (const step of steps.filter(value => value.startsWith('SCAN'))) assert.match(step, /^SCAN (r|\(subquery-\d+\)|CONSTANT ROW)$/, `${sql}\n${steps.join('\n')}`);
+      for (const step of steps.filter(value => / receipts /.test(value))) assert.match(step, /USING COVERING INDEX \S+ \(source=\? AND plan=\?\)|USING INTEGER PRIMARY KEY \(rowid>\?\)/);
+      if (/FROM receipts/.test(sql)) assert.match(sql, /LIMIT \?\)/);
     }
-    const plans = f.db.prepare('SELECT source,id,revision,snapshot FROM plans WHERE id!=?').all('plan-0');
-    f.age(2 * UPLOAD_EXPIRY_MS);
-    for (const left of [UPLOAD_EXPIRY_BATCH + 1, 1, 0]) {
-      f.apply('plan-0', { op: 'change', changes: [{ id: 'u-0', status: 'working' }] });
-      assert.deepEqual(f.uploads(), names.slice(names.length - left).map(plan => `${plan}/u`));
-    }
-    assert.deepEqual(f.db.prepare('SELECT source,id,revision,snapshot FROM plans WHERE id!=?').all('plan-0'), plans);
+    // One more stage receipt than the bound: no answer, so the upload stays however old.
+    receipt.run(f.source.id, 'Endless', 'stage-more', 'h', '{"rev":0,"structuralRev":0,"staged":0}');
+    f.touch('Long'); f.age(2 * UPLOAD_EXPIRY_MS);
+    pruneUploads(f.db, f.source.id, 'Long', 3, Date.now(), 0);
+    assert.deepEqual(f.chunks(), ['Endless/u/0']);
+    f.db.prepare("DELETE FROM receipts WHERE plan='Endless' AND oid='stage-0'").run();
+    pruneUploads(f.db, f.source.id, 'Long', 3, Date.now(), 0);
+    assert.deepEqual(f.chunks(), [], 'at the bound it can be dated');
   } finally { f.cleanup(); }
 });
