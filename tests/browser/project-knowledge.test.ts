@@ -91,6 +91,13 @@ test('a later page that fails keeps the last full read as not current, and is as
   assert.equal(f.of(A).status, 'failed'); assert.equal(f.of(A).data!.plans.length, 400); assert.equal(f.of(A).data!.coverage, 'partial');
 });
 
+test('asking the host to look again takes one page, beside the full read of a longer project', async () => {
+  const h = fakeHost({ [A]: many(450, 'ses_1') }), k = new ProjectKnowledge(h.host, () => {});
+  k.follow(A, live([A])); k.refresh(); await flush();
+  assert.deepEqual(h.lists.map(l => l.offset).sort((a, b) => a - b), [0, 0, 200, 400]); assert.equal(k.of(A).data!.plans.length, 450);
+  h.fail = true; k.refresh(); await flush(); assert.equal(k.of(A).status, 'ready', 'its own failure says nothing');
+});
+
 test('a hidden frame asks for no further page and starts no read; shown again it reads what waited', async () => {
   const h = fakeHost({ [A]: many(450, 'ses_1') }), k = new ProjectKnowledge(h.host, () => {}), offsets = () => h.lists.map(l => l.offset);
   let release!: () => void; const hold = () => { h.hold = new Promise(r => { release = r; }); };
