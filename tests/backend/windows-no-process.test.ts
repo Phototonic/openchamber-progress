@@ -79,7 +79,7 @@ for(const [stage,rollbackAt,replacement] of [
   }finally{writer.close();f.cleanup();}
 });
 
-test('no product source starts a process or imports child_process, except the one OpenSpec command module',()=>{
+test('no product source starts a process or imports child_process, except the one command module',()=>{
   // The runtime's own spawn interface counts too: the Bun and Deno entry points and a direct binding.
   const processInterface=/['"](?:node:)?child_process['"]|\bgetBuiltinModule\b|\bcreateRequire\b|\bBun\s*\.\s*(?:(?:spawn|spawnSync)\b|\$)|\bDeno\s*\.\s*Command\b|process\s*\.\s*binding\s*\(\s*['"](?:spawn_sync|process_wrap)['"]/;
   const offenders:string[]=[];
@@ -95,7 +95,10 @@ test('no product source starts a process or imports child_process, except the on
   for(const text of ['const spawned = 1','Bun.sleep(5)','/spawn/.exec(x)','processInterface','Bun.spawnLike','child_processes'])assert.equal(processInterface.test(text),false,text);
   for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
   // Exactly this module may refer to a process-starting interface; no other one, and not none either.
-  assert.deepEqual(offenders,['service/openspec-cli.ts']);
+  assert.deepEqual(offenders,['service/command-process.ts']);
+  // The program names it may start are one literal list. A new name is a deliberate change here, and in the manifest's permissions.
+  const names=[...fs.readFileSync(path.resolve('service/command-process.ts'),'utf8').matchAll(/STARTABLE_PROGRAMS\s*=\s*(.*)/g)].map(match=>match[1]);
+  assert.deepEqual(names,["['openspec', 'node'] as const;"]);
 });
 
 test('Windows setup, service and companion paths start no process',{skip:process.platform==='win32'},async t=>{
@@ -375,7 +378,7 @@ test('POSIX runner: the same stuck command is ended through its process group, a
   assert.ok(stuck.groupSignals.length>0,'the process group was signalled');
 });
 
-test('no product source mentions taskkill outside the one OpenSpec command module',()=>{
+test('no product source mentions taskkill outside the one command module',()=>{
   const offenders:string[]=[];
   const visit=(dir:string)=>{
     for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
@@ -385,7 +388,7 @@ test('no product source mentions taskkill outside the one OpenSpec command modul
     }
   };
   for(const dir of ['plugin','service','setup','shared'])visit(path.resolve(dir));
-  assert.deepEqual(offenders,['service/openspec-cli.ts']);
+  assert.deepEqual(offenders,['service/command-process.ts']);
 });
 
 // --- Ending the service while a command runs -------------------------------------------------------------------------------------------------

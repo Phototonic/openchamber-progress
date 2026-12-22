@@ -1459,7 +1459,7 @@ This is the one stated exception to the earlier rule that the runtime starts no
 process, on every system including Windows, and the project owner approved it.
 Health, Setup, permission checks, capture control, reporting, the companion and
 every other route, and every OpenSpec read answered through files, start no
-process. Exactly one service module (`service/openspec-cli.ts`) may refer to a
+process. Exactly one service module (`service/command-process.ts`) may refer to a
 process-starting interface: a static check names it, and the dynamic checks
 observe every process entry point of the real service.
 
