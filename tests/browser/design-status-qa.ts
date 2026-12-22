@@ -190,7 +190,13 @@ async function main() {
   };
   // The featured plan's word and fraction share the bar's row: same facts, no added row or stop.
   const wordFacts = () => guest(`const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]'),bar=d.querySelector('[data-testid="progress-bar"]'),row=d.querySelector('.ap-status-progress'),a=n.getBoundingClientRect(),b=c.getBoundingClientRect(),card=n.closest('.ap-status-plan').getBoundingClientRect(),range=d.createRange();range.selectNodeContents(n);const ink=range.getBoundingClientRect(),line=parseFloat(w.getComputedStyle(c).lineHeight)||16;return {status:n.dataset.status,text:n.textContent,done:c.dataset.done,total:c.dataset.total,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,wordFirst:!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&(a.right<=b.left+1||a.bottom<=b.top+1),sameRow:!!bar&&row.contains(n)&&row.contains(c)&&row.contains(bar)&&row.parentElement===n.closest('.ap-status-plan'),fractionWhole:b.height<=line*1.6,inside:ink.left>=card.left-0.5&&ink.right<=card.right+0.5&&b.right<=card.right+0.5,rowHeight:row.getBoundingClientRect().height,stop:n.tabIndex>=0||!!n.closest('button,a'),overflow:d.documentElement.scrollWidth>w.innerWidth+1,height:d.querySelector('[data-testid="progress-root"]').getBoundingClientRect().height,activity:d.querySelector('[data-testid="status-activity"]')?.textContent??''}`);
+  /** The SDK closes an open list when its frame resizes, so wait for the height the card asked for. */
+  const heightSettled = async () => {
+    await wait(`Math.abs(w.innerHeight-Math.ceil(d.querySelector('[data-testid="progress-root"]').getBoundingClientRect().height))<=1`);
+    await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`);
+  };
   const pickStatus = async (id: string) => {
+    await heightSettled();
     await click('[data-testid="status-plan-selector"] button'); await wait(`d.querySelector('[role="listbox"]')`);
     await click(`[role="option"][id$=${JSON.stringify(`/${id}`)}]`);
     await wait(`!d.querySelector('[role="listbox"]')&&d.querySelector(${javascriptLiteral(`[data-testid="plan-${id}"] [data-testid="state-word"]`)})`);
@@ -277,8 +283,10 @@ async function main() {
     // every option with native keys, then activate the last via native pointer.
     for (const height of ['auto', 'maximum']) {
       await evaluate(`qa.show('status',190);qa.ready('status',{locale:'ru'})`);
-      await wait(`d.documentElement.lang==='ru'&&Math.abs(w.innerHeight-Math.ceil(d.querySelector('[data-testid="progress-root"]').getBoundingClientRect().height))<=1`);
-      if (height === 'maximum') await evaluate(`frame('status').style.height=${javascriptLiteral(GUEST_STATUS_SECTION_HEIGHT_MAX + 'px')}`);
+      await wait(`d.documentElement.lang==='ru'`);
+      await heightSettled();
+      // A late height message from the guest must not undo the probe's own height.
+      if (height === 'maximum') await evaluate(`qa.fixedStatusHeight=true;frame('status').style.height=${javascriptLiteral(GUEST_STATUS_SECTION_HEIGHT_MAX + 'px')}`);
       // Let the frame's resize event finish before opening the SDK popup.
       await evaluate(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`);
       // Maximum-height probe intentionally exercises a host frame taller than the card.
@@ -305,6 +313,7 @@ async function main() {
       await key('Home'); await key('Enter');
       await wait(`d.querySelector('[data-testid="plan-main"]')`);
     }
+    await evaluate(`qa.fixedStatusHeight=false`);
     for (const locale of ['en', 'ru', 'zh-CN']) for (const width of [190, 280, 390]) for (const mode of ['light', 'dark']) {
       await evaluate(`${mode === 'light' ? 'delete qa.ctx.theme;' : ''}qa.show('status',${javascriptLiteral(width)});qa.ready('status',${javascriptLiteral({ locale, ...(mode === 'dark' ? { theme: { mode: 'dark', tokens: dark } } : {}) })})`);
       await wait(`d.documentElement.lang===${javascriptLiteral(locale)}&&d.documentElement.dataset.ocTheme===${javascriptLiteral(mode)}`);
@@ -322,6 +331,7 @@ async function main() {
     await evaluate(`qa.show('status',322)`); await shot('status-readme-dark');
     await onCard();
     await evaluate(`qa.show('status',390)`);
+    await heightSettled();
     await click('[data-testid="status-plan-selector"] button');
     await wait(`d.querySelector('[role="listbox"]')`);
     await click('[role="option"][id$="/multi"]');
@@ -334,6 +344,7 @@ async function main() {
     }
     await evaluate(`qa.show('status',390);qa.ready('status',{locale:'en'})`);
     await wait(`d.documentElement.lang==='en'`);
+    await heightSettled();
     await click('[data-testid="status-plan-selector"] button');
     await wait(`d.querySelector('[role="listbox"]')`);
     await click('[role="option"][id$="-automatic"]');
@@ -420,6 +431,7 @@ async function main() {
     await evaluate(`qa.show('status',390);qa.ready('status',{locale:'en'})`);
     await refresh(); await wait(`d.querySelector('[data-testid="needs-you-count"]')?.dataset.exact==='true'`);
     for (const lifecycle of ['finished', 'cancelled', 'failed', 'group', 'long']) {
+      await heightSettled();
       await click('[data-testid="status-plan-selector"] button'); await wait(`d.querySelector('[role="listbox"]')`);
       await click(`[role="option"][id$="/${lifecycle}"]`);
       await wait(`d.querySelector(${javascriptLiteral(`[data-testid="plan-${lifecycle}"]`)})`);

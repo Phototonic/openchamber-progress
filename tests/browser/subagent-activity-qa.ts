@@ -205,9 +205,13 @@ try {
     }
     check(`run retry announced once ${locale}`, await guest('panel', `return w.retryOutcomes.length===${++attempts}`));
   }
-  await evaluate(`qa.locale='en';qa.light();qa.runReadError=false;true`);
+  // Hold successful reads until the retry is running: an ordinary refresh that recovers first
+  // would take the control away before the click.
+  await evaluate(`qa.holdPanelRunRetry=true;qa.runReadError=false;qa.locale='en';qa.light();true`);
   await wait('panel', `d.documentElement.lang==='en'`);
   await click('panel', retry);
+  await wait('panel', `${busy} && qa.held.length>0`);
+  await evaluate(`qa.holdPanelRunRetry=false;qa.release();true`);
   await wait('panel', `!d.querySelector('${retry}') && d.activeElement?.dataset.testid==='subagent-entry' && d.querySelector('${status}')?.textContent.includes('Progress loaded again')`);
   check('run retry recovery announces once and focuses its entry', await guest('panel', `return w.retryOutcomes.length===${++attempts}`));
   await evaluate('qa.runReadError=true;true');
