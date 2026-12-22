@@ -5,12 +5,13 @@ import { HOSTILE_TITLE, hostPlan, knowledgeWorld, SESSION, type Book } from './p
 const w = await knowledgeWorld('Session plan link rendered QA');
 const { hook, wait, js } = w;
 const line = hook('session-plans'), link = hook('session-plan'), more = hook('session-plans-more');
+const TITLE = 'Launch the new website';
 const one: Record<string, Book> = {
-  path_alpha: { plans: [hostPlan('p-new', 'Another plan', { sessionId: 'ses_someone_else' }), hostPlan('p-release', HOSTILE_TITLE, { sessionId: SESSION.alpha, progress: { done: 1, total: 3 } })], todos: [] },
+  path_alpha: { plans: [hostPlan('p-new', 'Another plan', { sessionId: 'ses_someone_else' }), hostPlan('p-release', TITLE, { sessionId: SESSION.alpha, progress: { done: 1, total: 3 } })], todos: [] },
   path_beta: { plans: [hostPlan('p-beta', 'Beta plan', { sessionId: SESSION.beta })], todos: [] },
   path_empty: { plans: [], todos: [] },
 };
-const many: Record<string, Book> = { ...one, path_alpha: { plans: ['First plan', 'Second plan with a rather long title that does not fit on one line of the rail', 'Third plan', 'Fourth plan', ' '].map((title, i) => hostPlan(`p-${i}`, title, { sessionId: SESSION.alpha })), todos: [] } };
+const many: Record<string, Book> = { ...one, path_alpha: { plans: ['Launch the new website with bookings, a gallery and a shop in the spring', 'Move the old pages', 'Choose the photos', 'Write the launch post', ' '].map((title, i) => hostPlan(`p-${i}`, title, { sessionId: SESSION.alpha })), todos: [] } };
 const opens = () => w.evaluate<any[]>('qa.planOpens');
 const toast = () => w.evaluate<string>('qa.toasts.at(-1)?.message??""');
 const announced = (text: string) => wait(`[...d.querySelectorAll('[aria-live],[role=status]')].some(n=>n.textContent.includes(${js(text)}))`);
@@ -19,12 +20,12 @@ await w.run(async () => {
   for (const surface of ['panel', 'page'] as const) {
     w.phase(`${surface}: one plan`);
     await w.open({ surface, width: surface === 'panel' ? 360 : 1280, books: one });
-    await wait(`${w.by(link)}?.textContent===${js(HOSTILE_TITLE)}`);
-    assert.equal(await w.text(line), `From plan:${HOSTILE_TITLE}`);
+    await wait(`${w.by(link)}?.textContent===${js(TITLE)}`);
+    assert.equal(await w.text(line), `From plan:${TITLE}`);
     assert.equal(await w.guest(`return d.querySelectorAll(${js(line)}).length`), 1);
     const tree = await w.accessible();
     assert.ok(tree.some(n => n.role === 'group' && n.name === 'From plan:'));
-    assert.ok(tree.some(n => n.role === 'button' && n.name === HOSTILE_TITLE && n.description === `Open in Project knowledge: ${HOSTILE_TITLE}`));
+    assert.ok(tree.some(n => n.role === 'button' && n.name === TITLE && n.description === `Open in Project knowledge: ${TITLE}`));
     await w.focus(link); await w.press('Enter');
     await wait('qa.planOpens.length===1');
     assert.deepEqual(await opens(), [{ surface, projectId: 'path_alpha', planId: 'p-release', code: null }]);
@@ -34,8 +35,8 @@ await w.run(async () => {
     assert.equal(await w.focused(), 'session-plan');
     await w.shot(`${surface}-one`);
     // An update of the list repaints the line without taking the focus from it.
-    await w.evaluate(`books.path_alpha.plans[1].title='Renamed plan';qa.pushKnowledge('path_alpha');true`);
-    await wait(`${w.by(link)}?.textContent==='Renamed plan'`);
+    await w.evaluate(`books.path_alpha.plans[1].title=${js(HOSTILE_TITLE)};qa.pushKnowledge('path_alpha');true`);
+    await wait(`${w.by(link)}?.textContent===${js(HOSTILE_TITLE)}`);
     assert.equal(await w.focused(), 'session-plan');
     // The plan went on to another session: no word about it.
     await w.evaluate(`books.path_alpha.plans[1].sessionId='ses_later';qa.pushKnowledge('path_alpha');true`);
@@ -45,15 +46,17 @@ await w.run(async () => {
 
   w.phase('rail without a reported plan');
   await w.open({ surface: 'panel', width: 280, books: one, mode: 'empty' });
-  await wait(`!!${w.by(hook('empty-state'))}&&${w.by(link)}?.textContent===${js(HOSTILE_TITLE)}`);
+  await wait(`!!${w.by(hook('empty-state'))}&&${w.by(link)}?.textContent===${js(TITLE)}`);
   await w.fits(line); await w.shot('panel-280-no-reported-plan');
   w.checks.push('rail: a session without a reported plan still names the plan it came from');
 
   w.phase('several plans');
   await w.open({ surface: 'panel', width: 280, books: many });
   await wait(`!!${w.by(more)}`);
-  assert.deepEqual(await w.texts(link), ['First plan', many.path_alpha!.plans[1]!.title]);
-  assert.equal(await w.text(more), '3 more');
+  assert.deepEqual(await w.texts(link), [many.path_alpha!.plans[0]!.title]);
+  assert.equal(await w.text(more), '+4 more');
+  assert.ok(await w.guest(`return ${w.by(line)}.getBoundingClientRect().height<24`), 'folded, the plans take one line');
+  assert.ok(await w.guest(`const l=${w.by(line)}.getBoundingClientRect(),above=${w.by('.ap-plan-status-line')}?.getBoundingClientRect(),below=${w.by(hook('progress-bar'))}?.getBoundingClientRect();return (!above||above.bottom>l.top||l.top-above.bottom>=4)&&(!below||below.top<l.top||below.top-l.bottom>=6)`), 'the line keeps its distance from the badge and the bar');
   assert.equal(await w.guest(`return ${w.by(more)}.getAttribute('aria-expanded')`), 'false');
   await w.fits(line); await w.shot('panel-280-several');
   await w.focus(more); await w.press('Enter');
@@ -61,8 +64,8 @@ await w.run(async () => {
   assert.equal((await w.texts(link)).at(-1), 'Untitled plan');
   assert.equal(await w.focused(), 'session-plans-more');
   await w.fits(line);
-  await w.press(' '); await wait(`d.querySelectorAll(${js(link)}).length===2`);
-  w.checks.push('several plans: two, then the rest in place, at 280 px');
+  await w.press(' '); await wait(`d.querySelectorAll(${js(link)}).length===1`);
+  w.checks.push('several plans: one line with the first and a count, then the rest in place, at 280 px');
 
   w.phase('more than one page of plans');
   const long = Array.from({ length: 450 }, (_, i) => hostPlan(`p-${i}`, `Plan ${i}`, { sessionId: i === 449 ? SESSION.alpha : null }));
@@ -91,7 +94,7 @@ await w.run(async () => {
   w.phase('page: a plan of another project');
   await w.open({ surface: 'page', width: 1280, books: one, before: `qa.refusePlan='HOST_REJECTED'` });
   await wait(`!!${w.by(link)}`);
-  await w.guest(`[...d.querySelectorAll('[data-testid^="plan-row"],.ap-board button')].find(n=>n.textContent.includes('Beta implementation')).click()`);
+  await w.guest(`[...d.querySelectorAll('[data-testid^="plan-row"],.ap-board button')].find(n=>n.textContent.includes('Add a calendar export')).click()`);
   await wait(`${w.by(link)}?.textContent==='Beta plan'`);
   await w.click(link); await wait('qa.toasts.length===1');
   assert.equal(await toast(), 'Open a session in that project first.'); await announced('Open a session in that project first.');
@@ -106,12 +109,12 @@ await w.run(async () => {
   }
   w.checks.push('an older host and a read that never answers leave the rail as it was');
 
-  for (const [locale, label, rest] of [['ru', 'Из планов:', 'ещё 3'], ['zh-CN', '来自计划：', '还有 3 个']] as const) {
+  for (const [locale, label, rest] of [['ru', 'Из плана:', 'ещё 4'], ['zh-CN', '来自计划：', '还有 4 个']] as const) {
     w.phase(`phone ${locale}`);
     await w.open({ surface: 'page', width: 390, phone: true, dark: true, locale, books: many });
     await wait(`${w.by(more)}?.textContent===${js(rest)}`);
     assert.ok((await w.text(line))!.startsWith(label));
-    assert.ok(await w.guest(`const n=d.querySelectorAll(${js(`${link}>span`)})[1];return n.scrollWidth>n.clientWidth&&w.getComputedStyle(n).textOverflow==='ellipsis'`), 'a long title is cut with an ellipsis on touch too');
+    assert.ok(await w.guest(`const n=${w.by(`${link}>span`)};return n.scrollWidth>n.clientWidth&&w.getComputedStyle(n).textOverflow==='ellipsis'`), 'a long title is cut with an ellipsis on touch too');
     await w.fits(line); await w.shot(`page-390-${locale}-dark`);
     await w.click(link); await wait('qa.planOpens.length===1');
   }

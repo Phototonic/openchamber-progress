@@ -9,7 +9,7 @@ import { plansOfSession } from './project-knowledge.ts';
 
 const LINK_COPY = {
   en: {
-    one: 'From plan:', many: 'From plans:', untitled: 'Untitled plan', more: (n: string) => `${n} more`, less: 'Show less', open: (title: string) => `Open in Project knowledge: ${title}`,
+    one: 'From plan:', many: 'From plans:', untitled: 'Untitled plan', more: (n: string) => `+${n} more`, less: 'Show less', open: (title: string) => `Open in Project knowledge: ${title}`,
     gone: 'That plan no longer exists.', elsewhere: 'Open a session in that project first.', kept: 'OpenChamber didn’t open the plan.', failed: 'The plan couldn’t be opened. Try again.',
   },
   ru: {
@@ -48,7 +48,6 @@ export function openPlan<U>(vc: ViewContext<U>, projectId: string, planId: strin
   });
 }
 
-const SHOWN = 3;
 /** The session whose whole list is open; frame-local. */
 let expanded: string | null = null;
 
@@ -59,13 +58,14 @@ export function sessionPlanLink<U>(vc: ViewContext<U>, session: string, projectI
   if (!plans.length) return null;
   const locale = vc.env.locale, t = LINK_COPY[locale];
   const line = testid(el('span', 'ap-origin'), 'session-plans');
-  const label = el('span', 'ap-origin-label', plans.length > 1 ? t.many : t.one);
-  label.id = 'ap-session-plans';
+  const folded = plans.length > 1 && expanded !== session;
+  const label = el('span', 'ap-origin-label', plans.length > 1 && !folded ? t.many : t.one);
+  line.toggleAttribute('data-folded', folded);
   line.setAttribute('role', 'group');
+  label.id = 'ap-session-plans';
   line.setAttribute('aria-labelledby', label.id);
   line.append(label);
-  const folded = plans.length > SHOWN && expanded !== session;
-  for (const plan of folded ? plans.slice(0, SHOWN - 1) : plans) {
+  for (const plan of folded ? plans.slice(0, 1) : plans) {
     const title = planName(plan, locale);
     const link = testid(el('button', 'ap-link ap-origin-plan'), 'session-plan');
     // Its own box: the touch layout makes the button a flex box, which cuts text without an ellipsis.
@@ -76,8 +76,8 @@ export function sessionPlanLink<U>(vc: ViewContext<U>, session: string, projectI
     link.addEventListener('click', () => openPlan(vc, projectId, plan.id));
     line.append(link);
   }
-  if (plans.length > SHOWN) {
-    const toggle = testid(el('button', 'ap-link', folded ? t.more(formatCount(plans.length - SHOWN + 1, locale)) : t.less), 'session-plans-more');
+  if (plans.length > 1) {
+    const toggle = testid(el('button', 'ap-link ap-origin-more', folded ? t.more(formatCount(plans.length - 1, locale)) : t.less), 'session-plans-more');
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', String(!folded));
     toggle.addEventListener('click', () => { expanded = folded ? session : null; vc.setUi({}); });
@@ -88,7 +88,11 @@ export function sessionPlanLink<U>(vc: ViewContext<U>, session: string, projectI
 
 export const SESSION_PLAN_CSS = `
 .ap-origin{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;max-width:100%;color:var(--oc-muted);font-size:11.5px}
-.ap-origin-label{flex:none}
+.ap-origin-label,.ap-origin-more{flex:none;white-space:nowrap}
+/* One line while folded: the title gives way, never the label or the count. */
+.ap-origin[data-folded]{flex-wrap:nowrap}
+.ap[data-surface="panel"] .ap-meta:has(>.ap-origin){margin-block:6px 5px}
+.ap[data-surface="panel"]>.ap-origin{margin-block:2px 4px}
 .ap-origin-plan{min-width:0;max-width:min(36ch,100%)}
 .ap-origin-plan>span{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:inherit}
 .ap-origin .ap-link:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px;box-shadow:none}

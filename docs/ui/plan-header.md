@@ -14,7 +14,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 
 When you start a session from an OpenChamber plan (**Implement** or **Improve**), OpenChamber stores that session on the plan. The rail names these plans for the selected session, the board for the selected plan's main session. The rail also shows the line without a reported plan. Choosing a title opens the plan in OpenChamber's Project knowledge, which takes the place of the rail.
 
-- OpenChamber keeps only the **last** session of a plan and does not check it. An older session loses its line, and several plans can name one session: all are reachable, two at first when there are more than three. The line proves nothing about tasks, and nothing is derived from it.
+- OpenChamber keeps only the **last** session of a plan and does not check it. An older session loses its line, and several plans can name one session: the line shows the first title and **+N more**, which opens the rest in place. The line proves nothing about tasks, and nothing is derived from it.
 - Without a match, or without a readable list, there is no line and no message.
 - The board shows it only for the verified source. A plan opens only in the project OpenChamber currently shows; otherwise the reason is **Open a session in that project first.** A deleted plan says so.
 

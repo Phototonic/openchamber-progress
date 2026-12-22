@@ -1,21 +1,25 @@
-// The page the two project-knowledge drivers share: synthetic guests with reported plans in three projects, and
-// OpenChamber's own plans and to-dos for them. No service, profile or real host.
+// The page the two project-knowledge drivers share: reported plans in three projects from a disposable service, and a
+// synthetic host with its own plans and to-dos for them. No profile or real host.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import { DOCUMENT_TEXT, envelope, HEALTH, P1, P1_ITEMS, planPage, plansPage, S, setupRead, summary } from './fixtures.ts';
+import type { ItemInput } from '../../shared/progress.ts';
+import { createProgressServer } from '../../service/server.ts';
+import { productionFixture } from '../fixtures/production.ts';
+import { S, setupRead } from './fixtures.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 
-/** Alpha and its second checkout answer with the same entries under two project IDs, as OpenChamber does. */
+/** The studio site and its second checkout answer with the same entries under two project IDs, as OpenChamber does. */
 export const PROJECTS = [
-  { id: 'path_alpha', name: 'Alpha', directory: '/fixture/Alpha' },
-  { id: 'path_alpha_two', name: 'Alpha second checkout', directory: '/fixture/Alpha-two' },
-  { id: 'path_beta', name: 'Beta', directory: '/fixture/Beta' },
-  { id: 'path_empty', name: 'Gamma', directory: '/fixture/Gamma' },
+  { id: 'path_alpha', name: 'Studio website', directory: '/fixture/Alpha' },
+  { id: 'path_alpha_two', name: 'Studio website, review copy', directory: '/fixture/Alpha-two' },
+  { id: 'path_beta', name: 'Booking app', directory: '/fixture/Beta' },
+  { id: 'path_empty', name: 'Garden notes', directory: '/fixture/Gamma' },
 ] as const;
 export const SESSION = { alpha: S.M, beta: S.U, gamma: 'ses_fixture_gamma' };
 
@@ -32,20 +36,31 @@ export async function knowledgeWorld(name: string) {
   const artifacts = option('--artifacts') ?? '';
   if (!artifacts) throw Error('Pass --artifacts <dir>');
   mkdirSync(artifacts, { recursive: true });
-  const reported = (id: string, title: string, sessionId: string, directory: string) => summary(id, P1_ITEMS, { title, sessionId, directory, reportedAt: new Date(Date.now() - 60_000).toISOString() });
-  // Alpha has the newest report, so the page selects it first.
-  const plans = [{ ...P1, reportedAt: new Date().toISOString() }, reported('B1', 'Beta implementation', SESSION.beta, '/fixture/Beta'), reported('G1', 'Gamma implementation', SESSION.gamma, '/fixture/Gamma')];
+  // A real store and service, so the pictures show the interface as people have it.
+  const fixture = productionFixture();
+  const report = (plan: string, title: string, sessionId: string, name: string, items: ItemInput[]) => fixture.store.apply({ op: 'start', plan, oid: `start-${plan}`, rev: 0, title, items }, { ...fixture.actor, sessionId, directory: `/fixture/${name}`, projectId: name });
+  const task = (id: string, title: string, status: ItemInput['status'] = 'pending'): ItemInput => ({ id, title, kind: 'task', status });
+  report('P-garden', 'Collect the planting notes', SESSION.gamma, 'Gamma', [task('a', 'Sort the photos', 'working'), task('b', 'Write the summary')]);
+  report('P-booking', 'Add a calendar export', SESSION.beta, 'Beta', [task('a', 'Add the export button', 'done'), task('b', 'Write the calendar file', 'working'), task('c', 'Test it in two calendars')]);
+  await new Promise(done => setTimeout(done, 20));
+  // The studio site has the newest report, so the page selects it first.
+  report('P-studio', 'Refresh the studio website', SESSION.alpha, 'Alpha', [task('a', 'Agree on the page structure', 'done'), task('b', 'Build the new pages', 'working'), task('c', 'Check the contact form'), task('d', 'Review the illustrations')]);
+  fixture.store.bindReads(fixture.source.id, true);
+  const service = createProgressServer(fixture.store, 'fixture-only');
+  service.listen(0, '127.0.0.1'); await once(service, 'listening');
+  const base = `http://127.0.0.1:${(service.address() as { port: number }).port}`;
   const checks: string[] = [], screenshots: string[] = [], serviceCalls: string[] = [];
   const shell = await startLanguageFixture({ source: process.argv.includes('--source'), async service(q) {
     serviceCalls.push(JSON.stringify(q));
-    const shown = q.mode === 'empty' ? [] : plans.filter(p => !q.query?.session || p.sessionId === q.query.session);
-    const plan = plans.find(p => p.id === q.query?.plan) ?? plans[0]!;
-    const body = q.path === '/health' ? HEALTH : q.path === '/v1/plans' ? plansPage(shown)
-      : q.path === '/v1/plan' ? planPage(plan, P1_ITEMS, []) : q.path === '/v1/document' ? envelope({ document: P1.document, text: DOCUMENT_TEXT, nextCursor: null })
-      : q.path === '/v1/history' ? envelope({ data: [], nextCursor: null }) : q.path === '/v1/setup' ? setupRead() : null;
-    return body ? { status: 200, body: JSON.stringify(body) } : { status: 404, body: '{"error":"not-found"}' };
+    if (q.path === '/v1/extension-update') return { status: 404, body: '{"error":"not-found"}' };
+    if (q.path === '/v1/setup') return { status: 200, body: JSON.stringify(setupRead()) };
+    const url = new URL(q.path, base);
+    if (q.query) url.search = new URLSearchParams(q.query).toString();
+    const r = await fetch(url, { method: q.method, body: q.method === 'GET' ? undefined : q.body, headers: { authorization: 'Bearer fixture-only', 'content-type': 'application/json' }, signal: AbortSignal.timeout(20_000) });
+    const body = await r.text();
+    return { status: r.status, body: q.mode === 'empty' && q.path === '/v1/plans' ? JSON.stringify({ ...JSON.parse(body), data: [], nextCursor: null }) : body };
   } });
-  const browser = await launchChromium(chromiumPath(option('--chromium'))).catch(async error => { await shell.stop(); throw error; });
+  const browser = await launchChromium(chromiumPath(option('--chromium'))).catch(async error => { await shell.stop(); service.close(); fixture.cleanup(); throw error; });
   const c = browser.page;
   let phase = 'startup', surface: 'page' | 'panel' = 'page', width = 1280, height = 850, phone = false;
 
@@ -108,7 +123,7 @@ export async function knowledgeWorld(name: string) {
         qa.knowledge=(id,o)=>{const b=books[id];if(!b)return null;const a=o.plansOffset||0,t=o.todosOffset||0,plans=b.plans.slice(a,a+200),todos=b.todos.slice(t,t+200);
           return structuredClone({kind:'knowledge',projectId:id,state:b.state||'ready',plansTotal:b.plans.length,todosTotal:b.todos.length,complete:b.complete??(a+plans.length>=b.plans.length&&t+todos.length>=b.todos.length),plans,todos})};
         qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:projects.find(p=>p.id===q.projectId)?.directory,state:'ready'}],sessions:[]};
-        qa.ctx.session=${js(options.session ?? SESSION.alpha)}?{id:${js(options.session ?? SESSION.alpha)},title:'Example session',busy:false}:null;
+        qa.ctx.session=${js(options.session ?? SESSION.alpha)}?{id:${js(options.session ?? SESSION.alpha)},title:'Website refresh',busy:false}:null;
         qa.ctx.directory=${js(options.directory ?? '/fixture/Alpha')};qa.ctx.locale=${js(options.locale ?? 'en')};
         qa.ctx.device={formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')}};
         ${options.before ?? ''};${options.dark ? 'qa.dark();document.body.style.background="#191b20";' : ''}
@@ -117,7 +132,7 @@ export async function knowledgeWorld(name: string) {
       await settle();
     },
     /** Another selected session, as the host reports it: both facts at once. */
-    session: (id: string, directory: string) => evaluate(`qa.ctx.session={id:${js(id)},title:'Example session',busy:false};qa.ready(undefined,{directory:${js(directory)}});true`),
+    session: (id: string, directory: string) => evaluate(`qa.ctx.session={id:${js(id)},title:'Website refresh',busy:false};qa.ready(undefined,{directory:${js(directory)}});true`),
     async shot(file: string, options: { full?: boolean } = {}) {
       await settle();
       const tall = options.full ? Math.min(2400, await guest<number>('return d.documentElement.scrollHeight')) : height;
@@ -144,7 +159,7 @@ export async function knowledgeWorld(name: string) {
         writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ chromium: browser.version, checks, screenshots, consoleErrors: 0 }, null, 2) + '\n');
         console.log(`${name} passed (${checks.length} checks, ${screenshots.length} screenshots).`);
       } catch (error) { console.error(`${name} phase: ${phase}`); throw error; }
-      finally { await browser.stop(); await shell.stop(); }
+      finally { await browser.stop(); await shell.stop(); service.closeAllConnections(); service.close(); fixture.cleanup(); }
     },
   };
 }
