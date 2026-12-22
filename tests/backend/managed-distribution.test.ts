@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, renameSync, symlinkSync } from 'node:fs';
 import { verifyCompanionEntry } from '../../scripts/companion-entry.ts';
+import { HOST_RANGE } from '../../scripts/supported-versions.ts';
 
 function fixture() {
   const root=mkdtempSync('/tmp/opencode/managed-distribution-');
   mkdirSync(`${root}/build/companion`,{recursive:true});
-  const manifest={version:'1.0.0',openchamber:{engines:{openchamber:'>=2.8.2'},contributes:{opencodePlugin:'build/companion'}}};
+  const manifest={version:'1.0.0',openchamber:{engines:{openchamber:HOST_RANGE},contributes:{opencodePlugin:'build/companion'}}};
   const plugin={version:'1.0.0',type:'module',exports:{'.':'./index.js'}};
   const save=()=>{writeFileSync(`${root}/package.json`,JSON.stringify(manifest));writeFileSync(`${root}/build/companion/package.json`,JSON.stringify(plugin));};
   save();writeFileSync(`${root}/build/companion/index.js`,'export default {};');writeFileSync(`${root}/build/companion/SKILL.md`,'Synthetic guidance');

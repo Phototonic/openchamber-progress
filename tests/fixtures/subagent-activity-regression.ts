@@ -9,6 +9,7 @@ import { Store } from '../../shared/store.ts';
 import { RELEASE } from '../../shared/release.ts';
 import { requireRuntimeVersion } from './runtime-version.ts';
 import { publishFixtureBinding } from './managed.ts';
+import { PLUGIN_VERSION, SDK_VERSION, installedVersion } from '../../scripts/supported-versions.ts';
 
 export async function runNativeRegression() {
   const backendOnly=process.env.SUBAGENT_ACTIVITY_BACKEND_ONLY==='1';
@@ -20,9 +21,9 @@ export async function runNativeRegression() {
   const evidenceFile = `${evidence}/${process.env.ACTIVATION_COMPANION_ENTRY ? 'built-native' : 'native'}.json`;
   const previous = fs.existsSync(evidenceFile) ? JSON.parse(fs.readFileSync(evidenceFile, 'utf8')) : undefined;
   const hash = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-  assert.equal(JSON.parse(fs.readFileSync('node_modules/@opencode/plugin/package.json', 'utf8')).version, '2.1.4');
-  const sdk = JSON.parse(fs.readFileSync('node_modules/@openchamber/sdk/package.json', 'utf8')).version;
-  assert.equal(sdk, '2.8.2');
+  assert.equal(installedVersion('@opencode/plugin'), PLUGIN_VERSION);
+  const sdk = installedVersion('@openchamber/sdk');
+  assert.equal(sdk, SDK_VERSION);
   const result: any = { phase: 'regression', runtime: null, node: process.version, sdk, hashes: Object.fromEntries([binary, 'bun.lock', 'tests/fixtures/subagent-activity-regression.ts', 'tests/fixtures/subagent-activity-integration-driver.ts', 'tests/fixtures/subagent-activity-checkpoint.ts', 'tests/fixtures/subagent-activity-events.ts', 'tests/fixtures/subagent-activity-observer.ts', 'tests/browser/subagent-activity-native.ts', 'tests/browser/subagent-activity-host.ts', 'ui/shared/app.ts', 'ui/shared/live.ts', 'ui/shared/census.ts', 'ui/shared/census-view.ts'].map(file => [file === binary ? 'nativeRuntime' : file, hash(file)])), modes: [], pass: false };
   const profiles = process.env.SUBAGENT_ACTIVITY_PROFILES?.split(',') ?? ['builtin', 'slim'];
   result.backendOnly=backendOnly;
