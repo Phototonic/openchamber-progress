@@ -41,6 +41,8 @@ export interface PlanPane<U> {
   historyLead?: (article: HTMLElement, link: HistoryMapLink) => void;
   /** Board only: the sub-agents line under every view. The rail has it in its footer bar. */
   roster?: () => HTMLElement | null;
+  /** Board only: OpenChamber's workflow runs, after the sub-agents they link to. */
+  workflows?: (roster: HTMLElement | null) => HTMLElement | null;
 }
 
 export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanView, pane: PlanPane<U>) {
@@ -87,8 +89,10 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     map.listTargets(article);
     host.append(article);
   }
-  const roster = pane.roster?.();
+  const roster = pane.roster?.() ?? null;
   if (roster) host.append(roster);
+  const workflows = pane.workflows?.(roster);
+  if (workflows) host.append(workflows);
   // The incomplete-count indicator mounts after this (app.ts).
   host.append(cleanupBlock(vc, plan));
 }

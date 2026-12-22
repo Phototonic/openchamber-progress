@@ -541,8 +541,8 @@ session after checking its source and location. The SDK gives no ID per click, s
 action while the rail is open may not pin again until the host clears the item. OpenChamber 2.10.2 clears
 it when the rail closes. **Show current session** resets the scope without a host write or saved state.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
-resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK gives no supported destination.
+resource titles from the host are information, not authority. A session's workflow runs
+are opened from [Workflow runs](ui/workflow-runs.md), not from this menu.
 
 ### Labelled delegation rollback
 

@@ -20,6 +20,7 @@ import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
+import { railWorkflows, runName, WORKFLOW_ENTRY, WORKFLOW_SHEET } from '../shared/workflow-runs-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { warningLine } from '../shared/primitives.ts';
@@ -270,6 +271,7 @@ startView<Ui>({
     const presentation = decision.view;
     return vc.ui.presentation === presentation ? null : { presentation };
   },
+  workflowSession: vc => vc.mentionReading || vc.progressContext ? null : vc.session?.id ?? null,
   actionPlan: current,
   forgetPlans: (keys, ui, vc) => {
     selectionGeneration++;
@@ -445,13 +447,20 @@ startView<Ui>({
     const parts: FooterPart[] = [];
     const visit = footerVisit ??= { reading: vc.overlay.reading, attempts: new Map() };
     const retries = new Set<string>();
+    const { workflows } = vc;
+    let subagents: ReadonlySet<string> = new Set();
     if (shown && session && verified) {
       const sub = railSubagents({
         surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
         runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
+        workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => { vc.overlay.open({ id: WORKFLOW_SHEET, kind: 'sheet', opener: 'subagent-entry' }); } } : undefined,
       }, vc.overlay, footerRetry(vc, visit, 'subagent-entry', retries));
-      if (sub) parts.push(sub);
+      if (sub) { parts.push(sub); subagents = sub.sessions; }
     }
+    if (workflows) parts.push(railWorkflows(workflows, env, vc.overlay, {
+      subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); },
+      announce: text => vc.announce(text, vc.currentContext), elsewhere: !!vc.progressAction,
+    }));
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
     // session or account starts it again and retires replies still in flight.
     const inbox = vc.inbox && railInbox(vc.inbox, env, {

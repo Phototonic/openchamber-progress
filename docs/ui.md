@@ -17,6 +17,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Document, Find, capture comparison, History, digests, Since you last looked | [Document and History](ui/document-history.md) |
 | Inbox membership and counts, Hide, blockers, device records | [Needs you and Blocked](ui/needs-you.md) |
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
+| OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
 | Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
@@ -52,6 +53,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `document-view.ts`, `history-view.ts`, `notices.ts`, `view-copy.ts` | Document, History, loading and failure notices, and their words |
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
+| `workflow-runs*.ts` | The runs of the session on screen: state, then rail sheet and board line |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |

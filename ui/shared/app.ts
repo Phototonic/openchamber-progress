@@ -65,6 +65,8 @@ import { createReadingContinuity } from './reading-continuity.ts';
 import { createFocusHandoff } from './focus-handoff.ts';
 import { createSetupStatus } from './setup-status.ts';
 import { createPlanActivity } from './plan-activity.ts';
+import { WorkflowRuns, type WorkflowRunsPanel } from './workflow-runs.ts';
+import { WORKFLOW_CSS } from './workflow-runs-view.ts';
 
 const APP_EN = {
   sessionFailed: 'That session could not be opened here.',
@@ -216,6 +218,8 @@ export interface ViewContext<U> {
    * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
    */
   openspec: OpenSpecReading | null;
+  /** OpenChamber's own workflow runs of `spec.workflowSession`; null while there is none to show, whatever the reason. */
+  workflows: WorkflowRunsPanel | null;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
@@ -333,6 +337,8 @@ export interface ViewSpec<U> {
    * of each ordinary list read; absent asks for nothing.
    */
   needsYou?: InboxDemand;
+  /** The one session on screen whose native workflow runs are followed; null follows none. */
+  workflowSession?: (vc: ViewContext<U>) => string | null;
 }
 
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
@@ -595,6 +601,10 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
 
+  const workflows = spec.workflowSession ? new WorkflowRuns(host, () => bump()) : null;
+  /** The host may have dropped this frame's subscriptions with the old context. */
+  const restartStreams = () => { live.restart(); workflows?.restart(); };
+
   const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
   // issuing continuation pages after a held health/detail/document reply arrives.
@@ -787,7 +797,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); restartStreams(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -1103,6 +1113,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       inbox: inboxPanel,
       openspec,
+      workflows: workflows?.panel() ?? null,
     };
     return view;
   }
@@ -1131,6 +1142,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     cleanup.beginPaint();
     previews.prepare();
     let vc = context();
+    if (workflows) { workflows.follow(spec.workflowSession!(vc), live.snapshot); vc.workflows = workflows.panel(); }
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
     const place = continuity.capture(sameContext);
@@ -1235,7 +1247,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     contextGeneration++;
     versions.ctx++;
     cleanup.contextChanged(); handoffs.cancel();
-    live.restart();
+    restartStreams();
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
@@ -1297,7 +1309,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null;
-    contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
+    contextGeneration++; versions.ctx++; restartStreams(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
@@ -1309,7 +1321,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (workflows ? WORKFLOW_CSS : '') + (openspec ? OPENSPEC_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -1347,7 +1359,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
-      versions.ctx++; live.restart(); spec.onContext?.(context()); gate.request();
+      versions.ctx++; restartStreams(); spec.onContext?.(context()); gate.request();
     }
     if (first) {
       session = nextSession;
@@ -1390,6 +1402,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       planLabels();
       digests?.visible();
       if (ctx) setup.visible();
+      if (workflows?.visible()) bump();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {
@@ -1424,6 +1437,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     runs?.retire();
     incomplete.dispose();
     openspec?.dispose();
+    workflows?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');
     html.dataset.apHidden = '';

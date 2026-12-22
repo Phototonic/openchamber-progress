@@ -16,6 +16,7 @@ import { digestBlock } from '../shared/change-digest-view.ts';
 import { planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentLine } from '../shared/census-view.ts';
+import { runName, workflowLine } from '../shared/workflow-runs-view.ts';
 import type { PlanView, SearchHitView } from '../shared/model.ts';
 import { resolveLanguage } from '../shared/i18n.ts';
 import { ALL, coverageGap, NO_FILTERS, pageListScope, placeOf, projectsFor, searchFilterOptions, type Filters, type Option } from '../shared/scope.ts';
@@ -248,6 +249,11 @@ startView<Ui>({
     return vc.ui.tab === tab ? null : { tab };
   },
   scope: (_ctx, ui) => ({ ...pageListScope(ui.filters), archived: ui.archived ? 'only' : 'exclude' }),
+  // The session that coordinates the plan on screen. Another installation's session IDs mean nothing here.
+  workflowSession: vc => {
+    const plan = vc.read && !vc.openspec?.checked && !showingInsights(vc) ? selectedPlan(vc) : null;
+    return plan && trusted(plan, vc.env) ? plan.ownerSessionId || null : null;
+  },
   actionPlan: selectedPlan,
   cancelCandidate: vc => {
     const plan = selectedPlan(vc);
@@ -951,6 +957,14 @@ function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, ta
   vc.setUi({ selected: hit.plan.key, tab: 'progress', reveal: nextReveal() });
 }
 
+/** Opens one of the lines under the plan and goes there: a sub-agent's workflow run, or a run's sub-agents. */
+function unfold(line: 'workflow-line' | 'subagent-line') {
+  const details = document.querySelector<HTMLDetailsElement>(`details[data-testid="${line}"]`);
+  if (!details) return;
+  details.open = true;
+  details.querySelector('summary')!.focus();
+}
+
 /** One selected plan's views (board browsing and search alike). */
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
@@ -960,6 +974,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
   const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
+  const { workflows } = vc;
   planPane(detail, vc, plan, {
     view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),
     pending: viewChoice.current.pending, shell, map: boardMap, mapShown: ui.tab === 'map', switchable: true, scope: readingScope(vc), compareSession,
@@ -987,7 +1002,12 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     roster: () => census && vc.read ? subagentLine({
       surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
       runs, verified: true, currentSession: null, liveSeq: vc.live.seq, env,
+      workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => unfold('workflow-line') } : undefined,
     }) : null,
+    workflows: roster => workflows && workflowLine(workflows, env, {
+      subagents: new Set([...roster?.querySelectorAll<HTMLElement>('[data-session]') ?? []].map(card => card.dataset.session!)), showSubagents: () => unfold('subagent-line'),
+      announce: text => vc.announce(text, vc.currentContext), elsewhere: workflows.sessionId !== vc.session?.id,
+    }),
   });
 }
 

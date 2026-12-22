@@ -397,7 +397,7 @@ html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scrol
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
 .ap-sub-line>summary::-webkit-details-marker{display:none}
-.ap-sub-line>summary::before{content:'›';flex:none;width:10px;color:var(--oc-muted);font-size:15px;line-height:1}
+.ap-sub-line>summary::before{content:'›';flex:none;width:10px;color:var(--oc-muted);font-size:15px;line-height:1;text-align:center;transform-origin:50% 58%}
 .ap-sub-line[open]>summary::before{transform:rotate(90deg)}
 .ap-sub-line>summary:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px;border-radius:4px}
 .ap-sub-line-title{flex:none}
