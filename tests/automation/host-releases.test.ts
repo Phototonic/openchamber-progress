@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { expectedHost, fetchRelease, hostReleases, hostSelection } from '../../scripts/host-releases.ts';
-import { offlineEnvironment, runOffline } from '../../scripts/offline.ts';
+import { offlineEnvironment, offlineSupported, runOffline } from '../../scripts/offline.ts';
 import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 
 const file = (name: string) => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8');
@@ -75,8 +75,7 @@ test('a gate runs against the oldest supported host unless a pinned one is selec
 });
 
 test('offline commands see loopback only, a synthetic home, a private fixture folder and leave no process', t => {
-  if (process.platform !== 'linux' || spawnSync('unshare', ['--user', '--map-root-user', '--net', 'true']).status !== 0)
-    return t.skip('unprivileged Linux namespaces are not available here');
+  if (!offlineSupported()) return t.skip('this machine does not permit the isolation');
   const root = temporary(t), marker = path.join(root, 'late');
   const offline = offlineEnvironment(root, {});
   const script = `const fs=require('fs');require('child_process').spawn('sh',['-c','sleep 2; touch ${marker}'],{detached:true,stdio:'ignore'}).unref();

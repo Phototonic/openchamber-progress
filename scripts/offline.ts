@@ -10,6 +10,9 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 /** What an installed OpenChamber or OpenCode, or a login, could keep under the real home folder. */
 const hidden = ['.config', '.local', '.cache', '.openchamber', '.opencode', '.ssh', '.gnupg', '.aws', '.npmrc', '.netrc', '.git-credentials'];
 
+/** The namespaces every offline command runs in. */
+const isolated = ['--user', '--map-root-user', '--net', '--mount', '--pid', '--fork', '--kill-child=KILL', '--mount-proc'];
+
 const setup = `
 ip link set lo up
 test -z "$(ip route show default)"
@@ -41,12 +44,17 @@ export function offlineEnvironment(root: string, tools: Record<string, string>):
   return { root, env };
 }
 
+/** Whether this machine permits everything `runOffline` needs. A container may allow the namespaces and still refuse
+ * a new /proc, a bind mount or a nested user namespace. */
+export const offlineSupported = (): boolean => process.platform === 'linux' && spawnSync('unshare', [...isolated, 'sh', '-ec',
+  'ip link set lo up; mount --bind /tmp /tmp; exec unshare --user --map-user="$1" --map-group="$2" -- true', 'probe',
+  String(process.getuid!()), String(process.getgid!())], { stdio: 'ignore', timeout: 10_000 }).status === 0;
+
 export function runOffline(offline: Offline, command: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeout: number; capture?: boolean }): SpawnSyncReturns<string> {
   assert.equal(process.platform, 'linux', 'Linux namespaces required');
   mkdirSync('/tmp/opencode', { recursive: true });
   const masked = hidden.map(name => path.join(homedir(), name)).filter(existsSync);
-  return spawnSync('unshare', ['--user', '--map-root-user', '--net', '--mount', '--pid', '--fork', '--kill-child=KILL', '--mount-proc',
-    'sh', '-ec', setup, 'offline', path.join(offline.root, 'opencode'), path.join(offline.root, 'empty'), '/dev/null',
+  return spawnSync('unshare', [...isolated, 'sh', '-ec', setup, 'offline', path.join(offline.root, 'opencode'), path.join(offline.root, 'empty'), '/dev/null',
     String(process.getuid!()), String(process.getgid!()), ...masked, '--', ...command], {
     cwd: options.cwd, env: { ...offline.env, ...options.env }, encoding: 'utf8', timeout: options.timeout, killSignal: 'SIGKILL',
     maxBuffer: 16 * 1024 * 1024, stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'inherit', 'inherit'],
