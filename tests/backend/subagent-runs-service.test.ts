@@ -122,12 +122,14 @@ test('latestForChild covers unloaded pages and both views rather than promoting 
     seed('C1','new-finished',4000,30,true);
     const first=await page({plan:'plan-alpha',cleanupRev:'0'});
     assert.equal(first.data.length,50);assert.ok(first.nextCursor);
-    const old=first.data.find((r:any)=>r.dispatch.callId==='old-running');assert.ok(old);assert.equal(old.latestForChild,false);
-    assert.ok(!first.data.some((r:any)=>r.dispatch.callId==='new-finished'));
+    // The older run was replaced by the newer one: it is not live, so neither keeps a place on the first page.
+    assert.ok(first.data.every((r:any)=>r.dispatch.callId.startsWith('filler-')));assert.equal(first.counts.running,50);
     const next=await page({plan:'plan-alpha',cleanupRev:'0',cursor:first.nextCursor});
+    const old=next.data.find((r:any)=>r.dispatch.callId==='old-running');assert.deepEqual([old.latestForChild,old.superseded,old.ran.state],[false,true,'running']);
     assert.equal(next.data.find((r:any)=>r.dispatch.callId==='new-finished').latestForChild,true);
     const useful=await page(),history=await page({view:'history'});
-    assert.equal(useful.data.find((r:any)=>r.dispatch.callId==='old-running').latestForChild,false);
+    assert.ok(!useful.data.some((r:any)=>r.dispatch.callId==='old-running'));
+    assert.equal(history.data.find((r:any)=>r.dispatch.callId==='old-running').latestForChild,false);
     assert.equal(history.data.find((r:any)=>r.dispatch.callId==='new-finished').latestForChild,true);
   });
 });

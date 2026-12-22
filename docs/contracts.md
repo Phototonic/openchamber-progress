@@ -3402,7 +3402,8 @@ read using real Store operations (mixed runs and a separate historical session).
   they are not lifetime execution counts or plan-task counts. Useful rows are
   running or associated with the selected plan; history contains the remainder.
   Ordering is running first, then descending dispatch/session creation time,
-  then stable ID. Summaries cover the bounded proven retained subtree, not only
+  then stable ID. A superseded row (below) is not running here: it is in no state
+  count, is not useful by itself and is not ordered first. Summaries cover the bounded proven retained subtree, not only
   the page. Incomplete history/traversal or capture loss is explicit.
 - A row distinguishes dispatch identity `(source,parent,message,call)` from its
   optional verified child. Structured after-hook disposition does not imply
@@ -3419,12 +3420,32 @@ read using real Store operations (mixed runs and a separate historical session).
   is -1). History compares end (else update time). Exact evidence ties use the
   normal page order (running first, creation time descending, stable ID ascending).
   This is retained-scope metadata, not a promise of complete native history;
-  existing coverage/traversal disclosures still apply.
+  existing coverage/traversal disclosures still apply. One exception: when the
+  winning dispatch is superseded by the child's session summary, that summary is
+  the latest row.
+- Every returned `RunRow` also has `superseded: boolean` (required, read-only,
+  never persisted). It is true for a dispatch still recorded as running when later
+  evidence for exactly the same source and child session replaces it. Either:
+  1. another recorded dispatch of the child has a proven start with a greater native
+     sequence. That run then stands for the child, running or ended; or
+  2. the child's session summary has a known outcome and an end later than this run's
+     proven start, and no newer start without an end is held for the child.
+
+  The stored row keeps its state and gains no end or outcome, and history returns both
+  rows. A newer dispatch that was not seen to start, a newer start without a recorded
+  run, an idle or silent host, an elapsed time, a restart and a changed observation
+  epoch are not evidence: the run stays running. A session runs one execution at a time
+  within one process, but a second process on the same database can repeat it. A
+  superseded mark therefore says that a newer record stands for the child, not that
+  no process still works on it.
+- When a terminal event arrives for work the host continued after an unrecorded end
+  (a newer unassociated start precedes it), it closes no dispatch. It asks once for the
+  child's session summary through the existing bounded recovery job.
 - `planContext` means **dispatched during this plan**, not assignment.
   `claimed` is reserved for an optional explicitly authored child report;
   `accepted` is reserved for existing explicitly reported task facts. Both are
   nullable; their absence is ordinary. The entire enriched row, including
-  `latestForChild` and the fixed accepted envelope, fits the row byte budget.
+  `latestForChild`, `superseded` and the fixed accepted envelope, fits the row byte budget.
   Optional agent/description hints are dropped first under read-time pressure,
   then accepted items are omitted with `omittedItems` counting undisplayed facts;
   if even the minimum envelope cannot fit, `accepted` is null. Stored records,
