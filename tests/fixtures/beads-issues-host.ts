@@ -307,7 +307,7 @@ async function journey() {
     if (surface === 'panel') await openRail();
     else {
       await openBoard();
-      await press(surface, `${hook('beads-back')} button`);
+      // Opened again, the board starts on its plans.
       await until(surface, `!!document.querySelector(${literal(hook('plan-row-P-offline'))})`, 'the plan is listed', 30_000);
       await press(surface, hook('plan-row-P-offline'));
     }
