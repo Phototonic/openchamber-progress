@@ -11,5 +11,27 @@ updates:
       codeql-action:
         patterns:
           - github/codeql-action*
-# npm/Bun updates are intentionally omitted: Dependabot does not support bun.lock
-# lockfiles. Dependency alerts still use the dependency graph via package.json.
+  - package-ecosystem: bun
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    # Let a release settle for two weeks before proposing it.
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 3
+    # The bundled packages stay ungrouped: each one needs its own compatibility
+    # check and an updated THIRD_PARTY_NOTICES.md.
+    groups:
+      development:
+        patterns:
+          - '@types/node'
+          - typescript
+    ignore:
+      # Types follow the supported Node major.
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
+# Bun support covers version updates of the direct dependencies in package.json,
+# not security updates. The weekly dependency audit reports advisories for
+# everything in bun.lock.
