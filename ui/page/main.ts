@@ -1,7 +1,8 @@
 import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
-import { startView, type ViewContext } from '../shared/app.ts';
+import { startView } from '../shared/app.ts';
+import type { ViewContext } from '../shared/view-context.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';

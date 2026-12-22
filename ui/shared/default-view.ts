@@ -1,7 +1,7 @@
 // Presentation only. Callers supply their existing complete/current detail guard and reading key.
 import type { ItemView } from './model.ts';
 import type { PlanView } from './model.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 
 export type DetailView = 'list' | 'map' | 'document' | 'history';
 export type GraphCapability = 'unknown' | 'unsupported' | 'supported';

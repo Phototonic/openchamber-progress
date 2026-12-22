@@ -1,7 +1,7 @@
 // Setup's storage part: how much space the database takes, compacting it, and its clean-up backups
 // (docs/ui/setup.md, Storage). The state outlives repaints and is read again on each visit to Setup.
 import { BACKUP_LIST, BACKUP_NAME, COMPACTION_REFUSALS, STORAGE_ROUTES, type CleanupBackup, type CompactionRefusalCode, type CompactionState, type StorageRead } from '../../shared/storage-care.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 import { button, el, testid } from './components.ts';
 import { absoluteTime } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';

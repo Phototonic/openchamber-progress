@@ -23,7 +23,7 @@ import {
 import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import type { InboxWindowView } from './model.ts';
-import type { DigestRequest, DigestView, ContributionView, DocumentBody, HealthView, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
+import type { DigestRequest, DigestView, ContributionView, DocumentBody, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
 
 export interface ServiceHost {
   serviceRequest(request: GuestRequest): Promise<GuestRequestResult>;

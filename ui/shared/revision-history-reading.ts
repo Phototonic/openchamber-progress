@@ -4,7 +4,7 @@ import { sameBinding } from './change-digest.ts';
 import { occurrenceText } from './change-digest-view.ts';
 import { readChangeDigest } from './source.ts';
 import type { PlanView } from './model.ts';
-import type { ViewContext } from './app.ts';
+import type { ViewContext } from './view-context.ts';
 
 /**
  * History's Revisions, then the collapsed Activity section beneath them. Activity is its own paged
