@@ -292,6 +292,10 @@ try {
     await click(`[data-session="C1"] ${id('subagent-workflow')}`); await wait(`d.activeElement===by('workflow-line').querySelector('summary')`);
     await evaluate(`wf.open='HOST_REJECTED';wf.opened.length=0;true`); await click(id('workflow-open-busy')); await wait(`by('workflow-open-session')`);
     await click(id('workflow-open-session')); await wait('window.wf.opened.length'); assert.deepEqual(await evaluate('wf.opened'), [['page', 'M']]);
+    // The page can also cover the chat of this very session.
+    await context('M'); await evaluate(`wf.open='UNSUPPORTED';true`); await click(id('workflow-open-busy')); await wait(`by('workflow-open-refused')?.textContent==='The Workflows panel can’t open here. Open session'`);
+    await context('B'); await evaluate(`new Promise(r=>setTimeout(()=>r(true),300))`); await wait(`by('subagent-line')&&by('workflow-line')`);
+    await click(id('workflow-open-busy')); await wait(`by('workflow-open-session')`);
     await fits('board'); await guest(`by('subagent-line').open=false`); await shot('board-refused-dark');
     await click(id('plan-row-other-plan')); await wait(`by('plan-title')?.textContent.includes('Other plan')&&!by('workflow-activity')`);
     await evaluate(`new Promise(r=>setTimeout(()=>r(true),100))`);

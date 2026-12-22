@@ -88,8 +88,8 @@ export interface WorkflowRunsOptions {
   /** Brings that list up. */
   showSubagents: () => void;
   announce: (text: (language: InterfaceLanguage) => string) => void;
-  /** The run's session is not the one in the chat, so opening it can help after a refusal. */
-  elsewhere: boolean;
+  /** Going to the run's session can help after a refusal: another chat is open, or this page covers the chat. */
+  offerSession: boolean;
 }
 
 /** The name an agent gave the run; never empty. */
@@ -154,7 +154,7 @@ function row(run: WorkflowRun, panel: WorkflowRunsPanel, env: Env, o: WorkflowRu
   if (panel.refused?.runId === run.id) {
     const { result } = panel.refused;
     const note = testid(el('p', 'ap-wf-refused', refusalText(result, language)), 'workflow-open-refused');
-    if (o.elsewhere && env.openSession && (result === 'refused' || result === 'unsupported' || result === 'no-chat')) {
+    if (o.offerSession && env.openSession && (result === 'refused' || result === 'unsupported' || result === 'no-chat')) {
       const session = testid(el('button', 'ap-link', c.openSession), 'workflow-open-session');
       session.type = 'button';
       session.addEventListener('click', () => env.openSession!(panel.sessionId));

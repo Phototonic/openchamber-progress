@@ -459,7 +459,7 @@ startView<Ui>({
     }
     if (workflows) parts.push(railWorkflows(workflows, env, vc.overlay, {
       subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); },
-      announce: text => vc.announce(text, vc.currentContext), elsewhere: !!vc.progressAction,
+      announce: text => vc.announce(text, vc.currentContext), offerSession: !!vc.progressAction,
     }));
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
     // session or account starts it again and retires replies still in flight.

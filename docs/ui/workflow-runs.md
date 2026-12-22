@@ -25,4 +25,4 @@ A run's agent and a sub-agent card are joined only by the exact session ID, neve
 
 ## Opening a run
 
-**Open** asks OpenChamber once at a time. A refusal gives one short reason under that run and is announced; it goes with the next press or another session. When the run could not open because of where it is, and its session is not the open one, **Open session** is offered beside the reason.
+**Open** asks OpenChamber once at a time. A refusal gives one short reason under that run and is announced; it goes with the next press or another session. When the reason is where the reader is, **Open session** is offered beside it: always on the board, which can cover the chat, and on the rail only while it shows a session other than the chat's. What OpenChamber refuses is in [compatibility](../compatibility.md#project-knowledge-and-workflow-runs).

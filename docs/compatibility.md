@@ -89,6 +89,10 @@ Both need OpenChamber 2.10.2 and one new approval; see
 - Approval is all or nothing. Until everything is approved, the host starts no part of the extension.
 - Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
   they are not supported.
+- A run opens in the Workflows panel from the sidebar and beside the full page, which stays open. OpenChamber
+  refuses a run of another project than the open chat's, and any run while the full page covers a Workflows
+  panel docked at the bottom. **Open session** leads out of both.
+- After a restart of OpenChamber or OpenCode, a run can stay on Running with nothing working on it.
 - Changing one frame's project, session or server can end its subscriptions without a message.
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.

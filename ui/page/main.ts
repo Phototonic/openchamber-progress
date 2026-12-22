@@ -1006,7 +1006,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
     }) : null,
     workflows: roster => workflows && workflowLine(workflows, env, {
       subagents: new Set([...roster?.querySelectorAll<HTMLElement>('[data-session]') ?? []].map(card => card.dataset.session!)), showSubagents: () => unfold('subagent-line'),
-      announce: text => vc.announce(text, vc.currentContext), elsewhere: workflows.sessionId !== vc.session?.id,
+      announce: text => vc.announce(text, vc.currentContext), offerSession: true,
     }),
   });
 }
