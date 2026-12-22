@@ -160,6 +160,35 @@ async function journey() {
   };
   const quiet = async (what: string) => { await wait(async () => copies() ?? [], left => left.length === 0, `${what}: the private copy is removed`); check(`${what}: every store keeps its bytes and no copy is left`, unchanged()); };
 
+  /** Automatic offers Beads and not OpenSpec, which no project here uses; then each choice as a person makes it. */
+  const planningTools = async (surface: Surface, where: string) => {
+    stage = `${where}: planning tools`;
+    const [trigger, prefix] = surface === 'panel' ? ['more-trigger', 'more'] : ['plans-trigger', 'board'], open = '[role="menu"]:not([hidden])';
+    const expanded = (id: string) => read<boolean>(surface, `document.querySelector(${literal(hook(id))})?.getAttribute('aria-expanded')==='true'`);
+    const toggle = async (id: string, to: boolean) => { if (!!await expanded(id) !== to) await press(surface, hook(id)); await wait(async () => !!await expanded(id), now => now === to, `${id} is ${to ? 'open' : 'closed'}`); };
+    const rows = async () => {
+      if (!await read(surface, `!!document.querySelector(${literal(hook(trigger))})`)) return '';
+      await toggle(trigger, true);
+      const found = await read<string[]>(surface, `['openspec','beads'].filter(id=>document.querySelector(${literal(open)}+' [data-testid="${prefix}-'+id+'"]'))`);
+      await toggle(trigger, false);
+      return (found ?? []).join();
+    };
+    const offers = async (expected: string, what: string) => { await wait(rows, found => found === expected, `${where}: ${what}`, 30_000); check(`${where}: ${what}`, true); };
+    const settings = async () => {
+      if (surface === 'panel') { await toggle(trigger, true); await press(surface, `${open} [data-menu-id="settings"]`); } else await toggle('settings-trigger', true);
+      await press(surface, `${open} [data-menu-id="planning-tools"]`);
+      await until(surface, `!!document.querySelector('${open} [data-menu-id="planning-beads-auto"]:not(:disabled)')`, 'the choices');
+    };
+    const choose = async (tool: string, choice: string) => { await settings(); await press(surface, `${open} [data-menu-id="planning-${tool}-${choice}"]`); };
+    await offers('beads', 'Automatic offers only the tool a project uses');
+    await settings(); await picture(`${surface}-planning-tools`);
+    await toggle(surface === 'panel' ? trigger : 'settings-trigger', false);
+    await choose('beads', 'hide'); await offers('', 'Hide takes the entry away');
+    await choose('openspec', 'show'); await offers('openspec', 'Always show offers a tool no project uses');
+    await choose('beads', 'auto'); await choose('openspec', 'auto'); await offers('beads', 'Automatic again');
+    check(`${where}: choosing reads no store`, unchanged());
+  };
+
   // The board comes second, so its issues are what the change made during the first round has freed.
   const rounds = [
     { surface: 'panel', where: 'side panel', ready: 'Store changes made', chosen: 'Send saved changes', cause: 'Store changes made without a connection', finished: 'app-12' },
@@ -168,6 +197,7 @@ async function journey() {
   for (const { surface, where, ready, chosen, cause, finished } of rounds) {
     stage = `${where}: epics`;
     if (surface === 'panel') await openRail(); else await openBoard();
+    await planningTools(surface, where);
     await openBeads(surface);
     if (surface === 'page' && !(await words(surface, 'beads-epic-row')).length) seen.boardStartsWith = await words(surface, 'beads-epics-list');
     check(`${where}: the epics of the project`, (await words(surface, 'beads-epic-row')).length === 2);

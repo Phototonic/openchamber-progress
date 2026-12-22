@@ -101,7 +101,7 @@ async function readSmall(d: FsDialect, base: string, parts: readonly string[], l
 }
 
 /** The canonical form of a local folder, or null when there is no such folder or it cannot be reached. */
-async function canonicalFolder(d: FsDialect, folder: unknown): Promise<string | null> {
+export async function canonicalFolder(d: FsDialect, folder: unknown): Promise<string | null> {
   if (!isSupportedDirectory(folder, d.flavor)) return null;
   try {
     const real = localCanonical(d.flavor, await d.realpath(folder));
@@ -142,6 +142,14 @@ async function mainCheckout(d: FsDialect, directory: string): Promise<string | n
   if (named === null || P.basename(named) !== '.git') return null;
   const worktree = await canonicalFolder(d, P.dirname(named));
   return worktree !== null && samePath(d.flavor, worktree, directory) ? main : null;
+}
+
+/** Whether the Beads read would look into a `.beads` for this canonical folder: its own, or for a linked worktree its main checkout's. */
+export async function hasBeadsFolder(d: FsDialect, directory: string): Promise<boolean> {
+  const has = async (folder: string): Promise<boolean> => await d.lstat(pathOf(d.flavor).join(folder, '.beads')) !== null;
+  if (await has(directory)) return true;
+  const main = await mainCheckout(d, directory);
+  return main !== null && await has(main);
 }
 
 /** The first line of a redirect that is neither empty nor a comment, as `bd` reads it. Null when there is none. */

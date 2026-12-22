@@ -19,8 +19,8 @@
 ## Layout and menus
 
 - From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
-- The bar has search, **Filters**, **Needs you** and **Settings** (Language, Setup, Troubleshooting). Settings stays available in empty, setup and failed states. Setup or Troubleshooting opened before there is a plan stays open when the first list or the first plan arrives. Another account, store, list or plan closes it.
-- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos), OpenSpec changes and [Beads issues](beads.md), each only when the service offers it. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- The bar has search, **Filters**, **Needs you** and **Settings** (Language, [Planning tools](shared.md#planning-tools), Setup, Troubleshooting). Settings stays available in empty, setup and failed states. Setup or Troubleshooting opened before there is a plan stays open when the first list or the first plan arrives. Another account, store, list or plan closes it.
+- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos), OpenSpec changes and [Beads issues](beads.md), each only when the service offers it, the last two also only as [Planning tools](shared.md#planning-tools) says. It is painted only with the plan list. The plan's **More** holds plan actions only.
 - During search the results own navigation and the chooser is absent.
 
 ![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights, Plans & to-dos and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)

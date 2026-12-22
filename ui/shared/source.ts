@@ -22,6 +22,7 @@ import {
 } from './adapter.ts';
 import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
 import { beadsGraphBody, beadsReply, beadsRootsBody } from './adapter.ts';
+import { PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, type PlanningToolsReply, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
 import { BEADS_ROUTES, beadsEnabled, parseBeadsGraphReply, parseBeadsRootsReply, type BeadsGraphReply, type BeadsGraphRequest, type BeadsRootsReply, type BeadsRootsRequest } from '../../shared/beads.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import type { InboxWindowView } from './model.ts';
@@ -902,6 +903,10 @@ async function beadsCall<T>(host: ServiceHost, health: BeadsHealth, path: string
     if (error instanceof HttpError) return { ok: false, reason: error.status === 409 && error.code === 'conflict' ? 'conflict' : error.busy ? 'busy' : error.status === 400 && error.code === 'invalid' ? 'invalid' : 'failed' };
     return { ok: false, reason: error instanceof ContractError || error instanceof SyntaxError ? 'malformed' : 'failed' };
   }
+}
+/** Which of the folders use the tools asked for, or null when it could not be learned. */
+export async function readPlanningTools(host: ServiceHost, request: PlanningToolsRequest): Promise<PlanningToolsReply | null> {
+  try { return parsePlanningToolsReply(JSON.parse(await call(host, PLANNING_TOOLS_ROUTE, undefined, 'POST', JSON.stringify(request))), request); } catch { return null; }
 }
 export const readBeadsRoots = (host: ServiceHost, health: BeadsHealth, request: BeadsRootsRequest): Promise<BeadsRead<BeadsRootsReply>> =>
   beadsCall(host, health, BEADS_ROUTES.roots, () => beadsRootsBody(request), body => beadsReply(parseBeadsRootsReply(body)));

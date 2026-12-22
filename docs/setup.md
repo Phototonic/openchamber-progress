@@ -668,7 +668,8 @@ migrates or syncs an issue, and it installs nothing. Beads states are not plan p
 - **What you need.** `bd` 1.4.0, 1.4.1 or 1.4.2 as a native program on the search path of OpenChamber, and
   a project whose Beads data is *embedded*, the default. Another release, a wrapper script or a store on a
   Dolt server is not used, and the view says why.
-- **Without Beads nothing happens.** Before you open the view, nothing looks for `.beads` or `bd`. In a
+- **Without Beads you do not see it.** The entry shows once a project has a `.beads` folder. To know that, the service
+  checks whether the folder is there; it opens nothing in it and does not look for `bd` before you open the view. In a
   project without `.beads` the view says so in one line and starts nothing. If `bd` is missing it says
   **The bd command was not found. Install Beads, then refresh.**
 - **Your store is never given to `bd`.** Even a read-only `bd` command locks and rewrites the store. The service
@@ -680,8 +681,24 @@ migrates or syncs an issue, and it installs nothing. Beads states are not plan p
   To remove leftovers by hand, disable the extension first; `beads-runs` holds copies and no links.
 - **Worktrees** without Beads data of their own show the store of their main checkout and say **from the main checkout**.
 - Nothing is polled. A change made with `bd` shows after **Refresh**.
+- To always or never see the entry, use **Settings → Planning tools** ([below](#choosing-which-planning-tools-you-see)).
 
 The exact rules, limits and states are in the [contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
+
+## Choosing which planning tools you see
+
+**OpenSpec changes** and **Beads issues** each have three choices under **Settings → Planning tools** (the gear on
+the board, **More → Settings** in the side panel):
+
+- **Automatic**, the default: the entry shows only when a project uses the tool. The side panel looks at the
+  session's folder, the board at every folder OpenChamber lists. The service checks for a folder named `openspec` or
+  `.beads` and opens nothing in it.
+- **Always show**: the entry is there in every project. Use it when OpenSpec works from a registered store and the
+  project has no `openspec` folder of its own.
+- **Hide**: the entry is gone, and nothing is looked for.
+
+The choice is kept on this device. It changes only what the menus show: the permissions OpenChamber asks you to
+approve are the same.
 
 ## Data, failure and rollback
 

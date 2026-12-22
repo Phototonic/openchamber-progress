@@ -134,7 +134,7 @@ async function fixture(run: (b: Backend, svc: Proxy, device: Device) => Promise<
 const keysOf = (device: Device) => [...device.map.keys()];
 const revisionsOf = (device: Device) => [...device.map.values()].map((v: any) => v.revision).sort((a, b) => a - b);
 // The app also reads its independent language preference; only that exact key is not digest work.
-const checkpointOps = (device: Device) => device.log.filter(entry => entry.key !== 'interface-language.v1');
+const checkpointOps = (device: Device) => device.log.filter(entry => entry.key !== 'interface-language.v1' && !entry.key?.startsWith('planning-tool-'));
 const identityFor = (b: Backend, plan: string): checkpoint.CheckpointIdentity => ({
   integrationAccount: 'account-example', storeId: b.f.storeId, binding: { sourceId: b.f.source.id, verified: true },
   source: b.f.source.id, plan,
