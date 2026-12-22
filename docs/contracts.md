@@ -1891,6 +1891,8 @@ not a sandbox: `bd` still parses the store's content with the user's rights.
 ### Commands and versions
 
 Exactly the releases 1.4.0, 1.4.1 and 1.4.2 are used, with store schema 74.
+1.4.1 and 1.4.2 must name that schema in their version reply; 1.4.0 does not
+report one.
 Another release is `version-not-tested`, and nothing is copied for it. A store
 that `bd` would first have to migrate is `store-schema-mismatch`; it is never
 migrated. `bd` is resolved, started, limited and stopped by the rules of the
