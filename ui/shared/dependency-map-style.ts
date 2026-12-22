@@ -214,7 +214,7 @@ export const MAP_CSS = `
 .ap-map-edge[data-path]{stroke:var(--oc-primary);stroke-width:2.25;opacity:1}
 .ap-map-marker-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-chain{font-size:11.5px}
-/* Arrow state (eligible pictures only: active, unarchived, current; dependency-map-view.ts arrowCue).
+/* Arrow state (eligible pictures only: active, unarchived, current; dependency-map-drawing.ts arrowCue).
    Working: round blue beads over a faint blue line with a blue head. Blocked: static warning line with
    a stop bar just before the head, never animated. Selection keeps chain colour and width; beads and
    the bar keep the state's shape (the bar keeps its warning colour). Off-chain beads recede, still. */
@@ -230,7 +230,7 @@ export const MAP_CSS = `
 .ap-map-marker-blocked-path .ap-map-arrowhead{fill:var(--oc-primary)}
 .ap-map-stopbar{fill:var(--oc-warning)}
 /* Motion: only the separate bead layer, only under the region's [data-motion="on"] (permission +
-   cost bounds, dependency-map-view.ts applyMotion), on the shared 2.4 s reported-work phase (app.ts).
+   cost bounds, dependency-map-canvas.ts applyMotion), on the shared 2.4 s reported-work phase (app.ts).
    A steady linear loop of 40 px = four bead spacings per cycle: seamless, never a fill or a percentage. */
 [data-motion="on"] .ap-map-flows .ap-map-bead{animation:ap-map-flow 2.4s linear infinite}
 @keyframes ap-map-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
