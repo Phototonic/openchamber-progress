@@ -1329,9 +1329,9 @@ and holds them to its own rules:
   has to pass. Otherwise no command that reads the root is started, and its
   changes are shown from files.
 - *For a change:* its `.openspec.yaml` (also in a folder below it) by the same
-  rule; `tasks.md` as a regular file with a single hard link; the `specs` folder
-  and the Markdown files in it other than `spec.md` not links or special files;
-  and all its files within 32 MiB together. The walk is the
+  rule; `tasks.md` and the Markdown files in `specs` other than `spec.md` as
+  regular files with a single hard link; the `specs` folder not a link; and all
+  its files within 32 MiB together. The walk is the
   reader's own (2,000 entries, depth 8); a change it could not walk whole, or
   that holds a name the service cannot address, is refused. A refused change is
   read from files, and no command is started for it.

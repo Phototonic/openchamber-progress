@@ -103,8 +103,9 @@ test('a second hard link to a file the command reads is refused', { skip: posix 
   const s = await sample();
   linkSync(s.at('config.yaml'), s.at('config-copy.yaml'));
   assert.deepEqual(await ofRoot(s), { reason: 'file-unreadable', file: 'config.yaml' });
-  for (const file of ['.openspec.yaml', 'tasks.md']) {
+  for (const file of ['.openspec.yaml', 'tasks.md', 'specs/loose.md']) {
     const other = await sample();
+    if (file === 'specs/loose.md') other.write(`${CHANGE}/${file}`);
     linkSync(other.at(`${CHANGE}/${file}`), path.join(other.dir, 'copy'));
     assert.deepEqual((await ofChange(other)).refused, { reason: 'file-unreadable', file: `${CHANGE}/${file}` });
   }

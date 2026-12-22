@@ -20,6 +20,11 @@ const STORE_IDENTITY = '.openspec-store/store.yaml';
 const refusal = (reason: IncompleteReason, file?: string): Gap => (file !== undefined && isRelativePath(file) ? { reason, file } : { reason });
 /** Names are compared without case: on a system that ignores it, another spelling is the same file. */
 const partsBelow = (folder: string, file: string): string[] => file.slice(folder.length + 1).toLowerCase().split('/');
+/** Read whole by the command, whatever the schema: the task file and the loose Markdown files of `specs`. */
+const readWhole = (parts: readonly string[]): boolean => {
+  const last = parts[parts.length - 1]!;
+  return (parts.length === 1 && last === 'tasks.md') || (parts[0] === 'specs' && last.endsWith('.md') && last !== 'spec.md');
+};
 const endedEarly = (walk: Walk): Gap => {
   const skipped = walk.skipped.find(entry => entry.reason === 'bound-reached') ?? walk.skipped.find(entry => entry.reason === 'file-unreadable');
   return refusal(skipped?.reason ?? 'bound-reached', skipped?.path);
@@ -83,9 +88,7 @@ export async function checkChangeFiles(reader: ConfinedReader, root: ConfinedRoo
     const last = parts[parts.length - 1]!;
     if (last !== METADATA && parts.some(part => part.startsWith('.'))) continue;
     // A name the service cannot address hides what it is: a folder of that name was not looked into.
-    const readWhole = last === METADATA || (parts.length === 1 && (last === 'tasks.md' || last === 'specs'))
-      || (parts[0] === 'specs' && last.endsWith('.md') && last !== 'spec.md');
-    if (reason === 'path-refused' || readWhole) return refused(refusal(reason, path));
+    if (reason === 'path-refused' || last === METADATA || (parts.length === 1 && last === 'specs') || readWhole(parts)) return refused(refusal(reason, path));
     linked = true;
   }
   if (!walk.complete) return refused(endedEarly(walk));
@@ -102,7 +105,7 @@ export async function checkChangeFiles(reader: ConfinedReader, root: ConfinedRoo
     }
     if (parts.some(part => part.startsWith('.'))) continue;
     const found = await reader.inspect(root.facts.confinementBase, file);
-    if (parts.length === 1 && last === 'tasks.md' && found.kind !== 'file') return refused(refusal(found.kind === 'link' ? 'file-linked' : 'file-unreadable', file));
+    if (readWhole(parts) && found.kind !== 'file') return refused(refusal(found.kind === 'link' ? 'file-linked' : 'file-unreadable', file));
     const size = found.size ?? 0;
     total += size;
     if (largest === null || size > largest.size) largest = { file, size };
