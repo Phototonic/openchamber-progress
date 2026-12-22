@@ -1062,10 +1062,22 @@ function refreshGapOutcome(db:DatabaseSync,r:StoredRunRow,e:ExecutionObservation
   if(old?.state!=='running')db.prepare('DELETE FROM runs_recovery_work WHERE source=? AND root=?').run(r.source,r.parentSessionId);
   db.prepare("UPDATE runs_rows SET payload=json_set(payload,'$._refresh',json(?)) WHERE id=?").run(marker,r.id);bump(db);
 }
+/** Another producer takes over after 10 s without a renewal. The owner renews from
+ * 4 s: with a 3 s tick the lease is still current when one whole tick is missed. */
+const LEASE_TAKEOVER_MS=10_000,LEASE_RENEW_MS=4_000;
+const recoveryLease=(db:DatabaseSync,source:string,directory:string)=>db.prepare('SELECT producer,at FROM runs_recovery_lease WHERE source=? AND location=?').get(source,hash(directory));
+/** Read only: false proves this producer has nothing to write on this tick. */
+export function recoveryMaintenanceDue(db:DatabaseSync,source:string,directory:string,producer:string,now:number):boolean {
+  if(!runControl(db).enabled)return false;
+  const lease=recoveryLease(db,source,directory);if(!lease)return true;
+  const age=now-Number(lease.at);
+  // A lease stamped ahead of a corrected clock is the owner's to repair.
+  return lease.producer===producer?age<0||age>=LEASE_RENEW_MS:age>=LEASE_TAKEOVER_MS;
+}
 export function recoveryMaintenance(db:DatabaseSync,source:string,directory:string,producer:string,now:number) {
-  if(!runControl(db).enabled)return;
-  const location=hash(directory),lease=db.prepare('SELECT producer,at FROM runs_recovery_lease WHERE source=? AND location=?').get(source,location);
-  if(lease&&lease.producer!==producer&&now-Number(lease.at)<10000)return;
+  // Decided again under the write lock: another producer may have moved first.
+  if(!recoveryMaintenanceDue(db,source,directory,producer,now))return;
+  const location=hash(directory),lease=recoveryLease(db,source,directory);
   if(!lease&&!capacity(db))return;
   if(!lease||lease.producer!==producer) {
     db.prepare("UPDATE runs_jobs SET state='partial',claim=NULL,reason='capture-unavailable',token=? WHERE source=? AND state='running' AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)").run(randomUUID(),source,source,directory);

@@ -294,7 +294,7 @@ export class Store {
   dismissRunLoss(request:runs.DismissLossRequest,now?:number) { return this.transaction(true,()=>runs.dismissLoss(this.db,this.readBinding,request,now)); }
   pendingRunRecovery(source:string) { return this.transaction(false,()=>runs.pendingRecovery(this.db,source)); }
   pendingRunRecoveryAt(source:string,directory:string,after=0,held:string[]=[]) {return this.transaction(false,()=>runs.pendingRecoveryAt(this.db,source,directory,after,held));}
-  maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {return this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
+  maintainRunRecovery(source:string,directory:string,producer:string,now=Date.now()) {if(this.transaction(false,()=>runs.recoveryMaintenanceDue(this.db,source,directory,producer,now)))this.transaction(true,()=>runs.recoveryMaintenance(this.db,source,directory,producer,now));}
   runRecoveryWork(job:runs.RecoveryJob) {return this.transaction(false,()=>runs.recoveryWork(this.db,job));}
   saveRunRecoveryWork(job:runs.RecoveryJob,work:runs.RecoveryWork) {return this.transaction(true,()=>runs.saveRecoveryWork(this.db,job,work));}
   claimRunRecovery(source:string,root:string,requestId?:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root,requestId)); }

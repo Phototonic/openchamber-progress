@@ -3571,12 +3571,23 @@ root. A pending root from another location retains its request while other roots
 take their turns. Only an offered explicit token
 advances partial/failed history. A local producer lease fences abandoned claims;
 its 10-second takeover threshold is queue ownership, not model liveness or a
-Running-state expiry. Unresolved retained runs get one metadata recovery attempt
+Running-state expiry. Its owner checks the lease about every three seconds and
+renews it once it is four seconds old, so one whole missed check still leaves it
+current; a check with nothing to renew, claim or take over takes no write lock.
+Unresolved retained runs get one metadata recovery attempt
 per producer generation. Recovered native idle/outcome cannot identify an unseen
 resumed execution: ambiguous evidence is a separate historical session observation,
 never dispatch success. Ordinary GETs and settled automatic POSTs do not repeat
 recovery or update recorded times. Deleting a plan removes association/intent
 without erasing independent run/claim facts or promising secure erasure.
+
+Capture loss means a host event or hook could not be recorded. A Store lock that
+refuses recovery-queue maintenance or publication missed no event: it records no
+loss, keeps the current observation and is retried on a later check, which also
+ends a claim whose last write was refused. A lock that refuses an event or hook
+write does record loss. When the lock refuses that record too, the owner keeps it
+and writes it before its next observation, so the gap is delayed, never dropped,
+while that owner lives.
 
 ## Task discovery origins
 
