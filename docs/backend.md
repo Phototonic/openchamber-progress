@@ -252,6 +252,11 @@ safe too.
 - `createFresh` reserves the file with an exclusive create and closes that
   descriptor before SQLite opens the file. SQLite's commit syncs the file; the
   parent folder is synced afterwards.
+- A process killed in the middle of a commit leaves its rollback journal. A writable connection applies
+  it on its first read; a read-only one fails with `storage`. The service's data requests and the
+  companion open the Store writable. A Setup read of a configured Store that has a journal beside it
+  makes one such open first, because a panel asks for data only after Setup has answered.
+- Never delete, move or copy the database without its `-journal` file.
 - Code that reads a file chosen by a request (document capture, OpenSpec reading)
   refuses the name of a Store file (`isStoreFile`) before opening it.
 
@@ -300,6 +305,12 @@ busy timeout. Callers import `shared/store.ts` only. The work behind it is split
   with **Try again**, not an empty result.
 - The companion may retry only the Store detail call of `op:read`, outside the failed transaction,
   within the first budget and after it checks the binding again.
+- A companion that starts while the Store is locked undoes that start and stays dormant; it is not
+  retired. The next report tries again once, and so does a context boundary at least five seconds after
+  the last refusal. Reports until then answer `busy`. No timer runs.
+- If a late start cannot open the Store for another reason, for example too many open files or an
+  unmounted folder, it also stays dormant and the next report tries again. A failure other than a lock
+  after the Store is open is final.
 - Health, Setup, writer slots, transport failures, clean-up and every change are never retried.
 - A remaining `busy` is not a receipt and not a sign of lost data. Read current progress first. Send
   unchanged input again with the same operation ID, or changed input with a new ID and revision.
@@ -353,6 +364,51 @@ limits. `shared/cleanup.ts` extends the same Store.
   copies and snapshots may keep content.
 - Archived directory filters treat Windows separators and drive letters as equal, but never fold the
   case of folder names or probe a path.
+
+### Storage care
+
+[The contract](contracts.md#storage-care-storagecare1) has the routes. `service/compact-store.ts`
+compacts, `service/storage-care.ts` supervises it and lists backups. The size comes from `lstat` and
+three page counters in the file header; no table is read.
+
+**Method: SQLite's `VACUUM` in place.** SQLite builds the compact copy in its temporary folder and
+writes it back as one transaction under the ordinary rollback journal. The alternative, `VACUUM INTO`
+a new file and renaming it over the Store, was rejected: a companion keeps its connection open and
+would go on writing to the unlinked old file, so its reports would be lost; Windows refuses the
+rename while anyone has the file open; and Setup's journal and the cached connections identify the
+Store by its file object.
+
+| The process or machine stops | What is left | Next open |
+| --- | --- | --- |
+| while checking or building the copy | the Store, untouched | nothing to do |
+| while pages are written back | the Store and its complete journal | SQLite rolls back to the state before |
+| after the journal is deleted | the compacted Store, perhaps still at its old length | nothing to do; the next compaction trims it |
+
+- `synchronous=EXTRA` also syncs the folder after the journal is deleted, so a power cut cannot bring
+  the journal back. The journal is synced before the first page is overwritten.
+- The order is: writer slots, the Store fence, Store identity, journal mode, `integrity_check` and
+  `foreign_key_check`, free space, and `VACUUM` last. Everything before it only reads. A journal mode
+  other than `delete` is refused, because this analysis does not cover it.
+- `VACUUM` can report an error after its commit, for example when the folder cannot be synced. After any
+  error except a lock, a new connection compares the schema version, which a committed `VACUUM` raises,
+  and the free pages. The result is `done`, a refusal with nothing changed, or `unknown`. A worker that
+  dies during the rewrite is `unknown` too.
+- Once something was done, the reply no longer fails: if the Store cannot be read again, it is the last
+  reading with the new sizes, or the last list without the removed backups.
+- Free space must cover the used pages in the Store's folder and in SQLite's temporary folder, twice
+  when both are one volume, plus 64 MiB. SQLite itself also undoes a rewrite that fills the disk.
+- It waits up to five seconds for the lock. A companion's report waits one second. SQLite has no queue.
+- It runs in a worker thread, so health stays quick. The service holds the writer slots until the
+  worker exits and answers `busy` without opening the Store while pages are rewritten. Setup status
+  waits up to five seconds for the end and then answers `busy`, without touching health.
+- A polite stop lets a rewrite in flight finish, because the process cannot exit before SQLite returns.
+  That can take longer than the service's own four seconds, and OpenChamber kills a service five seconds
+  after asking it to stop. A long rewrite can therefore end at any point: that is the table above. The
+  next service starts at `idle`, and an open Setup says that the result is not known.
+- `VACUUM` may renumber the rows of a table that has neither an integer key nor an index, and several
+  reads order by row number. Every table has one of the two; a test keeps it so. Row numbers, reading
+  order and open paging cursors are part of the before-and-after test.
+- Sub-agent run events refused during the lock count as a run gap, as for any other lock.
 
 ## Reports, identity and attribution
 

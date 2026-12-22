@@ -62,7 +62,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
-| `setup*.ts`, `managed-copy.ts`, `reporting-health*.ts` | Setup and Troubleshooting |
+| `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |
 
 ## Host subscriptions

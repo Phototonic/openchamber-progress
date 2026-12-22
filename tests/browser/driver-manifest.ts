@@ -81,6 +81,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'setup-needed-action', file: 'setup-needed-action-qa.ts', args: SOURCE, build: 'service', seconds: 21, timeout: 120 },
   { id: 'single-row-map', file: 'single-row-map-qa.ts', env: { MAP_ROW_ARTIFACTS: '{artifacts}' }, build: 'guests', seconds: 15, timeout: 90 },
   { id: 'status-picker', file: 'status-picker-qa.ts', build: 'guests', seconds: 48, timeout: 120 },
+  { id: 'storage-care', file: 'storage-care-qa.ts', args: SOURCE, build: 'service', seconds: 30, timeout: 150 },
   { id: 'subagent-activity', file: 'subagent-activity-qa.ts', args: SOURCE, seconds: 123, timeout: 330 },
   { id: 'summary-text-panel', file: 'summary-text-panel-qa.ts', args: SOURCE, seconds: 7, timeout: 90 },
   { id: 'surface-shell', file: 'surface-shell-qa.ts', args: SOURCE, build: 'guests', seconds: 58, timeout: 240 },

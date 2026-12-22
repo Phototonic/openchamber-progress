@@ -94,7 +94,11 @@ export class DeviceViewState {
         Promise.resolve().then(() => this.storage.get(DEVICE_VIEW_KEY, DEVICE)).then(value => {
           const next = parse(value);
           if (epoch === this.epoch) { this.record = next; this.loaded = true; this.error = null; }
-        }).catch(() => { if (epoch === this.epoch) { this.record = empty(); this.error = 'read'; this.loaded = false; } }),
+        }).catch(() => {
+          if (epoch !== this.epoch) return;
+          // What is open stays open: it shows this failure and its retry.
+          this.record = { ...empty(), expanded: this.record.expanded }; this.error = 'read'; this.loaded = false;
+        }),
         this.quietEnabled ? Promise.resolve().then(() => this.storage.get(QUIET_VIEW_RECORD, DEVICE)).then(value => {
           const next = parseQuiet(value);
           if (epoch === this.epoch) { this.quietHide = next; this.quietError = null; }

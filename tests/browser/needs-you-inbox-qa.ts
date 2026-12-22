@@ -289,10 +289,15 @@ async function verifyUnpressedRecovery() {
   for (const { id, f, device, control, landing, says } of cases) {
     await evaluate(`qa.show(${js(f)},${wide[f]});true`);
     const open = (is: boolean) => `d.querySelector(${js(toggle)})?.getAttribute('aria-expanded')===${js(String(is))}`;
-    // The board shows its inbox only while open, and it closes when the saved choice cannot be read.
-    if (f === 'page' && !device && !await guest<boolean>(f, `return ${open(true)}`)) { await click(f, toggle, false, undefined, true); await wait(f, open(true)); }
+    // The board shows its inbox only while open.
+    if (f === 'page' && !await guest<boolean>(f, `return ${open(true)}`)) { await click(f, toggle, false, undefined, true); await wait(f, open(true)); }
     await breaks(f, device);
-    if (f === 'page' && device) { await wait(f, open(false)); await click(f, toggle, false, undefined, true); }
+    if (f === 'page' && device) {
+      // A saved choice that cannot be read leaves an open inbox open, with the error and its retry in it.
+      await wait(f, `!!d.querySelector(${js(control)})||${open(false)}`);
+      check('failed-device-read-keeps-inbox-open', await guest<boolean>(f, `return ${open(true)}&&!!d.querySelector('[data-testid="needs-you-device-error"]')&&!!d.querySelector(${js(control)})`));
+      if (await guest<boolean>(f, `return ${open(false)}`)) await click(f, toggle, false, undefined, true);
+    }
     await wait(f, `!!d.querySelector(${js(control)})`);
     await tabTo(f, control);
     await clears(f, control);

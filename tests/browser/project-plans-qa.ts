@@ -155,8 +155,16 @@ await w.run(async () => {
   assert.ok(!(await w.text(view))!.includes('No plans or to-dos'));
   await w.evaluate(`delete books.path_empty.state;delete books.path_empty.complete;true`);
   await w.focus(`${hook('project-plans-retry')} button`); await w.press('Enter'); await stateIs('No plans or to-dos in this project.');
-  assert.equal(await w.focused(), 'project-plans-heading');
+  await wait(`d.activeElement?.dataset.testid==='project-plans-heading'`);
   assert.equal(await w.text(hook('focus-handoff-notice')), 'Plans and to-dos loaded again, so focus moved to Plans & to-dos.');
+  // While it is asked again the focus stays on that line, and a second failure gives it back to the button.
+  await w.evaluate(`books.path_empty.state='error';qa.pushKnowledge('path_empty');true`); await wait(`!!${w.by(hook('project-plans-retry'))}`);
+  await w.evaluate(`qa.holds.push({tag:'again',kind:'knowledge',key:'path_empty'});true`);
+  await w.focus(`${hook('project-plans-retry')} button`); await w.press('Enter'); await stateIs('Loading…');
+  assert.equal(await w.focused(), 'project-plans-state');
+  await w.evaluate(`qa.release('again');true`); await wait(`!!${w.by(hook('project-plans-retry'))}`);
+  assert.equal(await w.focused(), 'project-plans-retry');
+  await w.evaluate(`delete books.path_empty.state;true`);
   // The same when the host recovers before anyone presses it, and with the last entries still shown.
   await choose('Studio website'); await wait(`!!${w.by(group('ready'))}`);
   await w.evaluate(`books.path_alpha.state='error';qa.pushKnowledge('path_alpha');true`); await stateIs('Couldn’t refresh; this may be out of date.');

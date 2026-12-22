@@ -22,7 +22,8 @@ export function recovers<T extends Element>(holder: T, landing: Handoff): T {
 
 /** The one pending focus hand-off of a frame and the notice it leaves (see ViewContext.handoff). `root` holds what is painted. */
 export function createFocusHandoff(root: HTMLElement, language: () => InterfaceLanguage) {
-  let handoff: (Handoff & { from: FocusKey }) | null = null;
+  /** `rest`: the hook focus was given to while the hand-off waits. */
+  let handoff: (Handoff & { from: FocusKey; rest?: string }) | null = null;
   /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
   let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
 
@@ -44,10 +45,16 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
     if (!h) return null;
     const owns = document.hasFocus();
     const active = document.activeElement as HTMLElement | null;
-    const lost = owns && (!active || active === document.body || !active.isConnected);
+    const resting = h.rest !== undefined && before?.id === h.rest;
+    const lost = owns && (!active || active === document.body || !active.isConnected || resting && active.dataset.testid === h.rest);
     // The user moved on (another control, another frame) before the action's result painted.
-    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
+    if (!owns || (h.rest !== undefined ? !resting : before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
     const hook = (id: string) => { const owner = painted.querySelector<HTMLElement>(`[data-testid="${CSS_ESCAPE(id)}"]`); return owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button') ?? owner ?? null; };
+    const rest = () => { // the part is read again: focus stays with it until the hand-off can finish
+      const line = h.heading ? h.waiting?.(painted) : null;
+      if (line) { line.tabIndex = -1; line.focus({ preventScroll: true }); }
+      h.rest = line?.dataset.testid;
+    };
     const fromPainted = focusOwner(painted, h.from);
     const to = h.to ? hook(h.to) : null;
     if (to && (lost || fromPainted?.contains(active))) {
@@ -60,12 +67,16 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
       if (lost && again && !again.disabled) {
         again.focus({ preventScroll: true });
         if (recoveries.has(again)) handoff = null; // offered again when a paint takes it away
-      }
+      } else if (lost && !again) rest();
       return null;
     }
     if (!lost) { handoff = null; return null; }
     const heading = h.heading?.(painted) ?? null;
-    if (!heading) { if (!h.heading) handoff = null; return null; } // wait for the resulting state's heading
+    if (!heading) { // wait for the resulting state's heading
+      rest();
+      if (!h.heading) handoff = null;
+      return null;
+    }
     handoff = null;
     // Owning headings carry a stable hook and tabindex=-1 in their components, so a later repaint
     // keeps focus on them; the notice is drawn by the caller's notice step.
@@ -86,6 +97,7 @@ export function createFocusHandoff(root: HTMLElement, language: () => InterfaceL
       if (!handoffNote.quiet) note.setAttribute('role', 'status');
       const locale = language();
       const text = typeof handoffNote.notice === 'function' ? handoffNote.notice(at, locale) : handoffNote.notice;
+      if (!text) { handoffNote = null; return; }
       const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
       note.textContent = HANDOFF_COPY[locale].focusSuffix(text, name);
       (at.parentElement?.matches('.ap-row,.ap-status-row') ? at.parentElement : at).after(note);
