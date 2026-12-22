@@ -20,6 +20,7 @@ import type { LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import type { OpenSpecReading } from './openspec-shell.ts';
 import type { ProjectKnowledge } from './project-knowledge.ts';
+import type { WorkflowRunsPanel } from './workflow-runs.ts';
 
 export type Surface = 'panel' | 'status' | 'page';
 export type Loadable<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'error'; failure: ReadFailure };
@@ -140,6 +141,8 @@ export interface ViewContext<U> {
   openspec: OpenSpecReading | null;
   /** OpenChamber's own plans and to-dos of the project `wantKnowledge` names; null on Work Status. Never task evidence. */
   knowledge: ProjectKnowledge | null;
+  /** OpenChamber's own workflow runs of `spec.workflowSession`; null while there is none to show, whatever the reason. */
+  workflows: WorkflowRunsPanel | null;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
@@ -261,4 +264,6 @@ export interface ViewSpec<U> {
    * of each ordinary list read; absent asks for nothing.
    */
   needsYou?: InboxDemand;
+  /** The one session on screen whose native workflow runs are followed; null follows none. */
+  workflowSession?: (vc: ViewContext<U>) => string | null;
 }

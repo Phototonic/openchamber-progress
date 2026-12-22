@@ -20,10 +20,12 @@ const LIVE: LiveSnapshot = { ...EMPTY_LIVE, projectsState: 'ready', projects, se
 ]) };
 const known = (projectId: string) => ({ kind: 'knowledge', projectId, state: 'ready', plansTotal: 1, todosTotal: 0, complete: true, todos: [],
   plans: [{ id: `own-${projectId}`, title: projectId === 'path_alpha' ? 'Written for A' : 'Written for B', source: 'personal', createdAt: 1, progress: null, sessionId: projectId === 'path_alpha' ? 'A' : 'B' }] });
+const ran = (sessionId: string) => ({ kind: 'workflow-runs', sessionId, state: 'ready', runsTotal: 1, complete: true,
+  runs: [{ id: `run-${sessionId}`, sessionId, name: 'Check the site', description: '', state: 'running', attempt: 1, createdAt: 1, startedAt: 2, endedAt: null, currentPhase: null, phases: [], agentsTotal: 0, agents: [] }] });
 
 /** The rail of a session that takes part in every one of `rows`, whoever leads them. */
 function rail(rows: PlanSummary[]) {
-  const page = surfacePage(), followed = new Set<string>(), stored = new Map<string, unknown>();
+  const page = surfacePage(), followed = new Set<string>(), sessions = new Set<string>(), stored = new Map<string, unknown>();
   const reply = (value: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(value) });
   const connection = guestHost({
     serviceRequest: async (q: GuestRequest) => {
@@ -36,6 +38,7 @@ function rail(rows: PlanSummary[]) {
     },
     storage: { get: async (key: string) => stored.get(key), set: async (key: string, value: unknown) => { stored.set(key, value); }, delete: async () => {}, keys: async () => [...stored.keys()] },
     onKnowledge: async (id: string, push: (s: unknown) => void) => { followed.add(id); push(known(id)); return () => { followed.delete(id); }; },
+    onWorkflowRuns: async (id: string, push: (s: unknown) => void) => { sessions.add(id); push(ran(id)); return () => { sessions.delete(id); }; },
     listProjects: async () => ({ state: 'ready', projects }),
   });
   const { live, stub } = scriptedLive();
@@ -43,7 +46,7 @@ function rail(rows: PlanSummary[]) {
   loadUi('ui/panel/main.ts', { page, stubs: { '@openchamber/sdk': real => ({ isGuestToolItem: real.isGuestToolItem, connectHost: () => connection.host }), 'ui/shared/live.ts': stub } });
   const text = (id: string) => page.root.querySelector(`[data-testid="${id}"]`)?.textContent ?? null;
   return {
-    page, followed, text, send: connection.send,
+    page, followed, sessions, text, send: connection.send,
     /** The chosen plan is the one remembered for the session. */
     async open(id: string, choice?: string) {
       if (choice) stored.set(`rail-plan:${id}`, choice);
@@ -72,4 +75,19 @@ test('a plan of another setup has no "From plan": its session IDs mean nothing h
     await f.open('A');
     assert.equal(f.text('plan-title'), 'Title of foreign'); assert.equal(f.text('session-plans'), null);
   } finally { f.stop(); }
+});
+
+test('the selected session\'s workflow runs stay away from a plan that another session or setup leads', async () => {
+  const rows = [plan('own', 'A', '/fixture/Alpha'), plan('helped', 'B', '/fixture/Beta'), plan('foreign', 'A', '/fixture/Alpha', { sourceId: OTHER_SRC })];
+  for (const [choice, sessions] of [[`${SRC}/own`, ['A']], [`${SRC}/helped`, []], [`${OTHER_SRC}/foreign`, []]] as const) {
+    const f = rail(rows);
+    try {
+      await f.open('A', choice);
+      assert.equal(f.text('plan-title'), `Title of ${choice.split('/')[1]}`);
+      assert.equal(f.text('workflow-entry'), sessions.length ? '1 workflow running' : null, choice);
+      assert.deepEqual([...f.sessions], sessions);
+    } finally { f.stop(); }
+  }
+  const f = rail([]);
+  try { await f.open('A'); assert.equal(f.text('workflow-entry'), '1 workflow running', 'without a reported plan they are the session\'s own'); } finally { f.stop(); }
 });

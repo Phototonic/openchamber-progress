@@ -17,6 +17,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Document, Find, capture comparison, History, digests, Since you last looked | [Document and History](ui/document-history.md) |
 | Inbox membership and counts, Hide, blockers, device records | [Needs you and Blocked](ui/needs-you.md) |
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
+| OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
 | Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
@@ -54,6 +55,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `live.ts`, `scope.ts`, `census*.ts`, `runs.ts`, `subagents.ts` | Host sessions, placement and sub-agents |
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
 | `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
+| `workflow-runs*.ts` | The runs of the session on screen: state, then rail sheet and board line |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
@@ -78,7 +80,8 @@ Plans recorded in the project's main folder are not affected.
 
 - `watchKnowledge` and `watchWorkflowRuns` follow **one** project or session, the one on screen, and hold one
   slot each. Changing it drops the old data at once and ignores late replies. Dispose them with the frame,
-  and call `restart` wherever `LiveWorkspace.restart` is called.
+  and call `restart` wherever `LiveWorkspace.restart` is called, or `reset` when the account, store or binding
+  changed.
 - A reading says what it is: `loading`, `ready`, `failed` (with the last data, if the host kept any),
   `unavailable` (workflows are switched off), `missing` (project or session gone), `not-approved` or
   `unsupported`. Show "none" only when `provenEmpty` is true.

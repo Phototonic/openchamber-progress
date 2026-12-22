@@ -65,6 +65,8 @@ import { createFocusHandoff } from './focus-handoff.ts';
 import { createSetupStatus } from './setup-status.ts';
 import { createPlanActivity } from './plan-activity.ts';
 import type { ViewContext, ViewSpec } from './view-context.ts';
+import { WorkflowRuns } from './workflow-runs.ts';
+import { WORKFLOW_CSS } from './workflow-runs-view.ts';
 
 const APP_EN = {
   sessionFailed: 'That session could not be opened here.',
@@ -363,10 +365,12 @@ export function startView<U>(spec: ViewSpec<U>) {
 
   /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
   const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }, document.visibilityState === 'hidden') : null;
-  /** The host can drop every subscription of the frame when its context changes. */
-  const restartHostReads = () => { live.restart(); knowledge?.restart(); };
+  /** OpenChamber's own workflow runs: the last subscription, for the session on screen only. */
+  const workflows = spec.workflowSession ? new WorkflowRuns(host, () => { versions.live++; schedule(); }) : null;
+  /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
+  const restartHostReads = () => { live.restart(); knowledge?.restart(); workflows?.restart(); };
   /** The same for a new account, store or binding, which also ends what was read under the previous one. */
-  const resetHostReads = () => { live.restart(); knowledge?.reset(); };
+  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); };
 
   const currentScope = () => item.kind === 'mention' || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
@@ -878,6 +882,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       inbox: inboxPanel,
       openspec,
       knowledge,
+      workflows: workflows?.panel() ?? null,
     };
     return view;
   }
@@ -908,6 +913,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     cleanup.beginPaint();
     previews.prepare();
     let vc = context();
+    if (workflows) { workflows.follow(spec.workflowSession!(vc), live.snapshot); vc.workflows = workflows.panel(); }
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
     const place = continuity.capture(sameContext);
@@ -1087,7 +1093,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (knowledge ? SESSION_PLAN_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -1169,6 +1175,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       digests?.visible();
       if (ctx) setup.visible();
       knowledge?.visible();
+      workflows?.visible();
       retry();
       if (details.resume()) bump(); else schedule();
     } else {
@@ -1204,6 +1211,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     runs?.retire();
     incomplete.dispose();
     openspec?.dispose();
+    workflows?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');
     html.dataset.apHidden = '';

@@ -31,6 +31,7 @@ None is inferred from another. A finished run is not a finished task, and a clai
 - A card has a title, one state chip and one line: parent, agent type, time. Order: waiting, failed, running, idle, interrupted, then unknown. A launch that was not confirmed is counted as unknown and sits in the quiet group; a replaced run sits there uncounted; **Failed** is only for runs counted as failed.
 - **not seen in OpenChamber now** qualifies a recorded Running run whose child is absent from a complete, current census. Missing, stale, truncated or conflicting data never proves absence. The qualifier changes no outcome or count.
 - An opened card lists Run, Says and Task with clock times. "not matched to one run" and **No link to this plan recorded** are said where they apply. A failure shows a safe error-type token, never a message.
+- A card whose child is an agent of a shown [workflow run](workflow-runs.md#sub-agents) names that workflow and links to it.
 - The quiet group holds finished and unknown recorded runs. Its pager stays while the service holds a cursor, so every recorded row can be reached. Focus stays on the pager as rows arrive. Pages and history are read only on request.
 
 ## Time and state

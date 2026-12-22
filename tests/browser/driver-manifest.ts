@@ -89,6 +89,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'task-discovery-origin', file: 'task-discovery-origin-qa.ts', env: { DISCOVERY_SCREENSHOT: '{artifacts}/discovery.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'task-report-history', file: 'task-report-history-qa.ts', env: { TASK_HISTORY_SCREENSHOT: '{artifacts}/task-history.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'turn-observation', file: 'turn-observation-qa.ts', args: SOURCE, build: 'service', seconds: 44, timeout: 180 },
+  { id: 'workflow-runs', file: 'workflow-runs-qa.ts', args: SOURCE, seconds: 40, timeout: 180 },
 ];
 
 /** Drivers that need a running host, by the name `--only` would take. The runner never starts them. */

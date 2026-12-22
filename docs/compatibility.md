@@ -91,6 +91,10 @@ Both need OpenChamber 2.10.2 and one new approval; see
   open **Settings → Extensions → Agent progress → Review permissions → Allow and enable**.
 - Workflow runs are `unavailable` while the workflow feature is off, and for a session on a paired machine
   they are not supported.
+- A run opens in the Workflows panel from the sidebar and beside the full page, which stays open. OpenChamber
+  refuses a run of another project than the open chat's, and any run while the full page covers a Workflows
+  panel docked at the bottom. **Open session** leads out of both.
+- After a restart of OpenChamber or OpenCode, a run can stay on Running with nothing working on it.
 - Changing one frame's project, session or server can end its subscriptions without a message.
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.
@@ -553,8 +557,9 @@ session** is the way back. It resets the scope without a host write or saved sta
 click, so after that reset the same session's action looks like a repeat and does not pin again until the
 rail closes or another session's action is used. This limit has no upstream issue.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
-resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK can open one known run but not the Workflows list.
+resource titles from the host are information, not authority. The session menu has no link to Workflows, because the
+SDK can open one known run but not the Workflows list. A session's runs are opened from
+[Workflow runs](ui/workflow-runs.md).
 
 ### Labelled delegation rollback
 
