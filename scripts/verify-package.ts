@@ -38,12 +38,14 @@ export function verifyPackageContents(artifact:string,kind:'extension'|'companio
   return expected;
 }
 
-/** The executables the service declares for the OpenSpec command route: the command, the runtime it may run through, the Windows tool that ends it. */
-export const OPENSPEC_EXEC=['openspec','node','taskkill'] as const;
+/** The executables the service declares: the two commands it reads through, the runtime `openspec` may run through, the Windows tool that ends either. */
+export const SERVICE_EXEC=['openspec','bd','node','taskkill'] as const;
 const ENTRY_ON='agent-progress-openspec-entry=on',ENTRY_OFF='agent-progress-openspec-entry=off';
 /** Text that exists only with the wired command runner: the Windows tool's file name and one of the command's environment switches. Both are string
  * literals, which a bundler's renaming and minifying leave alone, and no other module of the service holds either. */
 const RUNNER_LITERALS=['taskkill.exe','OPENSPEC_NO_UPDATE_CHECK'] as const;
+/** The same for the Beads commands. The interface needs no marker for them: it offers Beads issues only to a service that says it can read them. */
+const BEADS_LITERAL='BD_JSON_ENVELOPE';
 /** The declaration and the interface entry go live together, and neither without the other: a declared executable with no way to use it asks
  * every installation for a permission it never needs, and an entry without the declaration offers readings the host would refuse to start.
  * Reads the declaration from the manifest, the entry's state from the marker built into the rail and board bundles, and whether the service
@@ -67,7 +69,8 @@ export function verifyOpenSpecGoLive(manifest:unknown,bundles:{panel:string;page
   assert.deepEqual(Object.keys(permissions).filter(key=>key!=='exec'),[],'nothing but executables is declared');
   assert.equal(declared,entry,declared?'the manifest declares the OpenSpec executables but the rail and board bundles lack the entry':'the rail and board bundles carry the OpenSpec entry but the manifest does not declare the executables');
   if(declared){
-    assert.deepEqual(exec,[...OPENSPEC_EXEC],'the declared executables are exactly the command, node and taskkill');
+    assert.deepEqual(exec,[...SERVICE_EXEC],'the declared executables are exactly the two commands, node and taskkill');
+    assert.ok(bundles.service.includes(BEADS_LITERAL),'the manifest declares bd but the service bundle does not run it');
   }
   return {declared,entry,wired};
 }

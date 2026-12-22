@@ -20,6 +20,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
 | Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
+| Beads epics, their issues in Map and List, what waits and what is released | [Beads issues](ui/beads.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
 | Archive, restore, delete, Tidy, Select, Undo | [Closed-plan cleanup](ui/cleanup.md) |
 | Words, languages, accessibility, phones | [Language, accessibility and phones](ui/language-accessibility.md) |
@@ -63,6 +64,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |
+| `beads*.ts` | Beads model, words, shell and views ([modules](ui/beads.md#modules)) |
 | `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |
 

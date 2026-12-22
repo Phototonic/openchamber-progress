@@ -1,0 +1,137 @@
+// Drives the Beads views of the synthetic host: one Chromium page, one synthetic project read through the contract's own
+// parsers (beads-fixture.ts). No service, command, store or model. Used by beads-qa.ts.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BEADS_ROUTES } from '../../shared/beads.ts';
+import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import type { BeadsWorld } from './beads-fixture.ts';
+import { DOCUMENT_TEXT, envelope, HEALTH, P1, P1_ITEMS, planPage, plansPage } from './fixtures.ts';
+import { startLanguageFixture } from './interface-language-fixture.ts';
+import { launchChromium } from './phone-cdp.ts';
+
+export type Locale = 'en' | 'ru' | 'zh-CN';
+export type Placement = 'rail' | 'board' | 'board-narrow';
+export interface Case { placement: Placement; width: number; height?: number; coarse?: boolean; locale?: Locale; dark?: boolean }
+export const SESSION = 'session-main', PROJECT = '/fixture/Alpha', TREE = '/fixture/Alpha-tree';
+export const hook = (id: string) => `[data-testid="${id}"]`;
+const KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
+  Enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' }, Tab: { key: 'Tab', code: 'Tab', vk: 9 }, Escape: { key: 'Escape', code: 'Escape', vk: 27 }, Space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 }, ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 }, ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 }, ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 }, Home: { key: 'Home', code: 'Home', vk: 36 },
+};
+
+export async function startBeadsPage(options: { chromium: string; artifacts: string; source: boolean; check(ok: unknown, message: string): asserts ok }) {
+  /** What the project holds now, and what answers in its place. A test changes them between presses. */
+  const state: { world: BeadsWorld | null; health: Record<string, unknown>; answer: ((path: string, body: string) => { status: number; body: string } | null) | null } = { world: null, health: { beadsIssues: 1 }, answer: null };
+  const plan = { ...P1, reportedAt: new Date().toISOString() };
+  const shell = await startLanguageFixture({
+    source: options.source,
+    service: async q => {
+      const reply = (body: unknown) => ({ status: 200, body: JSON.stringify(body) });
+      if (q.path === BEADS_ROUTES.roots || q.path === BEADS_ROUTES.graph) return state.answer?.(q.path, q.body ?? '') ?? state.world!.answer(q.path, q.body ?? '');
+      if (q.path === '/health') return reply({ ...HEALTH, ...state.health });
+      if (q.path === '/v1/plans') return reply(plansPage([plan], null, { captureEnabled: true }));
+      if (q.path === '/v1/plan') return reply(planPage(plan, P1_ITEMS, []));
+      if (q.path === '/v1/document') return reply(envelope({ document: P1.document, text: DOCUMENT_TEXT, nextCursor: null }));
+      if (q.path === '/v1/history') return reply(envelope({ data: [], nextCursor: null }));
+      return { status: 404, body: '{"error":"not-found"}' };
+    },
+  });
+  const browser = await launchChromium(options.chromium).catch(async error => { await shell.stop(); throw error; });
+  const c = browser.page;
+  await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Accessibility.enable');
+  await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+
+  const page = {
+    state, browser, errors: c.errors, phase: 'startup', surface: 'panel', placement: 'rail' as Placement, touch: false, width: 0,
+    async evaluate<T = unknown>(expression: string): Promise<T> {
+      const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) throw Error(`${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text} in ${expression.replace(/\s+/g, ' ').slice(0, 200)}`);
+      return r.result.value as T;
+    },
+    /** Runs in the guest: `w` is its window, `d` its document. */
+    guest<T = unknown>(body: string): Promise<T> { return page.evaluate<T>(`(()=>{const w=frame(${js(page.surface)}).contentWindow,d=w.document;${body}})()`); },
+    holds(condition: string, ms: number): Promise<boolean> {
+      return page.evaluate<boolean>(`(async()=>{const end=performance.now()+${ms};do{try{const w=frame(${js(page.surface)}).contentWindow,d=w.document;if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,25))}while(performance.now()<end);return false})()`);
+    },
+    async wait(condition: string, what = condition, ms = 15_000): Promise<void> {
+      const ok = await page.holds(condition, ms);
+      options.check(ok, `${page.phase}: ${what}${ok ? '' : ` · ${await page.evaluate(`(()=>{try{return JSON.stringify(frame(${js(page.surface)}).contentDocument.body.innerText.slice(0,500))}catch(e){return String(e)}})()`)}`}`);
+    },
+    exists: (selector: string) => page.wait(`!!d.querySelector(${js(selector)})`, `${selector} is there`),
+    gone: (selector: string) => page.wait(`!d.querySelector(${js(selector)})`, `${selector} is gone`),
+    present: (selector: string) => page.guest<boolean>(`return !!d.querySelector(${js(selector)})`),
+    text: (selector: string) => page.guest<string | null>(`return d.querySelector(${js(selector)})?.innerText.replace(/\\s+/g,' ').trim()??null`),
+    texts: (selector: string) => page.guest<string[]>(`return [...d.querySelectorAll(${js(selector)})].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`),
+    /** What has focus: its testid, its key and its name. */
+    focused: () => page.guest<{ id: string | null; key: string | null; name: string }>(`const n=d.activeElement,h=n?.closest('[data-testid]');return {id:h?.dataset.testid??null,key:n?.dataset.focusKey??n?.dataset.task??null,name:n?.getAttribute('aria-label')??n?.innerText??''}`),
+    spoken: () => page.guest<string>(`return [...d.querySelectorAll('[role="status"],[aria-live]')].map(n=>n.textContent).join(' | ')`),
+    async press(name: string, times = 1, shift = false): Promise<void> {
+      const k = KEYS[name]!;
+      for (let i = 0; i < times; i++) {
+        const down = { key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, modifiers: shift ? 8 : 0, ...(k.text ? { text: k.text } : {}) };
+        await c.send('Input.dispatchKeyEvent', { type: 'keyDown', ...down });
+        await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...down, text: undefined });
+      }
+    },
+    /** A press that lands while the frame repaints can be lost: with `until`, it is repeated until its effect shows. */
+    async click(selector: string, until?: string): Promise<void> {
+      for (let attempt = 0; attempt < (until ? 4 : 1); attempt++) {
+        await page.exists(selector);
+        const [x, y] = await page.guest<[number, number]>(`const n=d.querySelector(${js(selector)});n.scrollIntoView({block:'center',inline:'center'});const r=n.getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();return [o.x+r.x+r.width/2,o.y+r.y+r.height/2]`);
+        if (page.touch) {
+          await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+        if (!until || await page.holds(until, 2500)) return;
+      }
+      throw Error(`${page.phase}: ${selector} did not respond`);
+    },
+    async pick(holder: string, part: string): Promise<void> {
+      await page.click(`${holder} button`, `!!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
+      const index = await page.guest<number>(`return [...d.querySelectorAll('.oc-sdk-popup [role="option"]')].findIndex(o=>o.textContent.includes(${js(part)}))`);
+      options.check(index >= 0, `${page.phase}: option "${part}" in ${holder}`);
+      await page.press('Home'); await page.press('ArrowDown', index); await page.press('Enter');
+      await page.gone('.oc-sdk-popup [role="listbox"]');
+    },
+    requests: (path = '/v1/beads/') => page.evaluate<{ path: string; body: string }[]>(`qa.requests.filter(q=>q.path.startsWith(${js(path)})).map(q=>({path:q.path,body:q.body}))`),
+    media: (features: Record<string, string>) => c.send('Emulation.setEmulatedMedia', { features: Object.entries(features).map(([name, value]) => ({ name, value })) }),
+    async shot(name: string): Promise<void> {
+      const image = await c.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(options.artifacts, `${name}.png`), Buffer.from(image.data, 'base64'));
+    },
+    /** A fresh page on one surface, in a project of two listed folders. A board without the entry may have no Plans menu. */
+    async fresh(at: Case, offered = true): Promise<void> {
+      page.placement = at.placement; page.surface = at.placement === 'rail' ? 'panel' : 'page'; page.touch = !!at.coarse; page.width = at.width;
+      const locale = at.locale ?? 'en', coarse = !!at.coarse;
+      await c.send('Emulation.setDeviceMetricsOverride', { width: at.width, height: at.height ?? 844, deviceScaleFactor: 1, mobile: coarse });
+      await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse });
+      await page.evaluate('window.__previous=true');
+      await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
+      await page.evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(page.surface)}))await new Promise(r=>requestAnimationFrame(r));
+        document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
+        qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[{id:'alpha',name:'Alpha',directory:${js(PROJECT)}}]}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[{directory:${js(TREE)},name:'offline-tree',branch:'offline',status:'ready'}]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[${js(PROJECT)},${js(TREE)}].map(directory=>({directory,state:'ready'})),sessions:[]};
+        qa.context(${js(SESSION)});${at.dark ? 'qa.dark();' : ''}
+        qa.ready(undefined,{locale:${js(locale)},directory:${js(PROJECT)},device:{formFactor:${js(coarse ? 'phone' : 'desktop')},pointer:${js(coarse ? 'coarse' : 'fine')}}});
+        qa.show(${js(page.surface)},${at.width});${at.height ? `frame(${js(page.surface)}).style.height='${at.height}px';` : ''}return true})()`);
+      await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : offered ? 'plans-trigger' : 'board-filters-trigger'));
+    },
+    async openEntry(): Promise<void> {
+      const [trigger, entry] = page.placement === 'rail' ? ['more-trigger', 'more-beads'] : ['plans-trigger', 'board-beads'];
+      await page.click(hook(trigger), `!!d.querySelector(${js(hook(entry))})`);
+      await page.click(hook(entry));
+      await page.exists(hook('beads-epics-list'));
+      await page.wait(`!d.querySelector('[data-testid="beads-epics-list"] [data-testid="state-loading"]')`, 'the list was read');
+    },
+    async openEpic(id: string): Promise<void> {
+      await page.click(`${hook('beads-epic-row')}[data-focus-key="${id}"]`, `!!d.querySelector('[data-testid="beads-epic-name"]')`);
+      await page.exists(hook('plan-view'));
+    },
+    view: (name: 'map' | 'list') => page.click(`${hook(`plan-view-${name}`)} button`, `!!d.querySelector('[data-testid="beads-${name}"]')`),
+    row: (key: string) => `${hook('beads-row')}[data-focus-key="${key}"]`,
+    /** The key a painted row or card has, found by the start of its accessible name. */
+    keyOf: (title: string) => page.guest<string | null>(`const n=[...d.querySelectorAll('[data-testid="beads-row"],.ap-map-card')].find(n=>(n.getAttribute('aria-label')||'').startsWith(${js(title)}));return n?.dataset.focusKey??n?.dataset.task??null`),
+    async stop(): Promise<void> { await browser.stop(); await shell.stop(); },
+  };
+  return page;
+}
+export type BeadsPage = Awaited<ReturnType<typeof startBeadsPage>>;

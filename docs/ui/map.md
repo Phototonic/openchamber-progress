@@ -2,7 +2,7 @@
 
 The map shows one reported plan as task cards with arrows from each prerequisite to its dependents. It is on the board and the rail; Work Status has no map and loads no map code. It observes reports. It never schedules, starts, assigns or completes work. The task list stays the accessible alternative in each frame. The reply is specified in [plan graph](../contracts.md#plan-graph-revision-1-additive-v2-read).
 
-- **One renderer.** `dependency-map-view.ts` draws both frames, which keep independent reading state. It hands each paint to the plan or the change drawing. `dependency-map-canvas.ts` and `dependency-map-speech.ts` own everything that outlives a paint, for both kinds of map; `dependency-map-frame.ts` and `dependency-map-change-frame.ts` are what the board and the rail mount. It never recomputes or filters geometry. Every recorded string goes through `textContent`.
+- **One renderer.** `dependency-map-view.ts` draws both frames, which keep independent reading state. It hands each paint to the plan drawing or the one with [supplied states](#maps-with-supplied-states). `dependency-map-canvas.ts` and `dependency-map-speech.ts` own everything that outlives a paint, for both kinds of map; `dependency-map-frame.ts` and `dependency-map-supplied-frame.ts` are what the board and the rail mount. It never recomputes or filters geometry. Every recorded string goes through `textContent`.
 - **Nothing is persisted.** View, selection, filters, zoom and position are frame-local, with no preference or URL switch.
 
 ## Choosing Map or List
@@ -148,3 +148,12 @@ In an active plan, **More → Preview completions** opens the preview in List. O
 ![Read-only map preview with two assumed prerequisites and a newly ready task](../images/map-completion-preview.png)
 
 ![Completion preview with Code review and Migration test selected](../images/joint-completion-preview.png)
+
+## Maps with supplied states
+
+An OpenSpec change ([map](openspec.md)) and a Beads epic ([map](beads.md#map)) are drawn by `dependency-map-supplied.ts` on the same canvas, with the same toolbar, keys, gestures, help and live region. `dependency-map-supplied-frame.ts` lays them out and holds each one's pan, zoom and focus.
+
+- The owner gives finished cards: state, words, accessible name and prerequisites. Nothing here works out or corrects a state. The controller's own task statuses only choose what the opening view frames.
+- An owner may add its own arrow styles with a legend, cards marked as outside, rows for cards without an arrow, and details of the selected card. The plan's filters, follow control and assigned sessions do not exist here.
+- With details the owner holds the selection, so another view of the same reading can share it. Adopting a selection made elsewhere never moves focus and says nothing.
+- A graph that cannot be laid out returns nothing, and the owner says why.

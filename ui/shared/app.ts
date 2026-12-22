@@ -56,7 +56,8 @@ import { retireSetupSteps } from './setup.ts';
 import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
-import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
+import { BEADS_CSS, BeadsReading } from './beads-shell.ts';
+import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
 import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts';
@@ -399,29 +400,42 @@ export function startView<U>(spec: ViewSpec<U>) {
   const openWebUrl = (url: string) => {
     void host.openUrl(url).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].linkFailed }).catch(() => {}));
   };
-  /**
-   * The OpenSpec reading, a second kind of reading beside the plan reading: built only when the entry is switched on and the
-   * surface is the rail or the board. It holds no storage handle, and it is retired with the frame's caches.
-   */
-  const openspec: OpenSpecReading | null = OPENSPEC_ENTRY && spec.surface !== 'status' ? new OpenSpecReading({
+  /** The folders the host listed when it last settled, for this account only. */
+  let listed: { account: string | null; folders: readonly WorkspaceEntry[] } = { account: null, folders: [] };
+  const listedFolders = (account: string | null) => {
+    const folders = settledWorkspaceEntries(live.snapshot, listed.account === account ? listed.folders : []);
+    if (folders) listed = { account, folders };
+    return folders;
+  };
+  /** What the frame gives a second kind of reading, OpenSpec changes and Beads issues alike. */
+  const readingHooks = {
     surface: spec.surface === 'panel' ? 'panel' : 'page',
-    service: current => guardedHost(current),
-    health: () => health as { readonly openspecChanges?: unknown } | null,
-    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: settledWorkspaceEntries(live.snapshot) }),
-    evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
-    compose: text => host.compose({ text, mode: 'append' }),
-    openUrl: openWebUrl,
-    sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
+    service: (current: () => boolean) => guardedHost(current),
+    context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: listedFolders(ctx?.connection?.account ?? null) }),
     changed: () => bump(),
-    announce: text => announceStatus(() => text),
-    // A press that could not do what it names: the status line for assistive technology and a toast for everyone else.
-    notify: text => { announceStatus(() => text); void host.toast({ kind: 'error', message: text }).catch(() => {}); },
+    announce: (text: string) => announceStatus(() => text),
     language: () => language.snapshot().language,
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
       const query = matchMedia('(min-width: 820px)');
       return { matches: () => query.matches, subscribe: (listener: () => void) => { query.addEventListener('change', listener); return () => query.removeEventListener('change', listener); } };
     })() : undefined,
+  } as const;
+  /**
+   * The OpenSpec reading, a second kind of reading beside the plan reading: built only when the entry is switched on and the
+   * surface is the rail or the board. It holds no storage handle, and it is retired with the frame's caches.
+   */
+  const openspec: OpenSpecReading | null = OPENSPEC_ENTRY && spec.surface !== 'status' ? new OpenSpecReading({
+    ...readingHooks,
+    health: () => health as { readonly openspecChanges?: unknown } | null,
+    evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
+    compose: text => host.compose({ text, mode: 'append' }),
+    openUrl: openWebUrl,
+    sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
+    // A press that could not do what it names: the status line for assistive technology and a toast for everyone else.
+    notify: text => { announceStatus(() => text); void host.toast({ kind: 'error', message: text }).catch(() => {}); },
   }) : null;
+  /** The Beads reading, beside it: read-only issues, retired with the frame's caches and never a source of task status. */
+  const beads: BeadsReading | null = spec.surface !== 'status' ? new BeadsReading({ ...readingHooks, health: () => health as { readonly beadsIssues?: unknown } | null }) : null;
   /** Latest context wins: retire the read only when the list scope really changed. */
   function scopeMoved() {
     const key = scopeKey(currentScope());
@@ -583,7 +597,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { cardSession = null; ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
+        if (identity && authorityChanged) { cardSession = null; ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); beads?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -932,6 +946,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       },
       inbox: inboxPanel,
       openspec,
+      beads,
       knowledge,
       workflows: workflows?.panel() ?? null,
     };
@@ -986,12 +1001,13 @@ export function startView<U>(spec: ViewSpec<U>) {
     beginInfoPaint(root);
     paintedRuns = null; paintedCensus = null; paintedRunScope = '';
     activity.beginPaint();
-    // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec reading before it paints.
+    // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec and Beads readings before they paint.
     openspec?.observe();
+    beads?.observe();
     spec.paint(root, vc);
     activity.endPaint();
-    // The indicator is absent beside the stage board and a change, except for an incomplete zero; with the existing panels it is absent too.
-    if (spec.surface !== 'status' && (openspec?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
+    // The indicator is absent beside the stage board, a change and Beads issues, except for an incomplete zero; with the existing panels it is absent too.
+    if (spec.surface !== 'status' && (openspec?.checked || beads?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
       // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
       // the content, directly above the bar (docs/ui/rail.md, Rail footer bar).
       const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
@@ -1053,6 +1069,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (vc.read) details.trim([...spec.wantDetails(vc), ...spec.refreshDetails?.(vc) ?? []]);
     spec.afterPaint?.(root, vc, place.pageScroll, place.previousFocus);
     openspec?.afterPaint(root);
+    beads?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
     overlay.commit(root);
     place.finish(root);
@@ -1170,7 +1187,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
@@ -1288,6 +1305,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     runs?.retire();
     incomplete.dispose();
     openspec?.dispose();
+    beads?.dispose();
     workflows?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');

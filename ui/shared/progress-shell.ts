@@ -19,7 +19,9 @@ import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, sur
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
 
-export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec';
+export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec' | 'beads';
+/** The panels that hold a reading of their own beside the plan. */
+const READINGS: readonly SurfacePanel[] = ['openspec', 'beads'];
 const MORE_TRIGGER = 'more-trigger';
 const SUMMARY_DIALOG = 'summary';
 
@@ -39,7 +41,7 @@ export class ProgressShell {
     this.panel = panel;
     if (previous && previous !== panel) this.closePanel?.(previous);
   }
-  /** The part of the reading key that is not the plan: what the OpenSpec panel lives and dies with. */
+  /** The part of the reading key that is not the plan: what the OpenSpec and Beads panels live and die with. */
   private base = '';
   /** Nothing was read yet, or nothing is recorded: the reading so far, whose Setup or Troubleshooting outlives the first plan. */
   private awaited: { context: string; store: string } | null = null;
@@ -57,12 +59,12 @@ export class ProgressShell {
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
-  reset(keepSetup = false, keepOpenSpec = false, keepPanel = false) {
+  reset(keepSetup = false, keepReading = false, keepPanel = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
-    // The OpenSpec panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
+    // An OpenSpec or Beads panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
     // the reading ends only when its own context does.
-    const keepChanges = this.panel === 'openspec' && (keepSetup || keepOpenSpec);
+    const keepChanges = this.panel !== null && READINGS.includes(this.panel) && (keepSetup || keepReading);
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
     else if (!keepChanges && !keepPanel) { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
@@ -133,16 +135,17 @@ export class ProgressShell {
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
   }
   /**
-   * The rail's OpenSpec changes: the stage board of the session's worktree as a temporary panel, or, with a change open,
-   * back to the stage board. Back and Escape return to More, as for Sessions.
+   * The rail's OpenSpec changes or Beads issues: the list of the session's worktree as a temporary panel, or, with a change
+   * or an epic open, back to that list. Back and Escape return to More, as for Sessions.
    */
-  private openOpenSpec<U>(vc: ViewContext<U>, key: string) {
-    if (this.key !== key || !vc.openspec?.available) return;
+  private openReading<U>(vc: ViewContext<U>, kind: 'openspec' | 'beads', key: string) {
+    const reading = vc[kind];
+    if (this.key !== key || !reading?.available) return;
     vc.overlay.close(SUMMARY_DIALOG, false);
     this.opener = 'more';
     // The reading is shown before the panel is, so the panel's own close (a replaced panel) retires it.
-    vc.openspec.show(vc.directory);
-    this.setPanel('openspec'); this.focus = 'heading'; vc.setUi({});
+    reading.show(vc.directory);
+    this.setPanel(kind); this.focus = 'heading'; vc.setUi({});
   }
   /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
   private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
@@ -229,8 +232,10 @@ export class ProgressShell {
     // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
     const openspec = options.railActions && vc.openspec?.available ? vc.openspec : null;
     if (this.panel === 'openspec' && (!openspec || !openspec.checked)) this.setPanel(null);
-    // With a change open the plan's own rows, its summary dialog and its cancellation are absent; the plan header stays.
-    const planRows = !!plan && !openspec?.changeOpen;
+    const beads = options.railActions && vc.beads?.available ? vc.beads : null;
+    if (this.panel === 'beads' && (!beads || !beads.checked)) this.setPanel(null);
+    // With a change or an epic open the plan's own rows, its summary dialog and its cancellation are absent; the plan header stays.
+    const planRows = !!plan && !openspec?.changeOpen && !beads?.epicOpen;
     const detail = plan ? vc.detail(plan) : null;
     const cancellation = planRows ? vc.cancelPlan(plan) : null;
     const ready = detail?.state === 'ready' && detail.value.revision === plan?.revision ? detail.value : null;
@@ -250,7 +255,8 @@ export class ProgressShell {
       add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
     }
     // After Sessions and before the separator when a plan shows its rows; first, then a separator, when it does not.
-    if (openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openOpenSpec(vc, key), { description: openspec.entryText(vc.env.locale).hint });
+    if (openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openReading(vc, 'openspec', key), { description: openspec.entryText(vc.env.locale).hint });
+    if (beads) add('beads', beads.entryText(vc.env.locale).entry, () => this.openReading(vc, 'beads', key), { description: beads.entryText(vc.env.locale).hint });
     if (rail) {
       // The quiet choice and Settings belong to the rail's More, with or without a plan.
       separate();
@@ -351,8 +357,9 @@ export class ProgressShell {
     if (!this.panel) return false;
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
-    const panelName = kind === 'openspec' ? vc.openspec?.entryText(vc.env.locale).entry ?? '' : t[kind];
+    const panelName = kind === 'openspec' || kind === 'beads' ? vc[kind]?.entryText(vc.env.locale).entry ?? '' : t[kind];
     if (kind === 'openspec') box.dataset.openspec = '';
+    if (kind === 'beads') box.dataset.beads = '';
     box.setAttribute('aria-label', panelName);
     const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
     button(box, 'surface-panel-back', t.back, back, 'ghost');

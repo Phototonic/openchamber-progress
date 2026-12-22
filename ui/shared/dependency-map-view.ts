@@ -4,10 +4,10 @@
 // With an interaction binding (S3) the canvas is a pan/zoom viewport with one roving card Tab stop,
 // scoped keys, a viewport toolbar, background-drag/wheel panning, relation highlights and one
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
-// This module is what a frame uses: it holds the last input and hands each paint to the plan or the change drawing.
+// This module is what a frame uses: it holds the last input and hands each paint to the plan drawing or the one with supplied states.
 // The canvas (dependency-map-canvas.ts) keeps everything that outlives a paint.
 import { createMapCanvas } from './dependency-map-canvas.ts';
-import { paintChange, type ChangeMapViewInput } from './dependency-map-change.ts';
+import { paintSupplied, type SuppliedMapInput } from './dependency-map-supplied.ts';
 import type { MapInteractionCommand } from './dependency-map-interaction.ts';
 import { createPlanPaint } from './dependency-map-plan.ts';
 import type { DependencyMapViewInput } from './dependency-map-reading.ts';
@@ -16,8 +16,8 @@ import { MAP_CSS } from './dependency-map-style.ts';
 export interface DependencyMapView {
   /** One paint into a (possibly new) host. State/geometry remain frame-owned, not DOM-owned. */
   render: (host: HTMLElement, input: DependencyMapViewInput) => void;
-  /** One paint of a change's map into a (possibly new) host; `update` and `mount` repaint whichever was given last. */
-  renderChange: (host: HTMLElement, input: ChangeMapViewInput) => void;
+  /** One paint of a map with supplied states into a (possibly new) host; `update` and `mount` repaint whichever was given last. */
+  renderSupplied: (host: HTMLElement, input: SuppliedMapInput) => void;
   /** Rebind after root replacement (paints with the last input). */
   mount: (host: HTMLElement) => void;
   update: (input: DependencyMapViewInput) => void;
@@ -59,28 +59,28 @@ function ensureMapStyle(doc: Document) {
 
 export function createDependencyMapView(): DependencyMapView {
   let host: HTMLElement | null = null, input: DependencyMapViewInput | null = null;
-  // A change's map (`renderChange`) paints through the same view; only one of the two inputs is held at a time.
-  let changeInput: ChangeMapViewInput | null = null;
+  // A map with supplied states (`renderSupplied`) paints through the same view; only one of the two inputs is held at a time.
+  let supplied: SuppliedMapInput | null = null;
   const canvas = createMapCanvas({
-    binding: () => input?.interaction ?? changeInput?.interaction ?? null,
-    language: () => (input ?? changeInput)?.language ?? 'en',
-    // A change's map words its own announcements (artifacts, not tasks).
-    ownWords: () => !!changeInput,
+    binding: () => input?.interaction ?? supplied?.interaction ?? null,
+    language: () => (input ?? supplied)?.language ?? 'en',
+    // Such a map words its own announcements (artifacts or issues, not tasks).
+    ownWords: () => !!supplied,
   });
   const plan = createPlanPaint(canvas);
   function paint() {
     plan.release();
-    canvas.beginPaint(input || changeInput ? host : null);
+    canvas.beginPaint(input || supplied ? host : null);
     if (!host) return;
-    if (changeInput) paintChange(canvas, host, changeInput);
+    if (supplied) paintSupplied(canvas, host, supplied);
     else if (input) plan.paint(host, input);
   }
 
   return {
-    render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; changeInput = null; paint(); },
-    renderChange(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = null; changeInput = nextInput; paint(); },
+    render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; supplied = null; paint(); },
+    renderSupplied(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = null; supplied = nextInput; paint(); },
     mount(next) { ensureMapStyle(next.ownerDocument); host = next; paint(); },
-    update(next) { input = next; changeInput = null; paint(); },
+    update(next) { input = next; supplied = null; paint(); },
     command: canvas.command,
     clearAnnouncements: canvas.clearAnnouncements,
     clearHelp: canvas.clearHelp,
@@ -90,7 +90,7 @@ export function createDependencyMapView(): DependencyMapView {
     },
     dispose() {
       plan.release(); canvas.dispose();
-      host = null; input = null; changeInput = null;
+      host = null; input = null; supplied = null;
     },
   };
 }

@@ -14,7 +14,7 @@ import { ChangeCardIds, changeMap, changeMapCards, mapViewStrings, prerequisiteL
 import { projectArtifacts } from '../../ui/shared/openspec.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { changeGraphItems } from '../../ui/shared/dependency-map-change-frame.ts';
+import { suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { GRAPH_LIMITS } from '../../shared/plan-graph.ts';
 import type { Artifact, ArtifactStatus, ChangeIdentity, ChangeReading, Completeness, TaskCounts } from '../../shared/openspec.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
@@ -154,16 +154,16 @@ test('a wide schema is drawn: an artifact may need more prerequisites than a pla
   assert.equal(apply.requires.length, WIDE + 1, 'the apply step may need more too');
   const items = map.model.cards.map(c => ({ id: c.id, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: c.requires }));
   const metrics = { width: 220, height: 100, columnGap: 70, rowGap: 25 };
-  const layout = new DependencyMapLayout().compute(items, metrics, 600, changeGraphItems);
+  const layout = new DependencyMapLayout().compute(items, metrics, 600, suppliedGraphItems);
   assert.equal(layout.edges.filter(([, to]) => to === bundle.id).length, WIDE, 'one arrow per prerequisite');
   assert.equal(layout.edges.filter(([, to]) => to === apply.id).length, WIDE + 1, 'one arrow per apply prerequisite');
   assert.equal(layout.positions.size, map.model.cards.length);
   assert.throws(() => new DependencyMapLayout().compute(items, metrics, 600), 'a plan graph keeps its per-task limit');
   // Still refused: a prerequisite that is not a card, a repeated card, and a cycle.
   const one = (dependencies: string[]) => ({ id: 'a', kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies });
-  assert.throws(() => changeGraphItems([one(['missing'])]));
-  assert.throws(() => changeGraphItems([one([]), one([])]));
-  assert.throws(() => new DependencyMapLayout().compute([one(['b']), { ...one(['a']), id: 'b' }], metrics, 600, changeGraphItems));
+  assert.throws(() => suppliedGraphItems([one(['missing'])]));
+  assert.throws(() => suppliedGraphItems([one([]), one([])]));
+  assert.throws(() => new DependencyMapLayout().compute([one(['b']), { ...one(['a']), id: 'b' }], metrics, 600, suppliedGraphItems));
 });
 
 test('skipped artifact: says skipped, its arrow stays (quiet and dashed), nothing waits on it, and the line says tasks can be worked on', () => {

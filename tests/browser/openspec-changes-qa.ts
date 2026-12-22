@@ -399,7 +399,7 @@ try {
   const requests = () => evaluate<{ method: string; path: string; surface: string }[]>(`qa.requests.map(q=>({method:q.method,path:q.path,surface:q.surface}))`);
   const openspecRequests = async (from = 0) => (await requests()).slice(from).filter((q) => q.path.startsWith('/v1/openspec/'));
 
-  const WORKSPACE: { projects: { id: string; name: string; directory: string }[]; worktrees: Record<string, { directory: string; name: string; branch: string; status: 'ready' }[]> } = { projects: [], worktrees: {} };
+  const WORKSPACE: { projects: { id: string; name: string; directory: string }[]; worktrees: Record<string, { directory: string; name: string; branch: string; status: 'ready' }[]>; /** Projects whose worktrees the host cannot list. */ failed?: string[] } = { projects: [], worktrees: {} };
   /** A fresh page on a surface: the synthetic host lists these folders, the session is at `directory`. */
   async function fresh(cs: Case, options: { locale?: Locale; directory: string; dark?: boolean; session?: string | null } ) {
     placement = cs.placement; surface = surfaceOf(cs.placement); touch = cs.coarse; locale = options.locale ?? 'en';
@@ -411,7 +411,7 @@ try {
     await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       const W=${js(WORKSPACE)};
-      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${js(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};
+      qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:W.failed?.includes(q.projectId)?'error':'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${js(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};
       ${options.session === null ? '' : `qa.context(${js(options.session ?? SESSION)});`}${options.dark ? 'qa.dark();' : ''}
       qa.ready(undefined,{locale:${js(locale)},directory:${js(options.directory)},device:{formFactor:${js(cs.coarse ? 'phone' : 'desktop')},pointer:${js(cs.coarse ? 'coarse' : 'fine')}}});
       qa.show(${js(surface)},${cs.width});return true})()`);
@@ -845,7 +845,9 @@ try {
       currentRoute = route;
 
       phase = `worktrees ${label}`;
-      WORKSPACE.projects = [{ id: 'sample', name: 'Tree A', directory: wtA.realRoot }];
+      // The host cannot list the worktrees of another project: that costs these folders nothing.
+      WORKSPACE.projects = [{ id: 'sample', name: 'Tree A', directory: wtA.realRoot }, { id: 'broken', name: 'Broken', directory: '/fixture/broken' }];
+      WORKSPACE.failed = ['broken'];
       WORKSPACE.worktrees = { sample: [{ directory: wtB.realRoot, name: 'Tree B', branch: 'tree-b', status: 'ready' }] };
       await fresh(cs, { directory: wtA.realRoot });
       const closed = await idleWindow();
@@ -882,6 +884,7 @@ try {
       checks.push(`${phase}: same name in two worktrees`);
 
       phase = `inserted task ${label}`;
+      WORKSPACE.failed = [];
       WORKSPACE.projects = [{ id: 'sample', name: 'Tree I', directory: inserted.realRoot }];
       WORKSPACE.worktrees = {};
       world.pinSet(inserted, 'insert-before');
@@ -1011,6 +1014,8 @@ try {
       await wait(`d.querySelectorAll('[data-testid="openspec-stage-archived"] [data-testid="openspec-change-row"]').length>=2`, 'archived rows');
       assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: stage board with Archived fits`);
       await copyScan('the stage board with Archived');
+      // The highlight of a row reaches past its text: the wide board's column, which scrolls, must not cut it.
+      if (cs.placement === 'board') assert.deepEqual(await guest<string[]>(`const z=n=>n.getBoundingClientRect(),c=d.querySelector('.ap-openspec-column'),b=z(c);return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].filter(n=>z(n).left<b.left-.5||z(n).right>b.left+c.clientWidth+.5).map(n=>n.textContent.slice(0,40))`), [], `${phase}: a row's highlight is whole`);
       const rowHeights = await guest<number[]>(`return [...d.querySelectorAll('[data-testid="openspec-change-row"]')].map(n=>Math.round(n.getBoundingClientRect().height))`);
       // A header: the long name is cut for the eye and whole in the tooltip and the accessible name.
       await openFromBoard(LONG_CHANGES[0]);

@@ -1,6 +1,6 @@
 /** Checks this build of Agent Progress against the newest published OpenChamber: `bun run verify:newest`. Linux x64 only.
  *
- *   verify-newest.ts --chromium <file> [--revision <commit>] [--main <commit>] [--only <text>] [--cache <folder>]
+ *   verify-newest.ts --chromium <file> [--revision <commit>] [--main <commit>] [--only <text>] [--cache <folder>] [--beads <bd program>]
  *
  * Advisory: it is not part of CI, of `verify:host` or of any release gate, and it never changes the pinned releases.
  * First, with the network, it asks GitHub for the newest release and for the OpenCode release it is built with,
@@ -55,7 +55,7 @@ async function main() {
   const flags = new Map<string, string>();
   for (let i = 2; i < process.argv.length; i += 2) {
     const [name, value] = [process.argv[i]!, process.argv[i + 1]];
-    if (!['--chromium', '--revision', '--main', '--only', '--cache'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
+    if (!['--chromium', '--revision', '--main', '--only', '--cache', '--beads'].includes(name) || !value) throw new Error(`Unknown or incomplete option: ${name}`);
     flags.set(name, value);
   }
   assert.ok(process.platform === 'linux' && process.arch === 'x64', 'Linux x64 required');
@@ -93,7 +93,7 @@ async function main() {
   } finally { rmSync(work, { recursive: true, force: true }); }
   checkLock(JSON.parse(readFileSync(path.join(lock, 'package-lock.json'), 'utf8')), openchamber.version);
 
-  const passed = [...flags].filter(([name]) => ['--revision', '--main', '--only'].includes(name)).flat();
+  const passed = [...flags].filter(([name]) => ['--revision', '--main', '--only', '--beads'].includes(name)).flat();
   spawnSync(process.execPath, ['--experimental-strip-types', fileURLToPath(new URL('verify-host.ts', import.meta.url)), '--pins', pins, '--cache', cache,
     '--pictures', pictures, '--chromium', chromium, '--summary', summary, ...passed], { stdio: 'inherit' });
 

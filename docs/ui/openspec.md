@@ -4,7 +4,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 - **Read-only.** No view writes a file, ticks a task, renames or deletes a change, or stores anything on the device.
 - **Gate.** The entry shows only while ready health advertises OpenSpec reading. If the service stops advertising it, the entry goes and the reading closes.
-- **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `service.permissions.exec: ["openspec", "node", "taskkill"]`. The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
+- **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `openspec`, `node` and `taskkill` in `service.permissions.exec`, beside the `bd` of [Beads issues](beads.md). The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
 - After an update from a release without this permission, the person reviews the service's permissions once. Until then the host refuses the service and the views show the ordinary service-unavailable state.
 
 ## Shell seam
@@ -25,7 +25,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - The frame offers its context on every paint and before it accepts each reply, so a change of context retires replies at once.
 - A different account or session closes the reading. A session change outranks a folder move.
 - On the rail, a changed frame folder reads the stage board of the new folder. On the board, a changed host workspace list or a new folder or repository choice does the same.
-- A folder that leaves a *settled* host list says **This worktree is no longer listed by OpenChamber.** It reads nothing until the person chooses again. A loading or failed list is not settled, so the last settled one stands.
+- A folder that leaves a *settled* host list says **This worktree is no longer listed by OpenChamber.** It reads nothing until the person chooses again. A loading list, or a failed project list, is not settled, so the last settled one stands. A failed worktree list costs that project only: worktrees it listed before stand, others are not offered, and the rest of the list counts.
 - Back, a plan opened from a change, a cache reset (account, store or binding), a service that stops advertising the reading, and disposal all close it.
 - Starting a read retires the older read of the same key. A late reply paints nothing.
 
