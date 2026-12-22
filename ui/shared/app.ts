@@ -362,7 +362,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   });
 
   /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
-  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }) : null;
+  const knowledge = spec.wantKnowledge ? new ProjectKnowledge(host, () => { versions.live++; schedule(); }, document.visibilityState === 'hidden') : null;
   /** The host can drop every subscription of the frame when its context changes. */
   const restartHostReads = () => { live.restart(); knowledge?.restart(); };
   /** The same for a new account, store or binding, which also ends what was read under the previous one. */
@@ -1182,6 +1182,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       returnScopeFresh = false;
       retireReturnSummary();
       runs?.hidden();
+      knowledge?.hidden();
       inbox?.retire('hidden');
       spec.retire?.('hidden');
       details.hide();
