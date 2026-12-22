@@ -9,7 +9,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { readManagedBinding } from '../../shared/managed-binding.ts';
 import { BEADS_ROUTES, BEADS_RUN_FOLDER } from '../../shared/beads.ts';
@@ -18,6 +17,7 @@ import { Store } from '../../shared/store.ts';
 import { snapshot } from '../backend/beads-fixture.ts';
 import { releaseRows } from '../browser/beads-fixture.ts';
 import { nativeUpdatesBrowser } from '../browser/native-extension-updates-qa.ts';
+import { seedRelationships } from './beads/seed.ts';
 import { COMPANION, failureText, GIT_SOURCE, offlineRoot, startOfflineHost, wait, type OfflineHostOptions } from './offline-host.ts';
 
 export type BeadsIssuesOptions = OfflineHostOptions & {
@@ -54,19 +54,19 @@ const project = `${root}/project`, worktree = `${root}/offline-notes`, everyCase
 const stores = [project, everyCase].map(folder => `${folder}/.beads`);
 
 /** The pictures' project, a linked worktree of it, a store with every case `bd` can make, and a folder without Beads. */
-function makeProjects() {
+async function makeProjects() {
   for (const folder of [project, everyCase, plain]) fs.mkdirSync(folder);
   inProject(project, options.bd, 'init', '--prefix', 'app', '--non-interactive');
   inProject(project, options.bd, 'config', 'set', 'status.custom', 'review:wip');
   fs.writeFileSync(`${root}/import.jsonl`, `${releaseRows().map(({ parent: _nesting, ...row }) => JSON.stringify(row)).join('\n')}\n`);
   inProject(project, options.bd, 'import', `${root}/import.jsonl`);
   inProject(project, '/usr/bin/git', '-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--quiet', '-b', 'offline-notes', worktree);
-  inProject(everyCase, '/usr/bin/bash', fileURLToPath(new URL('beads/seed.sh', import.meta.url)));
+  await seedRelationships(args => { inProject(everyCase, options.bd, ...args); });
 }
 
 async function journey() {
   seen.bd = inProject(root, options.bd, 'version').trim().split('\n')[0];
-  makeProjects();
+  await makeProjects();
   check('the worktree holds no Beads data of its own', !fs.existsSync(`${worktree}/.beads/embeddeddolt`));
   installBd();
   let resting = stores.map(snapshot);
