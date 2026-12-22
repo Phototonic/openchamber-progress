@@ -802,7 +802,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
         return activity.claim(p, r, JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope]));
       },
-      setup: setup.value, requestSetup: setup.load, runSetup: setup.run,
+      setup: setup.value, requestSetup: setup.load, runSetup: setup.run, holdSetup: setup.trackAction,
       storage: host.storage,
       identity,
       ...cleanup.controls(actionContext),

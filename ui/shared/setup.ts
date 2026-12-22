@@ -7,13 +7,14 @@ import type { ViewContext } from './view-context.ts';
 import { button, el, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { partState, setupRecovery } from './notices.ts';
-import type { CompanionUpdateView, SetupSuggestions, SetupTargets, SetupView } from './model.ts';
+import type { SetupTargets, SetupView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
 import { MANAGED_MIGRATION_STEPS, type ManagedFreshStepProgress, type ManagedFreshStepRef, type ManagedSetupStepProgress, type ManagedSetupStepRequest } from '../../shared/managed-steps.ts';
 import type { ManagedDelivery, ManagedFreshReview } from '../../shared/progress.ts';
 import { StepDriver, canAbandon, type SetupStepDriver, currentProgress, freshStepGroups, isFreshProgress, isFreshReview, managedStepCall, nextAction, progressFamily, type StepAction, type StepFamily, type StepStop } from './setup-steps.ts';
 import { ensureSetupStyle } from './setup-style.ts';
+import { retireStorage, storageSection } from './storage-care.ts';
 
 export type SetupPhase = 'unconfigured' | 'recovery' | 'reload-required' | 'removed' | 'disabled' | 'installed';
 
@@ -228,17 +229,6 @@ export const setupDiagnosticText = (code: string, locale = 'en', family: StepFam
 
 const en = {
   unknownError: (code:string) => `Setup could not finish (${code}).`,
-  configHelp: 'Absolute path to your OpenCode global config folder', dataHelp: 'Absolute path to your OpenCode data folder', storeHelp: 'A private folder outside your projects; created if missing',
-  storeHint: 'Suggested inside the OpenCode data folder; created private if missing', resolvedHint: 'Found on this computer; not yet confirmed as your OpenCode folder', usualHint: 'Usual location on this computer; not found there or not confirmed',
-  newerTitle: 'Installed companion is newer than this extension',
-  newerBody: (installed:string,bundled:string) => `Installed ${installed} · bundled ${bundled}. Nothing changes on its own. Choosing the bundled version would go back to an older companion; updating this extension is usually the better fix.`,
-  rebuildTitle: 'Different companion build available', rebuildBody: (version:string) => `This extension bundles a different build of version ${version}. Nothing changes until you review and confirm.`,
-  upgradeTitle: 'Companion update available', upgradeBody: (installed:string,bundled:string) => `Installed ${installed} → bundled ${bundled}. Nothing changes until you review and confirm.`,
-  review: 'Review', reviewUpdate: 'Review update', installedVersion: 'Installed version', bundledVersion: 'Bundled version',
-  noComparison: 'The service has not compared the bundled companion with the installed one, so this review cannot say which version updating selects.',
-  same: 'The bundled companion has the same files as the installed one, so updating changes nothing.',
-  rebuild: 'Same version number, different files: updating selects the bundled files.',
-  downgrade: 'The bundled companion is older than the installed one. Choosing it goes back to that version.',
   unverified: 'These folders are not a verified OpenCode setup, so sessions cannot be linked across agents.',
   removedNote: 'Capture was removed, so no new progress is being recorded. Use Install again under Setup to record again.',
   disabledNote: 'Capture is off, so no new progress is being recorded. Turn it back on under Setup.',
@@ -246,17 +236,6 @@ const en = {
 };
 const ru: typeof en = {
   unknownError: (code) => `Не удалось завершить настройку (${code}).`,
-  configHelp: 'Абсолютный путь к глобальной папке конфигурации OpenCode', dataHelp: 'Абсолютный путь к папке данных OpenCode', storeHelp: 'Приватная папка вне проектов; будет создана, если отсутствует',
-  storeHint: 'Предложена внутри папки данных OpenCode; будет создана приватной, если отсутствует', resolvedHint: 'Найдена на этом компьютере; ещё не подтверждена как ваша папка OpenCode', usualHint: 'Обычное расположение на этом компьютере; папка не найдена или не подтверждена',
-  newerTitle: 'Установленный компаньон новее, чем в этом расширении',
-  newerBody: (installed,bundled) => `Установлен ${installed} · в комплекте ${bundled}. Ничего не меняется автоматически. Выбор комплектной версии вернёт более старый компаньон; обычно лучше обновить расширение.`,
-  rebuildTitle: 'Доступна другая сборка компаньона', rebuildBody: (version) => `В расширении другая сборка версии ${version}. Ничего не изменится без проверки и подтверждения.`,
-  upgradeTitle: 'Доступно обновление компаньона', upgradeBody: (installed,bundled) => `Установлен ${installed} → в комплекте ${bundled}. Ничего не изменится без проверки и подтверждения.`,
-  review: 'Проверить', reviewUpdate: 'Проверить обновление', installedVersion: 'Установленная версия', bundledVersion: 'Версия в комплекте',
-  noComparison: 'Сервис не сравнил комплектный и установленный компаньон, поэтому здесь нельзя определить, какую версию выберет обновление.',
-  same: 'Файлы комплектного и установленного компаньона совпадают; обновление ничего не изменит.',
-  rebuild: 'Номер версии совпадает, но файлы различаются: обновление выберет комплектные файлы.',
-  downgrade: 'Комплектный компаньон старее установленного. Его выбор вернёт эту старую версию.',
   unverified: 'Не подтверждено, что эти папки относятся к OpenCode, поэтому сессии разных агентов нельзя связать.',
   removedNote: 'Запись удалена, поэтому новый прогресс не записывается. Выберите «Установить снова» в настройке для возобновления записи.',
   disabledNote: 'Запись выключена, поэтому новый прогресс не записывается. Включите её в настройке.',
@@ -264,17 +243,6 @@ const ru: typeof en = {
 };
 const zh: typeof en = {
   unknownError: (code) => `设置无法完成（${code}）。`,
-  configHelp: 'OpenCode 全局配置文件夹的绝对路径', dataHelp: 'OpenCode 数据文件夹的绝对路径', storeHelp: '项目之外的私有文件夹；不存在时创建',
-  storeHint: '建议放在 OpenCode 数据文件夹内；不存在时创建为私有文件夹', resolvedHint: '已在此计算机上找到；尚未确认是你的 OpenCode 文件夹', usualHint: '此计算机上的常见位置；未找到或尚未确认',
-  newerTitle: '已安装的 companion 比此扩展附带的版本较新',
-  newerBody: (installed,bundled) => `已安装 ${installed} · 附带 ${bundled}。不会自行更改。选择附带版本会退回较旧的 companion；通常更好的做法是更新此扩展。`,
-  rebuildTitle: '有不同构建的 companion 可用', rebuildBody: (version) => `此扩展附带的是版本 ${version} 的另一种构建。在你审阅并确认之前不会更改。`,
-  upgradeTitle: '有 companion 更新可用', upgradeBody: (installed,bundled) => `已安装 ${installed} → 附带 ${bundled}。在你审阅并确认之前不会更改。`,
-  review: '审阅', reviewUpdate: '审阅更新', installedVersion: '已安装版本', bundledVersion: '附带版本',
-  noComparison: '服务尚未比较附带和已安装的 companion，因此此次审阅无法确定更新会选择哪个版本。',
-  same: '附带的 companion 与已安装文件相同，更新不会更改任何内容。',
-  rebuild: '版本号相同，但文件不同：更新会选择附带的文件。',
-  downgrade: '附带的 companion 比已安装版本旧。选择它会退回该版本。',
   unverified: '这些文件夹尚未验证为 OpenCode 配置，因此无法跨智能体关联会话。',
   removedNote: '采集已移除，因此不会记录新进度。请在设置中选择“重新安装”以再次记录。',
   disabledNote: '采集已关闭，因此不会记录新进度。请在设置中重新开启。',
@@ -285,7 +253,6 @@ const textFor = (locale:string) => {
   return l==='ru'?ru:l==='zh-CN'?zh:en;
 };
 
-const STORE_SUFFIX = 'openchamber-progress';
 /** A form-level absolute-path check; the service owns canonicalization and safety checks. */
 export const absoluteSetupPath = (value: string) => value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value);
 function freshFolderInputIssue(path: string) {
@@ -295,117 +262,21 @@ function freshFolderInputIssue(path: string) {
   // remains the authority; this must not add a new path refusal.
   return /^(?:\/+|[A-Za-z]:[\\/]+)$/.test(path) ? 'root' : null;
 }
-/** The store folder suggested for a data folder: `<data>/openchamber-progress` (a folder of its own). */
-export const deriveStore = (dataRoot: string) => {
-  const d = dataRoot.trim();
-  if (!d) return '';
-  const windows = /^[A-Za-z]:[\\/]/.test(d);
-  const separator = windows && d.includes('\\') ? '\\' : '/';
-  return `${d.replace(windows ? /[\\/]+$/ : /\/+$/, '')}${separator}${STORE_SUFFIX}`;
-};
-
-/**
- * Prefill the unconfigured form. Precedence: configured targets (no form at all) > the user's own
- * edits, including a deliberate clear > suggestions. Only untouched fields change; an unknown (null)
- * hint never wipes an earlier prefill. The store follows the data folder only while the store is
- * untouched, so a store folder the user chose or cleared is never overwritten.
- */
-export function applySuggestions(s: Pick<SetupUi, 'form' | 'edited'>, hints: SetupSuggestions | undefined) {
-  if (!s.edited.configRoot && hints?.configRoot) s.form.configRoot = hints.configRoot.value;
-  if (!s.edited.dataRoot && hints?.dataRoot) s.form.dataRoot = hints.dataRoot.value;
-  if (!s.edited.storeRoot) {
-    const fromHint = !s.edited.dataRoot && hints?.storeRoot ? hints.storeRoot.value : null;
-    const derived = fromHint ?? deriveStore(s.form.dataRoot);
-    if (derived || !s.form.storeRoot) s.form.storeRoot = derived;
-  }
-}
-
-/** Plain-language provenance for a field's current value. Never claims a verified OpenCode setup. */
-export function fieldHint(key: keyof SetupTargets, s: Pick<SetupUi, 'form' | 'edited'>, hints: SetupSuggestions | undefined, locale = 'en') {
-  const text = textFor(locale);
-  const plain = {configRoot:text.configHelp,dataRoot:text.dataHelp,storeRoot:text.storeHelp};
-  if (s.edited[key] || !s.form[key]) return plain[key];
-  if (key === 'storeRoot') return text.storeHint;
-  const h = hints?.[key];
-  if (h && h.value === s.form[key]) {
-    return h.state === 'resolved'
-      ? text.resolvedHint
-      : text.usualHint;
-  }
-  return plain[key];
-}
-
-/** The service's latest bundled-companion comparison, with the installed version it describes. */
-export interface BundledComparison { update: CompanionUpdateView; version: string }
-
-/** The comparison in a setup read, or null when it makes none (absent, not ready, no version). */
-export const bundledComparison = (s: SetupView | null | undefined): BundledComparison | null => (s?.update && s.version ? { update: s.update, version: s.version } : null);
 
 export interface SetupUi {
   actionFailure?: SetupView['lastAction'] | null;
   managedReview?: { action: Extract<SetupAction, `managed-${string}`>; result: SetupView; opener: string } | null;
   managedRequest?: number;
   form: SetupTargets;
-  /** Fields the user has typed in (a cleared field counts); prefill never touches these. */
-  edited: Record<keyof SetupTargets, boolean>;
-  /** Inspect reply and the exact folders it describes; confirmation applies to these only. */
-  review: { action: 'install' | 'update'; targets: SetupTargets | null; result: SetupView } | null;
-  confirm: Extract<SetupAction, 'disable' | 'enable' | 'remove-capture'> | null;
   ack: boolean;
   busy: boolean;
   error: string | null;
   notice: 'done' | 'disabled' | 'enabled' | 'removedNotice' | null;
-  /** Where the last action started: the update notice in the reading order, or the setup surface. */
-  from: 'notice' | 'setup';
 }
 
-export const initialSetupUi = (): SetupUi => ({ form: { configRoot: '', dataRoot: '', storeRoot: '' }, edited: { configRoot: false, dataRoot: false, storeRoot: false }, review: null, confirm: null, ack: false, busy: false, error: null, notice: null, from: 'setup' });
+export const initialSetupUi = (): SetupUi => ({ form: { configRoot: '', dataRoot: '', storeRoot: '' }, ack: false, busy: false, error: null, notice: null });
 
 type Host<U> = ViewContext<U & { setup: SetupUi }>;
-
-export type UpdateKind = 'upgrade' | 'rebuild' | 'downgrade';
-export interface UpdateNotice { kind: UpdateKind; tone: 'info' | 'warning'; title: string; body: string; action: string }
-
-/**
- * Plain-language notice when the bundled companion differs from the installed one. `current` and an
- * absent comparison show nothing: absence is no claim either way. A same-version rebuild is never
- * called newer, and a newer installed companion is a warning, never an upgrade prompt.
- */
-export function updateNotice(s: SetupView | null | undefined, locale = 'en'): UpdateNotice | null {
-  if (s?.delivery) return null;
-  const text = textFor(locale);
-  const u = s?.update;
-  if (!s?.version || !u || u.state === 'current') return null;
-  if (u.state === 'newer-installed') {
-    return { kind: 'downgrade', tone: 'warning', title: text.newerTitle, body: text.newerBody(s.version,u.candidateVersion), action: text.review };
-  }
-  if (u.candidateVersion === s.version) {
-    return { kind: 'rebuild', tone: 'info', title: text.rebuildTitle, body: text.rebuildBody(s.version), action: text.reviewUpdate };
-  }
-  return { kind: 'upgrade', tone: 'info', title: text.upgradeTitle, body: text.upgradeBody(s.version,u.candidateVersion), action: text.reviewUpdate };
-}
-
-/**
- * Version facts for a review: the installed version from the inspect reply and, for an update, the
- * bundled version from the frame's latest setup read (inspect replies carry no comparison). A
- * comparison for another installed version is out of date, and a missing one makes no claim, so a
- * refused action whose re-read drops the comparison also drops it from the open review.
- */
-export function reviewVersions(review: NonNullable<SetupUi['review']>, snap: BundledComparison | null, locale = 'en'): { rows: [string, string][]; kind: UpdateKind | 'same' | null; note: string | null } {
-  const text = textFor(locale);
-  const installed = review.result.version;
-  const rows: [string, string][] = installed ? [[text.installedVersion, installed]] : [];
-  if (review.action !== 'update') return { rows, kind: null, note: null };
-  if (!snap || !installed || snap.version !== installed) {
-    return { rows, kind: null, note: text.noComparison };
-  }
-  rows.push([text.bundledVersion, snap.update.candidateVersion]);
-  if (snap.update.state === 'current') return { rows, kind: 'same', note: text.same };
-  const kind = updateNotice({ ...review.result, update: snap.update })!.kind;
-  const note = kind === 'rebuild' ? text.rebuild
-    : kind === 'downgrade' ? text.downgrade : null;
-  return { rows, kind, note };
-}
 
 function facts(rows: [string, string][]) {
   const dl = el('dl', 'ap-facts ap-setup-facts');
@@ -711,7 +582,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     hint.id = 'setup-folder-hint';
     hint.setAttribute('role','status');
     mountTextField(holder,{label:text.store,value:s.form.storeRoot,mono:true,onChange:value=>{
-      s.form.storeRoot=value;s.edited.storeRoot=true;
+      s.form.storeRoot=value;
       showHint(value);
     }});
     const input = holder.querySelector('input');
@@ -781,6 +652,8 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     if (guide) disclosure.append(guide);
   } else for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
   details.append(disclosure);
+  const storage = slim && info.verified && !unfinished ? storageSection(vc, info.reportingIdentity?.storeId) : null;
+  if (storage) wrap.append(storage);
   wrap.append(details);
   return wrap;
 }
@@ -791,7 +664,7 @@ let stepView: Host<unknown> | null = null;
 let stepDriver: SetupStepDriver | null = null;
 let setupVisit = 0;
 /** Called on panel close, visibility loss or disposal, without waiting for the next paint. */
-export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); }
+export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); retireStorage(); }
 /** Alert keys already announced in this frame, so a full repaint does not repeat them. */
 const announced = new Set<string>();
 /** Host account, surface, session and directory; null while hidden. A change retires the driver. */

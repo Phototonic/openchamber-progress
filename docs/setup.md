@@ -212,8 +212,9 @@ hint still runs the full fresh path and filesystem checks, including canonical
 presence checks, before offering a review or writing. Invalid metadata without a
 migration hint retains its precise ownership/path refusal; step inspection
 diagnoses metadata behind a migration hint.
-Ordinary Setup reads are bounded and read-only; absent operation progress is
-omitted, not null. Concurrent identical Setup reads share one in-flight status run
+Ordinary Setup reads are bounded and read-only, with one exception: SQLite may
+finish the rollback of a commit whose process was killed (see "Opening Store
+files" in [backend](backend.md)). Absent operation progress is omitted, not null. Concurrent identical Setup reads share one in-flight status run
 and its budget, never a completed result; a read during a mutation still refuses.
 Ordinary capture enable/disable shares the writer fence.
 When `managedMigrationSteps: 1` is advertised, Setup uses authenticated, bodyless
@@ -659,7 +660,9 @@ contain sensitive text and paths. Treat stores, backups and screenshots as priva
 Disable/removal does not purge or securely erase anything. Explicit archive/restore
 and confirmed permanent plan deletion are separate progress-view actions; original
 plan files remain untouched. First cleanup creates a private recovery snapshot.
-Deletion does not erase backups, journals or free pages. Preserve cleanup guards,
+Deletion does not erase backups, journals or free pages. **Storage** in Setup can
+compact the database, which keeps all history and frees that space, and can
+permanently remove the recovery snapshots after a confirmation. Preserve cleanup guards,
 tombstones and run records through rollback; never reset schema or automatically
 restore a snapshot to undo cleanup.
 

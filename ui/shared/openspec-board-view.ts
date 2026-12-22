@@ -10,10 +10,12 @@ import {
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
 import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
+import { openSpecRecovery, READ_AGAIN } from './openspec-recovery.ts';
 import { artifactProgress, groupByStage, labelFor, taskProgress, uncheckedTasks, type Label } from './openspec.ts';
 import { identityKey, type BoardViewModule, type ChangeHeaderSlot, type ListPage, type OpenSpecCalls, type Read, type ScopeFacts, type ScopeOption, type StageBoardSlot, type StageReading } from './openspec-shell.ts';
 
@@ -76,7 +78,7 @@ export const boardViewStrings = {
   refresh: t('Refresh', 'Обновить', '刷新'),
   justNow: t('just now', 'только что', '刚刚'),
   minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
-  refreshed: t('OpenSpec changes read again', 'Изменения OpenSpec прочитаны заново', '已重新读取 OpenSpec 变更'),
+  refreshed: READ_AGAIN,
   chooserName: t('Change {name}, {stage}. Choose another change', 'Изменение {name}, {stage}. Выбрать другое изменение', '变更 {name}，{stage}。选择其他变更'),
   // Not in the approved table: continuation, the reason a chosen change was not opened, and the route of an archived
   // change, which is always read from its files (the approved files sentence, said of the archived change).
@@ -360,11 +362,13 @@ function rowsList(changes: ChangeSummary[], slot: StageBoardSlot, stage: StageOr
   return ul;
 }
 
-function failedBlock(id: string, retryId: string, retry: () => void, locale: InterfaceLanguage) {
+const STAGE_LOADING = '[data-testid="openspec-stage-board"] [data-testid="state-loading"]';
+
+function failedBlock(id: string, retryId: string, retry: () => void, locale: InterfaceLanguage, ...landing: string[]) {
   const box = testid(el('div', 'ap-os-state'), id);
   box.setAttribute('role', 'alert');
   box.append(el('p', 'ap-note', say('readFailed', locale)));
-  button(box, retryId, say('tryAgain', locale), retry, 'outline');
+  recovers(button(box, retryId, say('tryAgain', locale), retry, 'outline'), openSpecRecovery(STAGE_LOADING, ...landing));
   return box;
 }
 
@@ -373,7 +377,7 @@ function continuation(page: ListPage, archived: boolean, slot: StageBoardSlot): 
   const { locale } = slot;
   const prefix = archived ? 'openspec-archived-more' : 'openspec-more';
   if (page.more === 'loading') return loadingBlock(locale);
-  if (typeof page.more === 'object') return failedBlock(`${prefix}-failed`, `${prefix}-retry`, () => slot.stage.more(archived), locale);
+  if (typeof page.more === 'object') return failedBlock(`${prefix}-failed`, `${prefix}-retry`, () => slot.stage.more(archived), locale, ...(archived ? ['openspec-archived-toggle'] : []));
   if (page.next === null) return null;
   const box = el('div', 'ap-os-more');
   button(box, prefix, say('showMore', locale), () => slot.stage.more(archived), 'ghost');
@@ -423,7 +427,7 @@ function archivedGroup(changes: ChangeSummary[], slot: StageBoardSlot): HTMLElem
     if (stage.archived === null) stage.openArchived();
   });
   if (read?.state === 'loading') fold.append(loadingBlock(locale));
-  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale));
+  else if (read?.state === 'failed') fold.append(failedBlock('openspec-archived-failed', 'openspec-archived-retry', slot.calls.refreshList, locale, 'openspec-archived-toggle'));
   else if (page) {
     // The archive is its own listing: its count is qualified here, by the same rules as the route line's.
     const notRead = unreadFiles(page.changes.flatMap(c => c.gaps));
