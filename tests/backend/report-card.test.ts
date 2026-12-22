@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { productionFixture } from '../fixtures/production.ts';
 
-const card = JSON.parse(readFileSync('package.json', 'utf8')).openchamber.contributes.tools[0].card as { label: string; title: string; open: { item: string } };
+const rule = JSON.parse(readFileSync('package.json', 'utf8')).openchamber.contributes.tools[0] as { subtitle: string; card: { label: string; title: string; open: { item: string } } };
+const card = rule.card;
 /** The host's rule: a template with no value at all is missing; a card needs its label or its title before Open shows. */
 const fill = (template: string, output: Record<string, unknown>) => {
   let found = false;
@@ -18,6 +19,8 @@ const drawn = (output: object) => {
   const values = output as Record<string, unknown>, label = fill(card.label, values), title = fill(card.title, values);
   return label === null && title === null ? null : { label, title, open: fill(card.open.item, values) };
 };
+/** The host's rule for the row itself: missing values are empty, and an empty line is not drawn. */
+const subtitle = (output: object) => rule.subtitle.replace(/\{output\.(\w+)\}/g, (_, name: string) => String((output as Record<string, unknown>)[name] ?? '')).trim();
 const task = (id: string, status = 'pending') => ({ id, title: id, kind: 'task', status });
 
 test('a saved report returns the plan title and count its card shows, fixed for a repeated call', () => {
@@ -29,6 +32,7 @@ test('a saved report returns the plan title and count its card shows, fixed for 
     const first = s.apply(change, a);
     assert.deepEqual(first, { plan: 'notes', rev: 2, structuralRev: 1, changed: ['b'], title: 'Release notes', done: '2/2' });
     assert.deepEqual(drawn(first), { label: '2/2 done', title: 'Release notes', open: 'notes 2' });
+    assert.equal(subtitle(first), 'Release notes 2/2', 'the closed row names the plan too');
     s.apply({ op: 'revise', plan: 'notes', oid: 'r', rev: 2, title: 'Renamed', items: [task('a'), task('b')] }, a);
     assert.deepEqual(s.apply(change, a), first, 'a later rename or count never rewrites an earlier answer');
   } finally { f.cleanup(); }
@@ -73,7 +77,10 @@ test('answers that are not a saved report draw no card, so no Open button withou
     const read = { plan: 'big', rev: 1, structuralRev: 1, lifecycle: 'active', counts: page.plan.counts, documentState: 'unbound', detailPageSize: 20 };
     const handoff = { runId: 'run', outcome: 'done', taskReceipt: { plan: 'big', rev: 2, structuralRev: 1, changed: ['a'] } };
     for (const output of [staged, read, page, handoff, { plan: 'big', rev: 1, delegation: { state: 'pending' } }, { error: 'conflict', rev: 1 }, { error: 'invalid', hint: 'text' }])
+      {
       assert.equal(drawn(output), null, JSON.stringify(output).slice(0, 80));
+      assert.equal(subtitle(output), '', 'the closed row is as before');
+    }
     assert.equal(Array.isArray((page as unknown as { items: unknown }).items), false, 'a paged read is not drawn as a list of cards');
   } finally { f.cleanup(); }
 });

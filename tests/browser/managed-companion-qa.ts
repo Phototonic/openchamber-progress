@@ -261,7 +261,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await wait(()=>rowState(message),v=>v?.title==='Agent progress report','neutral report title');
       await rowToggle(message,false);await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
       const collapsed=await rowState(message);assert.equal(collapsed.message,message);assert.equal(collapsed.icon,'#oc-list-check-2');assert.ok(collapsed.glyph);assert.equal(collapsed.tabIndex,0);
-      assert.equal(collapsed.header.trim(),'Agent progress report','no outcome subtitle');
+      assert.equal(collapsed.header.replace(/\s+/g,' ').trim(),['Agent progress report',...(saved?.title?[saved.title,...(saved.done?[saved.done]:[])]:[])].join(' '),'plan and recorded count, no outcome');
       await rowToggle(message,true,'pointer');
       // Native error UI flattens whitespace; receipt bodies must retain their
       // actual serialized text. Do not force the error through our text layout.

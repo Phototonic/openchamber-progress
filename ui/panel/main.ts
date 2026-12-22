@@ -353,7 +353,9 @@ startView<Ui>({
     const language = resolveLanguage('auto', env.locale), t = messages[language];
     if (vc.mentionReading) {
       root.append(el('h1', 'ap-sr', t.heading));
-      root.append(pinnedScope(vc, language));
+      // A card whose plan cannot be opened says it in one sentence, with the way back below it.
+      const problem = vc.fromCard && vc.mentionReading.state === 'error' ? cardProblem(vc.mentionReading.failure, language) : null;
+      if (!problem) root.append(pinnedScope(vc, language));
       if (vc.mentionReading.state === 'ready') {
         const { plan, detail, snapshot, sourceVerified } = vc.mentionReading.value;
         const binding = snapshot?.identity.binding;
@@ -367,11 +369,11 @@ startView<Ui>({
         root.append(article);
       } else if (vc.mentionReading.state === 'loading') root.append(loadingBlock(env.locale));
       else {
-        const problem = vc.fromCard && cardProblem(vc.mentionReading.failure, language);
         const unavailable = testid(el('p', 'ap-note', problem || MENTION_UNAVAILABLE[language].text), 'mention-plan-unavailable');
         unavailable.setAttribute('role', 'status');
         root.append(unavailable);
-        if (!problem) button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
+        if (problem) root.append(resetAction(vc, language, el('div', 'ap-row')));
+        else button(root, 'mention-plan-retry', MENTION_UNAVAILABLE[language].retry, retryRead(vc));
       }
       leaveFooter(vc);
       return;
@@ -492,6 +494,11 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   const line = testid(el('div', 'ap-row ap-note'), vc.mentionReading ? 'mention-plan-scope' : 'session-action-scope');
   if (vc.mentionReading) line.append(el('span', '', vc.fromCard ? CARD_COPY[language].scope : copy.mention));
   else if (vc.session) line.append(el('span', '', `${copy.label}: ${sessionLabel(vc.session.id, vc.live, language)}`));
+  return resetAction(vc, language, line);
+}
+
+function resetAction(vc: ViewContext<Ui>, language: InterfaceLanguage, line: HTMLElement) {
+  const copy = scopeCopy[language];
   if (vc.progressReset) {
     const reset = vc.progressReset;
     button(line, 'session-action-reset', copy.reset, () => {

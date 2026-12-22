@@ -148,6 +148,9 @@ test('an archived plan opens; a deleted or unknown one says so and shows no othe
       assert.equal(f.problem(), CARD_COPY.en.gone, id);
       assert.equal(f.title(), null, 'not even a plan of the same ID from another setup');
       assert.equal(f.page.root.querySelector('[data-testid="mention-plan-retry"]'), null);
+      assert.equal(f.scope(), null, 'one sentence, not two');
+      const said = f.page.root.textContent;
+      assert.ok(said.indexOf(CARD_COPY.en.gone) < said.indexOf('Show current session'), 'its action comes below');
       f.click('session-action-reset'); await settle();
       assert.match(f.title()!, /first|second/);
     }

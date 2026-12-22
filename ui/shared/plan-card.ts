@@ -50,9 +50,9 @@ export async function locateCardPlan(host: ServiceHost, plan: string, known: Sto
 }
 
 export const CARD_COPY = {
-  en: { scope: 'This plan was opened from the chat.', gone: 'This plan no longer exists.', ambiguous: 'More than one plan has this ID, so none was opened.' },
-  ru: { scope: 'Этот план открыт из чата.', gone: 'Этого плана больше нет.', ambiguous: 'Этот ID есть у нескольких планов, поэтому ни один не открыт.' },
-  'zh-CN': { scope: '此计划是从聊天中打开的。', gone: '此计划已不存在。', ambiguous: '有多个计划使用此 ID，因此未打开任何计划。' },
+  en: { scope: 'This plan was opened from the chat.', gone: 'This plan was opened from the chat, but it no longer exists.', ambiguous: 'More than one plan has this ID, so none was opened.' },
+  ru: { scope: 'Этот план открыт из чата.', gone: 'Этот план был открыт из чата, но его больше нет.', ambiguous: 'Этот ID есть у нескольких планов, поэтому ни один не открыт.' },
+  'zh-CN': { scope: '此计划是从聊天中打开的。', gone: '此计划是从聊天中打开的，但它已不存在。', ambiguous: '有多个计划使用此 ID，因此未打开任何计划。' },
 } satisfies Record<InterfaceLanguage, Record<'scope' | 'gone' | 'ambiguous', string>>;
 
 /** The short reason a card opened nothing, or null when the read itself failed. */
