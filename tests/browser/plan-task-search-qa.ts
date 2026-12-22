@@ -3161,7 +3161,7 @@ try {
 
   // ======================================================= 7. Saved views blocked: zero preference storage
   const storage = await evaluate<any[]>(`qa.storage.filter(s=>s.frame==='page'&&s.at>=${storageMark})`);
-  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
+  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', 'planning-tool-openspec.v1', 'planning-tool-beads.v1', 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, planning tools, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
   check('S1:no-saved-view-controls', !(await guest<boolean>('page', `return !!d.querySelector('[data-testid^="view-"],[data-testid="views-status"]')`)));
   facts.pageStorageOpsDuringRun = storage.map((s: any) => `${s.op}:${s.scope}`);
 
