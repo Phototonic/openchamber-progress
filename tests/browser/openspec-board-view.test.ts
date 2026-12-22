@@ -1,4 +1,4 @@
-// The stage board, the scope choice, the change header and the route line, rendered into a small document from
+// The stage board, the scope choice, the change header and the route line, rendered on the fake page from
 // synthetic slots: grouping, the stage not known, the closed Archived group, the empty, failed and unavailable states,
 // the scope choice over the host's listed folders and registered repositories, cleaned labels, every route reason, the
 // header chooser and the plain-words rule in three languages. Fit and coarse targets are measured in Chromium.
@@ -6,87 +6,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
 import * as shared from '../../shared/openspec.ts';
-import * as openspec from '../../ui/shared/openspec.ts';
-import * as format from '../../ui/shared/format.ts';
+import type { FakeElement } from './fake-page.ts';
 import { internalCopy } from './interface-copy.ts';
+import { loadUi } from './ui-modules.ts';
 
 const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
-const transpile = (file: string) => ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const LANGUAGES = ['en', 'ru', 'zh-CN'] as const;
 type Language = typeof LANGUAGES[number];
 
-// --- a small document ------------------------------------------------------------------------------
-
-class Node {
-  tagName: string; className = ''; dataset: Record<string, string> = {}; attributes: Record<string, string> = {};
-  children: Node[] = []; parent: Node | null = null; ownText = ''; title = ''; type = ''; tabIndex = 0; open = false; dateTime = '';
-  listeners: Record<string, ((event: unknown) => void)[]> = {};
-  classList = { add: (...names: string[]) => { this.className = [...this.className.split(' ').filter(Boolean), ...names].join(' '); }, contains: (name: string) => this.className.split(' ').includes(name) };
-  constructor(tagName: string) { this.tagName = tagName.toUpperCase(); }
-  get textContent(): string { return this.ownText + this.children.map(c => c.textContent).join(''); }
-  set textContent(text: string) { this.ownText = text; this.children = []; }
-  get isConnected(): boolean { return this.parent ? this.parent.isConnected : this === body; }
-  append(...nodes: (Node | string)[]) { for (const n of nodes) { const node = typeof n === 'string' ? Object.assign(new Node('#text'), { ownText: n }) : n; node.parent = this; this.children.push(node); } }
-  setAttribute(key: string, value: string) { this.attributes[key] = value; }
-  getAttribute(key: string) { return this.attributes[key] ?? null; }
-  removeAttribute(key: string) { delete this.attributes[key]; }
-  toggleAttribute(key: string, on: boolean) { if (on) this.attributes[key] = ''; else delete this.attributes[key]; }
-  addEventListener(name: string, fn: (event: unknown) => void) { (this.listeners[name] ??= []).push(fn); }
-  fire(name: string) { for (const fn of this.listeners[name] ?? []) fn({}); }
-  click() { this.fire('click'); }
-  matches(selector: string): boolean {
-    const id = /^\[data-testid="([^"]+)"\]$/.exec(selector);
-    if (id) return this.dataset.testid === id[1];
-    if (selector.startsWith('.')) return this.classList.contains(selector.slice(1));
-    return this.tagName === selector.toUpperCase();
-  }
-  all(selector: string): Node[] { return this.children.flatMap(c => [...(c.matches(selector) ? [c] : []), ...c.all(selector)]); }
-  querySelector(selector: string): Node | null { return this.all(selector)[0] ?? null; }
-  querySelectorAll(selector: string): Node[] { return this.all(selector); }
-  hook(id: string) { return this.querySelector(`[data-testid="${id}"]`); }
-  hooks(id: string) { return this.querySelectorAll(`[data-testid="${id}"]`); }
-  /** Direct children by their hook, in order: what is above the rows. */
-  get order() { return this.children.map(c => c.dataset.testid ?? c.className); }
-}
-const body = new Node('body');
-const documentStub = { createElement: (tag: string) => new Node(tag), body, querySelectorAll: (s: string) => body.all(s) };
-
-// --- the module, with the frame's parts as stand-ins -------------------------------------------------
-
-const selects: { holder: Node; props: any }[] = [];
-const components = {
-  el: (tag: string, className = '', text = '') => { const n = new Node(tag); n.className = className; if (text) n.textContent = text; return n; },
-  testid: (node: Node, id: string) => { node.dataset.testid = id; return node; },
-  button: (parent: Node, id: string, label: string, onClick: () => void) => {
-    const holder = new Node('span'); holder.dataset.testid = id;
-    const b = new Node('button'); b.className = 'oc-sdk-btn'; b.textContent = label; b.addEventListener('click', onClick);
-    holder.append(b); parent.append(holder); return holder;
-  },
-  loadingBlock: () => { const n = new Node('div'); n.dataset.testid = 'state-loading'; n.setAttribute('role', 'status'); return n; },
-  PHONE_LAYOUT_HOOKS: { pointer: 'data-device-pointer' },
-};
-const sdk = {
-  mountSelect: (root: Node, props: any) => {
-    selects.push({ holder: root, props });
-    const caption = new Node('span'); caption.className = 'oc-sdk-field-label'; caption.textContent = props.label ?? '';
-    const trigger = new Node('button'); trigger.className = 'oc-sdk-trigger'; trigger.setAttribute('aria-labelledby', 'caption');
-    trigger.textContent = props.options.find((o: any) => o.id === props.value)?.label ?? props.placeholder ?? 'Select';
-    root.append(caption, trigger);
-  },
-};
-const exports: any = {};
-runInNewContext(transpile('ui/shared/openspec-board-view.ts'), {
-  exports, document: documentStub, Date, JSON,
-  require: (name: string) => ({
-    '@openchamber/sdk/ui': sdk, '../../shared/openspec.ts': shared, './openspec.ts': openspec, './format.ts': format,
-    './components.ts': components, './primitives.ts': { icon: () => new Node('span') },
-    // The shell's key, as the shell defines it; the shell itself is not loaded here.
-    './openspec-shell.ts': { identityKey: (identity: unknown) => JSON.stringify(identity) },
-  } as Record<string, unknown>)[name] ?? {},
-});
+/** Each select mounted by a paint, in order, with what it was given. */
+const selects: { holder: FakeElement; props: any }[] = [];
+const { page: { body, el }, exports } = loadUi('ui/shared/openspec-board-view.ts', { stubs: { '@openchamber/sdk/ui': (real: any) => ({
+  mountSelect(holder: FakeElement, props: any) { selects.push({ holder, props }); return real.mountSelect(holder, props); },
+}) } });
+/** An element's children by their hook, in order: what is above the rows. */
+const order = (node: FakeElement) => node.children.map(c => c.dataset.testid ?? c.className);
 const { boardView, boardViewStrings, routeSentence, ROUTE_REASON_WORDS, chooserOptions, uncheckedText } = exports;
 const S = boardViewStrings as Record<string, Record<Language, string>>;
 
@@ -134,7 +69,7 @@ function stageSlot(o: { locale?: Language; placement?: string; active?: any; arc
   const c = calls();
   const chosen: unknown[] = [], opened: number[] = [], more: boolean[] = [];
   const placement = o.placement ?? 'rail';
-  const drafts = o.drafts === false ? null : Object.assign(new Node('div'), { dataset: { testid: 'openspec-drafts' } });
+  const drafts = o.drafts === false ? null : el('div'); if (drafts) drafts.dataset.testid = 'openspec-drafts';
   const slot = {
     locale: o.locale ?? 'en', placement, calls: c.calls, drafts, openChange: o.openChange ?? null,
     scope: { directory: DIRECTORY, store: o.store ?? null, label: o.label ?? o.store ?? 'sample', unavailable: o.unavailable ?? null,
@@ -143,7 +78,7 @@ function stageSlot(o: { locale?: Language; placement?: string; active?: any; arc
   };
   return { slot, log: c.log, chosen, opened, more };
 }
-const render = (slot: unknown): Node => boardView.renderStageBoard(slot);
+const render = (slot: unknown): FakeElement => boardView.renderStageBoard(slot);
 
 function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolean; identity?: any; reply?: any; loading?: boolean; store?: string | null } = {}) {
   const c = calls();
@@ -158,12 +93,12 @@ function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolea
       evidence: { state: 'loading' }, view: 'map', setView() {}, documents: {},
     },
   };
-  return { slot, log: c.log, header: () => boardView.renderChangeHeader(slot) as Node };
+  return { slot, log: c.log, header: () => boardView.renderChangeHeader(slot) as FakeElement };
 }
 
 /** All words a reader can meet: text, accessible names and tooltips. */
-function words(node: Node): string[] {
-  const own = [node.ownText, node.attributes['aria-label'] ?? '', node.title].filter(Boolean);
+function words(node: FakeElement): string[] {
+  const own = [node.ownText, node.getAttribute('aria-label') ?? '', node.title].filter(Boolean);
   return [...own, ...node.children.flatMap(words)];
 }
 const LITERALS = ['openspec', 'OpenSpec', 'OpenChamber', 'add-export', 'split-reports', 'tidy-settings', 'trim-notes', 'rename-labels', 'no-list', 'shared-specs', 'sample', 'tasks/ui.md'];
@@ -309,18 +244,18 @@ test('empty, failed and unavailable states say which, in one line, with a retry 
 
 test('above the rows: return, heading, scope, the drafts row and the route line, in that order', () => {
   const board = render(stageSlot({ placement: 'board' }).slot);
-  assert.deepEqual(board.order, ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-drafts', 'openspec-stage-route', 'openspec-stages']);
+  assert.deepEqual(order(board), ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-drafts', 'openspec-stage-route', 'openspec-stages']);
   assert.equal(board.hook('openspec-back')!.textContent, 'Back to plans');
   assert.equal(board.hook('openspec-stage-heading')!.tagName, 'H2');
   const narrow = render(stageSlot({ placement: 'board-narrow' }).slot);
-  assert.deepEqual(narrow.order.slice(0, 5), ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-drafts', 'openspec-stage-route']);
+  assert.deepEqual(order(narrow).slice(0, 5), ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-drafts', 'openspec-stage-route']);
   // On the rail the temporary panel paints Back and the heading above the slot.
   const rail = render(stageSlot({ placement: 'rail' }).slot);
-  assert.deepEqual(rail.order, ['openspec-scope-line', 'openspec-drafts', 'openspec-stage-route', 'openspec-stages']);
+  assert.deepEqual(order(rail), ['openspec-scope-line', 'openspec-drafts', 'openspec-stage-route', 'openspec-stages']);
   assert.equal(rail.hook('openspec-scope-line')!.textContent, 'Worktree sample');
   assert.equal(rail.hook('openspec-scope'), null, 'the rail reads the session worktree and offers no choice');
   // No drafts row: the route line still follows the scope.
-  assert.deepEqual(render(stageSlot({ drafts: false }).slot).order.slice(0, 2), ['openspec-scope-line', 'openspec-stage-route']);
+  assert.deepEqual(order(render(stageSlot({ drafts: false }).slot)).slice(0, 2), ['openspec-scope-line', 'openspec-stage-route']);
 });
 
 test('the board scope choice offers only what the slot lists, labels each by kind, and names a repository apart', () => {
@@ -345,7 +280,7 @@ test('the board scope choice offers only what the slot lists, labels each by kin
   const repoBoard = render(stageSlot({ placement: 'board', store: 'shared-specs', active: ready(page([change(repo('add-export'), 'in-progress')])) }).slot);
   assert.equal(selects.at(-1)!.props.value, 'repo-shared');
   assert.equal(repoBoard.hook('openspec-scope-line')!.textContent, 'Registered OpenSpec repository shared-specs');
-  assert.deepEqual(repoBoard.order.slice(0, 5), ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-scope-line', 'openspec-drafts']);
+  assert.deepEqual(order(repoBoard).slice(0, 5), ['openspec-back', 'openspec-stage-heading', 'openspec-scope', 'openspec-scope-line', 'openspec-drafts']);
   // Chosen while its list is read again: not yet among the options, so its own name stands in.
   render(stageSlot({ placement: 'board', store: 'shared-specs', options: OPTIONS.slice(0, 2), active: { state: 'loading' } }).slot);
   assert.equal(selects.at(-1)!.props.value, null);
@@ -514,7 +449,7 @@ test('header: name, stage chip and both counts; no chooser beside the stage boar
 
   const narrow = headerSlot({ placement: 'board-narrow' });
   const narrowHead = narrow.header();
-  assert.equal(narrowHead.order[0], 'openspec-back');
+  assert.equal(order(narrowHead)[0], 'openspec-back');
   assert.ok(narrowHead.hook('openspec-chooser'));
 
   for (const l of LANGUAGES) {

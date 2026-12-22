@@ -253,9 +253,13 @@ async function verifyRailRetries() {
     await themes(`device-failed-${locale}`);
     check(`device-failed-focus-once-${locale}`, await guest('panel', `return ${focusAt(saved)} && w.outcomes.length===${index + 1}`));
   }
-  await evaluate("qa.failDeviceRead=false;qa.locale='en';qa.dark=false;qa.ready();true");
-  await wait('panel', `d.documentElement.lang==='en'`);
+  // Clear the failure only once the retry is running: an ordinary refresh that recovers first
+  // would take the control away before the key press.
+  await evaluate("qa.locale='en';qa.dark=false;qa.holdStorage=true;qa.ready();true");
+  await wait('panel', `d.documentElement.lang==='en' && ${focusAt(saved)}`);
   await key('Enter');
+  await wait('panel', `${retryBusy(saved)} && qa.pendingStorage.length>0`);
+  await evaluate('qa.failDeviceRead=false;qa.holdStorage=false;qa.pendingStorage.splice(0).forEach(reply=>reply());true');
   await wait('panel', `${focusAt('[data-testid="needs-you-toggle"]')} && ${live}?.textContent.includes('Choices on this device')`);
   await painted();
   check('device-retry-recovers-once', await guest('panel', `return w.outcomes.length===${locales.length + 1} && !d.querySelector(${js(saved)})`));

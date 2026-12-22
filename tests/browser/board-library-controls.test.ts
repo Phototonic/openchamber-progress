@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
 import * as cleanup from '../../ui/shared/cleanup.ts';
-import { resolveLanguage } from '../../ui/shared/i18n.ts';
 import { matchedByIdentifier } from '../../ui/shared/search-view.ts';
 import { queryTokens, searchMatches } from '../../shared/plan-task-search.ts';
-import { pageFunction } from './page-hooks.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadSurface } from './guest.ts';
+import { loadUi } from './ui-modules.ts';
 
 const LOCALES = ['en', 'ru', 'zh-CN'] as const;
 
@@ -44,42 +42,27 @@ test('the Plans menu copy is complete and parallel in every language', () => {
   assert.equal(cleanup.selectionCopy('en').select, 'Select plans');
 });
 
-const viewCode = ts.transpileModule(readFileSync(new URL('../../ui/shared/cleanup-view.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-function bar() {
-  const buttons: { id: string; text: string; run: () => void }[] = [];
-  const node = () => ({ dataset: {}, textContent: '', setAttribute() {}, append() {}, addEventListener() {} });
-  const exports: any = {};
-  runInNewContext(viewCode, { exports, requestAnimationFrame() {}, require: (name: string) => ({
-    './cleanup.ts': cleanup, './i18n.ts': { resolveLanguage },
-    './components.ts': { el: () => node(), testid: (n: any, id: string) => { n.dataset.testid = id; return n; },
-      button: (_p: unknown, id: string, text: string, run: () => void) => buttons.push({ id, text, run }) },
-  } as Record<string, unknown>)[name] });
-  return { selectionBar: exports.selectionBar as (...args: any[]) => unknown, buttons };
-}
-
 for (const locale of LOCALES) test(`the selection bar is absent outside the mode and always offers Done while selecting (${locale})`, () => {
   let mode = false, cleared = 0, changed = 0;
   const selection = { get mode() { return mode; }, set mode(v: boolean) { mode = v; }, count: 0, incomplete: false, clear() { cleared++; }, selectAll() {} };
-  const h = bar();
-  assert.equal(h.selectionBar(selection, locale, false, () => { changed++; }, () => {}), null, 'the Plans menu owns entering the mode');
-  assert.equal(h.buttons.length, 0);
+  const { exports: { selectionBar } } = loadUi('ui/shared/cleanup-view.ts');
+  const paint = () => selectionBar(selection, locale, false, () => { changed++; }, () => {}) as FakeElement | null;
+  assert.equal(paint(), null, 'the Plans menu owns entering the mode');
   mode = true;
-  assert.ok(h.selectionBar(selection, locale, false, () => { changed++; }, () => {}));
-  const done = h.buttons.find(b => b.id === 'selection-mode');
-  assert.equal(done?.text, cleanup.selectionCopy(locale).done);
-  assert.ok(h.buttons.some(b => b.id === 'selection-all'));
-  assert.ok(!h.buttons.some(b => b.id === 'selection-archive'), 'actions wait for a selection');
-  done!.run();
+  const bar = paint();
+  assert.ok(bar);
+  const done = bar.hook('selection-mode')!;
+  assert.equal(done.textContent, cleanup.selectionCopy(locale).done);
+  assert.ok(bar.hook('selection-all'));
+  assert.ok(!bar.hook('selection-archive'), 'actions wait for a selection');
+  done.querySelector('button')!.click();
   assert.equal(mode, false); assert.equal(cleared, 1); assert.equal(changed, 1);
 });
 
 test('Select mode ends when its bar can no longer show: no support, or a search that must be refreshed', () => {
   let available = true;
   const selection = { mode: true, cleared: 0, clear() { this.cleared++; } };
-  const globals: Record<string, unknown> = { selection, bulkCleanupAvailable: () => available };
-  pageFunction('endSelectionWithoutCleanup', globals);
-  const end = globals.endSelectionWithoutCleanup as (vc: unknown) => void;
+  const end = loadSurface('page', { state: { selection, bulkCleanupAvailable: () => available } }).internals.endSelectionWithoutCleanup;
   const vc = { health: { planCleanup: 1 }, read: {} };
   end(vc);
   assert.equal(selection.mode, true, 'supported, read and available: the mode stays');

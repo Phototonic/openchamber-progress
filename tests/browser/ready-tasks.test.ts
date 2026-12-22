@@ -1,23 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
+import { startGuest } from './guest.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage, parsePlansPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { summarize, type Lifecycle, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
-import { assignment, invalidReason, readiness, type Readiness } from '../../ui/shared/readiness.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
+import { assignment, readiness, type Readiness } from '../../ui/shared/readiness.ts';
 import * as source from '../../ui/shared/source.ts';
 import { HEALTH, setupRead } from './fixtures.ts';
 import {
@@ -142,9 +132,8 @@ test('duplicate IDs, self-edges and cycles make readiness unavailable without re
   assert.deepEqual(classify(withItem('I', { dependencies: ['I'] })), { state: 'invalid', reason: 'self-dependency' });
   assert.deepEqual(classify(withItem('R', { dependencies: ['D', 'W'] })), { state: 'invalid', reason: 'cycle' });
   const chain: Item[] = Array.from({ length: 1000 }, (_, n) => ({ id: `C${n}`, title: `Chain ${n}`, kind: 'task', status: n < 999 ? 'done' : 'pending', ...(n ? { dependencies: [`C${n - 1}`] } : {}) }));
-  assert.equal(invalidReason(chain), null);
   assert.deepEqual(ids(classify(chain)).ready, ['C999']);
-  assert.equal(invalidReason([...chain.slice(0, 999), { ...chain[999], dependencies: ['C998', 'C999x'] }, { id: 'C999x', title: 'Back edge', kind: 'task', status: 'pending', dependencies: ['C999'] }]), 'cycle');
+  assert.deepEqual(classify([...chain.slice(0, 999), { ...chain[999], dependencies: ['C998', 'C999x'] }, { id: 'C999x', title: 'Back edge', kind: 'task', status: 'pending', dependencies: ['C999'] }]), { state: 'invalid', reason: 'cycle' });
 });
 
 test('loading, failed and mismatched detail never classify', () => {
@@ -283,14 +272,10 @@ test('1000 tasks assemble at the normal page size and classify once', async () =
   assert.deepEqual(ids(readiness(res.plan, { state: 'ready', value: res.detail })).ready, ['T999']);
 });
 
-// The actual shared controller with a minimal DOM: held continuation pages and context changes.
+// The actual shared controller: held continuation pages and context changes.
 type Ui = { selected: string | null };
 function controller() {
-  const listeners: Record<string, (value?: any) => void> = {};
   const requests: GuestRequest[] = [];
-  const node = () => ({ dataset: {} as Record<string, string>, firstElementChild: null as any, querySelector: () => null, querySelectorAll: () => [], getAnimations: () => [], setAttribute() {}, append() {}, replaceChildren(child: any) { this.firstElementChild = child; } });
-  const mount = node();
-  const document = { documentElement: node(), head: node(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   let store = STORE;
   let route: Route = () => reply({ error: 'not-found' }, 404);
   const svc = (q: GuestRequest): Promise<GuestRequestResult> | GuestRequestResult => {
@@ -300,29 +285,6 @@ function controller() {
     return route(q);
   };
   const items = { list: boundaryItems(21), summary: readySummary(boundaryItems(21)) };
-  const h = { serviceRequest: async (q: GuestRequest) => { requests.push(q); return svc(q); }, storage: { get: async () => undefined, set: async () => {}, delete: async () => {} }, onConnection() { return () => {}; }, onItem() { return () => {}; }, onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; } };
-  const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController,
-    exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => h };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
   let vc!: ViewContext<Ui>;
   const spec: ViewSpec<Ui> = {
     surface: 'panel', maxSessionSubscriptions: 2, initialUi: () => ({ selected: null }),
@@ -330,11 +292,11 @@ function controller() {
     wantProjects: () => [], wantDetails: (c) => c.read?.plans.slice(0, 1) ?? [],
     paint: (_root, value) => { vc = value; },
   };
-  exports.startView(spec);
+  const guest = startGuest(spec, { host: { serviceRequest: async (q: GuestRequest) => { requests.push(q); return svc(q); } } });
   return {
     requests, items, get vc() { return vc; }, setStore: (s: string) => { store = s; }, setRoute: (r: Route) => { route = r; },
-    ready: (id: string | null) => listeners.ready({ session: id ? { id } : null, directory: '/fixture/ready', connection: { account: 'fixture' }, locale: 'en', surface: 'panel' } as HostReadyContext),
-    retry: () => vc.retry(), stop: () => listeners.pagehide(),
+    ready: (id: string | null) => guest.ready({ session: id ? { id } : null, directory: '/fixture/ready' }),
+    retry: () => vc.retry(), page: guest.page, stop: guest.stop,
   };
 }
 const readinessIn = (vc: ViewContext<Ui>) => { const p = vc.read?.plans[0]; return p ? readiness(p, vc.detail(p)) : null; };
@@ -365,9 +327,9 @@ test('actual controller: held continuation shows loading; context or store chang
   c.stop();
 });
 
-test('actual controller: a failed detail stays a stable error and is retried once per list refresh, never per paint', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('actual controller: a failed detail stays a stable error and is retried once per list refresh, never per paint', async () => {
   const c = controller();
+  const settleBusy = storeBusyClock(c.page, settle);
   c.setRoute((q) => (page(q) ? reply({ error: 'busy' }, 503) : reply(readyPage(c.items.summary, c.items.list, [], 0))));
   c.ready(SA); await settleBusy();
   const details = () => c.requests.filter((q) => q.path === '/v1/plan').map(q => page(q));

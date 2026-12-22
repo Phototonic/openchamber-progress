@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { DependencyMapInteraction, fitProjection, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { mapFitLimit, mapFrameInset } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
 import { generateLargePlan } from '../fixtures/large-plan.ts';
@@ -38,6 +39,27 @@ test('opening fits a readable whole plan; a standard two-column rail opens at 80
     rail.c.dispatch({ type: 'fit' });
     assert.deepEqual(rail.c.value.transform, fitProjection(rail.input.layout, ['A', 'B'], rail.input.viewport, 16, 1));
   }
+});
+
+test('a short plan on the desktop rail keeps a margin instead of being magnified to fill the canvas', () => {
+  const rail = (items: ItemView[]) => {
+    const layout = new DependencyMapLayout().compute(graphItems(items), metrics, 1400);
+    // The same framing the desktop rail passes, in a canvas sized the way the rail sizes it (320 px floor).
+    const f = open(items, 1400, Math.max(320, Math.ceil(layout.height * .8 + 2 * mapFrameInset('rail'))), { framingMax: mapFitLimit('rail', layout), framingInset: mapFrameInset('rail') });
+    const t = f.c.value.transform, h = f.input.viewport.height;
+    return { zoom: t.zoom, top: t.y, bottom: h - t.y - f.input.layout.height * t.zoom, f };
+  };
+  const two = rail([task('A', 'done'), task('B', 'done'), task('C', 'working', ['A', 'B']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])]);
+  assert.equal(two.zoom, 1, 'two rows stay at full size');
+  assert.ok(two.top > 32 && Math.abs(two.top - two.bottom) < 1, `two rows are centred with room to spare (${two.top})`);
+  const three = rail([task('A'), task('B'), task('C'), task('D', 'working', ['A', 'B', 'C'])]);
+  assert.equal(three.zoom, .8);
+  assert.ok(three.top >= 32 - .5 && three.bottom >= 32 - .5, `three rows keep the rail margin (${three.top}, ${three.bottom})`);
+  three.f.c.dispatch({ type: 'fit' });
+  assert.equal(three.f.c.value.transform.zoom, .8, 'Fit all keeps the same margin');
+  // The board and touch rails keep their own framing.
+  assert.equal(mapFrameInset('board'), 16);
+  assert.equal(mapFrameInset('rail', true), 16);
 });
 
 test('current-work opening uses direct neighbours only and picks working before Needs you then ready in stored order', () => {

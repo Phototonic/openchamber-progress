@@ -1,5 +1,6 @@
 import MarkdownIt, { type Env, type StateBlock, type StateInline, type Token } from 'markdown-it';
 import type { InterfaceLanguage } from './i18n.ts';
+import { RecentMemory } from './refresh.ts';
 import { webDocumentUrl } from './web-url.ts';
 
 export { webDocumentUrl };
@@ -40,13 +41,20 @@ markdown.inline.State = class extends markdown.inline.State {
 
 export const isMarkdownDocument = (path: string | undefined) => path?.slice(-3).toLowerCase() === '.md';
 
+/** Every repaint draws the open document again: keep the last few parsed texts. Rendering only reads the tokens. */
+const parsed = new RecentMemory<{ tokens: Token[] | null }>(3);
+
 export function parseDocumentMarkdown(text: string): Token[] | null {
+  const hit = parsed.get(text);
+  if (hit) return hit.tokens;
+  let tokens: Token[] | null = null;
   try {
-    return markdown.parse(text, { [remainingTokens]: maxTokens });
+    tokens = markdown.parse(text, { [remainingTokens]: maxTokens });
   } catch (error) {
-    if (error === budgetExceeded) return null;
-    throw error;
+    if (error !== budgetExceeded) throw error;
   }
+  parsed.set(text, { tokens });
+  return tokens;
 }
 
 const tags = new Set([

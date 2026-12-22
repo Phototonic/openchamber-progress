@@ -1,4 +1,4 @@
-// Find inside the open Document reader (docs/ui.md, Surfaces → Plan document).
+// Find inside the open Document reader (docs/ui/document-history.md, Find).
 // Searches the text the reader shows in its ready `document-text` body: formatted Markdown,
 // a literal capture or the literal fallback. Case-insensitive, literal, non-overlapping; no
 // regular expressions. Highlights are painted as ranges over the existing safe rendering

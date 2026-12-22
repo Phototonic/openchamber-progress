@@ -20,22 +20,21 @@
 //   them with one bounded freshness read instead of the list read; every cache reset retires them
 import { connectHost, type HostClient, type HostReadyContext, type SessionSnapshot } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
-import type { CleanupAction, SetupAction } from './adapter.ts';
-import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
-import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';
+import type { SetupAction } from './adapter.ts';
+import type { SelectionRequest, CleanupPlan, CleanupScan, CleanupState, CleanupTarget } from './cleanup.ts';
+import { el, refreshLabels, type Env } from './components.ts';
+import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel, type LiveSnapshot } from './live.ts';
-import { progressItem, progressTargetState, progressTargetRead, type ProgressItem, type ProgressContextState } from './session-context.ts';
-import type { DocumentBody, HealthView, HistoryEntry, PlanActivityState, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
-import { LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
-import { PlanReadingMemory, RecentMemory, RefreshGate } from './refresh.ts';
+import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem, type ProgressContextState } from './session-context.ts';
+import type { DocumentBody, HealthView, HistoryEntry, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
+import { RecentMemory, RefreshGate } from './refresh.ts';
 import { DigestController, type DigestPanel } from './change-digest.ts';
 import { ReturnSummaryController } from './return-summary.ts';
 import { returnSummaryOutcome } from './return-summary-view.ts';
 import type { ReturnSummaryPanel } from './return-summary-contract.ts';
 import { RunsController, type RunsClaim, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { cleanupCall, userCancelCall, MAX_LIST_PAGES, checkedRelations, readDetail, readPlanHead, readDocument, readHistory, readPlanActivity, readList, setupCall, type DetailResult, type DetailSnapshot, type InboxDemand, type ListScope, type ReadFailure, type FreshnessResult, type RelationFreshness, type ServiceHost, type SetupResult } from './source.ts';
-import { delegationVersion } from './adapter.ts';
+import { userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readList, type DetailResult, type InboxDemand, type ListScope, type PlanHeadResult, type ReadFailure, type FreshnessResult, type ServiceHost, type SetupResult } from './source.ts';
 import { InboxController, type InboxPanel } from './inbox.ts';
 import { childAttention } from './child-plan-progress.ts';
 import { DeviceViewState } from './device-view-state.ts';
@@ -50,40 +49,34 @@ import { INTENT_CSS } from './intent.ts';
 import { createOverlayOwner, type OverlayOwner } from './overlay.ts';
 import { OVERLAY_CSS } from './overlay-style.ts';
 import { applyDeviceHooks } from './phone-layout.ts';
-import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
 import { CSS } from './style.ts';
 import { directoryKey } from './path.ts';
 import { LanguageController, type LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
+import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
+import { createPlanDocuments } from './plan-documents.ts';
+import { createPlanDetails, withFreshRelations } from './plan-details.ts';
+import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts';
+import { createPlanCleanup } from './plan-cleanup.ts';
+import { createPaintHold } from './paint-hold.ts';
+import { createReadingContinuity } from './reading-continuity.ts';
+import { createFocusHandoff } from './focus-handoff.ts';
+import { createSetupStatus } from './setup-status.ts';
+import { createPlanActivity } from './plan-activity.ts';
 
 const APP_EN = {
-  loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
-  copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
   sessionFailed: 'That session could not be opened here.',
   linkFailed: 'Could not open this link.',
-  nearbyFocus: 'The row you were on is no longer shown, so focus moved to a nearby row.',
-  removedFocus: (tasks: boolean) => `The task you were on was removed, so focus moved to ${tasks ? 'Tasks' : 'its group'}.`,
-  focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.`,
 };
 const APP_RU: typeof APP_EN = {
-  loading: 'Загрузка полного плана…', copying: 'Копирование…', copied: 'Markdown скопирован.',
-  copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
   sessionFailed: 'Не удалось открыть эту сессию здесь.',
   linkFailed: 'Не удалось открыть ссылку.',
-  nearbyFocus: 'Строка больше не отображается, поэтому фокус перемещён на соседнюю строку.',
-  removedFocus: (tasks) => `Задача удалена, поэтому фокус перемещён ${tasks ? 'к задачам' : 'к её группе'}.`,
-  focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».`,
 };
 const APP_ZH: typeof APP_EN = {
-  loading: '正在加载完整计划…', copying: '正在复制…', copied: '已复制 Markdown。',
-  copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
   sessionFailed: '无法在此处打开该会话。',
   linkFailed: '无法打开此链接。',
-  nearbyFocus: '原先所在行已不再显示，焦点已移到附近的行。',
-  removedFocus: (tasks) => `原来所在的任务已移除，焦点已移至${tasks ? '任务' : '其分组'}。`,
-  focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。`,
 };
 const APP_COPY: Record<InterfaceLanguage, typeof APP_EN> = { en: APP_EN, ru: APP_RU, 'zh-CN': APP_ZH };
 
@@ -189,7 +182,7 @@ export interface ViewContext<U> {
   reading: ReadingView | null;
   /**
    * One-shot focus hand-off for an action that removes or replaces the control it was activated from
-   * (docs/ui.md Restoration). Captured from the current focus: `to` once it is painted (a
+   * (docs/ui/shared.md, Repainting). Captured from the current focus: `to` once it is painted (a
    * confirmation's Cancel or opener), otherwise, once that control is gone and focus was lost, the
    * owning section heading with a short notice. Focus moved elsewhere, another frame owning focus or
    * a context change cancels it; it never applies twice.
@@ -342,225 +335,20 @@ export interface ViewSpec<U> {
   needsYou?: InboxDemand;
 }
 
-const FOCUSABLE = 'button,summary,[tabindex],a,input,select,textarea';
-const LIST_FILTER = 'list-filter-unfinished';
-/** Plan identity of a plan article: plan IDs and item IDs repeat across sources and plans. */
-const planScope = (n: Element | null | undefined) => {
-  const article = n?.closest<HTMLElement>('article[data-testid^="plan-"]');
-  return article ? `${article.dataset.testid}|${article.dataset.source ?? ''}` : null;
-};
-type FocusKey = NonNullable<ReturnType<typeof focusKey>>;
-const focusKey = (root: HTMLElement, active = document.activeElement as HTMLElement | null) => {
-  if (!active || !root.contains(active)) return null;
-  const owner = active.closest<HTMLElement>('[data-testid]');
-  if (!owner) return null;
-  const focusables = [...owner.querySelectorAll<HTMLElement>(FOCUSABLE)];
-  const picker = owner.dataset.testid === 'plan-selector';
-  // `data-focus-key` tells apart repeated controls that share one hook (for example linked-work chips):
-  // restoration returns only to the control with the same key, never to its first sibling.
-  return { id: owner.dataset.testid!, index: owner === active ? -1 : focusables.indexOf(active), plan: picker ? null : planScope(owner), project: owner.closest<HTMLElement>('[data-project]')?.dataset.project ?? null, reading: !picker && !!active.closest(READING), state: owner.dataset.state ?? null, info: owner.closest<HTMLElement>('[data-info]')?.dataset.info ?? null, key: owner.dataset.focusKey ?? null };
-};
-const focusOwner = (root: HTMLElement, f: FocusKey) => [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)].find(n =>
-  (f.id === 'plan-selector' || planScope(n) === f.plan)
-  && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project
-  && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info
-  && (n.dataset.focusKey ?? null) === f.key);
-
-/** Count controls removed by a successful read/dismissal hand focus on within the same scope only. */
-const COVERAGE_CONTROL = '[data-testid="incomplete-counts-toggle"],[data-testid="incomplete-counts-more"],[data-testid="incomplete-counts-dismiss"],[data-testid="incomplete-counts-retry"],[data-testid="incomplete-counts-reopen"]';
-const coverageFocus = (root: HTMLElement, active = document.activeElement as HTMLElement | null) => {
-  if (!active || !root.contains(active) || !active.matches?.(COVERAGE_CONTROL)) return null;
-  const scope = active.closest<HTMLElement>('main')?.dataset.countScope;
-  return scope ? { scope } : null;
-};
-function coverageLanding(root: HTMLElement, from: NonNullable<ReturnType<typeof coverageFocus>>) {
-  if (root.dataset.countScope !== from.scope) return null;
-  return root.querySelector<HTMLElement>('[data-testid="incomplete-counts-toggle"]') ?? root.querySelector<HTMLElement>('[data-testid="incomplete-counts-reopen"]') ?? root.querySelector<HTMLElement>('[data-testid="more-trigger"]');
-}
-
-// Task-reading restoration inside a plan article painted with `data-reading` (its canonical task
-// hierarchy `ul.ap-items`). Its Tasks section carries `data-complete` only when painted from
-// complete detail, with or without task rows; a loading or failed paint has no marker. Rows are `li[data-testid]` (item-*/group-*); a branch's summary is
-// its disclosure's `summary`.
-const READING = 'article[data-reading]';
-const TASKS_HEADING = '.ap-tasks-h';
-const COMPLETE_TASKS = '.ap-tasks[data-complete]';
-/** Logical focus on a canonical row or its summary, with what a fallback needs from the old paint. */
-type Logical = { id: string; summary: boolean; ancestors: string[]; order: string[] };
-/** A row line in view and its viewport offset, or (no row in view) the raw page scroll to keep across a loading paint. */
-type Anchor = { id: string; top: number; next: string[]; facts?: true } | { scroll: number };
-const rowsOf = (list: Element) => [...list.querySelectorAll<HTMLElement>('li[data-testid]')];
-const summaryOf = (li: Element) => li.querySelector<HTMLElement>(':scope > details > summary');
-/** Not hidden by a filter and not folded inside a closed ancestor disclosure. */
-function shownRow(li: HTMLElement, list: Element) {
-  if (li.closest('[hidden]')) return false;
-  for (let d = li.parentElement?.closest('details'); d && list.contains(d); d = d.parentElement?.closest('details')) if (!d.open) return false;
-  return true;
-}
-function logicalOf(active: Element, list: Element): Logical | null {
-  const summary = active.tagName === 'SUMMARY' && !!active.parentElement?.matches('details.ap-group');
-  const row = summary ? active.parentElement!.parentElement : active.matches('li[data-testid]') ? active : null;
-  if (!(row instanceof HTMLElement) || !row.dataset.testid || !list.contains(row)) return null;
-  const ancestors: string[] = [];
-  for (let li = row.parentElement?.closest<HTMLElement>('li[data-testid]'); li && list.contains(li); li = li.parentElement?.closest<HTMLElement>('li[data-testid]')) ancestors.push(li.dataset.testid!);
-  return { id: row.dataset.testid, summary, ancestors, order: rowsOf(list).map((n) => n.dataset.testid!) };
-}
-/** Row line (a task's own row or a branch summary), so a tall open branch is not the anchor itself. */
-const lineOf = (li: Element) => li.querySelector<HTMLElement>(':scope > .ap-item, :scope > details > summary') ?? (li as HTMLElement);
-/**
- * First row line that intersects the viewport, while the document is scrolled. None in view (e.g.
- * the reader is in Readiness above the tasks): no anchor, so plain page-scroll preservation stands.
- */
-function anchorOf(list: Element): Anchor | null {
-  if (!document.scrollingElement?.scrollTop) return null;
-  const rows = rowsOf(list);
-  const bottom = document.documentElement.clientHeight;
-  for (let i = 0; i < rows.length; i++) {
-    const body = rows[i].querySelector<HTMLElement>(':scope > details[open] > .ap-trow-body');
-    const facts = body?.getBoundingClientRect();
-    // Expanded facts now live inside canonical rows. While reading their top edge,
-    // do not anchor the next row below them when these facts change height.
-    if (facts && facts.height > 0 && facts.top <= 0 && facts.bottom > 0) return { id: rows[i].dataset.testid!, top: facts.top, next: rows.slice(i + 1).map(n => n.dataset.testid!), facts: true };
-    const r = lineOf(rows[i]).getBoundingClientRect();
-    if (r.top >= bottom) return null; // rows are in document order: the rest are below the fold too
-    if (r.height > 0 && r.bottom > 0) return { id: rows[i].dataset.testid!, top: r.top, next: rows.slice(i + 1).map((n) => n.dataset.testid!) };
-  }
-  return null;
-}
-/** Keeps the anchor row (or the next surviving one) at its old viewport offset, or the raw page scroll. */
-function applyAnchor(list: Element, anchor: Anchor) {
-  if ('scroll' in anchor) { if (document.scrollingElement && document.scrollingElement.scrollTop !== anchor.scroll) document.scrollingElement.scrollTop = anchor.scroll; return; }
-  const rows = new Map(rowsOf(list).map((n) => [n.dataset.testid!, n]));
-  for (const id of [anchor.id, ...anchor.next]) {
-    const li = rows.get(id);
-    const target = li && anchor.facts && id === anchor.id ? li.querySelector<HTMLElement>(':scope > details[open] > .ap-trow-body') : li ? lineOf(li) : null;
-    const r = li && target && shownRow(li, list) ? target.getBoundingClientRect() : null;
-    if (!r?.height) continue;
-    const delta = r.top - anchor.top;
-    if (Math.abs(delta) >= 1 && document.scrollingElement) document.scrollingElement.scrollTop += delta;
-    return;
-  }
-}
-/**
- * Restores logical focus without scrolling: the same row if it is still shown, otherwise the
- * nearest shown ancestor summary, then the Tasks heading after complete removal. A filtered
- * (still recorded) row may use the next/previous shown task; moved focus gets a local notice.
- */
-function restoreLogical(article: Element, list: Element, want: Logical, language: InterfaceLanguage, focus = (target: HTMLElement) => target.focus({ preventScroll: true })) {
-  const rows = new Map(rowsOf(list).map((n) => [n.dataset.testid!, n]));
-  const exact = rows.get(want.id);
-  let target: HTMLElement | null = exact && shownRow(exact, list) ? (want.summary ? summaryOf(exact) : null) ?? exact : null;
-  const moved = !target;
-  for (const id of want.ancestors) {
-    if (target) break;
-    const li = rows.get(id);
-    if (li && shownRow(li, list)) target = summaryOf(li);
-  }
-  const at = want.order.indexOf(want.id);
-  const task = (id: string) => { const li = id.startsWith('item-') ? rows.get(id) : undefined; return li && shownRow(li, list) ? li : null; };
-  for (let i = at + 1; exact && !target && i < want.order.length; i++) target = task(want.order[i]);
-  for (let i = at - 1; exact && !target && i >= 0; i--) target = task(want.order[i]);
-  target ??= article.querySelector<HTMLElement>(TASKS_HEADING);
-  if (target) focus(target);
-  const notice = article.querySelector('[data-testid="focus-notice"]');
-  if (moved && notice) notice.textContent = exact ? APP_COPY[language].nearbyFocus : APP_COPY[language].removedFocus(!!target?.matches(TASKS_HEADING));
-}
-
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
 
-/**
- * Preserve only a natively focused canonical task row across a same-reading repaint.
- * Fresh children carry the current paint's controls/closures; no old tree is retained.
- * Called after both roots connect, before the old root is removed (native moveBefore).
- */
-export function preserveFocusedTaskRow(previous: HTMLElement, next: HTMLElement) {
-  const active = previous.ownerDocument.activeElement;
-  if (!(active instanceof HTMLLIElement) || !previous.contains(active) || !active.dataset.testid?.startsWith('item-')) return;
-  const before = active.closest<HTMLElement>('article.ap-plan[data-reading]');
-  const article = next.querySelector<HTMLElement>('article.ap-plan[data-reading]');
-  if (!before || !article || before.dataset.testid !== article.dataset.testid || before.dataset.source !== article.dataset.source) return;
-  const list = article.querySelector('ul.ap-items');
-  const fresh = list && [...list.querySelectorAll<HTMLLIElement>('li[data-testid]')].find(n => n.dataset.testid === active.dataset.testid);
-  const parent = fresh?.parentElement as (HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }) | null;
-  if (!fresh || !list || !shownRow(fresh, list) || !parent || typeof parent.moveBefore !== 'function') return;
-  const navigated = active.hasAttribute('data-nav-target');
-  for (const a of [...active.attributes]) if (!fresh.hasAttribute(a.name)) active.removeAttribute(a.name);
-  for (const a of [...fresh.attributes]) if (active.getAttribute(a.name) !== a.value) active.setAttribute(a.name, a.value);
-  if (navigated) active.dataset.navTarget = '';
-  active.replaceChildren(...fresh.childNodes);
-  parent.moveBefore(active, fresh);
-  fresh.remove();
-}
-
 export function startView<U>(spec: ViewSpec<U>) {
-  // SDK options select on pointerenter, including boundary events caused by layout/scroll
-  // beneath a stationary pointer. Such an event must not overwrite arrow-key selection.
-  let pointer: { x: number; y: number } | null = null;
-  let keyboardPopup = false;
-  const popupInput = new AbortController();
-  let pressedTarget: Element | null = null;
-  let cancelledClick: number | null = null;
-  const CLICK_CONTROL = 'button,a,input,select,textarea,summary,[role="option"],[role="menuitem"]';
-  document.addEventListener('pointerdown', e => {
-    const target = e.target as Element;
-    cancelledClick = null;
-    pressedTarget = e.button === 0 && target?.closest?.('#root') && target.closest(CLICK_CONTROL) ? target : null;
-    // A release outside this iframe must still reach the press owner. If capture
-    // cannot be acquired, do not leave an unbounded paint deferral behind.
-    if (pressedTarget) { try { pressedTarget.setPointerCapture(e.pointerId); } catch { pressedTarget = null; } }
-  }, { capture: true, signal: popupInput.signal });
-  const releasePress = (event?: Event) => {
-    if (!pressedTarget) return;
-    const target = pressedTarget;
-    if (event?.type === 'pointerup') {
-      const e = event as PointerEvent;
-      // Capture retargets click even after an outside release. Preserve ordinary
-      // control cancellation semantics rather than activating an abandoned press.
-      const hit = document.elementFromPoint(e.clientX, e.clientY);
-      if (!target.closest(CLICK_CONTROL)?.contains(hit)) cancelledClick = e.pointerId;
-    }
-    // pointerup precedes click. Keep its target alive through native click dispatch.
-    requestAnimationFrame(() => { if (pressedTarget === target) { pressedTarget = null; cancelledClick = null; schedule(); } });
-  };
-  document.addEventListener('click', e => {
-    if (cancelledClick !== null && (e as PointerEvent).pointerId === cancelledClick) { e.preventDefault(); e.stopImmediatePropagation(); }
-  }, { capture: true, signal: popupInput.signal });
-  document.addEventListener('pointerup', releasePress, { capture: true, signal: popupInput.signal });
-  document.addEventListener('pointercancel', releasePress, { capture: true, signal: popupInput.signal });
-  document.addEventListener('lostpointercapture', releasePress, { capture: true, signal: popupInput.signal });
-  window.addEventListener('blur', releasePress, { signal: popupInput.signal });
-  const pointerMoved = (e: PointerEvent) => {
-    const moved = pointer !== null && (pointer.x !== e.clientX || pointer.y !== e.clientY);
-    pointer = { x: e.clientX, y: e.clientY };
-    if (moved) keyboardPopup = false;
-  };
-  document.addEventListener('pointermove', pointerMoved, { capture: true, signal: popupInput.signal });
-  document.addEventListener('keydown', e => {
-    if ((e.target as Element)?.closest('[role="menu"],[role="listbox"],[aria-haspopup="menu"],[aria-haspopup="listbox"]')) keyboardPopup = true;
-  }, { capture: true, signal: popupInput.signal });
-  document.addEventListener('pointerenter', e => {
-    pointerMoved(e);
-    if (keyboardPopup && (e.target as Element)?.matches?.('[role="menuitem"],[role="option"]')) e.stopImmediatePropagation();
-  }, { capture: true, signal: popupInput.signal });
   const host = connectHost();
   const mount = document.getElementById('root');
   if (!mount) throw new Error('Missing #root');
-  // An unfocused document can still remember its former active control. Calling
-  // focus() there would take focus from the host/sibling frame, so retain only a
-  // target in the current paint until this frame genuinely regains focus.
-  let deferredFocus: HTMLElement | null = null;
-  const emptyFocus = (active: Element | null) => !active || active === document.body || !active.isConnected;
-  const returnFocus = () => {
-    if (!emptyFocus(document.activeElement)) { deferredFocus = null; return; }
-    // Window focus can precede focusin on the control the user actually chose.
-    queueMicrotask(() => {
-      if (disposed || !(document.hasFocus?.() ?? true)) return;
-      const target = deferredFocus;
-      deferredFocus = null;
-      if (target?.isConnected && mount.contains(target) && emptyFocus(document.activeElement)) target.focus({ preventScroll: true });
-    });
-  };
-  document.addEventListener('focusin', returnFocus, { signal: popupInput.signal });
+  const hold = createPaintHold(mount, () => schedule());
+
+  const locale = () => language.snapshot().language;
+  const continuity = createReadingContinuity({
+    root: mount, language: locale, previewShown: generation => previews.shows(generation), missingFocus: spec.missingFocus,
+    repaint: () => { versions.ui++; schedule(); },
+  });
+  const handoffs = createFocusHandoff(mount, locale);
 
   let ctx: HostReadyContext | null = null;
   let session: SessionSnapshot | null = null;
@@ -598,7 +386,6 @@ export function startView<U>(spec: ViewSpec<U>) {
   let renderQueued = false;
   let languageSignature = '';
   let localLanguageAction = false;
-  let languageFocus = false;
   let paintedLanguage: InterfaceLanguage | null = null;
   let paintedLanguageSignature = '';
   let languagePaint = false;
@@ -611,62 +398,41 @@ export function startView<U>(spec: ViewSpec<U>) {
     schedule();
   } });
   if (document.visibilityState === 'hidden') language.hidden();
-  /**
-   * `revision`: of the value (a read may return a newer one than requested). `requested`: the listed
-   * revision the read was started for, so a reply ahead of a lagging list is read once, not on every
-   * paint until the list catches up. `listRead`: for a failed read, the list read it failed under;
-   * it is retried after a newer one. `captureEnabled`: list envelope state at read start;
-   * capture toggles change this metadata without advancing either plan revision.
-   * `requestedToken`: the list's waiting-delegation token when the read started. A changed token
-   * alone re-reads in the background (`refreshing`) while the ready detail stays painted; its
-   * overlay is gated on token equality, so a stale note is never shown. `tokenRead`: the list read
-   * a failed token refresh ran under; it is retried after a newer one.
-   */
-  type DelegationToken = PlanView['delegationToken'];
-  const details = new Map<string, { revision: number; requested: number; cleanup: number; requestedCleanup: number; captureEnabled: boolean | undefined; generation: number; value: Loadable<PlanDetail>; result?: DetailResult; historical?: DetailSnapshot; listRead?: number; requestedToken?: DelegationToken; refreshing?: { token: DelegationToken }; tokenRead?: number; fresherRelations?: RelationFreshness }>();
   /** Waiting-delegation notes are painted on task rows; Work Status has none, so it never asks. */
   const asksIntent = spec.surface !== 'status';
-  // Reported durations belong to the selected rail/board reading, never Work Status.
-  const asksDurations = spec.surface !== 'status';
   let listReads = 0;
-  const documents = new PlanReadingMemory<Loadable<DocumentBody>>();
-  const histories = new PlanReadingMemory<Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }>>();
-  let setup: Loadable<SetupView> | null = null;
-  let detailQueue: Promise<void> = Promise.resolve();
-  let cacheGeneration = 0;
-  let cleanup = initialCleanup();
-  let cleanupBusy = false;
-  /**
-   * The request that holds the busy state; 0 when none. A cleanup request, bulk or single-plan, completes
-   * only while it still holds it: an account, store or binding change the frame observed releases it (and
-   * clears it for good, also after a switch away and back), so a late answer can neither release nor wipe
-   * a newer request.
-   */
-  let cleanupToken = 0;
-  let cleanupSeq = 0;
-  const claimCleanup = () => { cleanupBusy = true; return cleanupToken = ++cleanupSeq; };
-  /** True when `token` still held the busy state, which is released with it. */
-  const releaseCleanup = (token: number) => {
-    if (cleanupToken !== token) return false;
-    cleanupBusy = false; cleanupToken = 0;
-    return true;
-  };
-  /** An account change the host announced, or a store or binding change a list reply showed. */
-  const observeSwitch = () => { cleanupBusy = false; cleanupToken = 0; };
-  let cleanupFocus: string | null = null;
-  /**
-   * A deferred focus move is decided when it is applied: `from` is the cleanup control it was queued from
-   * (null: no control had focus). `undefined` for an explicit move, which is never rechecked.
-   */
-  let cleanupFocusFrom: string | null | undefined;
-  const askFocus = (id: string | null, from?: string | null) => { cleanupFocus = id; cleanupFocusFrom = id ? from : undefined; };
-  const controlId = (el: Element | null) => el?.closest<HTMLElement>('[data-testid]')?.dataset.testid ?? '';
-  /** The result object the last paint showed; a refresh expires only a result that was shown. */
-  let paintedResult: object | null = null;
-  let tidyReconcile = false;
-  let handoff: (Handoff & { from: FocusKey }) | null = null;
-  /** The hand-off's short notice, kept while focus stays on that heading (repaints rebuild the root). */
-  let handoffNote: { hook: string; notice: NonNullable<Handoff['notice']>; quiet?: boolean } | null = null;
+  const details = createPlanDetails({
+    surface: spec.surface,
+    service: current => guardedHost(current),
+    list: () => ({ read, health, identity, serial: listReads, refresh: gate.current }),
+    shown: () => spec.wantDetails(context()),
+    opened: () => spec.refreshDetails?.(context()) ?? [],
+    reading: () => ({ key: JSON.stringify(spec.reading?.(context()) ?? null), visit: continuity.current }),
+    adoptToken: (row, delegationToken) => { if (read) read = { ...read, plans: read.plans.map(n => n === row ? { ...n, delegationToken } : n) }; },
+    changed: () => bump(),
+  });
+  const documents = createPlanDocuments({ service: current => guardedHost(current), identity: () => identity, changed: () => bump() });
+  /** A shown plan whose detail or token refresh failed repaints so it is retried; one the reader left never does. */
+  const wantedDetailFailed = () => { const vc = context(); return !!vc.read && details.failed(spec.wantDetails(vc)); };
+  const activity = createPlanActivity({ service: current => guardedHost(current), repaint: () => { versions.ui++; schedule(); } });
+  const setup = createSetupStatus({
+    host, context: () => `${contextGeneration}|${cleanupContext()}`, changed: () => bump(),
+    acted: () => { resetCaches(); continuity.clear(); retry(); },
+  });
+  const cleanup = createPlanCleanup<U>({
+    view: spec, context: () => context(), host, service: current => guardedHost(current),
+    facts: () => ({ read, health, failure, current: readScope === scopeKey(currentScope()) }),
+    planContext: () => cleanupContext(), tidyContext: () => tidyContext(),
+    paint: kind => { if (kind === 'action') versions.ui++; else versions.data++; schedule(); },
+    retireList: () => gate.retire(),
+    settled: (keys, confirmed, returned) => {
+      gate.retire(); resetCaches(); forgetPlans(keys, confirmed, returned);
+      read = null; readScope = ''; readSig = ''; failure = null;
+    },
+    reload: () => retry(),
+    review: (target, listed) => digestIdentity({ sourceId: target.request.source, id: target.request.plan }, { storeId: target.request.storeId, binding: listed.binding }),
+    forgetReview: review => { if (digests) digests.forget(review); else void new CheckpointStore(host.storage, () => ctx?.features?.deviceStorage === true).forget(review); },
+  });
   let digests: DigestController | null = null;
   let returnSummary: ReturnSummaryController | null = null;
   let returnScopeFresh = false;
@@ -733,23 +499,11 @@ export function startView<U>(spec: ViewSpec<U>) {
   const digestIdentity = (p: Pick<PlanView, 'sourceId' | 'id'>, r: Pick<StoreRead, 'storeId' | 'binding'>): CheckpointIdentity => ({ integrationAccount: ctx?.connection?.account || null, storeId: r.storeId, binding: { sourceId: r.binding.sourceId, verified: r.binding.verified }, source: p.sourceId, plan: p.id });
   /** Scope the current read generation is for; context changes that keep it do not re-read. */
   let requestedScope = '';
-  type PreviewBinding = { selection: string; key: string; plan: PlanView };
-  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | 'copied' | 'failed'; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
-  let preview: Preview | null = null;
-  let previewGeneration = 0;
-  let previewScopeKey: string | null = null;
-  let previewSelection: string | null = null;
-  let previewFocus: { selection: string; hook: string; generation?: number } | null = null;
-  // A disabled replacement loses focus to body. Recover only that gap, and only
-  // while this frame still owns focus.
-  const canReturnCopyFocus = () => (document.hasFocus?.() ?? true) &&
-    (!document.activeElement || document.activeElement === document.body || (document.activeElement as HTMLElement).dataset?.testid === 'summary-copy');
-
   function previewBinding(vc: ViewContext<U>, p: PlanView): PreviewBinding | null {
     const target = spec.reading?.(vc);
     if (disposed || spec.surface === 'status' || !vc.read || !target || target.plan !== p.key || !vc.read.plans.includes(p)) return null;
     const selection = JSON.stringify([ctx?.connection?.account ?? '', identity, spec.surface, target.scope, p.sourceId, p.id]);
-    return { selection, key: JSON.stringify([selection, p.revision, p.cleanup?.revision ?? 0, cacheGeneration, vc.read.captureEnabled]), plan: p };
+    return { selection, key: JSON.stringify([selection, p.revision, p.cleanup?.revision ?? 0, details.generation, vc.read.captureEnabled]), plan: p };
   }
   function currentPreviewBinding(): PreviewBinding | null {
     if (!ctx || disposed) return null;
@@ -758,224 +512,32 @@ export function startView<U>(spec: ViewSpec<U>) {
     const p = target && vc.read?.plans.find((p) => p.key === target.plan);
     return p ? previewBinding(vc, p) : null;
   }
-  function freshPreview(binding: PreviewBinding, mode: SummaryMode, opener = 'plan-actions'): Preview {
-    const locale = language.snapshot().language;
-    return { binding, mode, opener, language: locale, generation: ++previewGeneration, text: null, message: APP_COPY[locale].loading, canRetry: false, canSummaryOnly: false, copying: false, copyState: 'idle' };
-  }
-  /** Synchronous retirement also covers two selection changes before the next paint. */
-  function reconcilePreview() {
-    let binding = currentPreviewBinding();
-    if ((binding?.selection ?? null) !== previewSelection) {
-      // An obsolete selected-plan read must not hold the next selection behind its queue,
-      // nor issue more continuation pages when a held reply is released.
-      if (previewSelection !== null) { retireParts(); binding = currentPreviewBinding(); }
-      previewSelection = binding?.selection ?? null;
-    }
-    if ((binding?.key ?? null) !== previewScopeKey) { previewScopeKey = binding?.key ?? null; previewGeneration++; }
-    if (!preview) return;
-    if (!binding || binding.selection !== preview.binding.selection) { preview = null; previewFocus = null; previewGeneration++; }
-    else if (binding.key !== preview.binding.key) preview = freshPreview(binding, preview.mode, preview.opener);
-  }
-  function matchesSnapshot(s: DetailSnapshot, p: PlanView) {
-    return !!read && s.identity.storeId === read.storeId && s.identity.binding.sourceId === read.binding.sourceId && s.identity.binding.verified === read.binding.verified && s.identity.sourceId === p.sourceId && s.identity.planId === p.id;
-  }
-  function preparePreview() {
-    reconcilePreview();
-    let bound = preview;
-    if (!bound) return;
-    const locale = language.snapshot().language;
-    if (bound.language !== locale) {
-      const r = bound.result;
-      const text = bound.summaryOnly && bound.historical && r && !r.ok ? formatSummaryOnly(bound.historical, r.cause, locale)
-        : r?.ok && r.snapshot && matchesSnapshot(r.snapshot, bound.binding.plan) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
-      const message = !r ? APP_COPY[locale].loading : !r.ok ? describeDetailFailure(r.cause, locale) : text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '';
-      preview = bound = { ...bound, language: locale, text, message, generation: ++previewGeneration, copying: false, copyState: 'idle' };
-    }
-    const p = bound.binding.plan;
-    const c = details.get(p.key);
-    if (!c?.result || c.captureEnabled !== read?.captureEnabled || c.result === bound.result || c.requested !== p.revision && c.revision !== p.revision) return;
-    const r = c.result;
-    // A complete read ahead of the list waits for the list, without another read per paint.
-    if (r.ok && (r.plan.revision !== p.revision || (r.plan.cleanup?.revision ?? 0) !== (p.cleanup?.revision ?? 0))) return;
-    if (currentPreviewBinding()?.key !== bound.binding.key) return;
-    // An explicit historical choice stays selectable through further background failures.
-    // User actions and binding changes create a fresh preview; a complete read replaces it.
-    if (bound.summaryOnly && !r.ok) return;
-    // Complete matching cached reads remain reusable; degraded snapshots cannot cross a
-    // retired reading generation (including leaving and returning to the same selection).
-    const historical = c.generation === cacheGeneration ? r.snapshot ?? c.historical : undefined;
-    const valid = historical && matchesSnapshot(historical, p) ? historical : undefined;
-    const text = r.ok && r.snapshot && matchesSnapshot(r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
-    const refreshed = { result: r, historical: valid, text, summaryOnly: false,
-      message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
-    // A same-binding poll may replace the detail (e.g. confirm its delegation token)
-    // without changing the Markdown. Keep the copy callback and selection's generation.
-    if (text !== null && text === bound.text) Object.assign(bound, refreshed);
-    else preview = { ...bound, ...refreshed, generation: ++previewGeneration, copying: false, copyState: 'idle' };
-  }
-  function summaryView(p: PlanView): SummaryView | null {
-    reconcilePreview();
-    const binding = previewBinding(context(), p);
-    if (!binding) return null;
-    const bound = preview;
-    const generation = previewGeneration;
-    const current = () => !disposed && generation === previewGeneration && currentPreviewBinding()?.key === binding.key;
-    const active = () => current() && !!bound && preview === bound;
-    const shown = bound?.binding.key === binding.key ? bound : null;
-    const text = shown?.text ?? null;
-    const copy = APP_COPY[language.snapshot().language];
-    const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
-    return {
-      preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
-      open: (mode, opener) => {
-        if (!current()) return false;
-        preview = freshPreview(binding, mode, opener); versions.ui++; schedule();
-        return true;
-      },
-      retire: () => {
-        if (!active()) return;
-        preview = null; previewGeneration++;
-      },
-      close: () => {
-        if (!active()) return;
-        previewFocus = { selection: binding.selection, hook: bound!.opener };
-        preview = null; previewGeneration++; versions.ui++; schedule();
-      },
-      retry: () => {
-        if (!active() || !bound!.canRetry) return;
-        // Reuse the existing detail queue; preserve only its validated historical summary.
-        preview = freshPreview(binding, bound!.mode, bound!.opener); loadDetails([p], true); versions.ui++; schedule(); retry();
-      },
-      summaryOnly: () => {
-        if (!active() || !bound!.canSummaryOnly || !bound!.historical || !bound!.result || bound!.result.ok || !matchesSnapshot(bound!.historical, p)) return;
-        preview = { ...bound!, generation: ++previewGeneration, text: formatSummaryOnly(bound!.historical, bound!.result.cause, bound!.language), summaryOnly: true, canSummaryOnly: false, copyState: 'idle' };
-        versions.ui++; schedule();
-      },
-      copy: () => {
-        // The user click authorizes exactly this immutable displayed string, never a later read.
-        if (!active() || text === null || bound!.copying) return;
-        bound!.copying = true; bound!.copyState = 'copying'; versions.ui++; schedule();
-        const finish = (success: boolean) => {
-          if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
-          bound!.copying = false;
-          bound!.copyState = success ? 'copied' : 'failed';
-          announceStatus(() => success ? copy.copied : copy.copyFailed, active);
-          if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
-          versions.ui++; schedule();
-        };
-        try {
-          const clipboard = globalThis.navigator?.clipboard;
-          if (!clipboard?.writeText) { finish(false); return; }
-          void clipboard.writeText(text).then(() => finish(true), () => finish(false));
-        } catch { finish(false); }
-      },
-    };
-  }
-  /**
-   * Task-reading state of the current reading identity (spec.reading). Replaced, never carried
-   * over, when the identity changes; cleared with the caches on authority resets and disposal.
-   */
-  /** `parked`/`parkedControl`: a task row or a task-view control whose focus waits at Tasks during a loading paint. */
-  type Reading = { key: string; plan: string; state: ReadingState; open: Map<string, boolean>; anchor: Anchor | null; parked: Logical | null; parkedControl: FocusKey | null; then: ((root: HTMLElement) => void)[];
-    positionId?: string; pagePositions?: Map<string, number>; documentPosition?: { key: string; top: number };
-  };
-  let reading: Reading | null = null;
-  /** The reading the current DOM was painted under: only its own paint is harvested. */
-  let paintedReading: Reading | null = null;
-  const clearReading = () => { deferredFocus = null; retireReadingUi(); reading = null; paintedReading = null; };
-  function readingView(): ReadingView | null {
-    const bound = reading;
-    if (!bound) return null;
-    const live = () => !disposed && reading === bound;
-    return {
-      ...bound.state,
-      current: () => (live() ? bound.state : null),
-      set: (patch, then) => {
-        if (!live()) return;
-        bound.state = { ...bound.state, ...patch };
-        if (then) bound.then.push(then);
-        versions.ui++; schedule();
-      },
-      remember: (patch) => { if (live()) bound.state = { ...bound.state, ...patch }; },
-    };
-  }
+  const previews = createSummaryPreview({
+    binding: p => p ? previewBinding(context(), p) : currentPreviewBinding(),
+    read: () => read,
+    language: () => language.snapshot().language,
+    settled: p => details.settled(p),
+    retireReads: () => retireParts(),
+    reload: p => { details.load([p], true); versions.ui++; schedule(); retry(); },
+    repaint: () => { versions.ui++; schedule(); },
+    announce: (text, current) => announceStatus(text, current),
+  });
   const memory = new RecentMemory<{ read: StoreRead; sig: string; health: HealthView; at: number }>(RECENT_SCOPES);
   // Authority of a remembered read: this frame's integration account and the service's store + binding.
   // (A frame document belongs to one host server; a runtime switch reloads the frame.)
   const memoryKey = (key: string) => `${ctx?.connection?.account ?? ''}|${identity}#${key}`;
 
-  type ActivityVisit = { key: string; revision: number; value: PlanActivityState };
-  let activity: ActivityVisit | null = null;
-  let activityClaimed = false;
-  function claimActivity(vc: ViewContext<U>, p: PlanView): PlanActivityView | null {
-    const target = spec.reading?.(vc), r = vc.read;
-    if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
-    const request = { storeId: r.storeId, binding: r.binding, source: p.sourceId, plan: p.id, cleanupRev: p.cleanup?.revision ?? 0 };
-    const key = JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, p.key, request.cleanupRev]);
-    if (activity?.key !== key) activity = { key, revision: p.revision, value: { state: 'closed' } };
-    const visit = activity;
-    visit.revision = p.revision;
-    activityClaimed = true;
-    const live = () => !disposed && activity === visit && document.visibilityState !== 'hidden';
-    const repaint = () => { versions.ui++; schedule(); };
-    return { value: visit.value, act: action => {
-      if (!live()) return;
-      const state = visit.value;
-      if (action === 'close') { visit.value = { state: 'closed' }; repaint(); return; }
-      let through: number, pin: number;
-      if (state.state === 'closed') {
-        if (action !== 'open') return;
-        through = pin = visit.revision;
-      } else {
-        pin = state.pin;
-        if (action === 'retry' && state.state === 'failure') through = state.through;
-        else if (action === 'older' && state.state === 'ready' && state.nextThrough !== null) through = state.nextThrough;
-        else if (action === 'newer' && state.state === 'ready' && state.through < pin) through = Math.min(pin, state.through + LIMITS.pageSize);
-        else return;
-      }
-      const pending = visit.value = { state: 'loading', pin, through };
-      const current = () => live() && visit.value === pending;
-      repaint();
-      void readPlanActivity(guardedHost(current), { ...request, through } satisfies PlanActivityRequest).then(result => {
-        if (!current()) return;
-        visit.value = result.ok ? { state: 'ready', pin, through, rows: result.rows, nextThrough: result.nextThrough }
-          : { state: 'failure', pin, through };
-        repaint();
-      });
-    } };
-  }
-
   const bump = () => { versions.data++; schedule(); };
+  /** The selection the part reads belong to changed or lost its authority: nothing in flight may land. */
   const retireParts = () => {
-    activity = null;
-    cacheGeneration++; detailQueue = Promise.resolve();
-    if (preview) preview = freshPreview(preview.binding, preview.mode, preview.opener);
-    for (const [key, value] of details) if (value.value.state === 'loading') details.delete(key); else if (value.refreshing) details.set(key, { ...value, refreshing: undefined });
-    for (const cache of [documents, histories]) cache.deleteWhere(entry => entry.value.state === 'loading');
+    activity.retire();
+    details.retire(); documents.retire();
+    previews.renew();
   };
   const resetCaches = (sameReturnVisit = false) => {
-    cancellation?.retire(); retireParts(); details.clear(); confirmedTokens.clear(); documents.clear(); histories.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
+    cancellation?.retire(); retireParts(); details.clear(); documents.clear(); memory.clear(); runs?.retire(); inbox?.retire('reset');
     if (!sameReturnVisit) retireReturnSummary();
     spec.retire?.('reset');
-  };
-  /**
-   * Hide boundary: in-flight detail reads are retired, so a held reply released while hidden
-   * issues no continuation page and paints nothing; becoming visible reads them again. Completed
-   * details (and their timing anchors) stay cached.
-   */
-  let detailsDeferred = false;
-  const retireHiddenDetails = () => {
-    for (const [key, value] of details) {
-      if (value.value.state === 'loading') { details.delete(key); detailsDeferred = true; }
-      else if (value.refreshing) { details.set(key, { ...value, refreshing: undefined }); detailsDeferred = true; }
-    }
-    if (detailsDeferred) detailQueue = Promise.resolve();
-  };
-  /** Without cleanup support a count or confirmation must not return with it; a finished result stays (its actions need support). */
-  const retirePendingTidy = (h: { planCleanup?: 1 }) => {
-    if (h.planCleanup === 1 || !cleanup.tidy || cleanup.tidy.result || cleanupBusy) return;
-    // The old callbacks die with the state; the repaint is background data, never an explicit UI action.
-    cleanup.tidy.scan?.cancel(); cleanup = { ...cleanup, tidy: undefined }; versions.data++;
   };
   /**
    * `confirmed`: plans a cleanup receipt took out of view, each with the cleanup generation the receipt returned;
@@ -983,7 +545,7 @@ export function startView<U>(spec: ViewSpec<U>) {
    */
   /** Callers choose how the change repaints: an explicit action or refresh bumps `versions.ui`, a run's own end `versions.data`. */
   const forgetPlans = (keys: Set<string>, confirmed?: ReadonlyMap<string, number>, returned?: ReadonlySet<string>) => {
-    if (reading && keys.has(reading.plan)) clearReading();
+    if (continuity.current && keys.has(continuity.current.plan)) continuity.clear();
     if (keys.size && spec.forgetPlans) ui = { ...ui, ...spec.forgetPlans(keys, ui, context(), confirmed, returned) };
   };
 
@@ -1027,7 +589,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (sig !== liveSig) {
       liveSig = sig; versions.live++;
       if (ctx && sessionAction() && scopeMoved()) {
-        contextGeneration++; versions.ctx++; clearReading(); spec.onContext?.(context()); retry();
+        contextGeneration++; versions.ctx++; continuity.clear(); spec.onContext?.(context()); retry();
       }
       schedule();
     }
@@ -1085,15 +647,15 @@ export function startView<U>(spec: ViewSpec<U>) {
     return true;
   }
   function applyUi(patch: Partial<U>) {
-    if (!cleanupBusy && cleanup.tidy?.result && Object.keys(patch).length) cleanup = initialCleanup();
+    if (Object.keys(patch).length) cleanup.dismissResult();
     const next = { ...ui, ...patch }; spec.beforeUiChange?.(ui, next);
     ui = next; versions.ui++; schedule();
     cancellation?.sync();
     // Retire synchronously, including while busy: away → back before a paint or
     // receipt must never revive the captured state object used by current().
-    if (cleanup.tidy && cleanup.tidy.context !== tidyContext()) cleanup = { ...initialCleanup(), pending: cleanupBusy };
+    cleanup.reconcileScope();
     if (scopeMoved()) retry();
-    reconcilePreview();
+    previews.reconcile();
     reconcileParts();
   }
   let partsKey: string | null = null;
@@ -1106,12 +668,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     partsKey = key;
     if (before !== null || key !== null) retireParts();
   }
-  /** Bounded part caches (board search): entries of other plans are dropped; in-flight ones cannot return (identity guard). */
-  function retainParts(keep: ReadonlySet<string>) {
-    for (const k of details.keys()) if (!keep.has(k)) details.delete(k);
-    for (const cache of [documents, histories]) cache.deleteWhere((_, key) => !keep.has(key));
-  }
-
   type InboxRetry = { generation: number; finish?: (ok: boolean | null) => void };
   let activeInboxRefresh: InboxRetry | null = null, queuedInboxRetry: InboxRetry | null = null;
   const gate = new RefreshGate(async generation => {
@@ -1131,20 +687,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
     if (item.kind === 'mention') {
-      if (mentionDetail) return;
-      const address = item;
-      const own = () => generation === gate.current && item === address && !disposed;
-      const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
-      if (own()) { mentionDetail = result; bump(); }
+      await refreshMention(item, generation);
       return;
     }
     // The sequence owns one final invalidation/re-read, never one per plan.
-    if (cleanupBusy && cleanup.tidy) { plan(REFRESH_MS); return; }
-    if (cleanup.tidy?.result) {
-      if (tidyReconcile) tidyReconcile = false;
-      // A result expires only once it has been shown: a hold that outlasts this refresh must not lose it.
-      else if (cleanup.tidy.result === paintedResult) { cleanup = initialCleanup(); versions.ui++; schedule(); }
-    }
+    if (cleanup.running) { plan(REFRESH_MS); return; }
+    cleanup.expireResult();
     language.refresh();
     void deviceView?.refresh(ctx.features?.deviceStorage === true);
     const scope = currentScope();
@@ -1181,12 +729,12 @@ export function startView<U>(spec: ViewSpec<U>) {
         listReads++;
         if (cancellation?.afterRefresh()) versions.data++;
         if (!captureChanged) {
-          if (result.relations) adoptSearchRelations(result.relations);
-          refreshDetails(generation, false);
+          if (result.relations) details.adoptRelations(result.relations);
+          details.refreshHeads(generation, false);
         }
-        if (failure || [...details.values()].some((d) => d.value.state === 'error')) versions.data++;
+        if (failure || wantedDetailFailed()) versions.data++;
         // Same setup recheck as a list refresh: a pending reload notice clears once the service observes it.
-        if (setupRefreshDue()) loadSetup();
+        setup.refresh();
         failure = null; lastGoodAt = Date.now();
         refreshQuietClock();
         if (ctx) spec.refreshed?.(context());
@@ -1204,7 +752,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     const listHost = guardedHost(() => generation === gate.current);
     let result = await readList({ ...listHost, serviceRequest: (request) => request.path === '/v1/setup'
-      ? trackSetup(setupReads, setupActions, () => listHost.serviceRequest(request))
+      ? setup.trackRead(() => listHost.serviceRequest(request))
       : listHost.serviceRequest(request) }, scope, MAX_LIST_PAGES, spec.needsYou ? { demand: spec.needsYou, mono: () => performance.now() } : undefined, asksIntent);
     if (disposed || generation !== gate.current) return; // a retired context owns nothing
     if (item.kind === 'target' && scope && result.ok) {
@@ -1213,14 +761,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     // Action reads never retain old data as an alternative to denied/incomplete context.
     if (item.kind !== 'ordinary' && !result.ok) {
-      resetCaches(); clearReading(); read = null; readScope = ''; readSig = ''; lastGoodAt = null;
+      resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; lastGoodAt = null;
     }
     if (result.ok && !result.health.ready && read) {
       // The service no longer finds its setup, but this frame showed data from it: keep that
       // data visibly stale instead of replacing it with a setup form.
-      if (health?.ready !== false) { setup = null; loadSetup(); }
+      if (health?.ready !== false) { setup.clear(); setup.load(); }
       health = result.health;
-      retirePendingTidy(health);
+      if (cleanup.supportChanged(health)) versions.data++;
       if (failure?.kind !== 'setup-lost') versions.data++;
       failure = { kind: 'setup-lost', code: result.health.diagnostics.join(',') || 'not-ready', message: 'The progress service reports that it is not set up.' };
       schedule();
@@ -1230,16 +778,16 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (result.ok) {
       const nextHealth = result.health;
       let authorityChanged = false;
-      if (health && health.ready !== nextHealth.ready) { setup = null; setupSerial++; }
+      if (health && health.ready !== nextHealth.ready) setup.retire();
       const nextRead = result.read;
       if (nextRead) {
         const nextIdentity = `${nextRead.storeId}|${nextRead.binding.sourceId ?? ''}|${nextRead.binding.verified}`;
         // Initial adoption is a context transition too: consumers must learn the identity
         // before a user choice, not discover it on the next host-session switch.
         authorityChanged = nextIdentity !== identity;
-        if (authorityChanged) { setup = null; setupSerial++; }
+        if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); clearReading(); openspec?.retire(); observeSwitch(); cleanup = initialCleanup(); handoff = null; handoffNote = null; live.restart(); }
+        if (identity && authorityChanged) { ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); openspec?.retire(); cleanup.reset(); handoffs.cancel(); live.restart(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -1265,10 +813,10 @@ export function startView<U>(spec: ViewSpec<U>) {
         if (spec.surface !== 'status' && health?.planRelations !== nextHealth.planRelations && details.size) {
           // The same store can reconnect through a different service version. Never
           // retain facts negotiated with the previous capability.
-          retireParts(); details.clear();
+          retireParts(); details.clearDetails();
         }
         readSig = sig; read = nextRead; readScope = key; health = nextHealth; versions.data++;
-        retirePendingTidy(health);
+        if (cleanup.supportChanged(health)) versions.data++;
       }
       // A failed detail is retried once per successful list refresh (poll or Try again), never per paint.
       listReads++;
@@ -1278,15 +826,15 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (spec.surface !== 'page' && returnScopeFresh !== returnFresh) versions.data++;
       returnScopeFresh = returnFresh;
       if (cancellation?.afterRefresh()) versions.data++;
-      refreshDetails(generation);
+      details.refreshHeads(generation);
       // A failed waiting-delegation refresh is retried on the same terms.
-      if ([...details.values()].some((d) => d.value.state === 'error' || d.tokenRead !== undefined)) versions.data++;
+      if (wantedDetailFailed()) versions.data++;
       // Only a complete, current-generation list read for a real scope is remembered.
       // Turn observations are evidence for this reply only: a remembered scope never repaints one.
       if (scope && nextRead && identity) { const kept = withoutTurnObservations(nextRead); memory.set(memoryKey(key), { read: kept, sig: kept === nextRead ? sig : JSON.stringify([key, nextHealth, kept]), health: nextHealth, at: Date.now() }); }
       // Setup status (reload-required, capture off) is shown on every surface. A pending reload is
       // re-read each refresh so the notice clears once the service observes the loaded companion.
-      if (setupRefreshDue()) loadSetup();
+      setup.refresh();
       failure = null;
       lastGoodAt = Date.now();
       refreshQuietClock();
@@ -1304,11 +852,43 @@ export function startView<U>(spec: ViewSpec<U>) {
           // The signature of the list read no longer describes this health: an equal later read must still replace it.
           if (next !== health) { health = next; readSig = ''; versions.data++; }
         }
-        retirePendingTidy(result.health);
+        if (cleanup.supportChanged(result.health)) versions.data++;
       }
     }
     schedule();
     plan(failure ? RETRY_MS : REFRESH_MS);
+  }
+
+  /**
+   * A mentioned plan on the frame's own cadence. A loaded one re-reads only its head and the whole detail when
+   * that head moved; a failure is retried like any other read. A transient failure keeps the loaded reading, marked
+   * out of date; a citation the service no longer knows withdraws it.
+   */
+  async function refreshMention(address: MentionItem, generation: number) {
+    if (document.visibilityState === 'hidden') return; // becoming visible reads it
+    const own = () => generation === gate.current && item === address && !disposed && document.visibilityState !== 'hidden';
+    const shown = mentionDetail?.ok ? mentionDetail : null;
+    /** `stale`: why the loaded reading could not be refreshed. */
+    const settle = (next: DetailResult, stale: ReadFailure | null = null) => {
+      const same = next === mentionDetail || !next.ok && mentionDetail?.ok === false && next.failure.kind === mentionDetail.failure.kind;
+      if (!same || stale?.kind !== failure?.kind) versions.data++;
+      mentionDetail = next; failure = stale;
+      if (next.ok && !stale) lastGoodAt = Date.now();
+      schedule(); plan(next.ok && !stale ? REFRESH_MS : RETRY_MS);
+    };
+    if (shown) {
+      const head = await readPlanHead(guardedHost(own), shown.plan, false, true, true, address);
+      if (!own()) return;
+      if (!head.ok && head.failure.kind !== 'not-found') { settle(shown, head.failure); return; }
+      if (head.ok && sameMentionHead(shown, head)) {
+        settle(withFreshRelations(shown, { key: head.plan.key, revision: head.plan.revision, cleanupRev: head.plan.cleanup?.revision ?? 0, value: head.relations ?? null }));
+        return;
+      }
+    }
+    const result = await readDetail(guardedHost(own), address, undefined, undefined, false, false, true);
+    if (!own()) return;
+    if (!result.ok && shown && result.failure.kind !== 'not-found') settle(shown, result.failure);
+    else settle(result);
   }
 
   function plan(ms: number) {
@@ -1335,7 +915,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   const pinContext = (vc: ViewContext<U>) => JSON.stringify([contextGeneration, cleanupContext(), vc.quiet.hide, spec.reading?.(vc)?.scope]);
   const cancellation = spec.surface === 'status' ? null : new PlanUserCancel({
     pin: () => {
-      if (disposed || !ctx || failure || document.visibilityState === 'hidden' || cleanupBusy) return null;
+      if (disposed || !ctx || failure || document.visibilityState === 'hidden' || cleanup.busy) return null;
       const vc = context();
       const candidate = spec.cancelCandidate ? spec.cancelCandidate(vc) : spec.actionPlan?.(vc) ?? null;
       return cancelPin(pinContext(vc), vc.health, vc.read, candidate);
@@ -1345,428 +925,25 @@ export function startView<U>(spec: ViewSpec<U>) {
     refreshSerial: () => listReads,
     changed: focus => {
       if (disposed) return;
-      if (focus) askFocus(focus === 'keep' ? 'plan-cancel-keep' : 'more-trigger');
+      if (focus) cleanup.askFocus(focus === 'keep' ? 'plan-cancel-keep' : 'more-trigger');
       versions.ui++; schedule();
     },
     settled: result => {
       void host.toast({ kind: result === 'success' ? 'success' : 'error', message: cancelCopy(language.snapshot().language)[result] }).catch(() => {});
       if (result !== 'success') return;
-      gate.retire(); resetCaches(); clearReading();
+      gate.retire(); resetCaches(); continuity.clear();
       read = null; readScope = ''; readSig = ''; failure = null;
       versions.data++; schedule(); retry();
     },
   });
   // Board bulk actions follow its own filters, not host-session notifications.
   const tidyContext = () => JSON.stringify([ctx?.connection?.account ?? '', identity, spec.surface === 'page' ? null : session?.id ?? null, scopeKey(currentScope()), spec.tidyScope?.(context())]);
-  /** A captured target as a plan to re-validate: identity, revision and the placement facts the per-target check needs. */
-  const remainingPlan = (t: CleanupTarget, vc: ViewContext<U>): CleanupPlan => ({
-    key: t.key, title: t.title, lifecycle: t.lifecycle, sourceId: t.request.source, id: t.request.plan, revision: t.request.rev,
-    ...(t.reportedAt === undefined ? {} : { reportedAt: t.reportedAt }),
-    ...(t.where ? { ownerSessionId: t.where.owner, directory: t.where.directory } : {}),
-    ...(spec.tidyArchived?.(vc) ? { cleanup: { state: 'archived' as const, revision: t.request.cleanupRev } } : {}),
-  });
-  /**
-   * `remaining`: Try again after a stopped or partial run recounts only those plans (current revision and
-   * eligibility, the scope displayed now), never the whole scope or plans that began matching since.
-   */
-  function requestTidy(remaining?: CleanupTarget[]) {
-    if (cleanupBusy || failure || !read || readScope !== scopeKey(currentScope()) || health?.planCleanup !== 1) return;
-    if (spec.bulkCleanupAvailable?.(context()) === false) return;
-    cleanup.tidy?.scan?.cancel();
-    // A shown result no longer pins the scope: this request is bound to the scope displayed now.
-    if (cleanup.tidy?.result) cleanup = initialCleanup();
-    const vc = context(), key = tidyContext();
-    const keys = remaining && new Set(remaining.map(t => t.key));
-    const scan = (keys
-      ? spec.tidyScan?.(vc, key, p => keys.has(p.key), false, remaining!.map(t => remainingPlan(t, vc)))
-      : spec.tidyScan?.(vc, key)) ?? undefined;
-    const listed = (spec.tidyPlans?.(vc) ?? []).filter(p => !keys || keys.has(p.key));
-    // A list read in several pages cannot show that no plan crossed a boundary. A recount that found every
-    // plan it names is exact; one that did not cannot tell a plan that left from one that was missed.
-    const unverified = !!read.multiPage && (!remaining || listed.length < remaining.length);
-    const confirmation = scan ? undefined : { ...tidyConfirmation(listed, read.storeId, key, spec.tidyArchived?.(vc), unverified), matching: spec.tidyMatching?.(vc) };
-    cleanup = { ...initialCleanup(), tidy: { context: key, confirmation, scan, ...(remaining ? { recount: remaining } : {}) } };
-    askFocus('tidy-cancel'); versions.ui++; schedule();
-    if (scan) void moreTidy();
+  function sameMentionHead(shown: Extract<DetailResult, { ok: true }>, head: Extract<PlanHeadResult, { ok: true }>) {
+    const { envelope, plan: p } = head, at = shown.snapshot?.identity;
+    return p.revision === shown.plan.revision && (p.cleanup?.revision ?? 0) === (shown.plan.cleanup?.revision ?? 0) &&
+      (!at || at.storeId === envelope.storeId && at.binding.sourceId === envelope.binding.sourceId && at.binding.verified === envelope.binding.verified && shown.snapshot!.captureEnabled === envelope.captureEnabled) &&
+      !!shown.sourceVerified === envelope.sources.some(s => s.id === p.sourceId && s.verified);
   }
-  function requestSelection(action: 'archive' | 'restore' | 'delete', selection: SelectionRequest) {
-    if (spec.surface !== 'page' || cleanupBusy || failure || !read || readScope !== scopeKey(currentScope()) || health?.planCleanup !== 1) return;
-    const vc = context();
-    if (spec.bulkCleanupAvailable?.(vc) === false) return;
-    if (selection.scope !== undefined && spec.selectionScope?.(vc) !== selection.scope) return;
-    cleanup.tidy?.scan?.cancel();
-    if (cleanup.tidy?.result) cleanup = initialCleanup();
-    const key = tidyContext();
-    // A named selection validates its own plans; only Select all walks the scope.
-    const scan = spec.tidyScan?.(vc, key, selection.includes, action === 'restore' || health.planCleanupActive === 1, selection.all ? undefined : selection.plans) ?? undefined;
-    const latest = new Map(read.plans.map(p => [p.key, p]));
-    // A complete list is the displayed one: a plan that has since moved out of scope is not offered.
-    const shown = spec.tidyPlans ? new Set(spec.tidyPlans(vc).map(p => p.key)) : null;
-    const found = selection.plans.filter(p => latest.has(p.key) && (!shown || shown.has(p.key))).map(p => latest.get(p.key)!);
-    // Rows chosen one by one name their plans and are exact; Select all is a census of the loaded list, and a
-    // recount is exact only when it found every plan it names (see requestTidy).
-    const unverified = !!read.multiPage && (selection.all || (!!selection.recount && found.length < selection.plans.length));
-    const confirmation = scan ? undefined : selectionConfirmation(found, read.storeId, key,
-      !!spec.tidyArchived?.(vc), action, health.planCleanupActive === 1, unverified);
-    cleanup = { ...initialCleanup(), tidy: { context: key, selection: action, selectionRequest: selection, opener: `selection-${action}`, confirmation, scan } };
-    askFocus('tidy-cancel'); versions.ui++; schedule();
-    if (scan) void moreTidy();
-  }
-  async function moreTidy() {
-    const state = cleanup.tidy;
-    if (!state?.scan || state.counting || cleanupBusy) return;
-    const current = () => !disposed && cleanup.tidy === state && state.context === tidyContext();
-    state.counting = true; state.confirmation = undefined; versions.ui++; schedule();
-    try {
-      const confirmation = await state.scan.more(current);
-      if (!current()) return;
-      if (confirmation) state.confirmation = state.selection ? selectionTargets(confirmation, state.selection, health?.planCleanupActive === 1) : confirmation;
-    } catch {
-      if (!current()) return;
-      state.scan.cancel(); state.countFailed = true;
-    } finally {
-      if (current()) {
-        state.counting = false;
-        // Cancel took focus when the panel opened; keep it only if the panel still owns focus or lost it.
-        // The move belongs to the control that has focus now, and is decided again when it is applied.
-        const at = document.activeElement;
-        if (!at || at === document.body) askFocus('tidy-cancel', null);
-        else if (at.closest('[data-testid="tidy-actions"]')) askFocus('tidy-cancel', controlId(at));
-        // A count that finishes by itself is background data: it waits for a held control or an open picker.
-        versions.data++; schedule();
-      }
-    }
-  }
-  function cancelTidy() {
-    if (cleanupBusy) return;
-    cleanup.tidy?.scan?.cancel();
-    askFocus(cleanup.tidy?.opener ?? 'plans-trigger'); cleanup = initialCleanup(); versions.ui++; schedule();
-  }
-  let tidyStopped = false;
-  function deleteTidy() {
-    const state = cleanup.tidy;
-    if (cleanupBusy || !state?.confirmation || state.context !== tidyContext()) return;
-    state.confirmation = { ...state.confirmation, deleting: true };
-    askFocus('tidy-cancel'); versions.ui++; schedule();
-  }
-  async function executeTidy(undo: boolean, deleting = false) {
-    const state = cleanup.tidy;
-    if (cleanupBusy || !state || state.context !== tidyContext() || failure || health?.planCleanup !== 1) return;
-    if (undo && state.result?.action !== 'archive' && state.result?.action !== 'restore') return;
-    const targets = undo ? state.result?.action === 'archive' ? state.result.succeeded : state.result?.remaining ?? [] : state.confirmation?.targets ?? [];
-    if (!targets.length) return;
-    if (!undo && (deleting !== !!state.confirmation?.deleting || !deleting && state.confirmation?.archived && !state.selection)) return;
-    const action = undo ? 'restore' : deleting ? 'delete' : state.selection === 'restore' ? 'restore' : 'archive';
-    const deleted = new Map<string, CheckpointIdentity>();
-    if (action === 'delete' && read) for (const target of targets) {
-      deleted.set(target.key, digestIdentity({ sourceId: target.request.source, id: target.request.plan }, { storeId: target.request.storeId, binding: read.binding }));
-    }
-    tidyStopped = false;
-    const current = () => !tidyStopped && !disposed && cleanup.tidy === state && state.context === tidyContext() && health?.planCleanup === 1;
-    state.scan?.cancel(); state.confirmation = undefined;
-    state.progress = { action, done: 0, total: targets.length };
-    askFocus('tidy-stop');
-    const token = claimCleanup();
-    cleanup = { ...cleanup, pending: true }; versions.ui++; gate.retire(); schedule();
-    const result = await runTidy(guardedHost(current), action, targets, current, (done, total, confirmed) => {
-      const checkpoint = confirmed && deleted.get(confirmed.key);
-      if (checkpoint) { if (digests) digests.forget(checkpoint); else void new CheckpointStore(host.storage, () => ctx?.features?.deviceStorage === true).forget(checkpoint); }
-      if (cleanup.tidy === state && state.context === tidyContext()) { state.progress = { action, done, total }; versions.data++; schedule(); }
-    }, !!state.selection && (action === 'restore' || health?.planCleanupActive === 1) || undo,
-    // Undo restores exactly the receipts; everything else must still be in the displayed scope when sent.
-    undo || !spec.tidyMember ? undefined : t => spec.tidyMember!(context(), t));
-    const mine = releaseCleanup(token);
-    if (disposed) return;
-    // An observed account, store or binding change released the busy state and dropped this run's panel:
-    // what is shown now belongs to a board this run never saw, so nothing of it is touched, also after a
-    // switch away and back (its Delete receipts already retired their review markers above).
-    if (!mine) return;
-    const same = cleanup.tidy === state && state.context === tidyContext();
-    if (same && document.activeElement?.closest('[data-testid="tidy-stop"]')) askFocus('plans-trigger', 'tidy-stop');
-    // Reconcile once, including uncertain requests; never retry a refused plan automatically.
-    const receipts = new Map(result.succeeded.map(t => [t.key, t.request.cleanupRev] as const));
-    // Undo of an archive puts plans back in view; every other successful receipt takes them out.
-    const back = undo && (state.result?.action === 'archive' || !!state.result?.returned);
-    gate.retire(); resetCaches(); forgetPlans(new Set(targets.map(t => t.key)), back ? undefined : receipts, back ? new Set(receipts.keys()) : undefined);
-    read = null; readScope = ''; readSig = ''; failure = null;
-    cleanup = { ...initialCleanup(), tidy: same ? { context: state.context, result: back ? { ...result, returned: true } : result, selection: state.selection, selectionRequest: state.selectionRequest, opener: state.opener } : undefined };
-    tidyReconcile = same;
-    // The end of a run is background data: the result line and the selection changes wait for a held control or an open picker.
-    versions.data++; schedule(); retry();
-  }
-  function validTarget(target: CleanupTarget) {
-    return !disposed && !failure && health?.planCleanup === 1 && cleanupMatches(target, spec.actionPlan?.(context()) ?? null, read?.storeId, cleanupContext());
-  }
-  function cancelCleanup() {
-    if (cleanupBusy) return;
-    cleanup = initialCleanup(); askFocus('cleanup-delete'); versions.ui++; schedule();
-  }
-  function requestDelete(plan: PlanView) {
-    if (cleanupBusy || !read || !cleanupEligible('delete', plan)) return;
-    if (!cleanupClosed(plan) && health?.planCleanupActive !== 1) return;
-    const target = cleanupTarget(plan, read.storeId, cleanupContext());
-    if (!validTarget(target)) return;
-    cleanup = { ...initialCleanup(), target }; askFocus('cleanup-cancel'); versions.ui++; schedule();
-  }
-  async function runCleanup(action: CleanupAction, target: CleanupTarget) {
-    if (cleanupBusy || !validTarget(target)) { if (!cleanupBusy) cancelCleanup(); return; }
-    const selected = spec.actionPlan?.(context());
-    if (!selected || !cleanupEligible(action, selected)) return;
-    const deleted = action === 'delete' && read ? digestIdentity({ sourceId: target.request.source, id: target.request.plan }, { storeId: target.request.storeId, binding: read.binding }) : null;
-    const token = claimCleanup();
-    cleanup = { ...cleanup, pending: true, message: null }; versions.ui++; schedule();
-    const result = await cleanupCall(host, action, { ...target.request,
-      ...(!cleanupClosed(target) && action === 'delete' && health?.planCleanupActive === 1 ? { active: true as const } : {}) });
-    const mine = releaseCleanup(token);
-    // A confirmed deletion is authoritative for its captured context: retire its review markers.
-    if (result.ok && deleted) { if (digests) digests.forget(deleted); else void new CheckpointStore(host.storage, () => ctx?.features?.deviceStorage === true).forget(deleted); }
-    if (disposed) return;
-    // An observed switch already released the busy state and reset the panel; a newer request owns both now.
-    if (!mine) return;
-    const sameContext = target.context === cleanupContext();
-    // Also reconcile ambiguous failures. Never replay an action automatically or retain
-    // pre-action data as a fresh success; every part/list reply from before this is retired.
-    gate.retire(); resetCaches(); forgetPlans(new Set([target.key]), new Map(result.ok ? [[target.key, result.cleanup.revision] as const] : []));
-    read = null; readScope = ''; readSig = ''; failure = null;
-    cleanup = { ...initialCleanup(), error: !result.ok, message: sameContext ? (result.ok ? { kind: action } : { kind: 'error', code: result.failure.code }) : null };
-    askFocus(result.ok ? 'cleanup-notice' : 'cleanup-error'); versions.ui++; versions.data++; schedule(); retry();
-  }
-
-  const headReads = new Map<string, { reading: string; queued: boolean; current: () => boolean }>();
-  /**
-   * The overlay token a first-page head last confirmed for an open plan (Waiting delegation notes). The service puts
-   * `delegationToken` on the list only, so a full detail read stores a plan without one and the next head would
-   * "adopt" the same token and repaint an unchanged frame. A detail whose overlay carries exactly the token this
-   * identity's head already confirmed at the same revision matches that head, so it is stored with it. A token no head
-   * has confirmed (the first read of a plan, or a new declaration) is stored without one until a head confirms it.
-   */
-  const confirmedTokens = new Map<string, { identity: string; revision: number; cleanup: number; token: string }>();
-  const withConfirmedToken = (key: string, result: DetailResult): DetailResult => {
-    const confirmed = confirmedTokens.get(key), token = result.ok ? result.detail.intent?.token : undefined;
-    return result.ok && confirmed && token != null && confirmed.identity === identity && confirmed.token === token && confirmed.revision === result.detail.revision &&
-      confirmed.cleanup === (result.plan.cleanup?.revision ?? 0) && result.plan.delegationToken !== token ? { ...result, plan: { ...result.plan, delegationToken: token } } : result;
-  };
-  const wantsRelations = () => spec.surface !== 'status' && health?.planRelations === 1;
-  const headPlans = (relations: boolean) => {
-    const vc = context();
-    const selected = spec.refreshDetails?.(vc) ?? [];
-    if (!relations) return selected;
-    return [...new Map([...selected, ...spec.wantDetails(vc).filter(p => details.get(p.key)?.value.state === 'ready')].map(p => [p.key, p])).values()];
-  };
-  function refreshDetails(refresh: number, relations = wantsRelations()) {
-    if (!read || document.visibilityState === 'hidden' || !spec.refreshDetails && !relations) return;
-    const generation = cacheGeneration, id = identity;
-    for (const p of headPlans(relations)) {
-      // A plan key alone cannot distinguish leaving and reopening the same inbox task.
-      const readingKey = () => JSON.stringify(spec.reading?.(context()) ?? null);
-      const key = readingKey(), bound = reading;
-      const current = () => !disposed && refresh === gate.current && generation === cacheGeneration && id === identity && readingKey() === key && (!bound || reading === bound) && document.visibilityState !== 'hidden' && headPlans(relations).some(n => n.key === p.key);
-      const previous = headReads.get(p.key);
-      if (previous?.reading === key && previous.current()) { previous.queued = true; continue; }
-      const pending = { reading: key, queued: false, current };
-      const before = details.get(p.key);
-      headReads.set(p.key, pending);
-      const intent = delegationVersion(asksIntent, health);
-      void readPlanHead({
-        ...guardedHost(current),
-        // Preserve the coalesced poll. A busy head it already overtook must
-        // not spend another request ahead of it. Ordinary successes still
-        // use the existing result checks below.
-        canRetryRead: () => !pending.queued,
-      }, p, intent, true, relations).then(result => {
-        if (!current() || headReads.get(p.key) !== pending || relations && pending.queued) return;
-        const cached = details.get(p.key);
-        const sameIdentity = result.ok && result.envelope.storeId === read?.storeId && result.envelope.binding.sourceId === read.binding.sourceId && result.envelope.binding.verified === read.binding.verified;
-        if (result.ok && sameIdentity) {
-          // A queued poll is demand for another read, not evidence this success is stale.
-          // Never roll back newer detail (or revive a failure that overtook this head).
-          if (cached && (result.plan.revision < Math.max(cached.revision, cached.requested) ||
-            (cached !== before && cached.value.state === 'error') ||
-            (result.plan.cleanup?.revision ?? 0) < Math.max(cached.cleanup, cached.requestedCleanup))) return;
-          // Every current head that asks for the overlay is the latest word on this plan's token, whatever it
-          // does to the cached detail below: remember it (or forget it when the overlay is gone) before any early return.
-          if (intent) {
-            const headToken = result.plan.delegationToken;
-            if (headToken != null) confirmedTokens.set(p.key, { identity, revision: result.plan.revision, cleanup: result.plan.cleanup?.revision ?? 0, token: headToken });
-            else confirmedTokens.delete(p.key);
-          }
-          // At the same revision, a head can still retire a declaration. Search polls do not
-          // refresh the list token. Adopt only the overlay, never the head's partial task page;
-          // keep complete detail/timing, and never overwrite a detail read that overtook us.
-          if ((intent || relations) && cached?.value.state === 'ready' && cached.result?.ok &&
-            result.plan.revision === cached.revision && (result.plan.cleanup?.revision ?? 0) === cached.cleanup) {
-            if (cached !== before || cached.refreshing) {
-              // That detail may have been stored under a token this head has since replaced (it landed after this head was
-              // sent). Never leave it showing as current: drop the stored token so it reads stale until a head matches it.
-              const stored = cached.result.plan.delegationToken;
-              if (intent && stored != null && stored !== result.plan.delegationToken) {
-                cached.result = { ...cached.result, plan: { ...cached.result.plan, delegationToken: undefined } };
-                bump();
-              }
-              return;
-            }
-            const token = intent ? result.plan.delegationToken : cached.result.plan.delegationToken;
-            const listed = read?.plans.find(n => n.key === p.key && n.revision === cached.revision && (n.cleanup?.revision ?? 0) === cached.cleanup);
-            if (read && listed && listed.delegationToken !== token) {
-              read = { ...read, plans: read.plans.map(n => n === listed ? { ...n, delegationToken: token } : n) };
-            }
-            const previousRelations = cached.value.value.relations;
-            const nextRelations = relations ? checkedRelations(result.relations ?? null, cached.value.value.items) : previousRelations;
-            const sameOverlay = !intent || JSON.stringify(cached.value.value.intent) === JSON.stringify(result.intent);
-            const sameRelations = previousRelations === nextRelations || !!previousRelations?.token && previousRelations.token === nextRelations?.token;
-            const sameToken = !intent || cached.result.plan.delegationToken === token;
-            if (sameOverlay && sameRelations && sameToken) return;
-            const detail = sameOverlay && sameRelations ? cached.value.value :
-              { ...cached.value.value, ...(intent ? { intent: result.intent } : {}), ...(relations ? { relations: nextRelations } : {}) };
-            details.set(p.key, { ...cached, requestedToken: cached.requestedToken === undefined ? undefined : token,
-              value: { state: 'ready', value: detail }, result: { ...cached.result, plan: { ...cached.result.plan, delegationToken: token }, detail } });
-            // A list-backed reading already used this token to render the same overlay.
-            // Remember its confirmation without repainting; token-free readings still
-            // need to paint when the head makes an overlay usable.
-            if (!sameOverlay || !sameRelations || !listed || listed.delegationToken !== token || p.delegationToken !== token) bump();
-            return;
-          }
-          // Unchanged heads leave the detail, its timing anchors and DOM untouched.
-          loadDetails([result.plan]);
-        } else {
-          if (pending.queued || cached !== before) return;
-          const failure: ReadFailure = result.ok ? { kind: 'invalid', code: 'CONTRACT', message: 'The reading identity changed.' } : result.failure;
-          details.set(p.key, { revision: p.revision, requested: p.revision, cleanup: p.cleanup?.revision ?? 0, requestedCleanup: p.cleanup?.revision ?? 0, captureEnabled: read?.captureEnabled, generation, listRead: listReads, value: { state: 'error', failure } });
-          bump();
-        }
-      }).finally(() => {
-        if (headReads.get(p.key) !== pending) return;
-        headReads.delete(p.key);
-        // One follow-up for any number of refreshes that overtook this reply.
-        // Current successes can advance detail first; queued failures never paint.
-        if (pending.queued && current()) refreshDetails(refresh, relations);
-      });
-    }
-  }
-
-  function withFreshRelations(result: DetailResult, observed?: RelationFreshness): DetailResult {
-    if (!result.ok || !observed || result.plan.key !== observed.key || result.plan.revision !== observed.revision ||
-      (result.plan.cleanup?.revision ?? 0) !== observed.cleanupRev) return result;
-    const relations = checkedRelations(observed.value, result.detail.items);
-    if (relations === result.detail.relations || relations && relations.token === result.detail.relations?.token) return result;
-    return { ...result, detail: { ...result.detail, relations } };
-  }
-  function adoptSearchRelations(observed: RelationFreshness) {
-    const cached = details.get(observed.key);
-    if (!wantsRelations() || !cached || cached.captureEnabled !== read?.captureEnabled || cached.revision !== observed.revision ||
-      cached.cleanup !== observed.cleanupRev || !spec.wantDetails(context()).some(p => p.key === observed.key)) return;
-    if (cached.value.state === 'loading' || cached.refreshing) {
-      cached.fresherRelations = observed;
-      if (cached.value.state === 'loading') return;
-    }
-    if (!cached.result) return;
-    const result = withFreshRelations(cached.result, observed);
-    if (!result.ok || result === cached.result) return;
-    const value = { state: 'ready', value: result.detail } as const;
-    // Keep a pending refresh's exact entry so its late result is still fenced by this observation.
-    if (cached.refreshing) { cached.result = result; cached.value = value; }
-    else details.set(observed.key, { ...cached, result, value });
-    bump();
-  }
-
-  function loadDetails(plans: PlanView[], force = false) {
-    // A hidden frame starts no detail read; becoming visible repaints and reads (visibilitychange).
-    if (document.visibilityState === 'hidden') { if (plans.length) detailsDeferred = true; return; }
-    for (const p of plans) {
-      const cached = details.get(p.key);
-      const cleanupRev = p.cleanup?.revision ?? 0;
-      const captureEnabled = read?.captureEnabled;
-      const token = asksIntent ? p.delegationToken : undefined;
-      if (!force && cached && cached.captureEnabled === captureEnabled && (cached.revision === p.revision || cached.requested === p.revision) && (cached.cleanup === cleanupRev || cached.requestedCleanup === cleanupRev) && cached.value.state !== 'error') {
-        const shown = cached.value.state === 'ready' ? cached.value.value.intent?.token : undefined;
-        if (cached.requestedToken === token || (token != null && shown === token) || cached.refreshing || cached.tokenRead === listReads) continue;
-        refreshIntent(p, cached, token);
-        continue;
-      }
-      if (cached && cached.value.state === 'loading') continue;
-      if (!force && cached && cached.value.state === 'error' && cached.revision === p.revision && cached.requestedCleanup === cleanupRev && cached.listRead === listReads) continue;
-      const historical = cached?.generation === cacheGeneration ? cached.result?.snapshot ?? cached.historical : undefined;
-      const pending: NonNullable<ReturnType<typeof details.get>> = { revision: p.revision, requested: p.revision, cleanup: cleanupRev, requestedCleanup: cleanupRev, captureEnabled, generation: cacheGeneration, historical, value: { state: 'loading' }, requestedToken: token };
-      details.set(p.key, pending);
-      const id = identity;
-      const generation = cacheGeneration;
-      // Same generation and still this exact pending entry (an evicted read cannot repopulate the cache).
-      const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
-      detailQueue = detailQueue.then(async () => {
-        if (!own()) return;
-        let result = await readDetail(guardedHost(own), p, undefined, undefined, delegationVersion(asksIntent, health), asksDurations && health?.reportedDurations === 1, wantsRelations());
-        if (!own()) return;
-        // A capture toggle can overtake a queued/held detail read at the same plan revision.
-        if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
-        if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-        result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
-        const common = { requested: p.revision, requestedCleanup: cleanupRev, captureEnabled, generation, result, historical, requestedToken: token };
-        details.set(p.key, result.ok ? { ...common, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } } : { ...common, revision: p.revision, cleanup: cleanupRev, value: { state: 'error', failure: result.failure }, listRead: listReads });
-        bump();
-      });
-    }
-  }
-
-  /**
-   * Only the list's waiting-delegation token changed (declaration, reservation, cancel or
-   * invalidation never advance the progress revision): re-read the detail on the same queue,
-   * keeping the ready detail painted. A failure keeps it too, without a note (token mismatch).
-   */
-  function refreshIntent(p: PlanView, cached: NonNullable<ReturnType<typeof details.get>>, token: DelegationToken) {
-    const pending: typeof cached = { ...cached, refreshing: { token }, tokenRead: undefined, fresherRelations: undefined };
-    details.set(p.key, pending);
-    const id = identity, generation = cacheGeneration, captureEnabled = cached.captureEnabled;
-    const own = () => !disposed && id === identity && generation === cacheGeneration && details.get(p.key) === pending;
-    detailQueue = detailQueue.then(async () => {
-      if (!own()) return;
-      let result = await readDetail(guardedHost(own), p, undefined, undefined, delegationVersion(asksIntent, health), asksDurations && health?.reportedDurations === 1, wantsRelations());
-      if (!own()) return;
-      if (captureEnabled !== read?.captureEnabled) { details.delete(p.key); bump(); return; }
-      if (result.snapshot && !matchesSnapshot(result.snapshot, p)) result = { ok: false, snapshot: null, cause: { kind: 'identity-contract' }, failure: { kind: 'invalid', code: 'CONTRACT', message: 'The detail reading identity was refused.' } };
-      result = withConfirmedToken(p.key, withFreshRelations(result, pending.fresherRelations));
-      if (result.ok) details.set(p.key, { requested: p.revision, requestedCleanup: pending.requestedCleanup, captureEnabled, generation, result, historical: pending.historical, requestedToken: token, revision: result.detail.revision, cleanup: result.plan.cleanup?.revision ?? 0, value: { state: 'ready', value: result.detail } });
-      else details.set(p.key, { ...pending, refreshing: undefined, tokenRead: listReads });
-      bump();
-    });
-  }
-
-  const docPin = (p: PlanView) => `${p.document.captureId ?? 'none'}:${p.document.state}:${p.revision}`;
-
-  let setupSerial = 0;
-  let setupNeedsRefresh = false;
-  const setupReads = new Set<Promise<unknown>>();
-  const setupActions = new Set<Promise<unknown>>();
-  // Only this frame's requests participate. Wait once for already pending work; the host
-  // bounds each request. The service still decides whether its worker is available.
-  function trackSetup<T>(own: Set<Promise<unknown>>, other: Set<Promise<unknown>>, send: () => Promise<T>) {
-    const pending = other.size ? Promise.allSettled(other).then(send) : send();
-    own.add(pending);
-    return pending.finally(() => { own.delete(pending); });
-  }
-  // Reuse the visible list/freshness cadence. Managed activation is observational
-  // (activation remains unknown), so legacy reload-required alone is insufficient.
-  function setupRefreshDue() {
-    return setupNeedsRefresh || !setup || setup.state === 'ready' && (setup.value.activation === 'reload-required' ||
-      setup.value.delivery?.kind === 'managed' && setup.value.delivery.configuration === 'configured');
-  }
-  function loadSetup() {
-    if (disposed) return;
-    if (document.visibilityState === 'hidden' || setupActions.size) { setupNeedsRefresh=true; return; }
-    setupNeedsRefresh=false;
-    const serial = ++setupSerial;
-    const current = cleanupContext();
-    const generation = contextGeneration;
-    setup = setup && setup.state === 'ready' ? setup : { state: 'loading' };
-    void trackSetup(setupReads, setupActions, () => setupCall(host, null)).then((r) => {
-      if (disposed || serial !== setupSerial || current !== cleanupContext() || generation !== contextGeneration) return;
-      if (document.visibilityState === 'hidden') { setupNeedsRefresh=true; return; }
-      const next: Loadable<SetupView> = r.ok ? { state: 'ready', value: r.setup } : { state: 'error', failure: r.failure ?? { kind: 'unavailable', code: r.code, message: r.code } };
-      const changed = JSON.stringify(next) !== JSON.stringify(setup);
-      setup = next;
-      if (changed) bump();
-    });
-  }
-
   /**
    * One text-only ticker per frame for age and elapsed labels. It runs only while the frame is
    * visible and shows such a label, never repaints, and each tick recomputes from the labels'
@@ -1794,11 +971,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     const actionContext = cleanupContext();
     const generation = contextGeneration;
     const currentContext = () => !disposed && document.visibilityState !== 'hidden' && contextGeneration === generation && actionContext === cleanupContext();
-    const confirmation = cleanup.target;
-    const tidyState = cleanup.tidy;
-    const tidyConfirm = tidyState?.confirmation;
-    const partGeneration = cacheGeneration;
-    const canReadPart = () => !disposed && partGeneration === cacheGeneration && currentScope() !== null && readScope === scopeKey(currentScope());
+    const partGeneration = details.generation;
+    const canReadPart = () => !disposed && partGeneration === details.generation && currentScope() !== null && readScope === scopeKey(currentScope());
     const pinned = item.kind !== 'ordinary' ? JSON.stringify(item) : null;
     const inboxPanel = inbox && read && identity && readScope === scopeKey(currentScope()) ? inbox.panel() : null;
     const env: Env = {
@@ -1835,7 +1009,6 @@ export function startView<U>(spec: ViewSpec<U>) {
         return pin && cancellation ? cancellation.view(pin) : null;
       },
       language: { ...language.snapshot(), choose: (preference) => {
-        languageFocus = !!mount!.querySelector('[data-testid="interface-language"]')?.contains(document.activeElement);
         localLanguageAction = true;
         language.choose(preference);
         localLanguageAction = false;
@@ -1846,104 +1019,23 @@ export function startView<U>(spec: ViewSpec<U>) {
       updateUi: (fn) => applyUi(fn(ui)),
       retry, retryInbox, currentContext, announce: (text, current) => announceStatus(() => text(language.snapshot().language), () => currentContext() && current()),
       sessionSubscriptions: live.sessionSubscriptionCount,
-      handoff: (h) => { const from = focusKey(mount!); handoff = from ? { ...h, from } : null; },
-      detail: (p) => { const c = details.get(p.key); return c ? c.value : null; },
-      document: (p) => documents.read(p.key, docPin(p)) ?? null,
-      requestDocument: (p) => {
-        if (!canReadPart() || !read) return;
-        const pin = docPin(p);
-        const existing = documents.read(p.key, pin);
-        if (languagePaint && existing) return;
-        if (existing && existing.state !== 'error') return;
-        const pending: Loadable<DocumentBody> = { state: 'loading' };
-        documents.remember(p.key, pin, pending);
-        const id = identity;
-        const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && documents.read(p.key, pin) === pending;
-        void readDocument(guardedHost(own), p, read).then((r) => {
-          if (!own()) return;
-          documents.remember(p.key, pin, r.ok ? { state: 'ready', value: r.body } : { state: 'error', failure: r.failure });
-          bump();
-        });
-        bump();
+      handoff: handoffs.request,
+      detail: details.value,
+      document: documents.documentOf,
+      requestDocument: (p) => { if (canReadPart() && read) documents.requestDocument(p, read, languagePaint); },
+      history: documents.historyOf,
+      requestHistory: (p) => { if (canReadPart() && read) documents.requestHistory(p, read, health?.historyCounts === 1); },
+      planActivity: (p) => {
+        const target = spec.reading?.(view), r = view.read;
+        if (!r || target?.plan !== p.key || document.visibilityState === 'hidden') return null;
+        return activity.claim(p, r, JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope]));
       },
-      history: (p) => histories.read(p.key, p.revision) ?? null,
-      requestHistory: (p) => {
-        if (!canReadPart() || !read) return;
-        const existing = histories.read(p.key, p.revision);
-        if (existing && existing.state !== 'error') return;
-        const pending: Loadable<{ entries: HistoryEntry[]; gap?: boolean; truncated: boolean }> = { state: 'loading' };
-        histories.remember(p.key, p.revision, pending);
-        const id = identity;
-        const generation = cacheGeneration;
-        const own = () => !disposed && id === identity && generation === cacheGeneration && histories.read(p.key, p.revision) === pending;
-        void readHistory(guardedHost(own), p, 5, health?.historyCounts === 1, read).then((r) => {
-          if (!own()) return;
-          histories.remember(p.key, p.revision, r.ok ? { state: 'ready', value: { entries: r.entries, gap: r.gap, truncated: r.truncated } } : { state: 'error', failure: r.failure });
-          bump();
-        });
-        bump();
-      },
-      planActivity: (p) => claimActivity(view, p),
-      setup, requestSetup: loadSetup,
-      runSetup: async (action, targets, confirmed, expected, currentVisit = () => true) => {
-        ++setupSerial;
-        const current = cleanupContext();
-        const generation = contextGeneration;
-        // Either negotiated step family also provides the bodyless, freshly validated capture controls.
-        const delivery = setup?.state === 'ready' ? setup.value.delivery : undefined;
-        const capability = delivery?.managedMigrationSteps === 1 || delivery?.managedFreshSteps === 1 ? 1 : undefined;
-        const active = () => !disposed && current === cleanupContext() && generation === contextGeneration && document.visibilityState !== 'hidden';
-        const retired = { ok: false, code: 'context-changed' } as const;
-        const r = await trackSetup(setupActions, setupReads, () => active() && currentVisit()
-          ? setupCall(host, action, targets, confirmed, expected, capability)
-          : Promise.resolve(retired));
-        if (!active() || r === retired) {
-          if (!disposed) { setupNeedsRefresh=true; if(document.visibilityState !== 'hidden') loadSetup(); }
-          return retired;
-        }
-        if (r.ok && action !== 'inspect' && action !== 'managed-inspect') { ++setupSerial; setup = { state: 'ready', value: r.setup }; resetCaches(); clearReading(); retry(); }
-        // A refused action may mean the installation changed: re-read setup once, so the update
-        // notice reflects the service again rather than the read the action started from.
-        if (!r.ok) loadSetup();
-        bump();
-        return r;
-      },
+      setup: setup.value, requestSetup: setup.load, runSetup: setup.run,
       storage: host.storage,
       identity,
-      cleanup,
-      tidyPlans: () => spec.tidyPlans?.(context()) ?? [],
-      requestTidy: () => { if (actionContext === cleanupContext()) requestTidy(); },
-      retryTidy: () => {
-        if (actionContext !== cleanupContext() || tidyState !== cleanup.tidy) return;
-        if (tidyState?.selection && tidyState.selectionRequest) {
-          const remaining = tidyState.result?.remaining;
-          const keys = new Set(remaining?.map(t => t.key));
-          // Only the captured remaining plans, under the scope displayed now (each is re-checked when sent).
-          const selection = remaining ? {
-            scope: spec.selectionScope?.(context()),
-            all: false, recount: true, includes: (p: CleanupPlan) => keys.has(p.key),
-            plans: remaining.map(t => remainingPlan(t, context())),
-          } : tidyState.selectionRequest;
-          requestSelection(tidyState.selection, selection);
-        }
-        else requestTidy(tidyState?.result?.remaining.length ? tidyState.result.remaining : tidyState?.recount);
-      },
-      requestSelection: (action, selection) => { if (actionContext === cleanupContext()) requestSelection(action, selection); },
-      cancelTidy: () => { if (tidyState === cleanup.tidy) cancelTidy(); },
-      confirmTidy: () => { if (tidyState === cleanup.tidy && tidyConfirm && tidyConfirm === cleanup.tidy?.confirmation) void executeTidy(false); },
-      undoTidy: () => { if (tidyState === cleanup.tidy) void executeTidy(true); },
-      moreTidy: () => { if (tidyState === cleanup.tidy) void moreTidy(); },
-      deleteTidy: () => { if (tidyState === cleanup.tidy && tidyConfirm && tidyConfirm === cleanup.tidy?.confirmation) deleteTidy(); },
-      confirmTidyDelete: () => { if (tidyState === cleanup.tidy && tidyConfirm && tidyConfirm === cleanup.tidy?.confirmation) void executeTidy(false, true); },
-      stopTidy: () => { if (tidyState === cleanup.tidy) tidyStopped = true; },
-      requestDelete: (plan) => { if (actionContext === cleanupContext()) requestDelete(plan); },
-      cancelCleanup: () => { if (confirmation === cleanup.target) cancelCleanup(); },
-      // A retired button must never confirm a newer dialog's target.
-      confirmDelete: () => { if (confirmation && confirmation === cleanup.target) void runCleanup('delete', confirmation); },
-      runCleanup: (action, plan) => { if (read && actionContext === cleanupContext()) void runCleanup(action, cleanupTarget(plan, read.storeId, actionContext)); },
-      reading: readingView(),
-      summary: summaryView,
+      ...cleanup.controls(actionContext),
+      reading: continuity.view(),
+      summary: previews.view,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;
         digests ??= new DigestController({
@@ -1988,13 +1080,13 @@ export function startView<U>(spec: ViewSpec<U>) {
         const setupStep = guardedHost(() => current() && generation === contextGeneration &&
           owner === cleanupContext() && document.visibilityState !== 'hidden');
         return { serviceRequest: request => request.path === '/v1/setup/managed-step'
-          ? trackSetup(setupActions, setupReads, () => setupStep.serviceRequest(request))
+          ? setup.trackAction(() => setupStep.serviceRequest(request))
           : regular.serviceRequest(request) };
       },
-      detailPlan: (p) => { const c = details.get(p.key)?.result; return c?.ok && c.plan.key === p.key ? c.plan : null; },
+      detailPlan: (p) => { const c = details.held(p)?.result; return c?.ok && c.plan.key === p.key ? c.plan : null; },
       detailResult: (p) => {
-        const c = details.get(p.key), generation = cacheGeneration, result = c?.result;
-        return result ? { result, current: () => canReadPart() && details.get(p.key) === c && c?.result === result && generation === cacheGeneration && document.visibilityState !== 'hidden' } : null;
+        const held = details.held(p);
+        return held ? { result: held.result, current: () => canReadPart() && held.current() && document.visibilityState !== 'hidden' } : null;
       },
       refreshSerial: listReads,
       runs: (claim, census) => {
@@ -2015,9 +1107,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     return view;
   }
 
-  // A detail refresh may paint a loading gap before rebuilding the same task preview.
-  let taskSelection: { reading: Reading | null; item: string | undefined; generation: string | undefined; value: string; start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null = null;
-  let scrolls = new Map<string, { top: number; beforeGap: number }>();
   function render() {
     if (!ctx || disposed) return;
     cancellation?.sync();
@@ -2025,109 +1114,34 @@ export function startView<U>(spec: ViewSpec<U>) {
     // An unchanged successful poll already matches the last painted claim. Otherwise
     // wait until the replacement paint claims its list; never refresh the old claim.
     if (key === paintedKey) { refreshReturnSummary(); return; }
-    // Replacing a pressed control suppresses its native click. Defer only background
-    // paints; navigation, authority changes and explicit UI actions still retire now.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && pressedTarget?.isConnected) return;
-    // A background change must not close a picker the user has open; it paints once the
-    // popup closes, including same-session metadata. Navigation and authority/UI
-    // changes paint immediately; versions.ctx also includes non-navigation updates.
-    // View-owned live popups (More and Filters) update their controls across paints. Unlike an
-    // independent SDK picker, they must not stall freshness/capture/cleanup updates,
-    // including while one of their nested SDK selects is expanded.
-    if (contextGeneration === paintedContextGeneration && versions.ui === paintedUi && [...mount!.querySelectorAll('[aria-haspopup][aria-expanded="true"]')].some(popup => !popup.closest('[data-live-popup]') && !popup.closest('.ap-more'))) {
-      setTimeout(schedule, 300);
-      return;
-    }
+    // Navigation, authority changes and explicit UI actions still retire the painted state now.
+    const background = contextGeneration === paintedContextGeneration && versions.ui === paintedUi;
+    // A hidden frame shows no one its background changes: they paint once, when it is visible again.
+    if (background && (document.visibilityState === 'hidden' || hold.waits())) return;
+    hold.clear();
     // A passive default resolution is a background paint, not an explicit UI
     // activation: honor the existing open-picker boundary before applying it.
     const presentation = spec.prepareUi?.(context());
     if (presentation) { const next = { ...ui, ...presentation }; spec.beforeUiChange?.(ui, next); ui = next; versions.ui++; }
-    const retainDeferredFocus = contextGeneration === paintedContextGeneration && identity === paintedFocusIdentity;
+    const sameContext = contextGeneration === paintedContextGeneration && identity === paintedFocusIdentity;
     paintedFocusIdentity = identity;
     paintedKey = `${versions.data}|${versions.live}|${versions.ui}|${versions.ctx}`;
     paintedUi = versions.ui;
     paintedContextGeneration = contextGeneration;
-    if (cleanup.target && !cleanupBusy && !validTarget(cleanup.target)) cleanup = initialCleanup();
-    if (cleanup.tidy && cleanup.tidy.context !== tidyContext()) cleanup = { ...initialCleanup(), pending: cleanupBusy };
-    paintedResult = cleanup.tidy?.result ?? null;
-    preparePreview();
+    cleanup.beginPaint();
+    previews.prepare();
     let vc = context();
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
-    const ownsFocus = document.hasFocus?.() ?? true;
-    const previousFocus = ownsFocus ? document.activeElement : null;
-    const active = !ownsFocus && !retainDeferredFocus ? null : deferredFocus && emptyFocus(document.activeElement) ? deferredFocus : document.activeElement as HTMLElement | null;
+    const place = continuity.capture(sameContext);
     // What had focus is judged before the root is replaced: a rebuilt control is detached afterwards, and that must not read as "no focus".
-    const activeEmpty = emptyFocus(active), activeId = cleanupFocusFrom ? controlId(active) : '';
-    const focus = focusKey(mount!, active);
-    const coverage = coverageFocus(mount!, active);
-    deferredFocus = null;
-    const restoreFocus = (target: HTMLElement) => {
-      if (ownsFocus) target.focus({ preventScroll: true });
-      else deferredFocus = target;
-    };
-    const supportText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
-    const supportSelection = supportText ? {value:supportText.value,observation:supportText.dataset.observation,start:supportText.selectionStart,end:supportText.selectionEnd,direction:supportText.selectionDirection,top:supportText.scrollTop} : null;
-    const oldText = mount!.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
-    const textSelection = oldText && preview && oldText.dataset.generation === String(preview.generation) ? { start: oldText.selectionStart, end: oldText.selectionEnd, direction: oldText.selectionDirection, top: oldText.scrollTop } : null;
-    const taskText = mount!.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-    if (taskText) taskSelection = { reading: paintedReading, item: taskText.dataset.testid, generation: taskText.dataset.taskCopyGeneration, value: taskText.value, start: taskText.selectionStart, end: taskText.selectionEnd, direction: taskText.selectionDirection, top: taskText.scrollTop };
-    // Plan-reading disclosures, logical focus and anchor belong to the reading they were painted
-    // under; a loading paint without the task list keeps what an earlier paint recorded.
-    let logical: Logical | null = null;
-    let onFallback = false;
-    /** Focus on a task-view or readiness control (outside the task list) of the plan being read. */
-    let taskControl = false;
-    const oldArticle = mount!.querySelector<HTMLElement>(READING);
-    if (reading && paintedReading === reading && oldArticle) {
-      for (const d of oldArticle.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) reading.open.set(d.dataset.testid!, d.open);
-      const list = oldArticle.querySelector('ul.ap-items');
-      // A painted list is authoritative about what is in view; only a loading paint keeps an earlier
-      // anchor. With no task row in view (reading Readiness above them), keep the page offset itself.
-      if (list) { const top = document.scrollingElement?.scrollTop ?? 0; reading.anchor = anchorOf(list) ?? (top ? { scroll: top } : null); logical = active ? logicalOf(active, list) : null; }
-      onFallback = !!active?.matches(TASKS_HEADING) && oldArticle.contains(active);
-      // Readiness (Needs you) controls exist only with complete detail too, so they park the same way.
-      taskControl = !logical && !onFallback && !!active?.closest('.ap-tasks,[data-testid="focus-controls"],[data-testid="readiness"]') && oldArticle.contains(active);
-      if (active && !onFallback) { reading.parked = null; reading.parkedControl = null; }
-    }
-    const open = new Map([...mount!.querySelectorAll<HTMLDetailsElement>('details[data-testid]')].filter((d) => !d.closest(READING)).map((d) => [d.dataset.testid!, d.open]));
-    // A shortened paint can clamp the scroll offset. Keep the last full offset only
-    // while the same keyed region is still at that bottom, not after the reader moves away.
-    const previousScrolls = scrolls;
-    scrolls = new Map([...mount!.querySelectorAll<HTMLElement>('[data-scroll-key]')].map((n) => {
-      const key = n.dataset.scrollKey!, top = n.scrollTop;
-      const held = n.hasAttribute('data-scroll-transient') && top >= n.scrollHeight - n.clientHeight - 1;
-      const beforeGap = held ? Math.max(top, previousScrolls.get(key)?.beforeGap ?? top) : top;
-      return [key, { top, beforeGap }];
-    }));
-    const pageScroll = document.scrollingElement?.scrollTop ?? 0;
-    const oldMode = mount!.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
-    if (reading && oldMode && oldMode !== 'history' && (oldMode !== 'progress' || oldArticle?.querySelector(COMPLETE_TASKS))) {
-      (reading.pagePositions ??= new Map()).set(oldMode, pageScroll);
-      const capture = mount!.querySelector<HTMLElement>('.ap-document-view [data-testid="document-text"]');
-      if (oldMode === 'document' && capture?.dataset.scrollKey) reading.documentPosition = { key: capture.dataset.scrollKey, top: capture.scrollTop };
-    }
-    const values = new Map([...mount!.querySelectorAll<HTMLInputElement>('input[data-keep]')].map((n) => [n.dataset.keep!, n.value]));
+    const applyCleanupFocus = cleanup.captureFocus(place.active);
 
     // Equal plan and item IDs never carry reading state into another integration account, store, binding or scope.
-    const target = spec.reading?.(vc) ?? null;
-    const readingKey = target ? JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, target.plan]) : null;
-    const sameReading = reading !== null && reading.key === readingKey;
-    if (!sameReading) {
-      if (reading || readingKey) retireReadingUi();
-      reading = target && readingKey ? { key: readingKey, plan: target.plan, state: { status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, state: null, order: 'attention', doneOpen: false, skippedOpen: false }, open: new Map(), anchor: null, parked: null, parkedControl: null, then: [] } : null;
-      vc.reading = readingView();
-    }
-    const positionPlan = reading && spec.actionPlan?.(vc);
-    const positionId = positionPlan ? JSON.stringify([positionPlan.cleanup?.state, positionPlan.cleanup?.revision ?? 0, positionPlan.document?.captureId]) : undefined;
-    const samePosition = sameReading && reading?.positionId === positionId;
-    if (reading && !samePosition) {
-      reading.positionId = positionId;
-      reading.anchor = null; reading.pagePositions = undefined; reading.documentPosition = undefined;
-    }
-    // Only take follow-ups whose state is reflected in this paint. A reveal requested
-    // by afterPaint can clear filters, but its callback must wait for the next List.
-    const readingFollowUps = reading?.then.splice(0) ?? [];
+    const target = spec.reading?.(vc);
+    if (place.open(target ? { key: JSON.stringify([ctx?.connection?.account ?? '', identity, target.scope, target.plan]), plan: target.plan } : null)) vc.reading = continuity.view();
+    const positionPlan = continuity.current && spec.actionPlan?.(vc);
+    place.position(positionPlan ? JSON.stringify([positionPlan.cleanup?.state, positionPlan.cleanup?.revision ?? 0, positionPlan.document?.captureId]) : undefined);
 
     let root = el('main', 'ap');
     root.dataset.surface = spec.surface;
@@ -2137,15 +1151,15 @@ export function startView<U>(spec: ViewSpec<U>) {
     paintedReturnSave = null;
     beginInfoPaint(root);
     paintedRuns = null; paintedCensus = null; paintedRunScope = '';
-    activityClaimed = false;
+    activity.beginPaint();
     // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec reading before it paints.
     openspec?.observe();
     spec.paint(root, vc);
-    if (!activityClaimed) activity = null;
+    activity.endPaint();
     // The indicator is absent beside the stage board and a change, except for an incomplete zero; with the existing panels it is absent too.
     if (spec.surface !== 'status' && (openspec?.checked ? incompleteZeroShown(root, vc.inbox, !!vc.read?.truncated) : !root.querySelector('.ap-surface-panel'))) {
       // The rail's footer bar is surface chrome, not reading content: the indicator stays last in
-      // the content, directly above the bar (docs/ui.md, Surfaces › Rail footer bar).
+      // the content, directly above the bar (docs/ui/rail.md, Rail footer bar).
       const footer = root.querySelector<HTMLElement>(':scope > [data-testid="rail-footer"]');
       footer?.remove();
       try {
@@ -2165,33 +1179,12 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (returnSave !== paintedReturnSave && paintedReturnSave === null) returnAnnouncement++;
     returnSave = paintedReturnSave;
     refreshReturnSummary();
-    const article = reading ? root.querySelector<HTMLElement>(READING) : null;
-    const list = article?.querySelector<HTMLElement>('ul.ap-items') ?? null;
-    const complete = !!article?.querySelector(COMPLETE_TASKS);
-    const nextMode = root.dataset.readingMode ?? root.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
-    for (const d of root.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) {
-      const was = d.closest(READING) ? reading?.open.get(d.dataset.testid!) : open.get(d.dataset.testid!);
-      if (was !== undefined && was !== d.open) {
-        if (languagePaint && d.classList.contains('ap-doc')) d.dataset.languageRestore = 'true';
-        d.open = was; d.dispatchEvent(new Event('toggle'));
-      }
-    }
-    // Complete detail (even with no task rows) is authoritative about which disclosures still exist.
-    if (reading && complete) {
-      const present = new Set([...article!.querySelectorAll<HTMLElement>('details[data-testid]')].map((d) => d.dataset.testid!));
-      for (const id of reading.open.keys()) if (!present.has(id)) reading.open.delete(id);
-      // Done and Skipped folds use reading state, not the ID-keyed disclosure cache.
-      if (!list) reading.state = { ...reading.state, doneOpen: false, skippedOpen: false };
-    }
-    for (const n of root.querySelectorAll<HTMLInputElement>('input[data-keep]')) {
-      const v = values.get(n.dataset.keep!);
-      if (v !== undefined && n.value !== v && !n.dataset.fixed) n.value = v;
-    }
+    place.restoreContent(root, languagePaint);
     // Disclosure handles belong to this logical paint even if a view keeps the
     // physical root and moves the new regions into it.
     const infoRoot = root;
     const nativeMoves = 'moveBefore' in root && typeof root.moveBefore === 'function';
-    if (spec.reconcilePaint || ((spec.preserveFocus || sameReading) && nativeMoves)) {
+    if (spec.reconcilePaint || ((spec.preserveFocus || place.sameReading) && nativeMoves)) {
       // State-preserving moves require connected source AND destination. Connect the
       // new tree before removing the old one; no frame is displayed between these steps.
       const previous = mount!.firstElementChild as HTMLElement | null;
@@ -2199,7 +1192,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (previous) {
         if (nativeMoves) {
           spec.preserveFocus?.(previous, root);
-          if (sameReading && complete) preserveFocusedTaskRow(previous, root);
+          if (place.sameReading && place.complete) preserveFocusedTaskRow(previous, root);
         }
         root = spec.reconcilePaint?.(previous, root) ?? root;
       }
@@ -2207,183 +1200,47 @@ export function startView<U>(spec: ViewSpec<U>) {
     } else mount!.replaceChildren(root);
     commitInfoPaint(infoRoot);
     alignMotion(root);
-    for (const n of root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
-      const position = samePosition ? reading?.documentPosition : undefined;
-      const scroll = scrolls.get(n.dataset.scrollKey!);
-      const top = n.closest('.ap-document-view') ? (position?.key === n.dataset.scrollKey ? position?.top : undefined)
-        : n.hasAttribute('data-scroll-transient') ? scroll?.top : scroll?.beforeGap;
-      if (top) n.scrollTop = top;
-    }
-    if (document.scrollingElement) {
-      // Keep ordinary repaint scroll; changing views resumes only the current reading's actual positions.
-      document.scrollingElement.scrollTop = nextMode && (!samePosition || oldMode !== nextMode)
-        ? (samePosition ? reading?.pagePositions?.get(nextMode) ?? 0 : 0) : pageScroll;
-    }
-    // Logical task focus: restored without scrolling, parked at Tasks across a loading gap and
-    // brought back only while focus is still parked there.
-    let restored = false;
-    let back = focus;
-    /** Where a parked control goes when its entry is gone from the complete paint: this paint's Tasks heading. */
-    let backFallback: HTMLElement | null = null;
-    if (sameReading && reading && article) {
-      const want = logical ?? (onFallback ? reading.parked : null);
-      const toTasks = () => { restored = true; const target = article.querySelector<HTMLElement>(TASKS_HEADING); if (target) restoreFocus(target); };
-      if (!complete) {
-        // Loading or failed: task rows and controls are absent; the List filter is outside the article but waits at Tasks too.
-        if (want) { reading.parked = want; toTasks(); }
-        else if (focus && (taskControl || focus.id === LIST_FILTER)) { reading.parkedControl = focus; toTasks(); }
-        else if (onFallback) toTasks();
-      } else if (want && list) { reading.parked = null; restored = true; restoreLogical(article, list, want, language.snapshot().language, restoreFocus); }
-      // An empty complete paint has no task list, but can still have the List filter.
-      else if (onFallback && reading.parkedControl && (list || reading.parkedControl.id === LIST_FILTER)) {
-        back = reading.parkedControl; reading.parkedControl = null; backFallback = article.querySelector<HTMLElement>(TASKS_HEADING);
-      } else if (want || onFallback || (taskControl && !list)) {
-        // Complete detail without the remembered target (e.g. no task rows): nothing stays parked;
-        // focus stays at the Tasks heading, the nearby fallback.
-        reading.parked = null; reading.parkedControl = null; toTasks();
-      }
-    }
-    if (back && !restored && !(back.reading && !sameReading)) {
-      // Focus inside a plan returns only to that same plan (source + ID), never a same-ID item elsewhere.
-      const f = back;
-      const owner = focusOwner(root, f);
-      const target = f.index < 0 ? owner : owner?.querySelectorAll<HTMLElement>(FOCUSABLE)[f.index];
-      if (!target && sameReading && article && (f.id.startsWith('preview-item-') || f.id === 'preview-toggle')) {
-        backFallback = article.querySelector<HTMLElement>('[data-testid="preview-toggle"] button') ?? article.querySelector<HTMLElement>(TASKS_HEADING);
-      }
-      if (!target && !backFallback && sameReading) backFallback = spec.missingFocus?.(root, f.id) ?? null;
-      const landing = target ?? backFallback ?? (coverage && back === focus ? coverageLanding(root, coverage) : null);
-      if (landing) restoreFocus(landing);
-    }
-    const revealHeading = handoff ? resolveHandoff(root, focus) : null;
-    if (handoffNote) {
-      const at = document.activeElement as HTMLElement | null;
-      if (at && root.contains(at) && at.dataset.testid === handoffNote.hook) {
-        const note = document.createElement('p');
-        note.className = 'ap-note ap-handoff-notice';
-        note.dataset.testid = 'focus-handoff-notice';
-        if (!handoffNote.quiet) note.setAttribute('role', 'status');
-        const locale = language.snapshot().language;
-        const text = typeof handoffNote.notice === 'function' ? handoffNote.notice(at, locale) : handoffNote.notice;
-        const name = (at.dataset.handoffName ?? at.textContent ?? '').trim().slice(0, 120);
-        note.textContent = APP_COPY[locale].focusSuffix(text, name);
-        (at.parentElement?.matches('.ap-row,.ap-status-row') ? at.parentElement : at).after(note);
-      } else handoffNote = null;
-    }
-    // After focus restoration and its notices (which change layout above the rows), never before.
-    if (sameReading && reading && complete && reading.anchor) { if (list) applyAnchor(list, reading.anchor); reading.anchor = null; }
+    place.restoreScroll(root);
+    place.restoreFocus(root);
+    const revealHeading = handoffs.resolve(root, place.focus);
+    handoffs.showNote(root);
+    place.restoreAnchor();
     if (revealHeading) { const r = revealHeading.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) revealHeading.scrollIntoView({ block: 'nearest' }); }
-    if (cleanupFocus) {
-      const owner = root.querySelector<HTMLElement>(`[data-testid="${cleanupFocus}"]`);
-      const target = owner?.querySelector<HTMLElement>('button') ?? owner;
-      // Never pull focus out of the host or a sibling frame; that request is dropped, not kept for a later paint.
-      if (!(document.hasFocus?.() ?? true)) askFocus(null);
-      // A deferred move is applied only while focus is still on the control it was queued from, or on none because
-      // that control was removed. Judged from the element that had focus before this paint replaced the root, at
-      // every paint, also while its target is absent: a person who moved on keeps focus, whatever appears later.
-      else if (cleanupFocusFrom !== undefined && !activeEmpty && !(cleanupFocusFrom && activeId === cleanupFocusFrom)) askFocus(null);
-      else if (target) { if (target.tagName !== 'BUTTON') target.tabIndex = -1; target.focus({ preventScroll: true }); askFocus(null); }
-      // The Plans menu trigger exists whenever the service offers cleanup; a settled read without it will not bring it back by itself.
-      else if (cleanupFocus === 'plans-trigger' && vc.read && !vc.failure && !vc.cleanup.pending) askFocus(null);
-    }
-    const nextText = root.querySelector<HTMLTextAreaElement>('[data-testid="summary-text"]');
-    const nextSupport = root.querySelector<HTMLTextAreaElement>('[data-testid="reporting-support-preview"]');
-    if(nextSupport && supportSelection && nextSupport.dataset.observation===supportSelection.observation && nextSupport.value===supportSelection.value){nextSupport.setSelectionRange(supportSelection.start,supportSelection.end,supportSelection.direction);nextSupport.scrollTop=supportSelection.top;}
-    if (nextText && textSelection) { nextText.setSelectionRange(textSelection.start, textSelection.end, textSelection.direction); nextText.scrollTop = textSelection.top; }
-    const nextTask = root.querySelector<HTMLTextAreaElement>('textarea[data-task-copy-generation]');
-    if (sameReading && taskSelection?.reading === reading && nextTask && nextTask.dataset.testid === taskSelection.item && nextTask.dataset.taskCopyGeneration === taskSelection.generation && nextTask.value === taskSelection.value) {
-      nextTask.setSelectionRange(taskSelection.start, taskSelection.end, taskSelection.direction);
-      nextTask.scrollTop = taskSelection.top;
-    }
-    if (!sameReading || complete) taskSelection = null;
-    if (previewFocus) {
-      const copyCurrent = previewFocus.generation === undefined || (preview?.generation === previewFocus.generation && canReturnCopyFocus());
-      if (copyCurrent && currentPreviewBinding()?.selection === previewFocus.selection) {
-        const owner = root.querySelector<HTMLElement>(`[data-testid="${previewFocus.hook}"]`);
-        (owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
-      }
-      previewFocus = null;
-    }
-    if (languageFocus && !vc.language.pending) {
-      const active = document.activeElement;
-      if ((document.hasFocus?.() ?? true) && (!active || active === document.body || active.closest('[data-testid="interface-language"]'))) {
-        root.querySelector<HTMLButtonElement>('[data-testid="interface-language"] button')?.focus({ preventScroll: true });
-      }
-      languageFocus = false;
-    }
+    applyCleanupFocus(root, !!vc.read && !vc.failure && !vc.cleanup.pending);
+    place.restoreSelections(root);
+    previews.applyFocus(root);
     const targetProject = item.kind === 'target' ? projectFor(item.target.directory, live.snapshot) : undefined;
     live.want(targetProject ? [targetProject.id, ...spec.wantProjects(vc)] : spec.wantProjects(vc));
-    if (vc.read) loadDetails(spec.wantDetails(vc));
+    if (vc.read) details.load(spec.wantDetails(vc));
+    // Bounded part caches (board search): entries of other plans are dropped.
     const keep = spec.retainParts?.(vc);
-    if (keep) retainParts(keep);
-    spec.afterPaint?.(root, vc, pageScroll, previousFocus);
+    if (keep) { details.retain(keep); documents.retain(keep); }
+    if (vc.read) details.trim([...spec.wantDetails(vc), ...spec.refreshDetails?.(vc) ?? []]);
+    spec.afterPaint?.(root, vc, place.pageScroll, place.previousFocus);
     openspec?.afterPaint(root);
     // Last: it only fills in what the frame's own focus restoration above did not carry across.
     overlay.commit(root);
-    paintedReading = reading;
-    for (const then of readingFollowUps) then(root);
+    place.finish(root);
     planLabels();
     paintedLanguage = language.snapshot().language;
     paintedLanguageSignature = languageSignature;
     languagePaint = false;
   }
 
-  /**
-   * Applies a pending hand-off to this paint. Returns a heading that took focus (to bring into view
-   * after the reading anchor), else null.
-   */
-  function resolveHandoff(root: HTMLElement, before: FocusKey | null): HTMLElement | null {
-    const h = handoff!;
-    if (h.current && !h.current()) { handoff = null; return null; }
-    const owns = document.hasFocus();
-    const active = document.activeElement as HTMLElement | null;
-    const lost = owns && (!active || active === document.body || !active.isConnected);
-    // The user moved on (another control, another frame) before the action's result painted.
-    if (!owns || (before && (before.id !== h.from.id || before.plan !== h.from.plan || before.info !== h.from.info || before.key !== h.from.key))) { handoff = null; return null; }
-    const hook = (id: string) => { const owner = root.querySelector<HTMLElement>(`[data-testid="${CSS_ESCAPE(id)}"]`); return owner?.matches(FOCUSABLE) ? owner : owner?.querySelector<HTMLElement>('button') ?? owner ?? null; };
-    const fromPainted = focusOwner(root, h.from);
-    const to = h.to ? hook(h.to) : null;
-    if (to && (lost || fromPainted?.contains(active))) {
-      to.focus({ preventScroll: true }); handoff = null; return null;
-    }
-    if (fromPainted) {
-      // Not finished, or finished without removing it (e.g. a refused action): a control that was
-      // disabled while busy lost focus to body; give it back once it is usable again.
-      const again = (h.from.index < 0 ? fromPainted : fromPainted.querySelectorAll<HTMLElement>(FOCUSABLE)[h.from.index]) as HTMLButtonElement | undefined;
-      if (lost && again && !again.disabled) again.focus({ preventScroll: true });
-      return null;
-    }
-    if (!lost) { handoff = null; return null; }
-    const heading = h.heading?.(root) ?? null;
-    if (!heading) { if (!h.heading) handoff = null; return null; } // wait for the resulting state's heading
-    handoff = null;
-    // Owning headings carry a stable hook and tabindex=-1 in their components, so a later repaint
-    // keeps focus on them; the notice is drawn by the caller's notice step.
-    heading.focus({ preventScroll: true });
-    const notice = typeof h.notice === 'function' ? h.notice(heading, language.snapshot().language) : h.notice;
-    handoffNote = notice && heading.dataset.testid && h.notice ? { hook: heading.dataset.testid, notice: h.notice, quiet: h.quiet } : null;
-    return heading;
-  }
-
   const contextChanged = () => {
     // Session/directory events can precede ready. Retain their values, but do not
     // start consumers (notably summary reconciliation) without host authority.
     if (!ctx || disposed) return;
-    deferredFocus = null;
+    continuity.dropFocus();
     contextGeneration++;
     versions.ctx++;
-    // Board Tidy belongs to its filtered scope, not the host's current session.
-    // A genuine scope/authority transition still drops the captured state forever.
-    const tidy = cleanup.tidy?.context === tidyContext() ? cleanup.tidy : undefined;
-    cleanup = { ...initialCleanup(), pending: cleanupBusy, tidy }; askFocus(null); handoff = null; handoffNote = null;
+    cleanup.contextChanged(); handoffs.cancel();
     live.restart();
     // A full snapshot or incremental event can move context. Duplicate follow-up events
     // are idempotent; directory-only enrichment does not change a session list scope.
     const moved = scopeMoved();
-    reconcilePreview();
-    // While not set up, the read-only setup reply (folder hints) is refreshed on navigation; the
-    // form keeps every field the user touched.
-    if (!setup || setup.state !== 'ready' || !setup.value.configured) loadSetup();
+    previews.reconcile();
+    setup.navigated();
     schedule();
     if (ctx) { spec.onContext?.(context()); if (moved || failure) retry(); }
   };
@@ -2416,13 +1273,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     resetItem = pinned;
     item = { kind: 'ordinary' };
     // The context transition cancels hand-offs; keep the one this activation just requested.
-    const requested = handoff;
-    changeItem();
-    handoff = requested;
+    handoffs.keepThrough(changeItem);
   };
   const changeItem = () => {
     // Even ordinary → action for the same ID is a new authority/selection boundary.
-    gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi();
+    gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi();
     read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null; mentionDetail = null;
     contextGeneration++; versions.ctx++;
     applyEffectiveContext();
@@ -2440,14 +1295,14 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyItem(value);
   });
   const revalidateAction = () => {
-    gate.retire(); resetCaches(); clearReading(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
+    gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null;
     contextGeneration++; versions.ctx++; live.restart(); requestedScope = scopeKey(currentScope()); retry(); schedule();
   };
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
     ctx = { ...ctx, connection: next };
-    identity = ''; ui = spec.initialUi(); health = null; observeSwitch(); cleanup = initialCleanup(); revalidateAction(); spec.onContext?.(context());
+    identity = ''; ui = spec.initialUi(); health = null; cleanup.reset(); revalidateAction(); spec.onContext?.(context());
   });
 
   host.onReady((next) => {
@@ -2487,9 +1342,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     const nextDirectory = item.kind === 'target' ? item.target.directory : item.kind === 'invalid' ? null : hostDirectory;
     if (integrationAccountChanged) {
       contextGeneration++;
-      gate.retire(); resetCaches(); clearReading(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
+      gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
       failure = null; lastGoodAt = null; mentionDetail = null;
-      observeSwitch(); cleanup = initialCleanup(); askFocus(null); handoff = null; handoffNote = null;
+      cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
       session = nextSession; directory = nextDirectory;
       requestedScope = scopeKey(currentScope());
       versions.ctx++; live.restart(); spec.onContext?.(context()); gate.request();
@@ -2534,15 +1389,15 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (ctx) refreshLabels(mount, paintedLanguage ?? language.snapshot().language);
       planLabels();
       digests?.visible();
-      if (ctx && setupNeedsRefresh) loadSetup();
+      if (ctx) setup.visible();
       retry();
-      if (detailsDeferred) { detailsDeferred = false; bump(); }
+      if (details.resume()) bump(); else schedule();
     } else {
       retireSetupSteps();
-      setupNeedsRefresh = true;
+      setup.hidden();
       language.hidden();
       cancellation?.retire();
-      if (activity) { activity = null; versions.ui++; schedule(); }
+      if (activity.retire()) { versions.ui++; schedule(); }
       html.dataset.apHidden = '';
       digests?.hidden();
       returnScopeFresh = false;
@@ -2550,17 +1405,17 @@ export function startView<U>(spec: ViewSpec<U>) {
       runs?.hidden();
       inbox?.retire('hidden');
       spec.retire?.('hidden');
-      retireHiddenDetails();
+      details.hide();
       if (timer) { clearTimeout(timer); timer = null; }
       planLabels();
     }
   });
   // Focus return re-reads only the shared review checkpoint of an open digest (coalesced).
-  window.addEventListener('focus', () => { returnFocus(); language.refresh(); digests?.focus(); });
+  window.addEventListener('focus', () => { continuity.returnFocus(); language.refresh(); digests?.focus(); });
   window.addEventListener('pagehide', () => {
-    popupInput.abort();
+    hold.dispose();
     disposed = true;
-    activity = null;
+    details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
     cancellation?.retire();
     retireSetupSteps();
     language.dispose();
@@ -2577,10 +1432,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     planLabels();
     live.dispose();
     memory.clear();
-    clearReading();
-    preview = null; previewFocus = null; previewGeneration++;
+    continuity.dispose();
+    previews.dispose();
     overlay.dispose();
   });
 }
-
-const CSS_ESCAPE = (s: string) => (globalThis.CSS?.escape ? globalThis.CSS.escape(s) : s.replace(/["\\]/g, '\\$&'));

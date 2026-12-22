@@ -19,6 +19,7 @@ import {
 } from '../shared/openspec.ts';
 import { identifier } from '../shared/progress.ts';
 import { isListCursor } from './openspec-files.ts';
+import { checkChangeFiles, checkRootFiles, type ChangeCheck } from './openspec-precheck.ts';
 import { confineToFolder } from './openspec-root.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -278,6 +279,15 @@ function parseCommandCursor(cursor: string | null): { ok: true; after: string | 
   return isSafeEntryName(name) && commandCursor(name) === cursor ? { ok: true, after: name } : { ok: false };
 }
 /**
+ * A file listing shown because the command's own files were refused pages under the command's continuations: the next request makes the
+ * check again, and goes on after the same name whichever way it is then answered. Both forms hold the same name.
+ */
+const listCursorOf = (cursor: string | null): string | null => (cursor === null ? null : `c:${cursor.slice(COMMAND_CURSOR.length)}`);
+function commandCursorOf(listCursor: string): string | null {
+  const cursor = COMMAND_CURSOR + listCursor.slice(2);
+  return isListCursor(listCursor) && listCursor[0] === 'c' && parseCommandCursor(cursor).ok ? cursor : null;
+}
+/**
  * A file continuation after a failed probe or a command refusal during listing. It holds the reason and, only for a
  * `version-not-tested`, may include that version before the file cursor. Unversioned continuations are unchanged.
  */
@@ -395,15 +405,17 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
   // --- the service's own listings ------------------------------------------------------------
 
-  /** Directory names below `changes` (active) or `changes/archive`, as the confined reader lists them. */
+  /**
+   * Directory names below `changes` (active) or `changes/archive`, as the confined reader lists them. A folder whose name is never
+   * passed on leaves the listing incomplete: it cannot be checked, and the command would still read it.
+   */
   async function listNames(root: ConfinedRoot, archived: boolean): Promise<Listed> {
     const listed = await root.list(archived ? 'changes/archive' : 'changes');
     if (listed.state === 'missing') return { names: [], complete: true };
     if (listed.state === 'not-read') return { unreadable: listed.reason };
-    const names = listed.entries
-      .filter(entry => entry.kind === 'directory' && isSafeEntryName(entry.name) && (archived || entry.name !== 'archive'))
-      .map(entry => entry.name);
-    return { names, complete: listed.complete };
+    const folders = listed.entries.filter(entry => entry.kind === 'directory' && (archived || entry.name !== 'archive')).map(entry => entry.name);
+    const names = folders.filter(isSafeEntryName);
+    return { names, complete: listed.complete && names.length === folders.length };
   }
 
   // --- route -------------------------------------------------------------------------------
@@ -626,7 +638,15 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
     if (choice.use === 'command' && !archived && isOpenSpecName(identity.name)) {
       const readScope = { root: scope.root, store: scope.store, signal };
+      // The command reads some files by itself: none is started for a change unless those files are ones the service would read.
+      const refused = await checkRootFiles(reader, scope.root, scope.store) ?? (await checkChangeFiles(reader, scope.root, identity.name)).refused;
       live(signal);
+      if (refused) {
+        const facts = await files.readChange(scope.root, identity);
+        if (facts === null) return refuse('not-found');
+        const reading = cleanReading(identity, facts.reading, [refused]);
+        return { route: { ...route, limitedToDefaultSchema: true }, reading, completeness: completenessOf(facts.completeness, [refused.reason], reading.gaps.map(gap => gap.reason)), scope };
+      }
       const status = await command!.status(readScope, identity.name);
       if (status.ok) live(signal);
       const apply = status.ok ? await command!.apply(readScope, identity.name) : status;
@@ -754,55 +774,111 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     return { summaries, next, reasons };
   }
 
-  type Page = { ok: true; next: string | null; reasons: ReasonCode[] } | { ok: false; result: Failed } | { ok: false; badCursor: true };
-  /** One page of active changes through the command: list, status of all, and the apply reply of each change on the page. */
-  async function commandPage(scope: Scope, cursor: string | null, signal: AbortSignal, out: ChangeSummary[]): Promise<Page> {
+  type Page = { ok: true; next: string | null; reasons: ReasonCode[] } | { ok: false; result: Failed } | { ok: false; refused: Gap } | { ok: false; badCursor: true };
+  /** How far a page of the command route has come: the last name it dealt with, and whether names follow it. */
+  interface Progress { after: string; more: boolean }
+  type Row = { summary: ChangeSummary } | { gone: true } | { conflict: Failed };
+  /** Changes of a page read at the same time: as many as the runner has places for. */
+  const ROWS_AT_ONCE = OPENSPEC_LIMITS.concurrentCommands;
+
+  /**
+   * One page of active changes through the command. `list` and `status --all` read the files of every change, so they are run only when the
+   * files of every change passed the check. Otherwise the service's own listing gives the names and each change of the page is asked for by
+   * itself: a change that did not pass is read through the files, and no other change loses the command for it.
+   */
+  async function commandPage(scope: Scope, cursor: string | null, signal: AbortSignal, out: ChangeSummary[], progressed: (progress: Progress) => void): Promise<Page> {
     const parsed = parseCommandCursor(cursor);
     if (!parsed.ok) return { ok: false, badCursor: true };
     const readScope = { root: scope.root, store: scope.store, signal };
+    const refusedRoot = await checkRootFiles(reader, scope.root, scope.store);
+    if (refusedRoot) return { ok: false, refused: refusedRoot };
     live(signal);
-    const list = await command!.list(readScope, false);
-    if (!list.ok) return { ok: false, result: list };
-    live(signal);
-    const all = await command!.statusAll(readScope);
-    if (!all.ok) return { ok: false, result: all };
     const onDisk = await listNames(scope.root, false);
+    // Without the service's own listing no change can be checked and no name confirmed, so no command is started.
+    if ('unreadable' in onDisk) return { ok: true, next: null, reasons: [onDisk.unreadable] };
     const reasons: ReasonCode[] = [];
-    // Without the service's own listing no name can be checked, so none of the command's names goes any further.
-    if ('unreadable' in onDisk) return { ok: true, next: null, reasons: [onDisk.unreadable, 'reply-unusable'] };
     // A listing cut at the reader's bound may hold more names than it shows: the page says so, as the file route's listing does.
     if (!onDisk.complete) reasons.push('bound-reached');
-    const known = new Set(onDisk.names);
-    // Only names the service's own listing holds go on; the command's order is replaced by a fixed one so a continuation is stable.
-    const rows = [...new Set(list.value.map(row => row.name))]
-      .filter(name => { const ok = isSafeEntryName(name) && known.has(name); if (!ok) reasons.push('reply-unusable'); return ok; })
-      .sort(byCodeUnit);
+    const checks = new Map<string, Promise<ChangeCheck>>();
+    const checkOf = (name: string): Promise<ChangeCheck> => {
+      const held = checks.get(name) ?? checkChangeFiles(reader, scope.root, name);
+      checks.set(name, held);
+      return held;
+    };
+    // A folder the listing leaves out (past its bound, or by its name) is one the command would still read.
+    let sweep = onDisk.complete;
+    for (const name of onDisk.names) {
+      if (!sweep) break;
+      live(signal);
+      const check = await checkOf(name);
+      sweep = check.refused === null && !check.linked;
+    }
+    let names = onDisk.names;
+    let statuses: CommandStatus[] | null = null;
+    if (sweep) {
+      live(signal);
+      const list = await command!.list(readScope, false);
+      if (!list.ok) return { ok: false, result: list };
+      live(signal);
+      const all = await command!.statusAll(readScope);
+      if (!all.ok) return { ok: false, result: all };
+      statuses = all.value;
+      const known = new Set(onDisk.names);
+      // Only names the service's own listing holds go on.
+      names = [...new Set(list.value.map(row => row.name))]
+        .filter(name => { const ok = isSafeEntryName(name) && known.has(name); if (!ok) reasons.push('reply-unusable'); return ok; });
+    }
+    // The command's order is replaced by a fixed one so a continuation is stable.
+    const rows = [...names].sort(byCodeUnit);
     const start = parsed.after === null ? 0 : rows.findIndex(name => name > parsed.after!);
     const slice = start < 0 ? [] : rows.slice(start, start + OPENSPEC_LIMITS.activeChangesPerPage);
     const more = start >= 0 && start + slice.length < rows.length;
-    for (const name of slice) {
-      if (signal.aborted) { reasons.push('request-timed-out'); break; }
+
+    const readRow = async (name: string): Promise<Row> => {
       const identity: ChangeIdentity = { origin: originFor(scope), name, archive: null };
-      if (!isOpenSpecName(name)) {
-        // Never a command argument: this one is read through the files.
+      const { refused } = await checkOf(name);
+      if (refused || !isOpenSpecName(name)) {
+        // Not for the command to read, or never a command argument: this one is read through the files.
         const facts = await files.readChange(scope.root, identity);
-        if (facts === null) { reasons.push('reply-unusable'); continue; }
-        const summary = summaryOf(cleanReading(identity, facts.reading, []));
-        out.push(summary);
-        for (const gap of summary.gaps) reasons.push(gap.reason);
-        continue;
+        return facts === null ? { gone: true } : { summary: summaryOf(cleanReading(identity, facts.reading, refused ? [refused] : [])) };
+      }
+      const gapOf = (failed: Failed): Gap => ({ reason: failed.outcome === 'failed' ? failed.reason : 'reply-unusable' });
+      let status = statuses?.find(entry => entry.name === name) ?? null;
+      if (statuses === null) {
+        live(signal);
+        const asked = await command!.status(readScope, name);
+        if (!asked.ok) return asked.outcome === 'conflict' ? { conflict: asked } : { summary: summaryOf(mapCommandReading(identity, null, null, [gapOf(asked)])) };
+        status = asked.value;
       }
       live(signal);
       const applied = await command!.apply(readScope, name);
-      if (!applied.ok && applied.outcome === 'conflict') return { ok: false, result: applied };
-      const extra: Gap[] = applied.ok ? [] : [{ reason: applied.outcome === 'failed' ? applied.reason : 'reply-unusable' }];
-      let mapped = mapCommandReading(identity, all.value.find(status => status.name === name) ?? null, applied.ok ? applied.value : null, extra);
+      if (!applied.ok && applied.outcome === 'conflict') return { conflict: applied };
+      let mapped = mapCommandReading(identity, status, applied.ok ? applied.value : null, applied.ok ? [] : [gapOf(applied)]);
       // The command follows links and reads what the confined reader refuses: a row is never more complete than the files the service itself can read.
       if (applied.ok) mapped = await enrich(scope, identity, mapped, applied.value.progress, signal);
-      const summary = summaryOf(mapped);
-      out.push(summary);
-      // One change whose apply failed, or whose files were not all read, makes the page incomplete.
-      for (const gap of summary.gaps) reasons.push(gap.reason);
+      return { summary: summaryOf(mapped) };
+    };
+
+    for (let at = 0; at < slice.length; at += ROWS_AT_ONCE) {
+      live(signal);
+      const together = slice.slice(at, at + ROWS_AT_ONCE);
+      const running = together.map(readRow);
+      const ended = Promise.allSettled(running);
+      try {
+        // Taken in the page's order, each as soon as it is there: a timer that ends in between keeps those before it.
+        for (const [index, name] of together.entries()) {
+          const row = await running[index]!;
+          live(signal);
+          if ('conflict' in row) return { ok: false, result: row.conflict };
+          if ('gone' in row) reasons.push('reply-unusable');
+          else {
+            out.push(row.summary);
+            // One change whose apply failed, or whose files were not all read, makes the page incomplete.
+            for (const gap of row.summary.gaps) reasons.push(gap.reason);
+          }
+          progressed({ after: name, more: more || at + index + 1 < slice.length });
+        }
+      } finally { await ended; }
     }
     const last = slice[slice.length - 1];
     return { ok: true, next: more && last !== undefined ? commandCursor(last) : null, reasons };
@@ -820,11 +896,14 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
     const root = opened.root;
     const archived = request.archived === true;
     const cursor = request.cursor ?? null;
-    const acc: ChosenRoute & { stores: StoreList | null; summaries: ChangeSummary[]; scope: Scope | null } = { route: null, stores: null, summaries: [], scope: null };
+    const acc: ChosenRoute & { stores: StoreList | null; summaries: ChangeSummary[]; scope: Scope | null; progress: Progress | null } = { route: null, stores: null, summaries: [], scope: null, progress: null };
+    const afterSummary = (last: ChangeSummary): string => commandCursor(last.identity.name);
+    // A page the timer cut goes on after the last change it dealt with. One that got to none has no place to go on from: it is only incomplete.
     const timedOut = (): ChangesReply => fitChanges({
       route: acc.route ?? fileRoute('command-disabled'), root: { state: 'ready', token: acc.scope?.root.token ?? root.token },
-      stores: acc.stores ?? { state: 'unavailable', reason: 'request-timed-out' }, next: null, completeness: completenessOf(acc.failure ? [acc.failure, 'request-timed-out'] : ['request-timed-out']),
-    }, acc.summaries);
+      stores: acc.stores ?? { state: 'unavailable', reason: 'request-timed-out' }, next: acc.progress?.more ? commandCursor(acc.progress.after) : null,
+      completeness: completenessOf(acc.failure ? [acc.failure, 'request-timed-out'] : ['request-timed-out'], acc.summaries.flatMap(summary => summary.gaps.map(gap => gap.reason))),
+    }, acc.summaries, acc.progress ? afterSummary : undefined);
 
     const key = JSON.stringify(['changes', root.token, request.store ?? null, archived, cursor]);
     const run = async (signal: AbortSignal): Promise<ChangesReply> => {
@@ -868,14 +947,24 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         next = listing.next === null ? null : fallbackCursor(resumed.reason, listing.next, route.version);
       } else if (choice.use === 'command' && !archived) {
         if (cursor !== null && !cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');
-        const page = await commandPage(scope, cursor, signal, acc.summaries);
+        const page = await commandPage(scope, cursor, signal, acc.summaries, progress => { acc.progress = progress; });
         if ('badCursor' in page) return refuse('conflict');
         if (page.ok) { next = page.next; reasons.push(...page.reasons); pagedByCommand = true; }
+        else if ('refused' in page) {
+          // No command was started for this root: its changes are shown from the files, limited to the default schema and never as complete.
+          route = { ...route, limitedToDefaultSchema: true };
+          const listing = await fileSummaries(scope, false, listCursorOf(cursor));
+          acc.summaries.push(...listing.summaries); reasons.push(page.refused.reason, ...listing.reasons);
+          next = listing.next === null ? null : commandCursorOf(listing.next);
+          if (listing.next !== null && next === null) reasons.push('bound-reached');
+          pagedByCommand = true;
+        }
         else if (page.result.outcome === 'conflict') return refuse('conflict');
         else {
           // Became unusable mid-read: the file route answers, with that reason. Or the command was used and failed: the files are
           // shown beside it, limited to the default schema and never as complete.
           acc.summaries.length = 0;
+          acc.progress = null;
           if (page.result.outcome === 'unsupported') route = acc.route = fileRoute(page.result.reason, page.result.version);
           const fallback = await fileSummaries(scope, false, null);
           acc.summaries.push(...fallback.summaries); reasons.push(...fallback.reasons);
@@ -890,7 +979,7 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
         if (choice.failure && next !== null) next = fallbackCursor(choice.failure, next);
         if (choice.use === 'command') { route = { ...route, limitedToDefaultSchema: true }; reasons.push('archived-from-files'); }
       }
-      return fitChanges({ route, root: { state: 'ready', token: rootToken }, stores, next, completeness: completenessOf(reasons) }, acc.summaries, pagedByCommand ? last => commandCursor(last.identity.name) : undefined);
+      return fitChanges({ route, root: { state: 'ready', token: rootToken }, stores, next, completeness: completenessOf(reasons) }, acc.summaries, pagedByCommand ? afterSummary : undefined);
     };
     // The scope the read selected travels with its reply, so a request that joined the shared read checks the same store root.
     const shared = await execute(root.facts.canonicalPath, key, async signal => { const reply = await run(signal); return { reply, scope: acc.scope }; }, () => ({ reply: timedOut(), scope: acc.scope }));

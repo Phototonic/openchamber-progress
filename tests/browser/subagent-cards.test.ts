@@ -1,79 +1,22 @@
-// Sub-agent cards over a small DOM double (docs/ui.md, Sub-agents): one card per sub-agent with one
+// Sub-agent cards on the fake page (docs/ui/subagents.md, Cards): one card per sub-agent with one
 // chip and one line, the quiet group for finished and unknown runs, and the opened card's facts.
 // Rendered fit, focus and the accessibility tree are checked by subagent-activity-qa.ts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as format from '../../ui/shared/format.ts';
-import { sessionFallback } from '../../ui/shared/live.ts';
-import { EARLIER_STEP, entryChip, type Roster, type SubagentEntry, type SubagentChip } from '../../ui/shared/subagents.ts';
+import type { Roster, SubagentEntry, SubagentChip } from '../../ui/shared/subagents.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadUi } from './ui-modules.ts';
 
-class Node {
-  dataset: Record<string, string> = {};
-  attrs: Record<string, string> = {};
-  children: (Node | string)[] = [];
-  parent: Node | null = null;
-  handlers = new Map<string, (event?: unknown) => void>();
-  style = { setProperty() {} };
-  classList = { add: (c: string) => { this.className += ` ${c}`; } };
-  id = ''; type = ''; title = ''; hidden = false; tabIndex = 0; open = false; dateTime = '';
-  tag: string;
-  className: string;
-  constructor(tag = 'div', className = '', text = '') { this.tag = tag; this.className = className; if (text) this.children.push(text); }
-  append(...children: (Node | string)[]) { for (const n of children) { this.children.push(n); if (n instanceof Node) n.parent = this; } }
-  prepend(...children: (Node | string)[]) { this.children.unshift(...children); for (const n of children) if (n instanceof Node) n.parent = this; }
-  setAttribute(key: string, value: string) { this.attrs[key] = value; }
-  getAttribute(key: string) { return this.attrs[key] ?? null; }
-  addEventListener(name: string, fn: (event?: unknown) => void) { this.handlers.set(name, fn); }
-  get textContent(): string { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
-  set textContent(text: string) { this.children = [text]; }
-  get childElementCount() { return this.children.filter(n => n instanceof Node).length; }
-  get elements() { return this.children.filter((n): n is Node => n instanceof Node); }
-  matches(selector: string): boolean {
-    return selector.split(',').some(s => {
-      s = s.trim();
-      const attr = /^\[data-([a-z-]+)(?:="([^"]*)")?\]$/.exec(s);
-      if (attr) { const v = this.dataset[attr[1].replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())]; return attr[2] === undefined ? v !== undefined : v === attr[2]; }
-      if (s.startsWith('.')) return this.className.split(/\s+/).includes(s.slice(1));
-      return s === this.tag;
-    });
-  }
-  closest(selector: string): Node | null { return this.matches(selector) ? this : this.parent?.closest(selector) ?? null; }
-  querySelector(selector: string): Node | null {
-    for (const child of this.elements) { if (child.matches(selector)) return child; const found = child.querySelector(selector); if (found) return found; }
-    return null;
-  }
-  querySelectorAll(selector: string): Node[] {
-    const out: Node[] = [];
-    for (const child of this.elements) { if (child.matches(selector)) out.push(child); out.push(...child.querySelectorAll(selector)); }
-    return out;
-  }
-  hook(id: string) { return this.querySelector(`[data-testid="${id}"]`); }
-  click() { this.handlers.get('click')?.(); }
-}
+const { internals: census } = loadUi('ui/shared/census-view.ts');
 const infos: { key: string; label: string; lines: unknown }[] = [];
-const components = {
-  el: (tag: string, cls = '', text = '') => new Node(tag, cls, text),
-  testid: (node: Node, id: string) => { node.dataset.testid = id; return node; },
-  info: (key: string, label: string, lines: unknown) => { infos.push({ key, label, lines }); const n = new Node('button', 'ap-info'); n.dataset.info = key; return n; },
-  // The real age() writes the prefix and a relative age; the double keeps a fixed age word.
-  age: (iso: string, _env: unknown, prefix = '') => { const t = new Node('time', '', `${prefix}AGE`); t.dataset.age = prefix; t.dateTime = iso; return t; },
-};
-const primitives = { icon: (name: string) => { const n = new Node('span', 'ap-icon'); n.dataset.icon = name; n.setAttribute('aria-hidden', 'true'); return n; }, warningLine: (text: string) => new Node('p', 'ap-warn', text) };
-const document = { createElement: (tag: string) => new Node(tag), body: new Node('body'), addEventListener() {}, activeElement: null };
-function load(roster: Partial<Roster> | null) {
-  const exports: any = {};
-  const source = ts.transpileModule(readFileSync(new URL('../../ui/shared/census-view.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const full = roster && { featured: [], earlier: [], earlierTotal: 0, summary: [], livePartial: false, recorded: true, soFar: false, hostTruncated: false, notes: [], canPage: false, ...roster };
-  const modules: Record<string, unknown> = {
-    './components.ts': components, './primitives.ts': primitives, './i18n.ts': i18n, './format.ts': format,
-    './subagents.ts': { EARLIER_STEP, entryChip, rosterFor: () => full }, './overlay.ts': {}, './live.ts': { sessionFallback },
-  };
-  runInNewContext(source, { exports, document, HTMLElement: Node, Intl, Date, require: (name: string) => modules[name] ?? {} });
-  return exports;
+const { info, age } = census;
+census.info = (key: string, label: string, lines: unknown) => { infos.push({ key, label, lines }); return info(key, label, lines); };
+// The real age with its relative words replaced by a fixed one.
+census.age = (iso: string, env: unknown, prefix = '', compact = false) => { const t = age(iso, env, prefix, compact); t.textContent = `${prefix}AGE`; return t; };
+function load(roster: Partial<Roster>) {
+  const full = { featured: [], earlier: [], earlierTotal: 0, summary: [], livePartial: false, recorded: true, soFar: false, hostTruncated: false, notes: [], canPage: false, ...roster };
+  census.rosterFor = () => full;
+  return census;
 }
 
 const NOW = Date.UTC(2026, 11, 9, 14, 32);
@@ -92,11 +35,11 @@ const entry = (chip: SubagentChip, extra: Partial<SubagentEntry> = {}): Subagent
     claimed: null, accepted: null, duringPlan: true, historical: false, openable: false, ...extra };
 };
 const view = (surface: 'panel' | 'page' = 'page', locale = 'en', extra: Record<string, unknown> = {}) => ({ surface, plan: { sourceId: 'source', id: 'plan-a' }, currentSession: null, env: { locale, now: NOW, openSession: () => {} }, runs: null, facts: { kind: 'complete' }, ...extra });
-const board = (roster: Partial<Roster>, locale = 'en', extra: Record<string, unknown> = {}) => load(roster).subagentLine(view('page', locale, extra)) as Node;
-const cardsOf = (section: Node) => section.querySelector('.ap-sub-cards')?.elements ?? [];
-const groupOf = (section: Node) => section.hook('observed-more');
+const board = (roster: Partial<Roster>, locale = 'en', extra: Record<string, unknown> = {}) => load(roster).subagentLine(view('page', locale, extra)) as FakeElement;
+const cardsOf = (section: FakeElement) => section.querySelector('.ap-sub-cards')?.children ?? [];
+const groupOf = (section: FakeElement) => section.hook('observed-more');
 const plain = (s: string) => s.replace(/ /g, ' ');
-const summaryOf = (card: Node) => card.querySelector('summary')!;
+const summaryOf = (card: FakeElement) => card.querySelector('summary')!;
 
 test('one card per sub-agent: state order, the quiet group follows the count, running again stays a card', () => {
   const waiting = entry('waiting', { runId: null, key: 'host-W' });
@@ -112,8 +55,8 @@ test('one card per sub-agent: state order, the quiet group follows the count, ru
     'waiting, failed, running, idle, interrupted, then host-only unknown; within a state the existing order');
   assert.deepEqual(cardsOf(section).map(c => c.dataset.chip), ['waiting', 'waiting', 'failed', 'failed', 'running', 'running', 'idle', 'interrupted', 'unknown']);
   const group = groupOf(section)!;
-  assert.equal(group.tag, 'details');
-  assert.deepEqual(group.querySelector('.ap-sub-quiet')!.elements.map(c => c.dataset.testid), [finished, unknown, unconfirmed].map(e => `subagent-row-${e.key}`));
+  assert.equal(group.tagName, 'DETAILS');
+  assert.deepEqual(group.querySelector('.ap-sub-quiet')!.children.map(c => c.dataset.testid), [finished, unknown, unconfirmed].map(e => `subagent-row-${e.key}`));
   assert.equal(group.querySelector('.ap-sub-quiet')!.getAttribute('aria-label'), 'Finished and unknown sub-agents');
   const againCard = cardsOf(section).find(c => c.dataset.testid === `subagent-row-${again.key}`)!;
   assert.deepEqual([againCard.dataset.ran, againCard.dataset.now], ['finished', 'active'], 'the recorded run is unchanged');
@@ -121,8 +64,8 @@ test('one card per sub-agent: state order, the quiet group follows the count, ru
   // The count line is unchanged: it leads with running; finished and unknown sit on the group's summary.
   assert.equal(section.hook('subagent-count')!.textContent, '2 running');
   const more = group.querySelector('summary')!.hook('subagent-count-more')!;
-  assert.equal(more.tag, 'span', 'phrasing content inside the summary');
-  assert.deepEqual(more.elements.map(p => [p.dataset.kind, p.textContent]), [['finished', '1 finished'], ['unknown', '2 unknown']]);
+  assert.equal(more.tagName, 'SPAN', 'phrasing content inside the summary');
+  assert.deepEqual(more.children.map(p => [p.dataset.kind, p.textContent]), [['finished', '1 finished'], ['unknown', '2 unknown']]);
 });
 
 test('chip words for every chip in English, Russian and Simplified Chinese', () => {
@@ -146,14 +89,14 @@ test('collapsed card: title, chip, then one line "from {parent} · agent · time
   const card = board({ featured: [e] }).hook(`subagent-row-${e.key}`)!;
   assert.equal(card.getAttribute('aria-level'), '2', 'the nesting level stays');
   const details = card.hook(`subagent-toggle-${e.key}`)!;
-  assert.equal(details.tag, 'details');
+  assert.equal(details.tagName, 'DETAILS');
   const summary = summaryOf(card);
-  assert.deepEqual([summary.elements[0].dataset.icon, summary.elements[0].getAttribute('aria-hidden')], ['chevron-down', 'true'], 'a decorative chevron first');
+  assert.deepEqual([summary.children[0].dataset.icon, summary.children[0].getAttribute('aria-hidden')], ['chevron-down', 'true'], 'a decorative chevron first');
   assert.equal(plain(summary.textContent), 'Check edge cases, Waiting for you, from Research helper · general · started AGE');
   // Separators trail their item, so a wrapped line never starts with one.
   for (const item of summary.querySelectorAll('.ap-sub-meta-item')) assert.doesNotMatch(item.textContent, /^\s*·/);
-  assert.equal(card.querySelector('.ap-sub-card-body')!.parent, details, 'the facts wait inside the disclosure');
-  assert.equal(card.querySelector('.ap-sub-card-title')!.children[0], 'Check edge cases', 'the whole title is in the DOM (the clamp is visual only)');
+  assert.equal(card.querySelector('.ap-sub-card-body')!.parentElement, details, 'the facts wait inside the disclosure');
+  assert.equal(card.querySelector('.ap-sub-card-title')!.childNodes[0]!.textContent, 'Check edge cases', 'the whole title is in the DOM (the clamp is visual only)');
   // No line at all when it would be empty (a host-only row without agent or time).
   const bare = entry('running', { runId: null, key: 'host-bare', title: 'Bare', agent: null, ran: ran('running', { time: null, source: 'host' }) });
   const bareSummary = summaryOf(board({ featured: [bare] }).hook('subagent-row-host-bare')!);
@@ -198,8 +141,8 @@ test('opened card: Run, Says and Task with clock times, one bordered Open, no re
   const card = section.querySelector('.ap-sub-quiet')!.hook(`subagent-row-${e.key}`)!;
   const body = card.querySelector('.ap-sub-card-body')!;
   const facts = body.querySelector('dl')!;
-  assert.deepEqual(facts.elements.map(f => f.dataset.fact), ['ran', 'claimed', 'accepted']);
-  assert.deepEqual(facts.elements.map(f => f.querySelector('dt')!.textContent), ['Run', 'Says', 'Task']);
+  assert.deepEqual(facts.children.map(f => f.dataset.fact), ['ran', 'claimed', 'accepted']);
+  assert.deepEqual(facts.children.map(f => f.querySelector('dt')!.textContent), ['Run', 'Says', 'Task']);
   const value = (fact: string) => plain(facts.querySelector(`[data-fact="${fact}"]`)!.querySelector('dd')!.textContent);
   assert.match(value('ran'), /^Finished · \d{1,2}:\d{2}\s?[AP]M · took 3 min$/);
   assert.match(value('claimed'), /^done Reviewed the note; two <i>wording<\/i> fixes remain · \d{1,2}:\d{2}\s?[AP]M$/);
@@ -210,14 +153,14 @@ test('opened card: Run, Says and Task with clock times, one bordered Open, no re
   for (const t of clocks) assert.equal(t.dataset.age, undefined);
   assert.doesNotMatch(body.textContent, /reviewer|Coordinator|requested during this plan|started by|Task state|Sub-agent/);
   const open = body.hook(`open-observed-${e.sessionId}`)!;
-  assert.equal(open.tag, 'button');
+  assert.equal(open.tagName, 'BUTTON');
   assert.equal(open.getAttribute('aria-label'), 'Open session <b>Review</b> the release note');
   assert.match(open.className, /ap-sub-open/);
   open.click();
   assert.deepEqual(opened, [e.sessionId]);
   // Literal text: the title and handoff stay text, never markup.
-  assert.equal(card.querySelector('.ap-sub-card-title')!.children[0], '<b>Review</b> the release note');
-  assert.equal(card.querySelector('q')!.children[0], 'Reviewed the note; two <i>wording</i> fixes remain');
+  assert.equal(card.querySelector('.ap-sub-card-title')!.childNodes[0]!.textContent, '<b>Review</b> the release note');
+  assert.equal(card.querySelector('q')!.childNodes[0]!.textContent, 'Reviewed the note; two <i>wording</i> fixes remain');
 });
 
 test('Run words: launch, history, running again; Says qualifier; Task status alone and several tasks', () => {
@@ -275,7 +218,7 @@ test('no-link line only with neither a recorded association nor a reported task;
   const line = (e: SubagentEntry) => board({ featured: [e] }).hook(`subagent-row-${e.key}`)!.hook('subagent-no-link');
   const unlinked = line(entry('finished', { duringPlan: false }))!;
   assert.equal(unlinked.textContent, 'No link to this plan recorded');
-  assert.ok(unlinked.parent!.className.includes('ap-sub-card-body'), 'a plain line after the facts, not a fourth fact');
+  assert.ok(unlinked.parentElement!.className.includes('ap-sub-card-body'), 'a plain line after the facts, not a fourth fact');
   assert.equal(line(entry('finished', { duringPlan: true })), null);
   assert.equal(line(entry('finished', { duringPlan: false, historical: true })), null, 'session history says so in Run');
   assert.equal(line(entry('running', { duringPlan: false, accepted: { tasks: [{ id: 't', title: 'T', status: 'working' }], omitted: 0 } })), null, 'a reported task is the recorded link');
@@ -308,7 +251,7 @@ test('the group: "Show more" without counts, present with rows or a pager, the p
   assert.equal(group.querySelector('summary')!.textContent, 'Show more', 'only a pager: the existing words');
   assert.equal(group.hook('subagent-count-more'), null);
   assert.equal(group.querySelector('.ap-sub-quiet'), null, 'no empty list');
-  const last = group.elements.at(-1)!;
+  const last = group.children.at(-1)!;
   assert.deepEqual([last.dataset.testid, last.textContent], ['subagent-more', 'Show 3 more']);
   last.click(); assert.equal(paged, 1);
   // A failed run paged in is a card, not a group row; with no rows and no pager there is no group.
@@ -320,11 +263,4 @@ test('the group: "Show more" without counts, present with rows or a pager, the p
   const noGroup = board({ featured: [entry('running')], summary: [{ kind: 'running', count: 1, partial: false, text: '1 running' }, { kind: 'finished', count: 2, partial: true, text: '2+ finished' }] });
   assert.equal(groupOf(noGroup), null);
   assert.equal(noGroup.hook('subagent-count')!.textContent, '1 running2+ finished');
-});
-
-test('the full section draws the same cards and group', () => {
-  const census = load({ featured: [entry('waiting'), entry('finished')], summary: [{ kind: 'waiting', count: 1, partial: false, text: '1 waiting for you' }, { kind: 'finished', count: 1, partial: false, text: '1 finished' }] });
-  const section = census.subagentsBlock(view('panel')) as Node;
-  assert.equal(cardsOf(section).length, 1);
-  assert.equal(groupOf(section)!.querySelector('.ap-sub-quiet')!.elements.length, 1);
 });

@@ -1,4 +1,4 @@
-// Device-scoped "reviewed through revision N" markers for full-page History (docs/ui.md,
+// Device-scoped "reviewed through revision N" markers for full-page History (docs/ui/document-history.md,
 // Change digests). Only SDK `{scope:'device'}` storage, and only after the host advertises it:
 // never instance storage or another fallback. The SDK has no compare-and-set, so every
 // acknowledgement is its own immutable, revision-addressed key; readers take the highest valid one

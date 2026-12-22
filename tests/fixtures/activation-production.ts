@@ -1,4 +1,4 @@
-/** Production plugin through installed2.1.4 adapter; fake host, real SQLite. */
+/** Production plugin through the installed adapter; fake host, real SQLite. */
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { Effect, DateTime, Stream } from 'effect';
@@ -57,7 +57,9 @@ export async function activationFixture(run: (fixture: any) => Promise<void>, ve
       rpc: Object.assign(() => {}, { register: () => Effect.succeed({ dispose: Effect.void, events: { emit: () => Effect.void } }) }),
     };
     const unused: any = new Proxy(() => {}, { get: () => unused });
-    const host: any = new Proxy({}, { get: (_, name) => domains[String(name)] ?? unused });
+    // The adapter reads every host method up front, including ones the companion never calls.
+    const partial = (domain: any) => new Proxy(domain, { get: (target, key) => key in target ? target[key] : unused });
+    const host: any = new Proxy({}, { get: (_, name) => domains[String(name)] ? partial(domains[String(name)]) : unused });
     f.dispose = async () => { if (!closed) { closed = true; await cleanup?.(); } };
     const adapted = fromPromise({ ...plugin, async setup(ctx) {
       cleanup = await plugin.setup(ctx);
@@ -105,4 +107,14 @@ export function requestNote(context: any, original = 1): string {
 }
 export function writeEvent(file = 'docs/plans/search.md', id = 'call_write', sessionID = 'ses_M'): any {
   return { tool: 'write', sessionID, agent: 'coordinator-x', messageID: 'msg_write', id, input: { path: file, content: 'Incomplete synthetic draft' }, status: 'completed', result: { output: { operation: 'write', target: `/fixture/${file}`, resource: file, existed: false } } };
+}
+/** The same successful calls as OpenCode 2.3.0 and later deliver them: one fixed line, and the diff in `metadata` for an edit. */
+export function lineWriteEvent(file = 'docs/plans/search.md', id = 'call_line', verb: 'Created' | 'Wrote' = 'Created'): any {
+  const line = `${verb} file successfully: ${file}`;
+  return { ...writeEvent(file, id), codemode: false, result: { output: line, content: [{ type: 'text', text: line }] } };
+}
+export function lineEditEvent(file = 'docs/plans/search.md', id = 'call_line_edit', replacements = 1): any {
+  const line = `Edited ${file} (${replacements} replacement${replacements === 1 ? '' : 's'})`;
+  return { ...writeEvent(file, id), tool: 'edit', input: { path: file, oldString: 'a', newString: 'b' }, codemode: false,
+    result: { output: line, content: [{ type: 'text', text: line }], metadata: { files: [{ file, patch: '', status: 'modified', additions: 1, deletions: 1 }] } } };
 }

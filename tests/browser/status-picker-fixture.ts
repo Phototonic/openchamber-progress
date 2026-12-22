@@ -52,5 +52,5 @@ const server = createServer((req, res) => {
     res.end(readFileSync(`.${path}`));
   } else { res.statusCode = path === '/favicon.ico' ? 204 : 404; res.end(); }
 });
-server.listen(47841, '127.0.0.1', () => console.log('Synthetic status fixture listening on loopback port 47841'));
+server.listen(0, '127.0.0.1', () => console.log(`Synthetic status fixture listening on loopback port ${(server.address() as { port: number }).port}`));
 process.on('SIGTERM', () => { server.close(); server.closeAllConnections(); });

@@ -33,8 +33,7 @@ export function delegationView(store: Store, envelope: Envelope, plan: PlanSumma
   if (!envelope.sourceBinding.verified || envelope.sourceBinding.sourceId !== plan.sourceId)
     return { token: hash([identity, 'unverified']) };
   const db = store.db;
-  db.exec('BEGIN');
-  try {
+  return store.read(() => {
     need(Number(db.prepare('PRAGMA user_version').get()!.user_version) === 2, 'schema');
     const meta = db.prepare('SELECT store_id,enabled FROM meta WHERE singleton=1').get()!;
     need(meta.store_id === envelope.storeId && Boolean(meta.enabled) === envelope.captureEnabled && db.prepare('SELECT verified FROM sources WHERE id=?').get(plan.sourceId)?.verified === 1, 'conflict');
@@ -159,9 +158,8 @@ export function delegationView(store: Store, envelope: Envelope, plan: PlanSumma
       revision: plan.revision, structuralRevision: plan.structuralRevision, cleanup: { state: 'visible' as const, revision: plan.cleanup?.revision ?? 0 },
       token, readAt: now.toISOString(),
     };
-    db.exec('COMMIT');
     if ((plan.cleanup?.state ?? 'visible') !== 'visible') return { token };
     return plural ? { token, labelledView: { ...body, labelledDelegations: LABELLED_DELEGATIONS, result: labelledResult } }
       : { token, view: { ...body, delegationIntent: 1, result } };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }

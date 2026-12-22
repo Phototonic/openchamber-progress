@@ -3,52 +3,53 @@ import assert from 'node:assert/strict';
 import { applyDeviceHooks, PHONE_CSS, PHONE_TARGET_PX } from '../../ui/shared/phone-layout.ts';
 import { PHONE_LAYOUT_HOOKS } from '../../ui/shared/components.ts';
 import { CSS } from '../../ui/shared/style.ts';
+import { createPage } from './fake-page.ts';
 import type { DeviceView } from '../../ui/shared/model.ts';
 
-/** The DOM surface applyDeviceHooks uses, recording writes so redundant ones are visible. */
+/** The page's root element, with each write to it noted so redundant ones are visible. */
 function element() {
-  const attrs = new Map<string, string>(), vars = new Map<string, string>(), writes: string[] = [];
+  const root = createPage().document.documentElement, writes: string[] = [];
+  const note = (target: any, name: string, mark: string, changes = (_: string) => true) => {
+    const real = target[name].bind(target);
+    target[name] = (key: string, ...rest: unknown[]) => { if (changes(key)) writes.push(`${mark}:${key}`); return real(key, ...rest); };
+  };
+  note(root, 'setAttribute', 'attr'); note(root, 'removeAttribute', '-attr', key => root.hasAttribute(key));
+  note(root.style, 'setProperty', 'var'); note(root.style, 'removeProperty', '-var', key => root.style.getPropertyValue(key) !== '');
   return {
-    writes, attrs, vars,
-    getAttribute: (n: string) => attrs.get(n) ?? null,
-    setAttribute: (n: string, v: string) => { writes.push(`attr:${n}`); attrs.set(n, v); },
-    removeAttribute: (n: string) => { if (attrs.delete(n)) writes.push(`-attr:${n}`); },
-    style: {
-      getPropertyValue: (n: string) => vars.get(n) ?? '',
-      setProperty: (n: string, v: string) => { writes.push(`var:${n}`); vars.set(n, v); },
-      removeProperty: (n: string) => { if (vars.delete(n)) writes.push(`-var:${n}`); return ''; },
-    },
+    writes, node: root as unknown as HTMLElement,
+    get attrs() { return Object.fromEntries(root.getAttributeNames().map(k => [k, root.getAttribute(k)])); },
+    get vars() { return Object.fromEntries(Object.entries(root.style).filter(([, v]) => typeof v === 'string')); },
   };
 }
 const PHONE: DeviceView = { formFactor: 'phone', pointer: 'coarse', insets: { top: 47, right: 0, bottom: 34.5, left: 0 }, keyboard: 0 };
 
 test('device hints become presentation hooks; absence leaves no fabricated phone identity', () => {
   const root = element();
-  applyDeviceHooks(root as unknown as HTMLElement, undefined);
-  assert.equal(root.attrs.size + root.vars.size, 0);
-  applyDeviceHooks(root as unknown as HTMLElement, PHONE);
-  assert.equal(root.attrs.get(PHONE_LAYOUT_HOOKS.formFactor), 'phone');
-  assert.equal(root.attrs.get(PHONE_LAYOUT_HOOKS.pointer), 'coarse');
-  assert.deepEqual(Object.fromEntries(root.vars), { '--ap-safe-top': '47px', '--ap-safe-right': '0px', '--ap-safe-bottom': '34.5px', '--ap-safe-left': '0px', '--ap-keyboard-height': '0px' });
+  applyDeviceHooks(root.node, undefined);
+  assert.deepEqual([root.attrs, root.vars], [{}, {}]);
+  applyDeviceHooks(root.node, PHONE);
+  assert.equal(root.attrs[PHONE_LAYOUT_HOOKS.formFactor], 'phone');
+  assert.equal(root.attrs[PHONE_LAYOUT_HOOKS.pointer], 'coarse');
+  assert.deepEqual(root.vars, { '--ap-safe-top': '47px', '--ap-safe-right': '0px', '--ap-safe-bottom': '34.5px', '--ap-safe-left': '0px', '--ap-keyboard-height': '0px' });
   // Unchanged hints (the host re-sends ready) write nothing; a keyboard change writes one variable.
   root.writes.length = 0;
-  applyDeviceHooks(root as unknown as HTMLElement, structuredClone(PHONE));
+  applyDeviceHooks(root.node, structuredClone(PHONE));
   assert.deepEqual(root.writes, []);
-  applyDeviceHooks(root as unknown as HTMLElement, { ...PHONE, keyboard: 300 });
+  applyDeviceHooks(root.node, { ...PHONE, keyboard: 300 });
   assert.deepEqual(root.writes, ['var:--ap-keyboard-height']);
-  applyDeviceHooks(root as unknown as HTMLElement, undefined);
-  assert.equal(root.attrs.size + root.vars.size, 0);
+  applyDeviceHooks(root.node, undefined);
+  assert.deepEqual([root.attrs, root.vars], [{}, {}]);
 });
 
 test('malformed hints are dropped per hook instead of guessed', () => {
   const root = element();
-  applyDeviceHooks(root as unknown as HTMLElement, PHONE);
+  applyDeviceHooks(root.node, PHONE);
   const odd = { formFactor: 'watch', pointer: 'coarse', insets: { top: -1, right: Number.NaN, bottom: 1e9, left: '4' }, keyboard: Infinity } as unknown as DeviceView;
-  applyDeviceHooks(root as unknown as HTMLElement, odd);
-  assert.deepEqual(Object.fromEntries(root.attrs), { [PHONE_LAYOUT_HOOKS.pointer]: 'coarse' });
-  assert.equal(root.vars.size, 0);
-  applyDeviceHooks(root as unknown as HTMLElement, { formFactor: 'tablet' } as unknown as DeviceView);
-  assert.deepEqual(Object.fromEntries(root.attrs), { [PHONE_LAYOUT_HOOKS.formFactor]: 'tablet' });
+  applyDeviceHooks(root.node, odd);
+  assert.deepEqual(root.attrs, { [PHONE_LAYOUT_HOOKS.pointer]: 'coarse' });
+  assert.deepEqual(root.vars, {});
+  applyDeviceHooks(root.node, { formFactor: 'tablet' } as unknown as DeviceView);
+  assert.deepEqual(root.attrs, { [PHONE_LAYOUT_HOOKS.formFactor]: 'tablet' });
 });
 
 test('phone CSS ships in the shared stylesheet, scoped away from Work Status and the map', () => {

@@ -18,6 +18,7 @@ import { EARLIER_STEP, ExecutionBaselines, entryChip, hostRan, rosterFor, ranOf,
 import { earlierPager, inSubagentGroup, separateNote, subagentCards, subagentEntryText } from '../../ui/shared/census-view.ts';
 import type { DismissLossReply, DismissLossRequest, RunRead, RunRequest, RunRow } from '../../shared/subagent-runs.ts';
 import { seedRunReadFixture } from '../fixtures/subagent-activity-runs.ts';
+import { createPage } from './fake-page.ts';
 import { at, planPage, plansPage, summary } from './fixtures.ts';
 
 const alpha = { id: 'proj-alpha', name: 'Alpha', directory: '/fixture/Alpha' };
@@ -209,11 +210,12 @@ test('defect B: a steady Running child stays Running past 60 s through reloads, 
 });
 
 test('defect B: the label ticker moves time text only; a Running label is never rewritten by elapsed time', () => {
-  // The smallest DOM refreshLabels reads: a ran label and its real start time.
-  const label = { textContent: 'Running', dataset: { state: 'active' } };
-  const started = Date.parse(at(3));
-  const time = { dateTime: new Date(started).toISOString(), dataset: { age: ' · started ' } as Record<string, string>, textContent: ' · started 3 minutes ago' };
-  const root = { querySelectorAll: (sel: string) => (sel === 'time[data-age]' ? [time] : sel.includes('[data-expires]') ? [label] : []) } as unknown as ParentNode;
+  // A ran label and its real start time.
+  const { el } = createPage(), page = el('div'), label = el('span', '', 'Running'), time = el('time', '', ' · started 3 minutes ago');
+  label.dataset.state = 'active'; label.dataset.expires = '';
+  time.dateTime = new Date(Date.parse(at(3))).toISOString(); time.dataset.age = ' · started ';
+  page.append(label, time);
+  const root = page as unknown as ParentNode, started = Date.parse(at(3));
   for (const later of [59_999, 60_000, 180_000]) {
     refreshLabels(root, 'en', started + 180_000 + later, 1_000 + later);
     assert.equal(label.textContent, 'Running');
@@ -1277,7 +1279,7 @@ test('latest run per child: a payload without latestForChild withholds per-child
   assert.ok([...rj.featured, ...rj.earlier].filter((x) => x.sessionId === 'J').every((x) => x.accepted === null && x.ran.kind !== 'waiting'));
 });
 
-// Sub-agent cards (docs/ui.md, Sub-agents): one presentation chip per row, the quiet group follows the
+// Sub-agent cards (docs/ui/subagents.md, Cards): one presentation chip per row, the quiet group follows the
 // count, card order by chip, and the collapsed time word by the time's source.
 test('chip: one per row kind, language-neutral, without changing words, counts or the featured set', () => {
   const host = (activity: LiveSession['activity'], outcome: LiveSession['outcome'] = null) => ({ id: 'K', parentId: 'A', depth: 1, title: 'K', activity, outcome, archived: false });

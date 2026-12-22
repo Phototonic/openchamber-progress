@@ -11,10 +11,6 @@ import type { HostReadyContext } from '@openchamber/sdk';
 
 /** Optional presentation hints only; never source, visibility or permission evidence. */
 export type DeviceView = NonNullable<HostReadyContext['device']>;
-/** Ephemeral source-wide reveal target. Revalidate current plan/task before existing reading.reveal;
- * it must not change the host session or the separate native session-action pin.
- */
-export interface InboxTaskTarget { storeId: string; source: string; plan: string; task: string; revision: number; cleanupRev: number }
 
 /**
  * One validated Needs you inbox row (shared/needs-you.ts, read revision 1), mapped for the view.
@@ -351,8 +347,6 @@ export function summarize(plan: Pick<PlanView, 'counts' | 'working'> | null, det
     percent: c.total ? Math.round((c.done / c.total) * 100) : null,
   };
 }
-
-export const subtreeCounts = (items: ItemView[]) => countItems(items);
 
 /**
  * Whether a plan's reported in-progress work may move (bar sheen, status-text and dot pulse).

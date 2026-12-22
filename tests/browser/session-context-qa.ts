@@ -1,11 +1,13 @@
-// Current-bundle Chromium QA with deliberately synthetic SDK/service events.
+// Current-bundle Chromium QA with deliberately synthetic SDK/service events. Build the guests first.
+// Usage: node --experimental-strip-types tests/browser/session-context-qa.ts --chromium <path> --artifacts <dir>
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-const port = process.argv[2];
-if (!port) throw new Error('usage: session-context-qa.ts <isolated CDP port>');
-mkdirSync('evidence/session-progress', { recursive: true });
+import { join } from 'node:path';
+import { startCdpSession } from './cdp-session.ts';
+import { artifactDirectory } from './driver-options.ts';
+const artifacts = artifactDirectory('session-context-qa.ts --chromium <path> --artifacts <dir>');
+const { port } = await startCdpSession('session-context-fixture.ts');
 const cdp = (...args: string[]) => execFileSync(process.execPath, ['tests/browser/cdp.ts', port, ...args], { encoding: 'utf8', timeout: 20_000 });
 const evaluate = (code: string) => JSON.parse(cdp('eval', code));
 const guest = (s: string, code: string) => evaluate(`(()=>{const d=frame('${s}').contentDocument;${code}})()`);
@@ -16,6 +18,10 @@ function click(s: string, selector: string) {
   cdp('click', ...point.map(String));
 }
 function button(s: string, id: string) {
+  if (s === 'page' && ['filter-session', 'cleanup-archived'].includes(id) && !guest(s, `return !!d.querySelector('[data-testid="${id}"] button')?.getClientRects().length`)) {
+    click(s, '[data-testid="board-filters-trigger"]');
+    wait(s, `d.querySelector('[data-testid="${id}"] button')?.getClientRects().length>0`);
+  }
   if (id === 'cleanup-delete' && guest(s, `return !!d.querySelector('[data-testid="plan-actions"] button')`)) {
     click(s, '[data-testid="plan-actions"] button');
     wait(s, `d.querySelector('[role="menuitem"][id$="-cleanup-delete"]')`);
@@ -26,7 +32,7 @@ function show(s: string, width = 360) { cdp('viewport', width > 500 ? '1200x850'
 function shot(s: string, name: string, height = 350) {
   assert.equal(guest(s, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth'), true);
   const r = evaluate(`(()=>{const r=document.querySelector('section[data-surface="${s}"]').getBoundingClientRect();return [r.x-8,r.y-8,r.width+16]})()`);
-  cdp('shot', `evidence/session-progress/${name}.png`, ...r.map(String), String(height));
+  cdp('shot', join(artifacts, `${name}.png`), ...r.map(String), String(height));
 }
 const context = (id: string | null, directory = '/fixture/Alpha', fullOnly = false) => evaluate(`qa.context(${javascriptLiteral(id)},${javascriptLiteral(directory)},${fullOnly});true`);
 function sideState(testid: string) { for (const s of ['panel', 'status']) wait(s, `d.querySelector('[data-testid="${testid}"]') && !d.querySelector('[data-testid="plan-P-A"]')`); }
@@ -43,15 +49,15 @@ assert.deepEqual(JSON.parse(cdp('console', '1')).entries, []);
 sideState('unscoped-state');
 assert.equal(evaluate(`qa.requests.some(q=>q.surface!=='page'&&(${isPlanRequest}))`), false);
 for (const s of ['panel', 'status']) assert.equal(guest(s, `return d.querySelector('[data-testid="progress-root"]').getAttribute('aria-busy')`), 'false');
-show('panel'); shot('panel', 'sidebar-draft', 220);
 wait('page', `d.querySelector('[data-testid="plan-row-P-A"]')`);
+show('panel'); shot('panel', 'sidebar-draft', 220);
 
 // Full ready alone must switch scope. The later directory/session duplicates do not
 // broaden it or reset the board. B's pending list is loading, then authoritatively empty.
 evaluate(`qa.hold={surface:'panel',path:'/v1/plans',session:'B'};true`); context('B', '/fixture/Alpha', true);
 wait('panel', `qa.held.length && d.querySelector('[data-testid="state-loading"]')`);
 evaluate('qa.release();true'); sideState('empty-state');
-assert.equal(guest('panel', 'return d.body.textContent.includes("No plan reported for this session")'), true);
+assert.equal(guest('panel', 'return d.body.textContent.includes("No plan yet")'), true);
 evaluate('qa.dark();true'); show('status', 280); shot('status', 'sidebar-empty-dark', 210);
 show('panel'); shot('panel', 'sidebar-empty', 220);
 
@@ -99,7 +105,7 @@ assert.equal(evaluate(`qa.requests.filter(q=>q.method==='POST').length`), 0);
 
 // Real contributor inclusion is service-owned; this synthetic response proves the
 // guest does not owner-filter it. A fork with no membership receives the empty list.
-context('C'); wait('panel', `d.querySelector('[data-testid="plan-P-A"]') && d.querySelector('[data-testid="helping-note"]')`);
+context('C'); wait('panel', `d.querySelector('[data-testid="plan-P-A"]')`);
 context('fork'); sideState('empty-state');
 evaluate('qa.failB=true;true'); context('B');
 wait('panel', `d.querySelector('[data-testid="stale-banner"]') && !d.querySelector('[data-testid="plan-P-A"]')`);
@@ -115,12 +121,17 @@ wait('status', `qa.held.some(x=>x.path==='/v1/plans')`);
 context('B'); sideState('empty-state'); evaluate('qa.release();true'); sideState('empty-state');
 show('page', 900); wait('page', `d.querySelector('[data-testid="plan-row-P-A"]')`);
 button('page', 'cleanup-archived'); wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]')`);
-click('page', '[data-testid="detail-tabs"] [role="tab"]:nth-child(3)'); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
+click('page', '[data-testid="plan-view-history"] button'); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
 button('page', 'filter-session'); wait('page', `d.querySelector('[role="listbox"]')`); key('Home'); key('ArrowDown'); key('Enter');
-wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]')`);
-context(null); context('A'); context('B'); wait('page', `d.querySelector('[data-testid="revision-1"]') && d.querySelector('[data-testid="cleanup-restore"]')`);
+wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]') && d.querySelector('[data-testid="cleanup-restore"]') && !d.querySelector('[data-testid="revision-1"]')`);
+// A list filter resets the reading, so open History again. A host session change must keep it.
+button('page', 'board-filters-close'); wait('page', `d.querySelector('[data-testid="board-filters-trigger"]')?.getAttribute('aria-expanded')!=='true'`);
+click('page', '[data-testid="plan-view-history"] button'); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
+context(null); context('A'); context('B'); wait('page', `d.querySelector('[data-testid="revision-1"]') && d.querySelector('[data-testid="plan-row-P-finished"]')`);
 const query = evaluate(`qa.requests.filter(q=>q.surface==='page'&&q.path==='/v1/plans').at(-1).query`);
 assert.equal(query.session, 'A'); assert.equal(query.archived, 'only'); shot('page', 'board-history', 700);
+// Restore and Delete sit below the task list, not in History.
+click('page', '[data-testid="plan-view-list"] button'); wait('page', `d.querySelector('[data-testid="cleanup-restore"]')`);
 button('page', 'cleanup-delete'); wait('page', `d.querySelector('[data-testid="cleanup-confirm"]')`);
 evaluate(`qa.store='store-2';true`); wait('page', `!d.querySelector('[data-testid="cleanup-confirm"]')`);
 assert.equal(evaluate(`qa.requests.filter(q=>q.method==='POST').length`), 0);

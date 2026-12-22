@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createServiceHost, ServiceHostError, type ServiceMark } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { managedBindingFile } from '../../shared/managed-binding.ts';
 import type { Actor } from '../../shared/progress.ts';
 import { Store } from '../../shared/store.ts';
@@ -15,6 +16,7 @@ import { MARK_OVER_CAP, MARK_SCOPE, MARK_SNAPSHOTS, MARK_TIME } from '../fixture
 import { createFixtureBinding } from '../fixtures/managed.ts';
 import { SessionPlanMarkPublisher, type MarkSource } from '../../service/session-plan-mark-publisher.ts';
 import { SessionPlanMarkSource } from '../../service/session-plan-mark-source.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 const saved = { saved: true } as const;
 function heldReply() {
@@ -277,7 +279,7 @@ test('201 committed sessions coalesce through the SDK at 60 changed writes/rolli
   assert.ok(manifest.ok);
   assert.equal(manifest.manifest.contributes.marks, true, 'assert the shipped manifest, not a synthesized opt-in');
   const moduleFile = process.env.AGENT_PROGRESS_HOST_MODULE;
-  if (!moduleFile) return t.skip('supply the isolated web 2.8.2 host module for the SDK-boundary assertion');
+  if (!moduleFile) return t.skip(`supply the isolated web ${MINIMUM_HOST} host module for the SDK-boundary assertion`);
   t.mock.timers.enable({ apis: ['Date'], now: MARK_TIME });
   const f = admittedStore(t);
   for (const row of MARK_OVER_CAP) f.start(row.target.sessionId, row.state === 'needs-you');
@@ -285,7 +287,7 @@ test('201 committed sessions coalesce through the SDK at 60 changed writes/rolli
   const manifestPath = findPackageJSON(pathToFileURL(moduleFile).href, import.meta.url);
   assert.ok(manifestPath);
   const hostPackage = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(hostPackage.version, '2.8.2');
+  assert.equal(hostPackage.version, expectedHost());
   const [{ createGuestMarks }, { createServiceHostApi }] = await Promise.all([
     import(pathToFileURL(path.join(hostPath, 'marks.js')).href),
     import(pathToFileURL(path.join(hostPath, 'service-host-api.js')).href),

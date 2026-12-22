@@ -48,16 +48,16 @@ test('auto validates host tags; explicit languages override even malformed local
   for (const locale of ['zh', 'zh-CN', 'zh-Hans', 'zh-SG', 'zh-u-nu-hanidec']) assert.equal(resolveLanguage('auto', locale), 'zh-CN');
   for (const locale of ['', 'en', 'en-US', 'de-DE', 'ru_RU', 'ru-', 'zh_CN', 'not a tag', 'russian']) assert.equal(resolveLanguage('auto', locale), 'en');
   for (const preference of ['en', 'ru', 'zh-CN'] as const) for (const locale of ['ru-RU', 'en', 'zh-CN', 'invalid_locale']) assert.equal(resolveLanguage(preference, locale), preference);
-  const keys = ['label', 'automatic', 'unsupported', 'readFailed', 'saveFailed', 'saving', 'saved'];
+  const keys = ['readFailed', 'saveFailed', 'saving', 'saved'];
   for (const language of ['en', 'ru', 'zh-CN'] as const) {
     const messages = languageMessages(language);
     assert.deepEqual(Object.keys(messages).sort(), [...keys].sort());
     for (const text of Object.values(messages)) assert.equal(typeof text, 'string');
     assert(Object.isFrozen(messages));
   }
-  assert.equal(languageMessages('en').label, 'Language');
-  assert.equal(languageMessages('ru').label, 'Язык');
-  assert.equal(languageMessages('zh-CN').label, '语言');
+  assert.equal(languageMessages('en').saved, 'Language saved.');
+  assert.equal(languageMessages('ru').saved, 'Язык сохранён.');
+  assert.equal(languageMessages('zh-CN').saved, '语言已保存。');
 });
 
 test('absent means auto without writes; only the strict immutable v1 shape is accepted', async () => {

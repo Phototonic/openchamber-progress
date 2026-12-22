@@ -6,6 +6,7 @@ import {once} from 'node:events';
 import {createServer,type Socket} from 'node:net';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {channel} from 'node:diagnostics_channel';
+import {exitRecorder} from './windows-exit-evidence.ts';
 
 export const HEALTH_MS=1250,START_MS=12000;
 export type Counts={queries:number;legacyReads:number;elapsedMs:number;workers:number};
@@ -83,8 +84,10 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
   const reserve=createServer();reserve.listen(0,'127.0.0.1');await once(reserve,'listening');
   const port=(reserve.address() as {port:number}).port;await new Promise<void>(r=>reserve.close(()=>r()));
   const started=performance.now();
-  const child=spawn(process.execPath,['--import',pathToFileURL(path.resolve('tests/fixtures/windows-service-observer.mjs')).href,path.resolve(entry)],{
-    env:{...env,OPENCHAMBER_SERVICE_PORT:String(port),OPENCHAMBER_SERVICE_TOKEN:'fixture-only'},stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});
+  const recorder=exitRecorder(env);
+  const child=spawn(process.execPath,[...recorder.args,'--import',pathToFileURL(path.resolve('tests/fixtures/windows-service-observer.mjs')).href,path.resolve(entry)],{
+    env:{...env,OPENCHAMBER_SERVICE_PORT:String(port),OPENCHAMBER_SERVICE_TOKEN:'fixture-only'},stdio:['ignore','ignore','pipe','ipc'],windowsHide:true});
+  recorder.watch(child);
   type Message={kind:string;id?:string;[key:string]:any};
   const queued=new Map<string,Message>(),waiters=new Map<string,{resolve:(m:Message)=>void;reject:(e:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
   const key=(kind:string,id='')=>`${kind}:${id}`;
@@ -105,7 +108,7 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
     }catch{return {missing:child.connected?'snapshot-timeout':'disconnected'};}
     finally{cancel('transport-snapshot',id);}
   }
-  let sequence=0,previousFinishedAt:number|undefined;
+  let sequence=0,previousFinishedAt:number|undefined,traced=false;
   // Require a fixture-owned phase, not a fallback to the URL (which may carry IDs).
   async function request(route:string,body:unknown,phase:string,options:{limitMs?:number;expectedStatus?:number;maxSpawns?:number}={}):Promise<{status:number;value:any;counts:Counts;id:string;waitForWorkerExit:()=>Promise<Message>}>{
     const id=String(++sequence),begin=performance.now(),limit=options.limitMs??8000;
@@ -143,14 +146,17 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
       const transport=checkpoint==='http'||checkpoint==='response-json'
         ? {service,id,sendCount:client.sendCount,client:client.lastSend,server:await serverTransport(id,client.lastSend?.previous)}
         : undefined;
+      // A closed channel means the service is ending: record how, before stop().
+      const ended=child.connected?undefined:await recorder.collect(child);
+      traced=true;
       // This also reaches the artifact collector when no normal observation did.
-      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode,requestErrorCode,elapsedMs,idleMs,childExited,transport}));
+      console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:phase,checkpoint,status,harnessCode,requestErrorCode,elapsedMs,idleMs,childExited,transport,ended}));
       throw new NativeHarnessError(harnessCode);
     }finally{cancel('request',id);previousFinishedAt=performance.now();}
   }
   async function stop(){
     if(child.exitCode===null&&child.signalCode===null){const exit=once(child,'exit');child.kill();const timer=setTimeout(()=>child.kill('SIGKILL'),3000);try{await exit;}finally{clearTimeout(timer);}}
-    for(const w of waiters.values())clearTimeout(w.timer);waiters.clear();
+    for(const w of waiters.values())clearTimeout(w.timer);waiters.clear();recorder.remove();
   }
   try{
     await message('listening','',START_MS);const before=await message('before-listen');
@@ -160,5 +166,7 @@ export async function nativeService(env:NodeJS.ProcessEnv,observe:(value:Observa
     assert.equal(health.value.managedMigrationSteps,1);assert.equal(health.counts.legacyReads,0);
     assert.ok(performance.now()-started<START_MS,'child handshake exceeded startup budget');
     return {request,stop};
-  }catch(error){await stop();throw new NativeHarnessError(nativeHarnessCode(error));}
+  }catch(error){
+    if(!traced&&!child.connected)console.log('WINDOWS_MIGRATION_TRACE '+JSON.stringify({trace:'harness-failure',request:'startup',checkpoint:'startup',harnessCode:nativeHarnessCode(error),ended:await recorder.collect(child)}));
+    await stop();throw new NativeHarnessError(nativeHarnessCode(error));}
 }

@@ -80,6 +80,19 @@ try {
   await client.session.wait({ sessionID: childSession.id }, { signal: AbortSignal.timeout(10000) });
   assert.equal(fs.readFileSync(`${root}/project/docs/plans/delegated.md`, 'utf8'), '# Delegated search plan\nTwo pending tasks\n', 'restricted child performs a real authorized native write');
   assert.deepEqual(snapshot(), beforeHints, 'child write and ineligible context never mutate progress');
+  // From OpenCode 2.3.0 every child is detached and its end wakes the parent with one more request. The tool's own input
+  // tells the two kinds of host apart: only a host that can also wait for a child offers `background`.
+  const requestsSoFar = () => fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(e => e.type === 'driver');
+  const subagent = requestsSoFar()[0].definitions.find((t: any) => t.name === 'subagent');
+  assert.ok(subagent?.inputSchema?.properties, 'the host offers its subagent tool');
+  const wakesParent = !('background' in subagent.inputSchema.properties);
+  if (wakesParent) {
+    const end = Date.now() + 10000;
+    while (requestsSoFar().length < 9 && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 25));
+    await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(10000) });
+    assert.match(JSON.stringify(requestsSoFar()[8]?.prompt.at(-1)), /<background-result kind=/, 'the ended child wakes its parent');
+    assert.deepEqual(snapshot(), beforeHints, 'the wake-up never mutates progress');
+  }
   for (let i = 0; i < 2; i++) {
     await client.session.prompt({ sessionID: session.id, text: 'Continue considering the search feature.' });
     await client.session.wait({ sessionID: session.id }, { signal: AbortSignal.timeout(10000) });
@@ -100,7 +113,7 @@ try {
     .flatMap(message => message.content).find(message => message.toolCallId === id);
   for (const event of after.slice(0, 3)) assert.ok(JSON.stringify(delivered(event.id)).includes('Agent Progress note'), `native direct write/edit note: ${event.id}`);
   assert.ok(!JSON.stringify(delivered(childAfter[0].id)).includes('Agent Progress note'), 'restricted child result unchanged');
-  assert.equal(outgoing.length, 10);
+  assert.equal(outgoing.length, wakesParent ? 11 : 10);
   assert.ok(outgoing[0].prompt.some((m: any) => m.role === 'user' && JSON.stringify(m.content).includes('Make a two-step plan for a search feature.')));
   assert.equal(outgoing[0].tools.includes('agent_progress_report'), true);
   const childOutgoing = outgoing.slice(6, 8);
@@ -143,15 +156,30 @@ try {
     assert.equal(text.split('# Agent progress (companion)').length - 1, 1);
     assert.equal(text, primary[0], 'the parent section is the same bytes after the child write');
   }
-  assert.deepEqual(parentContinuation.map(carried), [true, false], 'direct parent receives child write hint exactly once, on its next user message');
+  assert.deepEqual(parentContinuation.map(carried), wakesParent ? [true, false, false] : [true, false], 'direct parent receives child write hint exactly once, on its next user message');
   assert.deepEqual(encoded(parentContinuation[1]).slice(0, parentContinuation[0].prompt.length), encoded(parentContinuation[0]), 'the next parent request repeats the user message with its hint');
   // The host's user messages: does each carry a message identifier, so a note on one keeps that key when the history shifts?
   const hostUserMessagesCarryId = contexts.flatMap(e => e.messageIds).filter(([role]: [string, boolean]) => role === 'user').every(([, hasId]: [string, boolean]) => hasId);
   console.log('host-user-message-ids', hostUserMessagesCarryId);
   assert.equal((await client.session.get({sessionID:childSession.id})).parentID, session.id);
+  // Only a call the host reports as completed may raise the reminder: a refused permission, a failed edit and an ambiguous edit may not.
+  fs.writeFileSync(`${root}/project/docs/plans/refused-edit.md`, 'Two\n');
+  const failing = await client.session.create({ location, agent: 'build', title: 'Synthetic failing calls', model: { providerID: 'activation-fixture', id: 'script' }, permissions: [{ action: 'edit', resource: '*', effect: 'allow' }, ...['docs/plans/refused.md', 'docs/plans/refused-edit.md'].map(resource => ({ action: 'edit', resource, effect: 'deny' as const }))] });
+  await client.session.prompt({ sessionID: failing.id, text: 'Run the calls that fail, then the one that succeeds.' });
+  await client.session.wait({ sessionID: failing.id }, { signal: AbortSignal.timeout(15000) });
+  const last = fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(e => !allEvents.some(old => old.type === e.type && old.id !== undefined && old.id === e.id));
+  const calls = last.filter(e => e.type === 'after' && e.sessionID === failing.id);
+  const requests = last.filter(e => e.type === 'driver').slice(outgoing.length);
+  console.log('native-write-edit-shapes', JSON.stringify([...after.slice(0, 4), ...calls].map(e => ({ tool: e.tool, status: e.status, output: e.result?.output, metadata: Object.keys(e.result?.metadata ?? {}), hasError: e.error !== undefined, codemode: e.codemode }))));
+  assert.deepEqual(calls.map(e => [e.tool, e.status]), [['write', 'error'], ['edit', 'error'], ['edit', 'error'], ['edit', 'error'], ['edit', 'completed']]);
+  assert.ok(calls.slice(0, 4).every(e => e.result === undefined || e.result === null), 'a failed or refused call has no result');
+  assert.equal(fs.existsSync(`${root}/project/docs/plans/refused.md`), false); assert.equal(fs.readFileSync(`${root}/project/docs/plans/refused-edit.md`, 'utf8'), 'Two\n');
+  assert.deepEqual(requests.map(carried), [false, false, false, false, false, true], 'only the completed edit raises the hint');
+  const lastResults = requests.at(-1).prompt.filter((m: any) => m.role === 'tool').map((m: any) => JSON.stringify(m).includes('Agent Progress note'));
+  assert.deepEqual(lastResults, [false, false, false, false, true], 'only the completed edit gets the result note');
   console.log('native-shapes', JSON.stringify([...after, ...childAfter].map(e => ({ tool: e.tool, status: e.status }))));
   console.log('effective-tools', JSON.stringify({primary:contexts[0].tools, restrictedChild:hidden.tools}));
-  console.log('synthetic-outgoing', JSON.stringify({requests:outgoing.length,neutralPromptObserved:true,primaryReportTool:true,restrictedChildReportTool:false,restrictedChildNativeWrite:true,noManualSkillCalls:true,productionOwnedSections:8,productionHints:outgoing.slice(0, 6).map(carried),systemSectionsIdentical:true,parentRelayHints:parentContinuation.map(carried),hintOnlyStoreUnchanged:true,revisedDescriptionDelivered:true,inlineSkillChecked:true,hiddenToolGuidance:false}));
+  console.log('synthetic-outgoing', JSON.stringify({requests:outgoing.length,neutralPromptObserved:true,primaryReportTool:true,restrictedChildReportTool:false,restrictedChildNativeWrite:true,noManualSkillCalls:true,productionOwnedSections:6 + parentContinuation.length,productionHints:outgoing.slice(0, 6).map(carried),systemSectionsIdentical:true,parentRelayHints:parentContinuation.map(carried),hintOnlyStoreUnchanged:true,revisedDescriptionDelivered:true,inlineSkillChecked:true,hiddenToolGuidance:false}));
   console.log(JSON.stringify({ nativeHookInvocation: 'PROVED-production-guidance-and-hints', contexts: contexts.length, nativeExecutions: after.length, reportReceiptRevision: 1, credentials: 0, externalTransport: 'network-namespace-no-external-interface', modelCompliance: 'NOT TESTED' }));
 } catch (error) {
   if (fs.existsSync(`${root}/events.jsonl`)) console.error('fixture-events', fs.readFileSync(`${root}/events.jsonl`, 'utf8').trim().split('\n').map(line => {const e=JSON.parse(line); return {type:e.type,tool:e.tool,status:e.status,index:e.index};}));

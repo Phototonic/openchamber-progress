@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.12.2] - 2026-12-22
+
+OpenChamber 2.8.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2, with no new permission.
+
+### Fixed
+
+- Open Store files only through SQLite. On Linux and macOS, versions 1.4.0 to 1.12.1 could lose SQLite's lock when a plan or capture change met an agent's report within milliseconds, which could damage the database. Reproduced in a stress test on Linux; macOS follows the same locking rule but was not tested. A database that is already damaged is not repaired (#402).
+- Record every sub-agent when one message starts three or more, and recognize the text results of `write` and `edit` in OpenCode 2.3.0 and later, so the reminder after a plan-document edit works again (#401).
+- Count a sub-agent recording gap only when an event could not be recorded; write less when idle, recover large sessions in batches, and refuse one call instead of stopping reporting after a brief file error (#389).
+- Find active plans behind any number of closed ones for resume guidance and turn-ended notes (#390).
+- Clear a map selection on the tap's click, so a tap on empty map space cannot press another control, and keep the rail's plan picker open when a stored choice arrives (#405).
+- Hold a touched control until its click arrives, at most 0.4 seconds after release (#409).
+- Stop repeated repaints after a failed detail read, keep selected text and an open document through background updates, and let a mentioned plan be retried (#393).
+- Let the host's card show behind the Work Status section (#404).
+- Check OpenSpec files before the `openspec` command reads them; one refused change no longer costs the whole list its command reading, and a list page that runs out of time continues where it stopped (#394).
+
+### Changed
+
+- Read directory plan lists by session key; in a synthetic library of 500 plans and 20,000 reports, every page together went from about 5.4 s to 0.03 s. Remove outdated staged upload chunks (#388).
+- Keep a margin around short maps on the desktop rail (#386).
+- Build with `@openchamber/sdk` 2.9.0 and `@opencode/plugin` 2.4.5, and keep the build SDK separate from the minimum host version (#395, #396).
+- Split the Store, sub-agent run storage, dependency map, shared interface parts, board page and frame controller into focused modules. The rail and board draw a plan's views with one builder (#399, #407, #408, #409).
+- Split the interface guide by view and shorten the backend and compatibility guides (#406).
+
+### Removed
+
+- Retired maintainer scripts for live credentials and probes, unused images, and interface code no surface reached (#391, #408).
+
+### Verification
+
+- Rehearse install, update and removal on released OpenChamber and OpenCode builds, without a network, before promotion (#397).
+- Run every browser driver from one manifest, in four parallel shards each week, and make four of them independent of refresh timing (#400, #410).
+- Run UI tests on one shared fake page and module loader (#403).
+- Fix the cause of the intermittent native Windows failures: a test could end other tests' processes. Fix an occasional failure in the capture contention tests (#392, #398).
+- Check dependencies weekly with Dependabot and `bun audit`, and clear an advisory in a package used only by source installs (#385, #396).
+
 ## [1.12.1] - 2026-12-14
 
 OpenChamber 2.8.2 remains the minimum supported version. Protocol and schema stay at version 2.
@@ -598,7 +634,8 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.1...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.2...HEAD
+[1.12.2]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...v1.12.0
 [1.11.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...v1.11.1

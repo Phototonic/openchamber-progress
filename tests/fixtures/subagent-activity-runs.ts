@@ -22,7 +22,7 @@ export function seedRunReadFixture(file:string) {
   const request:RunRequest={storeId:store.list().storeId,binding:{sourceId:source.id,verified:true},source:source.id,root:actor.sessionId,plan:'plan-fixture',cleanupRev:0,view:'useful'};
   store.requestRunReconciliation({storeId:request.storeId,binding:request.binding,source:request.source,root:request.root});
   const job=store.claimRunRecovery(source.id,actor.sessionId)!;
-  store.publishRunHistory(job,{id:'historical-child',parent:actor.sessionId,agent:'explorer',title:'Historical session',createdAt:base-200000,updatedAt:base-100000,idleAt:base-110000,outcome:'succeeded'});
+  store.publishRunHistory(job,[{id:'historical-child',parent:actor.sessionId,agent:'explorer',title:'Historical session',createdAt:base-200000,updatedAt:base-100000,idleAt:base-110000,outcome:'succeeded'}]);
   store.finishRunRecovery(job,'complete');
   // Each representative child has one retained row, so each must be marked
   // latest even when its row is in the other view. The flag is read-only.

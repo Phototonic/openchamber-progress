@@ -159,6 +159,22 @@ export async function productionMapQa(d: Driver) {
       const released = await evaluate<number>(`(()=>{const mark=qa.preferenceReplies.length;qa.release('preference');return mark})()`);
       await preferenceSettled(released);
       check(`rail-choice:${label}:late-preference-cannot-override`, await guest('panel', `return !!${alpha}`));
+      // A stored choice that arrives while the picker is open leaves it alone, and applies once it is dismissed.
+      await evaluate(`qa.context('other');true`); await wait('panel', `!d.querySelector('${region}')&&!d.querySelector('${hook('plan-view')}')`, 'other session');
+      await evaluate(`qa.holdPreference=true;qa.context('M');true`);
+      await wait('panel', `qa.held.some(h=>h.tag==='preference')&&${planShown()}`, 'remembered plan with its stored choice held');
+      await click('panel', `${hook('plan-selector')} .oc-sdk-trigger`);
+      await wait('panel', `d.querySelector('.oc-sdk-popup [role=option]')`, 'picker open'); await key('End');
+      const popup = () => guest('panel', `const p=d.querySelector('.oc-sdk-popup'),a=d.activeElement;w.__popup??=p;return {same:!!p&&p===w.__popup,focus:!!a?.closest('.oc-sdk-popup'),input:p?.querySelector('input')?.value??null,active:p?.querySelector('[data-active],[data-highlighted],[aria-activedescendant]')?.textContent??a?.getAttribute('aria-activedescendant')??a?.textContent}`);
+      const beforeReply = await popup();
+      const late = await evaluate<number>(`(()=>{const mark=qa.preferenceReplies.length;qa.release('preference');return mark})()`);
+      await preferenceSettled(late); await new Promise(r => setTimeout(r, 700));
+      const afterReply = await popup();
+      check(`rail-choice:${label}:stored-choice-keeps-open-picker`, afterReply.same && afterReply.focus && JSON.stringify(afterReply) === JSON.stringify(beforeReply), undefined, { beforeReply, afterReply });
+      await key('Escape');
+      await wait('panel', `(()=>{const n=d.querySelector('article[data-reading]'),key=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]');return (n?.dataset.source??key[5])==='source-beta'})()`, 'stored choice applied after the picker closed');
+      check(`rail-choice:${label}:stored-choice-applies-after-close`, await guest('panel', `return !d.querySelector('.oc-sdk-popup')&&d.activeElement===d.querySelector('${hook('plan-selector')} .oc-sdk-trigger')`));
+      await pickRail();
     }
     check('rail-choice:no-guest-errors', d.pageErrors().length === 0, undefined, d.pageErrors());
     await photo('round-trip-list', 'panel');
@@ -227,7 +243,7 @@ export async function productionMapQa(d: Driver) {
       const dom=await guest(s,`return {cards:d.querySelectorAll('.ap-map-card[data-task]').length,edges:d.querySelectorAll('path[data-from]').length,nodes:d.querySelectorAll('*').length}`);
       check(`${name}:full-plan`,dom.cards===980&&dom.edges===2000,undefined,dom);
       if(!index){
-        // Arrow motion fallback (docs/ui.md, Arrows): 2,000 arrows exceed the shipped ceiling, so with
+        // Arrow motion fallback (docs/ui/map.md, Arrows): 2,000 arrows exceed the shipped ceiling, so with
         // motion allowed every bead stays still, opened, fitted or filtered.
         await c.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});await frames2();
         const arrows=async(label:string)=>{const r=await guest(s,`const r=d.querySelector('${region}');return {motion:r.dataset.motion??null,fallback:r.dataset.motionFallback??null,beads:r.querySelectorAll('.ap-map-bead').length,animations:r.getAnimations({subtree:true}).length}`);d.facts[`largeArrows-${label}`]=r;check(`${name}:arrows-fallback-${label}`,r.motion===null&&r.fallback==='arrows'&&r.beads>0&&r.animations===0,undefined,r);};
@@ -251,7 +267,7 @@ export async function productionMapQa(d: Driver) {
       }
       const mark=await evaluate<number>('qa.replies.length'),stable=await positions(s);await polls(s);
       const idle=await evaluate<any[]>(`qa.replies.slice(${mark}).filter(r=>r.frame==='${s}')`);
-      // An unchanged poll may re-read only the selected plan's first-page head (docs/ui.md, Waiting delegation notes): at most
+      // An unchanged poll may re-read only the selected plan's first-page head (docs/ui/subagents.md, Waiting delegation notes): at most
       // one head per completed poll for the one plan with ready detail; never a detail read or a graph.
       const completedPolls=idle.filter(r=>r.path==='/v1/plans'&&r.status===200).length,heads=idle.filter(r=>r.path==='/v1/plan'&&r.head).length;
       check(`${name}:unchanged-polls-no-detail-graph`,!idle.some(r=>r.path==='/v1/plan'&&!r.head||r.path==='/v1/plan-graph')&&heads<=completedPolls&&JSON.stringify(stable)===JSON.stringify(await positions(s)),undefined,{completedPolls,heads});

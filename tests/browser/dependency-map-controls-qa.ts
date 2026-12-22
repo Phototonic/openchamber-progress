@@ -22,6 +22,16 @@ for (const surface of ['page', 'panel', 'status']) {
 }
 let fx: Awaited<ReturnType<typeof startSearchShell>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+/**
+ * docs/ui/map.md, Opening view and canvas. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
+ * 32 px margin above and below, from a 320 px floor up to 60% of the rail viewport, and the floor wins on a short
+ * rail. A coarse pointer caps it at 300 px. The plans here have no dependencies, so their 100 px cards stack one
+ * per row, 25 px apart. The 100-task plan may pack several per row on a wide rail, but is past the ceiling anyway.
+ */
+const railMapHeight = (rows: number, viewport: number, coarse: boolean) => {
+  const content = rows * 100 + (rows - 1) * 25;
+  return coarse ? Math.min(content, 300) : Math.max(320, Math.min(Math.ceil(content * .8) + 2 * 32, viewport * .6));
+};
 const checks: { id: string; pass: boolean; facts?: unknown }[] = [];
 const check = (id: string, pass: boolean, facts?: unknown) => { checks.push({ id, pass, facts }); if (!pass && !before) throw Error(`${id}: ${JSON.stringify(facts)}`); };
 try {
@@ -41,6 +51,14 @@ try {
     if (!await evaluate(`(async()=>{const end=performance.now()+20000;while(performance.now()<end){try{const w=frame('panel').contentWindow,d=w.document;if(${condition})return true}catch{}await new Promise(r=>requestAnimationFrame(r))}return false})()`)) throw Error(`Timeout: ${condition}; ` + await guest(`return JSON.stringify({text:d.body.innerText.slice(0,1200),loaded:qa.loaded,preferences:qa.railPreferences,storage:qa.storage.slice(-8),errors:qa.errors})`));
   };
   const settle = () => guest(`return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
+  /** Reload the rail with a stored plan choice and wait until the rail has painted it. The choice repaints as a
+   * selection change, which closes a plan picker opened before then. */
+  const reloadWithPlan = async (plan: string, locale: string, context = '') => {
+    const { sequence, mark } = await evaluate<{ sequence: number; mark: number }>(`(()=>{const mark=qa.preferenceReplies.length;qa.locale=${js(locale)};qa.railPreferences={'rail-plan:M':${js(`source-alpha/${plan}`)}};const sequence=qa.reload('panel');${context}return {sequence,mark}})()`);
+    await wait(`qa.loaded.panel===${sequence}&&qa.preferenceReplies.slice(${mark}).some(r=>r.frame==='panel'&&r.key==='rail-plan:M'&&r.consumed)`);
+    await wait(`d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')&&(d.querySelector('[data-testid="plan-${plan}"]')||JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]')[6]===${js(plan)})`);
+    await settle();
+  };
   const key = async (key: string) => { for (const type of ['keyDown','keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: ({Enter:13,Escape:27,Tab:9} as Record<string,number>)[key] ?? 0, ...(type === 'keyDown' && key === 'Enter' ? {text:'\r'} : {}) }); };
   const activate = async (id: string) => { await guest(`d.querySelector('[data-testid="${id}"]').focus();return true`); await key('Enter'); await settle(); };
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format:'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data,'base64')); };
@@ -51,8 +69,8 @@ try {
     await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:coarse });
     await c.send('Emulation.setTouchEmulationEnabled', { enabled:coarse });
     for (const locale of ['en','ru','zh-CN']) {
-      const sequence = await evaluate<number>(`(()=>{qa.show(['panel'],${width});frame('panel').style.height='${height}px';qa.locale=${js(locale)};qa.railPreferences={'rail-plan:M':'source-alpha/P-controls-${rows}'};const s=qa.reload('panel');qa.context('M');return s})()`);
-      await wait(`qa.loaded.panel===${sequence}&&d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')`);
+      await evaluate(`qa.show(['panel'],${width});frame('panel').style.height='${height}px';true`);
+      await reloadWithPlan(`P-controls-${rows}`, locale, "qa.context('M');");
       await evaluate(`(()=>{const w=frame('panel').contentWindow,post=w.postMessage;w.postMessage=function(m,o){if(m?.type==='ready')m={...m,payload:{...m.payload,device:{pointer:${js(coarse?'coarse':'fine')}}}};return post.call(w,m,o)};qa.ready('panel');return true})()`);
       await settle();
       await guest(`d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger').click();return true`);
@@ -64,7 +82,7 @@ try {
       const name = `${width}-${height}-${coarse?'coarse':'fine'}-${rows}-${locale}`;
       const frame = await guest(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]');
         return {height:v.height,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
-      const expected = coarse ? 300 : rows === 2 || height === 500 ? 320 : rows === 4 ? 412 : 540;
+      const expected = railMapHeight(rows, height, coarse);
       check(`${name}:frame`, frame.height === expected && frame.coarse === coarse && (height !== 500 || !frame.footer), { ...frame, expected });
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
@@ -129,8 +147,7 @@ try {
     await settle();
   };
   const openMap = async (id: string, title: string, tasks: number) => {
-    const sequence = await evaluate<number>(`qa.locale='en';qa.railPreferences={'rail-plan:M':${js(`source-alpha/${id}`)}};qa.reload('panel')`);
-    await wait(`qa.loaded.panel===${sequence}&&d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')`);
+    await reloadWithPlan(id, 'en');
     await guest(`d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger').click()`);
     await wait(`[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)})`);
     await guest(`[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${js(title)}).closest('[role="option"]').click()`);

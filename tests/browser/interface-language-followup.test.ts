@@ -1,48 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { childPlanProgressModules } from './child-plan-progress-modules.ts';
-import * as i18n from '../../ui/shared/i18n.ts';
-import * as format from '../../ui/shared/format.ts';
-import * as model from '../../ui/shared/model.ts';
-import * as counts from '../../ui/shared/incomplete-counts.ts';
-
-class Element {
-  dataset: Record<string, string> = {};
-  attributes: Record<string, string> = {};
-  children: (Element | string)[] = [];
-  writes: string[] = [];
-  isConnected = false;
-  className = '';
-  append(...nodes: (Element | string)[]) {
-    this.children.push(...nodes);
-    for (const node of nodes) if (node instanceof Element) node.isConnected = this.isConnected;
-  }
-  setAttribute(key: string, value: string) { this.attributes[key] = value; }
-  get textContent(): string { return this.children.map(n => typeof n === 'string' ? n : n.textContent).join(''); }
-  set textContent(text: string) { this.writes.push(text); this.children = [text]; }
-}
+import { EMPTY_LIVE } from '../../ui/shared/live.ts';
+import type { FakeElement } from './fake-page.ts';
+import { loadUi } from './ui-modules.ts';
 
 function fixture() {
-  const body = new Element(); body.isConnected = true;
-  const frames: (() => void)[] = [];
-  const load = (file: string, imports: Record<string, unknown>, extra = '') => {
-    const exports: Record<string, any> = {};
-    const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText;
-    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? childPlanProgressModules[name] ?? {},
-      document: { body, createElement: () => new Element() }, requestAnimationFrame: (run: () => void) => frames.push(run) });
-    return exports;
-  };
-  const scopeChart = load('scope-chart', {});
-  const components = load('components', { './scope-chart.ts': scopeChart, './i18n.ts': i18n, './format.ts': format, './model.ts': model });
-  const indicator = load('incomplete-counts-view', { './components.ts': components, './i18n.ts': i18n, './incomplete-counts.ts': counts });
-  const view = new indicator.IncompleteCounts(() => {});
-  return { body, frames, components, announce: view.announceOutcome.bind(view),
-    flush: () => { for (const run of frames.splice(0)) run(); } };
+  const { page, internals } = loadUi('ui/shared/incomplete-counts-view.ts');
+  const view = new internals.IncompleteCounts(() => {});
+  return { page, body: page.body, announce: view.announceOutcome.bind(view), flush: () => page.flushFrames(),
+    writes: (node: FakeElement) => page.document.textWrites.filter(w => w.node === node).map(w => w.text) };
 }
 
 const englishError = 'Couldn’t dismiss this note; try again.';
@@ -52,29 +18,29 @@ test('same dismissal token translates the existing live region without repeating
   const f = fixture();
   const runs = { lossDismissal: 'error', lossDismissalFailure: {}, dismissLoss() { assert.fail('translation must not dismiss'); } };
   f.announce(runs, true, 'en'); f.flush();
-  const node = f.body.children[0] as Element;
+  const node = f.body.children[0]!;
   assert.equal(node.textContent, englishError);
-  assert.equal(node.attributes['aria-live'], 'polite');
+  assert.equal(node.getAttribute('aria-live'), 'polite');
   f.announce(runs, true, 'ru'); f.flush();
   assert.equal(node.textContent, russianError);
   assert.equal(f.body.children.length, 1, 'one persistent region');
-  const writes = node.writes.length;
+  const writes = f.writes(node).length;
   f.announce(runs, true, 'ru');
-  assert.equal(f.frames.length, 0);
-  assert.equal(node.writes.length, writes, 'identical paint does not announce again');
+  assert.equal(f.page.pendingFrames, 0);
+  assert.equal(f.writes(node).length, writes, 'identical paint does not announce again');
 });
 
 test('separate failed attempts repeat even when their rendered text is identical', () => {
   const f = fixture();
   const runs = { lossDismissal: 'error', lossDismissalFailure: {} };
   f.announce(runs, true, 'ru'); f.flush();
-  const node = f.body.children[0] as Element;
-  const writes = node.writes.length;
+  const node = f.body.children[0]!;
+  const writes = f.writes(node).length;
   runs.lossDismissalFailure = {};
   f.announce(runs, true, 'ru');
   assert.equal(node.textContent, '');
   f.flush();
-  assert.deepEqual(node.writes.slice(writes), ['', russianError]);
+  assert.deepEqual(f.writes(node).slice(writes), ['', russianError]);
 });
 
 test('reverse RAF delivery cannot restore the previous language for the same outcome token', () => {
@@ -82,9 +48,9 @@ test('reverse RAF delivery cannot restore the previous language for the same out
   const runs = { lossDismissal: 'error', lossDismissalFailure: {} };
   f.announce(runs, true, 'en');
   f.announce(runs, true, 'ru');
-  assert.equal(f.frames.length, 2, 'both language paints schedule their message');
-  for (const run of f.frames.splice(0).reverse()) run();
-  assert.equal((f.body.children[0] as Element).textContent, russianError);
+  assert.equal(f.page.pendingFrames, 2, 'both language paints schedule their message');
+  f.page.flushFrames(true);
+  assert.equal(f.body.children[0]!.textContent, russianError);
 });
 
 test('an idle outcome retires an already queued failure announcement', () => {
@@ -92,7 +58,7 @@ test('an idle outcome retires an already queued failure announcement', () => {
   f.announce({ lossDismissal: 'error', lossDismissalFailure: {} }, true, 'en');
   f.announce({ lossDismissal: 'idle' }, true, 'ru');
   f.flush();
-  assert.equal((f.body.children[0] as Element).textContent, '');
+  assert.equal(f.body.children[0]!.textContent, '');
 });
 
 test('renewed attention retires queued success and a later quiet outcome uses the current language', () => {
@@ -101,24 +67,24 @@ test('renewed attention retires queued success and a later quiet outcome uses th
   f.announce(runs, false, 'en');
   f.announce(runs, true, 'en');
   f.flush();
-  const node = f.body.children[0] as Element;
+  const node = f.body.children[0]!;
   assert.equal(node.textContent, '');
   f.announce(runs, false, 'ru'); f.flush();
   assert.equal(node.textContent, 'Заметка скрыта.');
-  const writes = node.writes.length;
+  const writes = f.writes(node).length;
   f.announce(runs, false, 'ru');
-  assert.equal(f.frames.length, 0);
-  assert.equal(node.writes.length, writes);
+  assert.equal(f.page.pendingFrames, 0);
+  assert.equal(f.writes(node).length, writes);
 });
 
 test('bounded newest-first History warns about older updates in every language while IDs stay raw', () => {
-  const { components: c } = fixture();
+  const { internals: c } = loadUi('ui/shared/history-view.ts');
   const plan = { id: 'plan', revision: 3000, structuralRevision: 11000, reportedAt: '2026-01-01T00:00:00Z',
     ownerSessionId: 'session', sourceId: 'source', document: { state: 'missing' } };
   const entries = Array.from({ length: 1000 }, (_, i) => ({ revision: 1000 + i, structuralRevision: 11000,
     lifecycle: 'active', reportedAt: plan.reportedAt }));
   for (const locale of ['en', 'ru', 'zh-CN']) {
-    const env = { locale, now: Date.parse(plan.reportedAt) };
+    const env = { locale, now: Date.parse(plan.reportedAt), live: EMPTY_LIVE, boundSource: null };
     const history = c.historyBlock(plan, { state: 'ready', value: { entries, truncated: true } }, env);
     const rows = history.children[1].children;
     assert.equal(rows[0].children[0].textContent, locale === 'ru' ? 'Обновление 1999' : locale === 'zh-CN' ? '更新 1999' : 'Update 1999');
@@ -136,7 +102,7 @@ test('bounded newest-first History warns about older updates in every language w
 });
 
 test('short History renders every revision newest first without an omission note', () => {
-  const { components: c } = fixture();
+  const { internals: c } = loadUi('ui/shared/history-view.ts');
   const entries = [1, 2, 3].map(revision => ({ revision, structuralRevision: 1,
     lifecycle: 'active', reportedAt: '2026-01-01T00:00:00Z' }));
   const history = c.historyBlock({ id: 'short' }, { state: 'ready', value: { entries, truncated: false } },

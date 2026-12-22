@@ -9,6 +9,7 @@ import { networkInterfaces } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
+import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
 import { isolatedEnvironment } from './managed.ts';
 import { managedBindingFile, readManagedBinding, managedExpectationFile, readManagedExpectation } from '../../shared/managed-binding.ts';
 import { Store } from '../../shared/store.ts';
@@ -29,7 +30,7 @@ for(const file of [hostModule,binary,chromium])assert.ok(path.isAbsolute(file)&&
 const hostEntry=fs.realpathSync(hostModule);
 const serverEntry=path.basename(hostEntry)==='install.js'?path.resolve(path.dirname(hostEntry),'../../index.js'):hostEntry;
 const hostVersion=hostPackageVersion(serverEntry);
-assert.equal(hostVersion,'2.8.2','OpenChamber 2.8.2 host package required');
+assert.equal(hostVersion,MINIMUM_HOST,`OpenChamber ${MINIMUM_HOST} host package required`);
 const output=path.resolve(artifacts);fs.mkdirSync(output,{recursive:true});
 const hashes=()=>Object.fromEntries(['build/service/main.js','build/setup/main.js','build/companion/index.js','build/companion/SKILL.md','build/companion/package.json','background/main.js',...['panel','status','page'].map(s=>`ui/${s}/main.js`)].map(file=>[file,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
 const write=(name:string,value:unknown)=>fs.writeFileSync(`${output}/${name}.json`,JSON.stringify(value,null,2)+'\n');

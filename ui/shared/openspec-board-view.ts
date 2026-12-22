@@ -9,7 +9,8 @@ import {
   INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
-import { button, el, loadingBlock, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
@@ -261,25 +262,6 @@ function routeLine(where: Where, key: string, facts: RouteFacts | null, locale: 
   return line;
 }
 
-/** Wrapped meta lines never start with a separator: an item that begins a line drops its "·", as in the plan header. */
-function markLineStarts(meta: HTMLElement) {
-  if (typeof ResizeObserver !== 'function') return;
-  const mark = () => {
-    let bottom = -Infinity;
-    for (const item of Array.from(meta.children) as HTMLElement[]) {
-      const r = item.getBoundingClientRect();
-      if (!r.width && !r.height) continue;
-      const start = r.top >= bottom - 1;
-      bottom = start ? r.bottom : Math.max(bottom, r.bottom);
-      item.toggleAttribute('data-line-start', start);
-    }
-  };
-  let attached = false;
-  const observer = new ResizeObserver(() => { if (meta.isConnected) { attached = true; mark(); } else if (attached) observer.disconnect(); });
-  observer.observe(meta);
-  for (const item of Array.from(meta.children)) observer.observe(item);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Counts
 // ---------------------------------------------------------------------------------------------
@@ -293,13 +275,6 @@ export function uncheckedText(n: number, locale: InterfaceLanguage) {
 }
 
 type Counted = Pick<ChangeSummary, 'artifacts' | 'tasks' | 'gaps' | 'identity' | 'stage'>;
-/**
- * The two counts of a change as separate texts, never combined. A possibly low artifact count carries the plus mark;
- * tasks that are not all read give no number, and on a row the file that was not read is named instead.
- */
-export function countTexts(change: Counted, locale: InterfaceLanguage, nameFile = true): string[] {
-  return countParts(change, locale, nameFile).map(p => p.text);
-}
 
 /** One count, or the description of a file that was not read: a path can be long, so only a count keeps to one line. */
 interface CountPart { text: string; file: boolean }

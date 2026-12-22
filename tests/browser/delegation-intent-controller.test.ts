@@ -4,24 +4,11 @@
 // input belong to delegation-intent-qa.ts. The service here is a synthetic contract fixture.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
+import { startGuest } from './guest.ts';
 import { storeBusyClock } from './store-busy-clock.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import * as source from '../../ui/shared/source.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlayModule from '../../ui/shared/overlay.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
-import * as intentModule from '../../ui/shared/intent.ts';
 import { currentIntent } from '../../ui/shared/intent.ts';
-import { readingRequest, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import type { PlanDetail, PlanView } from '../../ui/shared/model.ts';
 import { INTENT_CANCELLED, INTENT_PENDING, INTENT_REFUSED } from '../fixtures/attention-contracts.ts';
 import { HEALTH, S, SRC, planPage, plansPage, setupRead, summary } from './fixtures.ts';
@@ -36,11 +23,7 @@ const overlay = (base: unknown) => { const v = structuredClone(base) as Rec; Obj
 type Ui = { n: number };
 
 function controller(surface: 'panel' | 'status' = 'panel', capable = true, searching = false, inbox = false, plural = false, listOwned = false, { retainConfirmedOnReset = false } = {}) {
-  const listeners: Record<string, (v?: any) => void> = {};
   const requests: GuestRequest[] = [];
-  const el = (): any => ({ dataset: {}, children: [], append() {}, replaceChildren() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], contains: () => false, getAnimations: () => [] });
-  const mount = el();
-  const document = { documentElement: el(), head: el(), body: el(), visibilityState: 'visible', activeElement: null, getElementById: (id: string) => id === 'root' ? mount : {}, addEventListener() {}, scrollingElement: { scrollTop: 0 } };
   const state = { token: 'intent-pending', overlay: overlay(INTENT_PENDING) as Rec | null, revision: 3, cleanupRev: 0, capture: true, store: 'store-1', refreshList: false };
   const cleanupState = () => ({ state: 'visible' as const, revision: state.cleanupRev });
   const plan = () => ({ ...summary('plan-alpha', ITEMS, { revision: state.revision, cleanup: cleanupState() }), ...(state.token ? { delegationToken: state.token } : {}) });
@@ -64,46 +47,14 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
       if (q.path === '/v1/plan') return detail(q);
       return reply({ error: 'not-found' }, 404);
     },
-    storage: { get: async () => undefined, set: async () => {}, delete: async () => {} },
-    onItem() { return () => {}; }, onConnection() { return () => {}; },
-    onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; },
   };
-  const exports: any = {};
-  let app = readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8');
-  if (retainConfirmedOnReset) {
-    // A real store change clears this cache as well as changing identity. Disable just
-    // that eviction in the VM to exercise the independent lookup guard with a leftover entry.
-    assert.equal(app.split('confirmedTokens.clear();').length, 2);
-    app = app.replace('confirmedTokens.clear();', '');
-  }
-  runInNewContext(ts.transpileModule(app, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController, exports, document, navigator: {}, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} };
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './intent.ts') return intentModule;
-      if (name === './overlay.ts') return overlayModule;
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './components.ts') return { el, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
   let vc!: ViewContext<Ui>;
   let paints = 0;
-  const reading: InboxReading = { token: 1, target: { storeId: 'store-1', source: SRC, plan: 'plan-alpha', task: 'task-a', revision: 3, cleanupRev: 0 }, task: 'Draft', planTitle: 'Plan alpha', coordinator: 'A', group: 'needs-you', rowKey: 'task-a' };
-  const inboxPlan = (c: ViewContext<Ui>) => {
-    const request = readingRequest(reading);
-    return readingRequest(reading, null, c.detailPlan(request));
-  };
+  // A plan the list no longer owns: identity and revision only, then the metadata its own detail read brought.
+  const requested = { key: `${SRC}/plan-alpha`, id: 'plan-alpha', sourceId: SRC, title: 'Plan alpha', ownerSessionId: 'A', revision: 3, structuralRevision: 0,
+    lifecycle: 'active', reportedAt: new Date(0).toISOString(), directory: '', counts: null, working: [], cleanup: { state: 'visible', revision: 0 },
+    document: { state: 'unbound', checklistSynchronized: false, currentFile: 'not-rechecked' } } as PlanView;
+  const inboxPlan = (c: ViewContext<Ui>) => c.detailPlan(requested) ?? requested;
   // Search selection metadata deliberately omits the list's delegation token.
   // `listOwned` keeps the list's token on the request, as the board's Plans list does when it shows the open plan.
   const searchPlan = (c: ViewContext<Ui>): PlanView[] => (c.read?.plans.slice(0, 1) ?? []).map(({ delegationToken: token, ...p }) => listOwned ? { ...p, delegationToken: token } : p);
@@ -127,11 +78,13 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     } : {}),
     paint: (_root, c) => { vc = c; paints++; },
   };
-  exports.startView(spec);
+  // A real store change clears the confirmed tokens as well as changing identity. Leaving out just that
+  // eviction exercises the independent lookup guard with a leftover entry.
+  const guest = startGuest(spec, { host, edits: retainConfirmedOnReset ? { 'confirmedTokens.clear();': '' } : {} });
   const listed = (): PlanView => inbox ? inboxPlan(vc) : searching ? searchPlan(vc)[0] : vc.read!.plans[0];
   return {
     state, requests, paints: () => paints,
-    ready: () => listeners.ready({ session: { id: 'A' }, directory: null, connection: { account: 'example' }, locale: 'en', surface }),
+    ready: () => guest.ready({ session: { id: 'A' } }),
     /** One ordinary list refresh (the visible poll's job). */
     poll: async () => { vc.retry(); await settle(); },
     route: (r: typeof detail) => { detail = r; }, normal,
@@ -140,7 +93,7 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     get detailPlan() { return vc.detailPlan(listed()); },
     get intent() { const d = vc.detail(listed()); return d?.state === 'ready' ? currentIntent(searching && !listOwned ? vc.detailPlan(listed()) ?? listed() : listed(), d.value) : null; },
     reads: () => requests.filter((q) => q.path === '/v1/plan').length,
-    stop: () => listeners.pagehide(),
+    page: guest.page, stop: guest.stop,
     leave: () => vc.setUi({ n: vc.ui.n + 1 }),
   };
 }
@@ -536,9 +489,9 @@ for (const [surface, extraReads] of [['status', 0], ['panel', 1]] as const) {
   });
 }
 
-test('a failed token refresh keeps the tasks without a note and retries after the next list read', async t => {
-  const settleBusy = storeBusyClock(t, settle);
+test('a failed token refresh keeps the tasks without a note and retries after the next list read', async () => {
   const c = controller();
+  const settleBusy = storeBusyClock(c.page, settle);
   try {
     c.ready(); await settle();
     c.route(() => reply({ error: 'busy' }, 503));

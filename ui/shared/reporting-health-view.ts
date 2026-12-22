@@ -1,4 +1,5 @@
-import { button, el, shellCopy, testid } from './components.ts';
+import { button, el, testid } from './components.ts';
+import { shellCopy } from './plan-header.ts';
 import { countSupportLines, reportingCopyText, supportSummary, type ReportingHealth } from './reporting-health.ts';
 import { emptyCountFacts } from './incomplete-counts.ts';
 import { resolveLanguage } from './i18n.ts';

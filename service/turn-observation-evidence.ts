@@ -1,23 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { lstatSync } from 'node:fs';
 import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
+import { openPlanScan } from '../shared/open-plan-scan.ts';
 import { windows } from '../shared/platform.ts';
 import { identifier, LIMITS, type Actor, type Envelope, type Item, type TurnObservation } from '../shared/progress.ts';
 import { digest, recordedDirectorySpelling as spelling, type Store } from '../shared/store.ts';
 import { runStorageCompatibility } from '../shared/subagent-runs.ts';
 import type { TurnEventMetadata } from './turn-event-ingress.ts';
 
-export const TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, records: 256, cacheBytes: 512 * 1024 } as const;
+export const TURN_OBSERVATION_LIMITS = { slots: 64, snapshotBytes: 1024 * 1024, inputBytes: 8 * 1024 * 1024, scanMs: 100, records: 256, cacheBytes: 512 * 1024 } as const;
 export const integer = (v: unknown, min = 0): v is number => Number.isSafeInteger(v) && Number(v) >= min;
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const directory = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 4096 && !v.includes('\0');
 const stamp = (v: unknown) => typeof v === 'string' && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v ? Date.parse(v) : NaN;
-
-export function readTurnFacts<T>(store: Store, action: () => T): T {
-  store.db.exec('BEGIN');
-  try { const result = action(); store.db.exec('COMMIT'); return result; }
-  catch (error) { try { store.db.exec('ROLLBACK'); } catch { /* original diagnostic wins */ } throw error; }
-}
 
 export function turnScope(store: Store, identity?: Pick<Envelope, 'storeId' | 'sourceBinding' | 'captureEnabled'>) {
   const source = store.verifiedReadSource();
@@ -129,16 +124,23 @@ function taskCount(p: Record<string, unknown>, actor: Actor, role: TurnObservati
   return count;
 }
 
-/** Point-check actor before calling. Keyset discovery never trusts a partial task count. */
-export function matchedTurnPlans(db: DatabaseSync, scope: Scope, actor: Actor, event: TurnEventMetadata & {kind: TurnObservation['kind']}, budget: Budget) {
+/** Point-check actor before calling. Keyset discovery never trusts a partial task count. Clock injection is test-only. */
+export function matchedTurnPlans(db: DatabaseSync, scope: Scope, actor: Actor, event: TurnEventMetadata & {kind: TurnObservation['kind']}, budget: Budget, now: () => number = () => performance.now()) {
   const matches: { observation: TurnObservation; owner: string; proof: string }[] = [];
   const installed = cleanupInstalled(db);
-  const next = db.prepare('SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1');
+  const next = openPlanScan(db, scope.source, installed);
   const snapshot = db.prepare('SELECT CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS value FROM plans WHERE source=? AND id=?');
   const contribution = db.prepare('SELECT CASE WHEN length(CAST(payload AS BLOB))<=? THEN payload END AS value FROM contributions WHERE source=? AND plan=? AND revision=?');
-  let after = '';
-  for (let slot = 0; slot < TURN_OBSERVATION_LIMITS.slots; slot++) {
-    const row = next.get(scope.source, after);
+  let after = '', slot = 0, passed = 0;
+  while (slot < TURN_OBSERVATION_LIMITS.slots) {
+    const from = now(), row = next(after);
+    // Closed plans cost only time, so a long history cannot use up the slots.
+    if (row?.closed) {
+      if ((passed += now() - from) >= TURN_OBSERVATION_LIMITS.scanMs) break;
+      after = String(row.id);
+      continue;
+    }
+    slot++;
     if (!row || !identifier(row.id) || !integer(row.revision, 1) || !integer(row.bytes, 1)) break;
     const plan = after = row.id, revision = row.revision;
     if (row.bytes > TURN_OBSERVATION_LIMITS.snapshotBytes) continue;
@@ -148,7 +150,8 @@ export function matchedTurnPlans(db: DatabaseSync, scope: Scope, actor: Actor, e
     budget.remaining -= row.bytes;
     const text = snapshot.get(row.bytes, scope.source, plan)?.value;
     if (typeof text !== 'string') continue;
-    const p: unknown = JSON.parse(text);
+    let p: unknown;
+    try { p = JSON.parse(text); } catch { continue; } // An unreadable plan must not hide the others.
     if (!record(p) || p.id !== plan || p.sourceId !== scope.source || p.revision !== revision ||
         p.lifecycle !== 'active' || !identifier(p.sessionId) || !(stamp(p.reportedAt) < event.at)) continue;
     const role = p.sessionId === actor.sessionId ? 'main' : 'subagent';

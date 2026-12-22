@@ -196,7 +196,7 @@ function seeder(store: Store) {
     /** Archive or restore a plan, as the board's cleanup does: the plan stays recorded and linked, but leaves Current plans. */
     cleanup(plan: string, action: 'archive' | 'restore') {
       const current = store.get(alpha.id, plan)!;
-      const { storeId } = (store as unknown as { metadata(): { storeId: string } }).metadata();
+      const { storeId } = store.list();
       const generation = generations.get(plan) ?? 0;
       store.cleanup(action, { storeId, source: alpha.id, plan, rev: current.revision, cleanupRev: generation, oid: `c${++oid}` });
       generations.set(plan, generation + 1);

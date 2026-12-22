@@ -4,7 +4,8 @@
 // This module holds the words, the card facts and the line; it draws no map itself. The map is drawn by the existing
 // dependency-map renderer, which registers itself here (`registerChangeMap`). That renderer is part of the rail and
 // board bundles only, so this slot, which every surface links through the shell, keeps the map code out of Work Status.
-import { button, el, loadingBlock, testid } from './components.ts';
+import { button, el, testid } from './components.ts';
+import { loadingBlock } from './notices.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor, projectArtifacts, type ArtifactCard, type ArtifactProjection } from './openspec.ts';
 import type { MapSlot, MapViewModule, Placement } from './openspec-shell.ts';

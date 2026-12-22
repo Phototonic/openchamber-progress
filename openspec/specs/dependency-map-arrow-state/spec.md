@@ -149,7 +149,7 @@ Arrows SHALL remain decorative and absent from accessible names and focus order.
 
 ### Requirement: Expensive maps have a deterministic static fallback
 
-Motion SHALL stop, leaving stationary beads, above 300 full-plan arrows, above 24 eligible visible flows, or below 50% zoom. An implementation MAY use tighter limits while preserving normal small and reference mid-size motion; shipped limits SHALL be documented in `docs/ui.md`. Hidden endpoints and off-chain flows are excluded only from the eligible-flow count. When fallback applies, no animation SHALL be running within the map.
+Motion SHALL stop, leaving stationary beads, above 300 full-plan arrows, above 24 eligible visible flows, or below 50% zoom. An implementation MAY use tighter limits while preserving normal small and reference mid-size motion; shipped limits SHALL be documented in `docs/ui/map.md`. Hidden endpoints and off-chain flows are excluded only from the eligible-flow count. When fallback applies, no animation SHALL be running within the map.
 
 #### Scenario: Large plan and low zoom
 - **WHEN** the 980-task, 2,000-arrow fixture is opened or fitted to the canvas, or an otherwise eligible map is zoomed below the chosen minimum

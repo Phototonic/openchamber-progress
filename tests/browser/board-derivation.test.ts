@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BoardDerivation, applyFilters, filterOptions, normalizeFilters, NO_FILTERS, partitionBoardPlans, pickPlan, placeOf } from '../../ui/shared/scope.ts';
+import { ALL, BoardDerivation, filterOptions, NO_FILTERS, partitionBoardPlans, pickPlan, placeOf, type Bound, type Filters } from '../../ui/shared/scope.ts';
 import { EMPTY_LIVE, findSession, indexedLive, projectFor, type LiveSnapshot, type LiveSession } from '../../ui/shared/live.ts';
-import type { PlanView } from '../../ui/shared/model.ts';
+import { orderPlans, type PlanView } from '../../ui/shared/model.ts';
 
 const session = (id: string, projectId = 'a', directory = '/fixture/a'): LiveSession => ({ id, projectId, directory, title: id, parentId: null, archivedAt: null, worktree: null, activity: 'idle', outcome: null });
 const snapshot = (): LiveSnapshot => ({
@@ -27,16 +27,27 @@ test('indexed lookups equal direct evaluation, including ambiguity and exact che
   }
 });
 
+/** The plain, unindexed statement of what the board derives: a filter value nothing offers falls back to all. */
+function normalized(live: LiveSnapshot, f: Filters, bound: Bound): Filters {
+  const project = filterOptions(plans, live, f, plans, bound).projects.some(o => o.id === f.project) ? f.project : ALL;
+  const worktree = filterOptions(plans, live, { ...f, project }, plans, bound).worktrees.some(o => o.id === f.worktree) ? f.worktree : ALL;
+  return { project, worktree, session: f.session };
+}
+const filtered = (live: LiveSnapshot, f: Filters, bound: Bound) => orderPlans(plans.filter(p => {
+  const place = placeOf(p, live, bound);
+  return (f.project === ALL || place.projectKey === f.project) && (f.worktree === ALL || place.worktreeKey === f.worktree);
+}));
+
 test('board derivation equals direct filtering, locations, choices and lifecycle partition', () => {
   const derive = new BoardDerivation(), live = snapshot();
   for (const locale of ['en', 'ru', 'zh-CN'] as const) for (const bound of ['s', null, undefined]) for (const archived of [false, true]) for (const filters of [NO_FILTERS, { project: 'p:a', worktree: 'w:/fixture/tree', session: 'all' }, { project: 'gone', worktree: 'gone', session: 'owner' }]) {
     const input = { plans, live, filters, bound, locale, archived, reading: 'example' };
     const result = derive.get(input);
-    const normalized = normalizeFilters(plans, live, filters, bound);
-    assert.deepEqual(result.filters, normalized);
-    assert.deepEqual(result.plans, applyFilters(plans, live, normalized, bound));
+    const expected = normalized(live, filters, bound);
+    assert.deepEqual(result.filters, expected);
+    assert.deepEqual(result.plans, filtered(live, expected, bound));
     for (const key of [null, 's/two', 'missing']) assert.equal(result.select(key), pickPlan(result.plans, key));
-    assert.deepEqual(result.options(), filterOptions(plans, live, normalized, plans, bound, locale));
+    assert.deepEqual(result.options(), filterOptions(plans, live, expected, plans, bound, locale));
     for (const p of plans) assert.deepEqual(result.places.get(p.key), placeOf(p, live, bound, locale));
     assert.deepEqual(result.groups.flatMap(g => [...g.current, ...g.finished]).sort((a,b) => a.key.localeCompare(b.key)), result.plans.slice().sort((a,b) => a.key.localeCompare(b.key)));
     for (const g of result.groups) assert.deepEqual({ current: g.current, finished: g.finished }, partitionBoardPlans(g.plans, archived));

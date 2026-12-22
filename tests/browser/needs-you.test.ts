@@ -1,24 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
-import { appCountsModules } from './app-counts-stub.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { elapsedAt, type PlanDetail } from '../../ui/shared/model.ts';
 import { attention, blockedWait, readiness, type Readiness } from '../../ui/shared/readiness.ts';
 import { formatHandoff, formatProgressUpdate } from '../../ui/shared/summary.ts';
-import * as refresh from '../../ui/shared/refresh.ts';
-import * as path from '../../ui/shared/path.ts';
-import * as overlay from '../../ui/shared/overlay.ts';
-import * as cleanup from '../../ui/shared/cleanup.ts';
 import * as source from '../../ui/shared/source.ts';
-import * as language from '../../ui/shared/language.ts';
-import * as sessionContext from '../../ui/shared/session-context.ts';
 import { launchNeedsYouService } from '../fixtures/needs-you.ts';
+import type { FakeElement } from './fake-page.ts';
+import { startGuest } from './guest.ts';
 import { provenanceLines } from './provenance-lines.ts';
 
 type Fixture = Awaited<ReturnType<typeof launchNeedsYouService>>;
@@ -260,69 +251,8 @@ test('summary exports omit blocker details, provenance and waits, and say so', a
   } finally { await f.stop(); }
 });
 
-/**
- * Minimal element model for the controller's own focus-restoration path: compound selectors (tag,
- * .class, [attr], [attr="v"], [attr^="v"]) joined by descendant spaces or commas, closest/matches,
- * and focus bookkeeping that, like a browser, drops focus to body when its element is detached.
- */
-class Node {
-  tagName: string; className = ''; parentElement: Node | null = null; children: Node[] = []; dataset: Record<string, string> = {};
-  attrs: Record<string, string> = {}; textContent = ''; open = false; #tab: number | null = null;
-  doc: { activeElement: Node | null; body: Node | null };
-  constructor(tag: string, doc: { activeElement: Node | null; body: Node | null }) { this.tagName = tag.toUpperCase(); this.doc = doc; }
-  get tabIndex() { return this.#tab ?? -1; }
-  set tabIndex(v: number) { this.#tab = v; }
-  get firstElementChild() { return this.children[0] ?? null; }
-  attr(name: string) {
-    if (name.startsWith('data-')) return this.dataset[name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
-    if (name === 'tabindex') return this.#tab === null ? undefined : String(this.#tab);
-    if (name === 'class') return this.className;
-    return this.attrs[name];
-  }
-  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
-  getAttribute(k: string) { return this.attr(k) ?? null; }
-  removeAttribute(k: string) { delete this.attrs[k]; }
-  append(...nodes: (Node | string)[]) { for (const n of nodes) if (typeof n !== 'string') { n.parentElement = this; this.children.push(n); } else this.textContent += n; }
-  replaceChildren(...nodes: Node[]) {
-    for (const c of this.children) c.parentElement = null;
-    this.children = []; this.append(...nodes);
-    const a = this.doc.activeElement;
-    if (a && !this.doc.body?.contains(a)) this.doc.activeElement = this.doc.body;
-  }
-  contains(n: Node | null): boolean { for (let x = n; x; x = x.parentElement) if (x === this) return true; return false; }
-  *descendants(): Generator<Node> { for (const c of this.children) { yield c; yield* c.descendants(); } }
-  #compound(sel: string) {
-    const m = /^([a-z0-9]+)?((?:\.[\w-]+|\[[^\]]+\])*)$/i.exec(sel.trim());
-    if (!m) throw new Error(`unsupported selector ${sel}`);
-    if (m[1] && m[1].toUpperCase() !== this.tagName) return false;
-    for (const part of m[2].match(/\.[\w-]+|\[[^\]]+\]/g) ?? []) {
-      if (part[0] === '.') { if (!this.className.split(' ').includes(part.slice(1))) return false; continue; }
-      const a = /^\[([\w-]+)(?:(\^?=)"([^"]*)")?\]$/.exec(part)!;
-      const v = this.attr(a[1]);
-      if (v === undefined || (a[2] === '=' && v !== a[3]) || (a[2] === '^=' && !v.startsWith(a[3]))) return false;
-    }
-    return true;
-  }
-  matches(sel: string): boolean {
-    return sel.split(',').some((one) => {
-      const parts = one.trim().split(/\s+/);
-      if (!this.#compound(parts.at(-1)!)) return false;
-      let i = parts.length - 2;
-      for (let x = this.parentElement; x && i >= 0; x = x.parentElement) if (x.#compound(parts[i])) i--;
-      return i < 0;
-    });
-  }
-  closest(sel: string) { for (let x: Node | null = this; x; x = x.parentElement) if (x.matches(sel)) return x; return null; }
-  querySelectorAll(sel: string) { return [...this.descendants()].filter((n) => n.matches(sel)); }
-  querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
-  focus() { this.doc.activeElement = this; }
-  getAnimations() { return []; }
-  getBoundingClientRect() { return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 }; }
-  addEventListener() {} dispatchEvent() { return true; }
-}
-
 /** Rail-like paint of the selected plan: Readiness with a Show task button, then Tasks (complete only with matching detail). */
-function railPaint(make: (tag: string, cls?: string) => Node, root: Node, vc: ViewContext<Ui>) {
+function railPaint(make: (tag: string, cls?: string) => FakeElement, root: FakeElement, vc: ViewContext<Ui>) {
   const p = vc.read?.plans.find((x) => x.id === 'P-attention');
   if (!p) return;
   const d = vc.detail(p);
@@ -345,51 +275,10 @@ function railPaint(make: (tag: string, cls?: string) => Node, root: Node, vc: Vi
 
 // The actual shared controller against the real service: cached anchors and retired held replies.
 type Ui = Record<string, never>;
-function controller(f: Fixture, hold: { when: (q: GuestRequest) => boolean; gate: Promise<void> } | null = null, options: { dom?: boolean } = {}) {
-  const listeners: Record<string, (value?: any) => void> = {};
-  const docListeners: Record<string, () => void> = {};
+function controller(f: Fixture, hold: { when: (q: GuestRequest) => boolean; gate: Promise<void> } | null = null) {
   const requests: GuestRequest[] = [];
   const paints: string[] = [];
-  const focusDoc = { activeElement: null as Node | null, body: null as Node | null };
-  const make = (tag: string, cls = '') => { const n = new Node(tag, focusDoc); n.className = cls; return n; };
-  const stub = () => ({ dataset: {} as Record<string, string>, firstElementChild: null as any, querySelector: () => null, querySelectorAll: () => [], getAnimations: () => [], setAttribute() {}, append() {}, replaceChildren(child: any) { this.firstElementChild = child; } });
-  const node: (tag?: string, cls?: string) => any = options.dom ? (tag = 'div', cls = '') => make(tag, cls) : stub;
-  const body = options.dom ? make('body') : null;
-  const mount = node('div');
-  if (body) { body.append(mount); focusDoc.body = body; focusDoc.activeElement = body; }
-  const document = {
-    documentElement: node('html'), head: node('head'), visibilityState: 'visible',
-    get activeElement() { return focusDoc.activeElement; },
-    getElementById: (id: string) => (id === 'root' ? mount : {}), addEventListener: (name: string, fn: () => void) => { docListeners[name] = fn; }, scrollingElement: { scrollTop: 0 },
-  };
-  const real = proxy(f);
-  const state = { hold };
-  const h = {
-    serviceRequest: async (q: GuestRequest) => { requests.push(q); if (state.hold?.when(q)) await state.hold.gate; return real.serviceRequest(q); },
-    storage: { get: async () => undefined, set: async () => {}, delete: async () => {} }, onConnection() { return () => {}; }, onItem() { return () => {}; }, onReady: (fn: any) => { listeners.ready = fn; }, onSession: (fn: any) => { listeners.session = fn; }, onDirectory: (fn: any) => { listeners.directory = fn; },
-  };
-  const exports: any = {};
-  runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/shared/app.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    AbortController,
-    exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {}, HTMLElement: Node, Element: Node,
-    require: (name: string) => {
-      if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => h };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
-      if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
-      if (name === './source.ts') return source;
-      if (name === './setup.ts') return { retireSetupSteps() {} };
-      if (name === './language.ts') return language;
-      if (name === './session-context.ts') return sessionContext;
-      if (name === './cleanup.ts') return cleanup;
-      if (name === './refresh.ts') return refresh;
-      if (name === './path.ts') return path;
-      if (name === './overlay.ts') return overlay;
-      if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };
-      if (name === './live.ts') return { LiveWorkspace: class { snapshot = EMPTY_LIVE; sessionSubscriptionCount = 0; start() {} restart() {} want() {} dispose() {} } };
-      return {};
-    },
-  });
+  const real = proxy(f), state = { hold };
   let vc!: ViewContext<Ui>;
   const spec: ViewSpec<Ui> = {
     surface: 'panel', maxSessionSubscriptions: 2, initialUi: () => ({}),
@@ -398,17 +287,16 @@ function controller(f: Fixture, hold: { when: (q: GuestRequest) => boolean; gate
     reading: (c) => { const p = c.read?.plans.find((x) => x.id === 'P-attention'); return p && c.session ? { plan: p.key, scope: `rail:${c.session.id}` } : null; },
     paint: (root, value) => {
       vc = value;
-      if (!options.dom) return;
-      railPaint(make, root as unknown as Node, value);
-      paints.push((root as unknown as Node).querySelector('[data-testid="readiness"]')?.dataset.state ?? 'none');
+      const into = root as unknown as FakeElement;
+      railPaint(guest.page.el, into, value);
+      paints.push(into.hook('readiness')?.dataset.state ?? 'none');
     },
   };
-  exports.startView(spec);
-  const visibility = (state: 'hidden' | 'visible') => { document.visibilityState = state; docListeners.visibilitychange?.(); };
+  const guest = startGuest(spec, { host: { serviceRequest: async (q: GuestRequest) => { requests.push(q); if (state.hold?.when(q)) await state.hold.gate; return real.serviceRequest(q); } } });
   return {
-    requests, state, paints, mount: mount as Node, get active() { return focusDoc.activeElement; }, get vc() { return vc; },
-    ready: (id: string | null) => listeners.ready({ session: id ? { id } : null, directory: '/fixture/Alpha', connection: { account: 'fixture' }, locale: 'en', surface: 'panel' } as HostReadyContext),
-    retry: () => vc.retry(), stop: () => listeners.pagehide(), hide: () => visibility('hidden'), show: () => visibility('visible'),
+    requests, state, paints, mount: guest.root, get active() { return guest.page.document.activeElement; }, get vc() { return vc; },
+    ready: (id: string | null) => guest.ready({ session: id ? { id } : null, directory: '/fixture/Alpha', connection: { account: 'fixture' }, features: undefined }),
+    retry: () => vc.retry(), stop: guest.stop, hide: () => guest.show(false), show: () => guest.show(true),
   };
 }
 async function until(what: string, ok: () => boolean) {
@@ -499,7 +387,7 @@ test('actual controller: hide retires a held detail read; released while hidden 
 
 test('actual controller: a revision bump repaints through loading and returns focus to the same readiness entry', async () => {
   const f = await launchNeedsYouService();
-  const c = controller(f, null, { dom: true });
+  const c = controller(f);
   try {
     c.ready('M');
     const button = () => c.mount.querySelector('[data-testid="readiness-entry-dependency"] button');
@@ -525,7 +413,7 @@ test('actual controller: a revision bump repaints through loading and returns fo
 
 test('actual controller: when the focused readiness entry is gone after a revision bump, focus lands on the new Tasks heading', async () => {
   const f = await launchNeedsYouService();
-  const c = controller(f, null, { dom: true });
+  const c = controller(f);
   try {
     c.ready('M');
     const button = () => c.mount.querySelector('[data-testid="readiness-entry-dependency"] button');

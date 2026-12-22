@@ -41,7 +41,7 @@ jobs:
             selected=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                setup/*|shared/managed-*|shared/platform.ts|shared/binding.ts|shared/store.ts|service/*|plugin/*|scripts/*|tests/*|.github/workflows/*|package.json|bun.lock|mise.toml|tsconfig*.json|*/tsconfig*.json|build/*|docs/setup.md|openspec/changes/resume-volume-identity/*)
+                setup/*|shared/managed-*|shared/platform.ts|shared/binding.ts|shared/store.ts|shared/store-*.ts|service/*|plugin/*|scripts/*|tests/*|.github/workflows/*|package.json|bun.lock|mise.toml|tsconfig*.json|*/tsconfig*.json|build/*|docs/setup.md|openspec/changes/resume-volume-identity/*)
                   selected=true
                   break ;;
                 shared/*|ui/*|background/*|docs/*|openspec/*|README.md|CONTRIBUTING.md|AGENTS.md|.github/PULL_REQUEST_TEMPLATE.md) ;;
