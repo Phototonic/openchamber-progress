@@ -280,7 +280,7 @@ async function main() {
     const at = (minute: number) => guest(`w.__qaStatusNow??=w.Date.now;w.Date.now=()=>new w.Date(2026,4,4,14,${minute}).getTime();return true`);
     await at(5); await observedPoll();
     const first = await last(), counts = await guest(`const n=d.querySelector('[data-testid="counts"]');w.__qaCounts=n;return {done:n.dataset.done,total:n.dataset.total}`);
-    check('folded:count-and-time', first?.replace(/\s/gu, ' ') === `${counts.done} of ${counts.total} done · 2:05 PM`, { first, counts });
+    check('folded:count-and-time', first?.replace(/\s/gu, ' ') === `${counts.done}/${counts.total} · May 4 2:05 PM`, { first, counts });
     const sent = await evaluate<number>(`qa.summaries.length`);
     await observedPoll();
     check('folded:same-text-once', await evaluate<number>(`qa.summaries.length`) === sent);
