@@ -1,8 +1,9 @@
 /** Internal, read-only contract; not a report operation or public discovery API. */
-import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { identifier, ProgressError, requireProgress as need, type PlanState } from './progress.ts';
 import { validateDigestSnapshot } from './change-digest.ts';
 import { cleanupInstalled } from './cleanup.ts';
+import { openPlanScan } from './open-plan-scan.ts';
 
 export const RESUME_LIMITS = { candidates: 3, assignments: 20, planSlots: 64, snapshotBytes: 1_048_576, inputBytes: 8_388_608, scanMs: 100 } as const;
 export interface ResumeRequest {
@@ -18,6 +19,7 @@ export interface ResumeSelection {
   /** Never infer uniqueness when either flag is true. No exact total is known. */
   omitted: boolean; incomplete: boolean;
   limit: 'slots' | 'bytes' | 'time' | 'candidates' | null;
+  /** Open plans examined plus the exhaustion lookup; closed plans passed over are not counted. */
   work: { planSlots: number; snapshots: number; inputBytes: number };
 }
 /** Activation receives only this callback, not the Store or its executor. */
@@ -58,25 +60,30 @@ export function resumeSelection(db: DatabaseSync, binding: { sourceId: string | 
   need(Number.isFinite(start), 'invalid');
   const expired = () => { const t = now(); need(Number.isFinite(t) && t >= last, 'invalid'); last = t; return t - start >= RESUME_LIMITS.scanMs; };
   const stop = (limit: ResumeSelection['limit']) => { result.incomplete = true; result.limit = limit; return result; };
+  const next = openPlanScan(db, r.sourceId, installed);
+  const body = db.prepare('SELECT CASE WHEN octet_length(snapshot)<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?');
   let after: string | null = null;
   while (result.work.planSlots < RESUME_LIMITS.planSlots) {
     if (expired()) return stop('time');
-    // Keyset and byte admission precede JSON parsing or membership predicates.
-    const row: Record<string, SQLOutputValue> | undefined = db.prepare('SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot ELSE NULL END AS snapshot FROM plans WHERE source=?' + (after === null ? '' : ' AND id>?') + ' ORDER BY id LIMIT 1').get(Math.min(RESUME_LIMITS.snapshotBytes, RESUME_LIMITS.inputBytes - result.work.inputBytes), r.sourceId, ...(after === null ? [] : [after]));
+    const row = next(after);
+    // Closed plans cost only time. History is never pruned, so a slot each would hide later work.
+    if (row?.closed) { after = String(row.id); continue; }
     result.work.planSlots++;
     if (!row) return result;
     need(identifier(row.id) && Number.isSafeInteger(row.revision) && Number(row.revision) > 0 && Number.isSafeInteger(row.bytes) && Number(row.bytes) > 0, 'corrupt');
     after = row.id;
     need(Number(row.bytes) <= RESUME_LIMITS.snapshotBytes, 'corrupt');
     if (Number(row.bytes) > RESUME_LIMITS.inputBytes - result.work.inputBytes) return stop('bytes');
+    // Byte admission precedes returning text, JSON parsing and membership predicates.
+    const text = body.get(Math.min(RESUME_LIMITS.snapshotBytes, RESUME_LIMITS.inputBytes - result.work.inputBytes), r.sourceId, row.id)?.snapshot;
     result.work.inputBytes += Number(row.bytes); result.work.snapshots++;
     let value: unknown;
-    try { value = JSON.parse(String(row.snapshot)); } catch { throw new ProgressError('corrupt'); }
+    try { value = JSON.parse(String(text)); } catch { throw new ProgressError('corrupt'); }
     const p = validPlan(value, r.sourceId, row.id, Number(row.revision));
     const cleanup = installed ? db.prepare('SELECT state,generation FROM cleanup_state WHERE source=? AND plan=?').get(r.sourceId, row.id) : undefined;
-    if (cleanup) need(['visible','archived','deleted'].includes(String(cleanup.state)) && Number.isSafeInteger(cleanup.generation) && Number(cleanup.generation) > 0 && cleanup.state !== 'deleted', 'corrupt');
+    if (cleanup) need(cleanup.state === 'visible' && Number.isSafeInteger(cleanup.generation) && Number(cleanup.generation) > 0, 'corrupt');
     if (expired()) return stop('time');
-    if (cleanup?.state === 'archived' || p.lifecycle !== 'active') continue;
+    if (p.lifecycle !== 'active') continue;
     const pointer = { sourceId: r.sourceId, plan: p.id, title: p.title, revision: p.revision };
     let candidate: ResumeCandidate;
     if (r.parentId === null) {

@@ -364,8 +364,11 @@ same tuple makes it ambiguous. Main-session counts include only unassigned
 working tasks last marked by the plan coordinator. Child counts require
 recorded verified ancestry to the coordinator and the intersection of a
 current verified link and its task assignments. The service counts the
-complete snapshot or omits the plan: at most 64 plan slots, 1 MiB per
-snapshot and 8 MiB in aggregate. It also checks the commit time of the pinned
+complete snapshot or omits the plan: at most 64 open-plan slots, 1 MiB per
+snapshot and 8 MiB in aggregate. Finished, cancelled, failed, archived and
+deleted plans use no slot. SQLite passes over them one row per statement, for
+at most 100 ms in total; past that, later plans get no observation for that
+event. It also checks the commit time of the pinned
 revision, including a dispatch binding that did not change `reportedAt`.
 Both that commit and the last report must precede the timestamp provided by
 the host; the service does not infer an earlier native occurrence time.
@@ -1539,9 +1542,12 @@ off/on transitions entirely between observations are not losslessly detected.
 
 The internal projection checks expected store/source binding, enabled control,
 active lifecycle, coordinator or current explicit assigned-child authority, and
-cleanup in the same read transaction. It admits64 source-plan slots,1MiB per
+cleanup in the same read transaction. It admits64 open-plan slots,1MiB per
 snapshot and8MiB total JSON before materialization; validates1000 items/64 links;
-and checks a cooperative100ms scan budget between bounded steps. SQLite busy
+and checks a cooperative100ms scan budget between bounded steps. Closed plans use
+no slot: `shared/open-plan-scan.ts` passes over them one row per statement, because
+a single filtered statement would parse the whole history without a deadline check.
+That parse is the cost of having no lifecycle index or schema change. SQLite busy
 waits remain bounded to1s; this is not a hard100ms total-latency guarantee. No
 history/contribution/document/source-root inventory, broad list/detail envelope,
 schema/index change, persistent cache or new connection is involved.
