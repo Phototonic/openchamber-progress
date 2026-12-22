@@ -12,7 +12,7 @@ function frame() {
   const el = (tag: string, id: string, ...children: any[]) => { const n = page.el(tag); n.dataset.testid = id; n.append(...children); return n; };
   const landing = { heading: (root: any) => root.querySelector('[data-testid="part"]') ? null : root.querySelector('[data-testid="plan-title"]'), notice: 'Progress loaded again' };
   return {
-    page, el,
+    page, el, handoff: ui.exports,
     title: () => { const h = el('h2', 'plan-title', 'Export pipeline'); h.tabIndex = -1; return h; },
     retry: (more = {}) => { const b = page.el('button', '', 'Try again'); recovers(b, { ...landing, ...more }); return b; },
     /** `store`: the paint still belongs to the store the retry was painted for. */
@@ -61,6 +61,17 @@ test('focus rests on the loading line while a pressed part is read again, unless
   const left = start();
   left.page.document.activeElement.blur();
   assert.deepEqual(left.paint([left.title()]), { at: null, note: null }, 'focus given up is not taken back');
+});
+
+test('a failed part of a plan keeps focus on its own line while it is read again', () => {
+  const f = frame(), { partState } = loadUi('ui/shared/notices.ts', { page: f.page, stubs: { 'ui/shared/focus-handoff.ts': f.handoff } }).exports;
+  const failed = () => partState('detail-loading', 'tasks', { state: 'error', failure: { kind: 'unavailable' } }, () => {}), loading = () => partState('detail-loading', 'tasks', { state: 'loading' });
+  f.paint([f.title(), failed()]); f.page.root.querySelector('button').focus();
+  assert.deepEqual(f.paint([f.title(), loading()]), { at: 'detail-loading', note: null });
+  f.paint([f.title(), failed()]);
+  assert.equal(f.page.document.activeElement, f.page.root.querySelector('button'), 'refused again: back on the retry');
+  f.paint([f.title(), loading()]);
+  assert.deepEqual(f.paint([f.title()]), { at: 'plan-title', note: said });
 });
 
 test('focus that left the retry is never moved, nor is a retired reading’s', () => {

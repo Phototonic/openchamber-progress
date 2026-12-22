@@ -8,7 +8,7 @@ import type { InterfaceLanguage } from '../shared/i18n.ts';
 import { mountLiveSelect } from '../shared/live-select.ts';
 import { recovers } from '../shared/focus-handoff.ts';
 import { icon, segmentedBar, statusMark } from '../shared/primitives.ts';
-import { groupTodos } from '../shared/project-knowledge.ts';
+import { groupTodos, longKnowledge } from '../shared/project-knowledge.ts';
 import { info } from '../shared/reading-ui.ts';
 import { openPlan, openPlanHint, planName } from '../shared/session-plan-link.ts';
 import { ownerOf, type Ui } from './board-state.ts';
@@ -22,7 +22,7 @@ const PROJECT_PLANS_COPY = {
     waits: (names: string) => `Waits for: ${names}`, more: (n: string) => `${n} more`, all: (n: string, group: string) => `Show all ${n} (${group})`,
     empty: 'No plans or to-dos in this project.', nothing: 'Nothing to show, but the list may be incomplete.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Incomplete: showing ${plans} of ${plansTotal} plans and ${todos} of ${todosTotal} to-dos.`,
-    unproven: 'This list may be incomplete.', unknown: 'A ready to-do may be waiting for one that isn’t shown.',
+    unproven: 'This list may be incomplete.', long: 'Every entry OpenChamber reported is here. It doesn’t confirm that a list this long is complete.', unknown: 'A ready to-do may be waiting for one that isn’t shown.',
     loading: 'Loading…', failed: 'Plans and to-dos couldn’t be loaded.', stale: 'Couldn’t refresh; this may be out of date.', retry: 'Try again', again: 'Plans and to-dos loaded again', missing: 'This project is no longer in OpenChamber.', untitled: 'Untitled to-do',
   },
   ru: {
@@ -33,7 +33,7 @@ const PROJECT_PLANS_COPY = {
     waits: (names: string) => `Ждёт: ${names}`, more: (n: string) => `ещё ${n}`, all: (n: string, group: string) => `Показать все: ${n} (${group})`,
     empty: 'В этом проекте нет планов и дел.', nothing: 'Показать нечего, но список может быть неполным.',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `Список неполный: планы — ${plans} из ${plansTotal}, дела — ${todos} из ${todosTotal}.`,
-    unproven: 'Список может быть неполным.', unknown: 'Дело из группы «Можно начинать» может ждать другого, которого здесь не видно.',
+    unproven: 'Список может быть неполным.', long: 'Здесь всё, о чём сообщил OpenChamber. Полноту таких длинных списков он не подтверждает.', unknown: 'Дело из группы «Можно начинать» может ждать другого, которого здесь не видно.',
     loading: 'Загрузка…', failed: 'Не удалось загрузить планы и дела.', stale: 'Не удалось обновить; данные могли устареть.', retry: 'Попробовать снова', again: 'Планы и дела снова загружены', missing: 'Этого проекта больше нет в OpenChamber.', untitled: 'Дело без названия',
   },
   'zh-CN': {
@@ -44,7 +44,7 @@ const PROJECT_PLANS_COPY = {
     waits: (names: string) => `等待：${names}`, more: (n: string) => `还有 ${n} 个`, all: (n: string, group: string) => `显示全部 ${n} 个（${group}）`,
     empty: '此项目没有计划或待办。', nothing: '没有可显示的内容，但列表可能不完整。',
     partial: (plans: string, plansTotal: string, todos: string, todosTotal: string) => `列表不完整：显示 ${plans}/${plansTotal} 个计划，${todos}/${todosTotal} 个待办。`,
-    unproven: '此列表可能不完整。', unknown: '“可以开始”中的待办可能在等待未显示的待办。',
+    unproven: '此列表可能不完整。', long: '已列出 OpenChamber 报告的全部条目。列表这么长时，它不会确认是否完整。', unknown: '“可以开始”中的待办可能在等待未显示的待办。',
     loading: '正在加载…', failed: '无法加载计划和待办。', stale: '无法刷新，内容可能已过时。', retry: '重试', again: '计划和待办已重新加载', missing: '此项目已不在 OpenChamber 中。', untitled: '未命名待办',
   },
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...values: string[]) => string)>>;
@@ -142,7 +142,8 @@ export function projectPlansView(vc: ViewContext<Ui>, leave: () => void): HTMLEl
   if (provenEmpty(reading)) { line(t.empty); return section; }
   const number = (n: number) => formatCount(n, locale);
   if (!data.plans.length && !data.todos.length && data.coverage === 'unproven') { line(t.nothing); return section; }
-  if (data.coverage !== 'complete') line(data.coverage === 'partial' ? t.partial(number(data.plans.length), number(data.plansTotal), number(data.todos.length), number(data.todosTotal)) : t.unproven);
+  // On one page the host leaves its word out for a reason, such as an unreadable folder; for a longer list it never gives it.
+  if (data.coverage !== 'complete') line(data.coverage === 'partial' ? t.partial(number(data.plans.length), number(data.plansTotal), number(data.todos.length), number(data.todosTotal)) : longKnowledge(data) ? t.long : t.unproven);
   // What comes next first; both beside each other where there is room.
   const parts = el('div', 'ap-knowledge-parts');
   if (data.todos.length) parts.append(todosPart(vc, state, data, t));

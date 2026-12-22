@@ -91,6 +91,19 @@ test('a later page that fails keeps the last full read as not current, and is as
   assert.equal(f.of(A).status, 'failed'); assert.equal(f.of(A).data!.plans.length, 400); assert.equal(f.of(A).data!.coverage, 'partial');
 });
 
+test('a change past the first page, which the host never announces, is found by a full read once a minute', async t => {
+  t.mock.method(performance, 'now', () => clock); let clock = 1000;
+  const h = fakeHost({ [A]: many(230, 'ses_1'), [B]: [plan('b', 'ses_1')] }); let changes = 0;
+  const k = new ProjectKnowledge(h.host, () => { changes++; }), title = () => plansOfSession(k.of(A), 'ses_1').map(p => p.title);
+  k.follow(A, live([A, B])); await flush(); assert.equal(h.lists.length, 2); changes = 0;
+  h.plans[A] = h.plans[A]!.map((p, i) => i === 229 ? { ...p, title: 'Renamed' } : p);
+  clock += 59_000; k.poll(); await flush(); assert.equal(h.lists.length, 2, 'not on every refresh'); assert.deepEqual(title(), ['Plan p229']);
+  k.hidden(); clock += 1000; k.poll(); await flush(); assert.equal(h.lists.length, 2, 'nor while hidden');
+  k.visible(); await flush(); assert.equal(h.lists.length, 4); assert.deepEqual(title(), ['Renamed']); assert.equal(changes, 1);
+  clock += 60_000; k.poll(); k.poll(); await flush(); assert.equal(h.lists.length, 6); assert.equal(changes, 1, 'nothing new, nothing repainted');
+  k.follow(B, live([A, B])); await flush(); clock += 600_000; k.poll(); await flush(); assert.equal(h.lists.length, 6, 'one page is current through its subscription');
+});
+
 test('asking the host to look again takes one page, beside the full read of a longer project', async () => {
   const h = fakeHost({ [A]: many(450, 'ses_1') }), k = new ProjectKnowledge(h.host, () => {});
   k.follow(A, live([A])); k.refresh(); await flush();
