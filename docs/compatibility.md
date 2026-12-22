@@ -83,7 +83,8 @@ three damaged packages. The browser interface, desktop builds, Windows and macOS
 The host accepts private and loopback Git servers and SSH aliases, disables HTTPS redirects and refuses
 credentials inside HTTPS Git URLs. That is host policy, not a permission of Agent Progress. Our Git gate
 uses the real installer with one local repository. It does not certify network policy or access to any
-Git server.
+Git server. The README gives a Git URL to copy, not an install button, because GitHub removes links with a
+custom scheme.
 
 ### Turn observation approval
 
@@ -160,7 +161,8 @@ Rules for every run against a real host:
   credential into a fixture.
 - The `opencode` on the search path may belong to a running OpenChamber. Never use it for isolation, and
   never go around it with the bundled executable. Use an independent download.
-- Remove the processes and folders the run created. Report what was skipped.
+- Remove the processes and folders the run created. Report what was skipped. A disposable profile holds
+  generated secrets: never copy it into evidence.
 - No test reads a credential from a running OpenCode or calls a hosted model. Early live-model requests
   on OpenCode 2.1.4 cannot be repeated from this repository and certify no current release.
 - Scripted replies prove the plumbing. They never prove that a model follows the guidance.
@@ -230,9 +232,9 @@ OPENCODE_BINARY="$INDEPENDENT_OPENCODE_BINARY" EVIDENCE="$ARTIFACTS" \
 
 What the host's signals can and cannot prove:
 
-- Bind a child only after the spawning message's `session.step.ended`, with exactly one delegation
-  candidate in that message, a structured child ID and verified ancestry. An earlier event or the first
-  result is not enough. Two candidates bind nothing.
+- Bind a child by the exact source, session, message and call of its dispatch, with a structured child ID
+  and verified ancestry. One message may hold several labelled dispatches. The order or text of results
+  never identifies a child.
 - The SDK can show an interrupted run as idle or completed. Treat an unknown end as unknown, never as
   success. Native execution events do tell succeeded, failed and interrupted apart.
 - `ready` means coverage. It is not a heartbeat: it was seen for about ten seconds while the process was
@@ -444,7 +446,9 @@ The oldest tested binary is OpenCode 2.2.2 from its
 - executable SHA-256 `4452778e23fbda075eb2f83c2574b1d7452af8e347c52b8d9e016838b9c530d9`
 
 Check the archive digest **before** extraction and `--version` after it. Stop when either differs. Never
-follow `latest`: its bytes change. Later 2.x releases are accepted but not certified by this test.
+follow `latest`: its bytes change. A digest proves origin, not behaviour: after a new pin, all native
+regression tests and the built-companion runs must pass. Later 2.x releases are accepted but not
+certified by this test.
 
 The test covers the pointer to the current revision, two unconfirmed candidates, a linked child with
 assigned tasks, an unlinked or restricted child, a plan with only finished work, a resume without

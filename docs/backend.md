@@ -106,13 +106,17 @@ states; [managed steps](../setup/managed-steps.md) has step order, digests and r
   package generation, as private metadata beside the Store, never on each GET. A failed write leaves
   it unknown: not permission, and not a retry loop. Only the first ordinary data admission or a
   confirmed setup step may write it, holding the shared writer slot.
-- The companion records the release it really loaded. Unknown, not observed, matching and different
-  are four separate answers. A mismatch only warns. These fingerprints are observations: they are not
-  a publisher signature and do not prove what code is running. How the host installs, unpacks and
-  updates the package stays the host's responsibility.
+- The companion records the release it really loaded, and only after its hooks are registered. Unknown,
+  not observed, matching and different are four separate answers. A mismatch only warns. These
+  fingerprints are observations: they are not a publisher signature and do not prove what code is
+  running. How the host installs, unpacks and updates the package stays the host's responsibility.
 - Configured setup keeps its roots and descriptor when the Store cannot be read. It answers
   `captureEnabled: null` with a fixed diagnostic, never "not configured". It invents no progress and
   gives no reporting identity.
+- Status may show the real recording setting of a checked target that is not selected yet, read-only.
+  That does not make Setup configured, verified or ready, and gives no reporting identity. A failed
+  read leaves the setting unknown.
+- Fixed platform and binding refusals keep their own codes. They are never reduced to `storage`.
 
 ### Setup workers
 
@@ -132,9 +136,15 @@ service.
 - A Setup request without an HTTP status failed in transport. That is not a refusal by Setup.
 - An unexpected failure before an intent is published is a storage failure. After publication the
   result is uncertain, and must not be described as rolled back.
+- When publishing an intent fails, the journal is read back if time allows, because the rename may
+  already have succeeded.
+- Work under a request budget or held writer slots is synchronous. A callback that returns a promise is
+  refused, because the budget and slots would end before its work does.
+- Registering a source or publishing a binding never restarts the service or replaces its listener.
 - `lastAction` keeps one stage and one fixed code in memory. Any later successful managed action
   clears it. It holds no raw message, is not saved and gives no recovery authority. A first failure is
-  not hidden by a later clean-up failure.
+  not hidden by a later clean-up failure. A failure to settle the journal is reported, not hidden by the
+  failed effect before it.
 - The field `securitySpawns` stays on the wire and is always 0. No Setup step starts a process.
 
 ### Reviews, journals and steps
@@ -144,7 +154,8 @@ service.
   stays unknown; it is never guessed.
 - Inspection claims pass between workers through the supervisor only, never through caller fields.
   They expire with a new inspection, a restart, or a changed environment or package. They are not
-  consent and are never proof: each change checks everything again.
+  consent and are never proof: each change checks everything again. Claims, routing keys, the review
+  nonce and the descriptor digest never appear in a public reply.
 - Each step publishes a running intent, performs one effect, verifies it and settles one sequence
   number. A failure keeps the intent. No failure path puts recording back or restores the old
   installation.
@@ -170,7 +181,8 @@ service.
   remaining set, the retained releases, the Store and that recording is off each time. A missing file
   is accepted only where that operation already removed it. Payloads and history stay.
 - `record-removal` checks again between removing the empty folder and adding its history line. It
-  accepts only its own exact line in the same file. A replaced file, a duplicate or a partial line is
+  accepts only its own exact line in the same file. That line carries the time saved in the intent, never
+  a new retry time. A replaced file, a duplicate or a partial line is
   refused without repair.
 - The old migrate route always answers 409 `managed-action-required`. On Windows the old inspect and
   configure routes do the same before reading the body. Clients have no fallback to them.
@@ -186,6 +198,7 @@ for each Store root.
 - Ports are sorted, taken without waiting and released together. A port in use is
   `managed-step-port-busy`: the service starts no worker, does not say who holds the port and never
   connects to it. Any other failure is `managed-step-unsettled`. Neither is a success or a rollback.
+- The key path is for coordination only. It never makes an unsafe alias acceptable.
 - A slot does not prove that an effect was saved, and it is not a lease. Every effect compares the
   real Store root with the held slots and refuses if they differ. Saved hints only choose slots.
 - Every HTTP writer uses the slots, ordinary enable and disable included. Enabling refuses an
@@ -420,7 +433,8 @@ directory: that costs plans × sessions × contributions on a query that every o
 `service/mentions.ts` ranks and assembles; `shared/summary.ts` writes the text for previews, mentions
 and session actions. The server never imports interface code. Resolving reads complete current detail
 only: a missing, archived, deleted or incomplete plan is refused. A revision without a contribution is
-accepted only for the fixed user-cancel marker; any other gap refuses. Project locality comes only
+accepted only for the fixed user-cancel marker; any other gap refuses. Links to other plans are read
+last, under the same pins, never taken from an earlier page. Project locality comes only
 from clear directory records in the verified source. Limits are in
 [the contract](contracts.md#plan-composer-handoff-revision-1).
 
@@ -448,8 +462,10 @@ See [the contract](contracts.md#plan-change-digests-frozen-additive-read-contrac
   reversed time gives unknown, never zero.
 - `reportedDurations=1` is accepted on the first detail page only. It reuses the blocked walk; there
   is no third scan. Plan time runs from the first to the last report and stops at the last active
-  report before a user cancel. Task time runs from the first working report of the finished attempt to
-  done, waits included. A problem found later does not cancel a duration already proved. If the
+  report before a user cancel. A later reopen extends it from the original first report; an automatic
+  binding does not move its end. Task time runs from the first working report of the finished attempt to
+  done, waits included. An earlier done or skipped, a removal, a change of kind or a closed plan ends the
+  attempt before it. A problem found later does not cancel a duration already proved. If the
   addition would push the reply over 1 MiB, it is left out.
 - These figures are reported time, never model activity. A cache was rejected: it would need its own
   identity and retention rules for a scan that is already bounded.
@@ -478,7 +494,8 @@ the first list or freshness page when asked, and list filters never narrow it.
   them with its own revision and receipt; opening, health and reads never do.
 - Triggers keep both ends honest even under an older writer. Losing a local task removes its outgoing
   links. Losing a target retires the link but keeps the dependent's wait. A later task with the same
-  ID never reconnects. An archived target is unavailable until restored.
+  ID never reconnects. An archived target is unavailable until restored. The relation
+  tables keep no title or snapshot of a deleted plan.
 - Nothing passes between plans: no status, cleanup, write or authority.
 - One read handles at most 128 edges per direction and shares 32 snapshots, 8 MiB and 4,096 visits. A
   limit or an invalid graph makes coverage partial and stops claims that a task is ready.
@@ -527,7 +544,7 @@ older storage is "unavailable" and is never installed by a read. It reads at mos
 [The contract](contracts.md#adopted-bounds--compatibility) lists the shared limits. In addition:
 
 - Titles are at most 256 characters for a plan and 512 for an item; IDs 80. A task has at most 16
-  prerequisites, a plan at most 64 child links.
+  prerequisites, a plan at most 64 child links. A document page is 16,384 Unicode code points.
 - HTTP headers and requests time out after 5 seconds.
 - The service answers `Connection: close` when it refuses before reading the whole body. It does not
   wait for a large upload to end, so a client that is still sending can see a reset instead of the
@@ -563,9 +580,12 @@ the service sends them.
   [Opening Store files](#opening-store-files)). A refusal holds back writes; it does not mean plans are
   gone. A sidecar that disappears between checks is fine only after its exact path is checked again.
   Required files get no such exception.
+- A replaced folder, database or selection starts a new binding generation, and the new Store passes full
+  admission first. A refusal closes the connection.
 - A changed fence stops a batch before its next write. Obsolete marks are cleared before new ones are
   written; replacing a winner in the same scope needs no clear. An unchanged mark costs no call. Writes
-  are serial, at most 60 a minute, and unclear transport failures count.
+  are serial, at most 60 a minute, and unclear transport failures count. After such a failure the target
+  may still hold a mark, so it is written or cleared again.
 - A refusal for rate or space waits and is not treated as written. An ended token stops the publisher.
   There is no saved queue, schedule, keep-alive or write at shutdown.
 - The service cannot read the device language, so the text is English. It reads and uploads no
@@ -589,6 +609,8 @@ progress. [The contract](contracts.md#turn-observation-additive-v2-read) has the
   for this Store, binding and recording generation. It is replaced as a whole. It stores no raw path,
   resource, reply or error text. Eviction moves a cutoff, so an old event cannot restore retired
   evidence.
+- An event ID counts once. A stale or conflicting event cannot bring back a cleared note, and two events of
+  one session at the same time clear it.
 - A damaged or missing cache never blocks a plan read. Neither the event nor its clearing changes the
   Store, history, receipts or report times.
 
@@ -640,7 +662,8 @@ the root again, and only then assemble the reply. Reads never block the event lo
   and are never exact beside a task file that could not be read. `textTruncated` and `lossy` are two
   different marks. An apply reply that names a task outside its change is refused whole. A custom schema
   can never look complete with fewer documents than the command named. A document ID is resolved
-  against a fresh list, never decoded.
+  against a fresh list, never decoded. Task headings are read through a view of the confined reader that
+  reaches only the change's own folder.
 - **Budget and time.** A change that does not fit keeps its full stage and counts and names the lists it
   cut. A request that runs out of time returns what it has, marked. A page that dealt with no change
   has no continuation. No command starts after the timer ends. A command that belongs to an ended
@@ -672,7 +695,8 @@ to stop it may start, and only for an OpenSpec read. See
   and close the server within a few seconds. The service always exits 0. A folder that cannot be cleared
   waits for the next run.
 - **Logs** hold counts, fixed reasons and an allowed list of file-system causes, and repeat only when
-  something changed. They never hold a path, entry name, command output, argument or exception text.
+  something changed. They never hold a path, entry name, command output, argument or exception text. The
+  recording wrapper of the `openspec-cli-real` test keeps the same rule.
 - **Known limits.** Windows checks only for links and junctions, not every reparse point, and a link
   swapped in between check and open is a remaining race. Without a usable `taskkill`, something a
   stopped command started may outlive it. A native launcher that starts another program cannot be told
@@ -740,6 +764,8 @@ After a compaction, a session may get a short pointer to its open plans.
 
 - Declarations are saved in the Store with ordinary receipts and have no expiry. The table for labels
   has a guard that stops labelled and unlabelled declarations from mixing, also under an older writer.
+- A waiting declaration keeps only the caller's source and session IDs, not a copy of the actor or its
+  folder.
 - The before hook reserves in the same transaction that records the call. The after hook settles only
   that reservation, so the order of results cannot steal it. A failed or unconfirmed call uses it up. A
   failed parent retires it, without saying that the child failed.
@@ -752,7 +778,8 @@ After a compaction, a session may get a short pointer to its open plans.
   waiting for two reads. A host that ignores cancellation keeps its place. A call that is declined still
   records an unconfirmed result, so a restart cannot leave a reservation behind.
 - Turning recording off, closing and deleting retire live declarations, also under older writers. A
-  restore never brings one back.
+  restore never brings one back. A labelled declaration also saves the plan's cleanup generation, so it
+  stays blocked when an older writer installed cleanup first.
 - Refusal notes for the coordinator are at most 4 KiB, with fixed reasons, and say when something is
   left out. They grant nothing: the coordinator must declare or link again on purpose.
 - Capture may add a verified session's identity, but never replaces a reported one or fills one that a
@@ -771,10 +798,12 @@ recording-gap rules.
 
 - Only companion activation creates or upgrades run storage, in one checked transaction. Reads, opens,
   health and dismissal never do. A partial, foreign or newer format is refused. Older run-aware
-  releases refuse format 2: go forward, never delete the extra data to make an old one start.
+  releases refuse format 2: go forward, never delete the extra data to make an old one start. An upgrade
+  raises the run revision once and gives old rows no proof of unbroken observation.
 - Every counted gap goes through one helper. It sets the permanent loss mark, the detection time and the
   next sequence number together. The time is the service clock, not the event time. No date is invented,
-  also not after a failed write or an upgrade.
+  also not after a failed write or an upgrade. If the sequence can no longer be raised safely, the write is
+  refused and rolled back.
 - Attention ends after exactly 24 hours or when the sequence is dismissed. The loss mark and incomplete
   coverage stay. Dismissal changes no run, task or recording setting.
 - Passive capture failures mark a gap. They never stop or change what the agent runs.
@@ -787,11 +816,11 @@ recording-gap rules.
   child interval. Two calls that could both own a start get neither. An earlier unmatched start is never
   skipped.
 - An end belongs to the newest start with a lower host sequence number and no start between. Times must
-  agree with that order. A contradiction leaves the end unmatched, with a gap; it never falls back to an
-  older run.
+  agree with that order; equal times are allowed. A contradiction leaves the end unmatched, with a gap; it
+  never falls back to an older run. A later waiting call cannot stop a proved start from getting its end.
 - An end also needs unbroken observation: the same epoch and generation, or a sequence number directly
   after its start. Otherwise the run becomes unknown. It keeps its start and gets no invented end,
-  error or result.
+  error or result. An end proved before the break stays valid, and its duplicates change nothing.
 - Starting, restarting or losing a subscription and toggling recording begin a new epoch. Several
   companions may see one event: it is one event, with at most 32 epochs. Too much evidence breaks
   continuity instead of allowing a guess.
@@ -810,12 +839,15 @@ recording-gap rules.
 ### Claims and recovery
 
 - A handoff claim attaches only to one proved run whose interval holds its report time. Without proof it
-  stays with the session. A changed interval checks its claim again. Host facts win: when there is no
-  room, the claim is dropped with a gap, and a small fence stops its retry from coming back.
+  stays with the session. The reporting companion takes its epoch and the report time before it looks up
+  the caller; another companion's newer epoch is not proof. An old claim without an epoch stays with the
+  session. A changed interval checks its claim again. Host facts win: when there is no room, the claim
+  is dropped with a gap, and a small fence stops its retry from coming back.
 - A refused handoff is committed as a result first and mapped to an error afterwards, so a rollback
   cannot restore a wrong match. Damage and storage faults still roll back.
 - Recovery reads host session metadata only, never transcripts. A recovered session is its own history
-  row without an invented start. It never certifies an unknown run.
+  row without an invented start. It never certifies an unknown run. Later metadata updates that row only
+  when it is newer and its times agree.
 - A request makes at most one job per root. The companion checks the queue every 3 seconds and asks the
   host nothing when it is empty. One rejected end may ask for one more look at its child; a fence stops
   a loop. If no job can be made, the run stays unknown and a later try is allowed. The refresh mark is
@@ -830,7 +862,8 @@ recording-gap rules.
   is not changed.
 - A plan's runs include sessions with a recorded contribution, even after they are unlinked. That is
   reading scope only: it gives no permission.
-- Current task facts are added at read time. An old stored acceptance never comes back.
+- Current task facts are added at read time. An old stored acceptance never comes back. Any plan change
+  makes run-page cursors invalid.
 - Stored facts stay readable when recording is off or the companion is gone.
 
 ## Fixtures and checks
