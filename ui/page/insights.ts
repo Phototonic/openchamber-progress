@@ -98,11 +98,13 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) =
   }
   const controls = el('div', 'ap-row');
   if (insightPage.rows?.includes(null)) recovers(button(controls, 'insights-retry', words.retry, () => { insightPage = null; vc.invalidate(); }, 'outline'), {
+    waiting: root => root.querySelector<HTMLElement>('.ap-insights [data-testid="state-loading"]'),
     heading: root => root.querySelector('.ap-insights [data-testid="state-loading"]') ? null : root.querySelector<HTMLElement>('[data-testid="insights-heading"]'),
     notice: recoveredNotice(vc),
   });
-  if (offset) button(controls, 'insights-previous', words.previous, () => vc.setUi({ insightsPage: offset - 6 }), 'outline');
-  if (offset + 6 < plans.length) button(controls, 'insights-next', words.next, () => vc.setUi({ insightsPage: offset + 6 }), 'outline');
+  // The first and the last page take one of the two away: focus goes on to the other.
+  if (offset) recovers(button(controls, 'insights-previous', words.previous, () => vc.setUi({ insightsPage: offset - 6 }), 'outline'), { to: 'insights-next' });
+  if (offset + 6 < plans.length) recovers(button(controls, 'insights-next', words.next, () => vc.setUi({ insightsPage: offset + 6 }), 'outline'), { to: 'insights-previous' });
   section.append(controls);
   return section;
 }

@@ -1453,7 +1453,7 @@ test('focus moved elsewhere before the Plans menu trigger returns stays there', 
   } finally { f.stop(); }
 });
 
-test('focus moved to Undo before the Plans menu trigger returns stays there, also after the result expires', async () => {
+test('focus moved to Undo before the Plans menu trigger returns stays there until the result expires', async () => {
   const f = frame('page');
   try {
     await endedOnStop(f);
@@ -1464,8 +1464,20 @@ test('focus moved to Undo before the Plans menu trigger returns stays there, als
     f.absent('tidy-undo');
     f.vc.retry(); await drain();
     assert.equal(f.vc.cleanup.tidy, undefined, 'the result has expired');
-    f.vc.invalidate(); await drain();
-    assert.equal(f.focused, '', 'the dropped move is not applied after Undo is gone');
+    assert.equal(f.focused, 'plans-trigger', 'focus on a control of the result goes on to the Plans menu trigger');
+  } finally { f.stop(); }
+});
+
+test('an expiring result leaves focus elsewhere alone', async () => {
+  const f = frame('page');
+  try {
+    await endedOnStop(f);
+    f.controls('plans-trigger');
+    await finishRead(f);
+    f.focusAt('search');
+    f.vc.retry(); await drain();
+    assert.equal(f.vc.cleanup.tidy, undefined, 'the result has expired');
+    assert.equal(f.focused, 'search');
   } finally { f.stop(); }
 });
 

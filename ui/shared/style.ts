@@ -480,7 +480,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-digest-refs time{color:var(--oc-muted)}
 .ap-digest-task>.ap-link{align-self:flex-start;text-align:start}
 .ap-digest-actions button{max-width:100%;white-space:normal;min-height:28px}
-.ap-digest [aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+:is(.ap-digest,.ap-capture) [aria-disabled="true"]{opacity:.55;cursor:not-allowed}
 .ap-digest button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 /* "Since you last looked" (rail and Work Status): one quiet line that opens in place. Static; the
    line and its details share one muted card, and words carry every count. */
