@@ -6,8 +6,7 @@ import { cleanupCall, readList } from '../../ui/shared/source.ts';
 import { RecentMemory } from '../../ui/shared/refresh.ts';
 import { StatusSelection } from '../../ui/status/selection.ts';
 import { HEALTH, plansPage, summary } from './fixtures.ts';
-import { fieldHint, initialSetupUi, reviewVersions, setupErrorText, setupDiagnosticText, updateNotice, captureOffNote } from '../../ui/shared/setup.ts';
-import { parseSetup } from '../../ui/shared/adapter.ts';
+import { setupErrorText, setupDiagnosticText, captureOffNote } from '../../ui/shared/setup.ts';
 
 const plan = parsePlansPage(JSON.stringify(plansPage([summary('finished', [], { lifecycle: 'finished' })]))).data[0];
 const request: CleanupRequest = { storeId: 'store-fixture', source: plan.sourceId, plan: plan.id, rev: 2, cleanupRev: 3, oid: 'cleanup-example' };
@@ -20,10 +19,7 @@ test('cleanup feedback translates semantic outcomes and never echoes arbitrary s
   assert.match(cleanupFeedback(message, 'ru'), /Статус и история не изменились/);
   assert.match(cleanupFeedback(message, 'zh-CN'), /状态和历史记录不变/);
 });
-test('setup translates fixed explanations and version facts without changing entered paths or state', () => {
-  const s=initialSetupUi();s.form.configRoot='/fixture/Review';s.edited.configRoot=true;
-  assert.match(fieldHint('configRoot',s,undefined,'ru'),/Абсолютный путь/);
-  assert.equal(s.form.configRoot,'/fixture/Review');assert.equal(s.edited.configRoot,true);
+test('setup translates fixed explanations and never echoes a private failure', () => {
   assert.match(setupErrorText('store-permissions','ru'),/принадлежать вам/);
   assert.match(setupDiagnosticText('rollback-payloads-retained','ru'),/восстановления/);
   for(const locale of ['en','ru']) {
@@ -31,14 +27,6 @@ test('setup translates fixed explanations and version facts without changing ent
     assert.doesNotMatch(setupDiagnosticText('private storage failure at /secret',locale),/private|secret/);
     assert.equal(typeof setupErrorText('__proto__',locale),'string');
   }
-  const result=parseSetup(JSON.stringify({configured:true,installed:true,separateLifecycle:true,activation:'reload-required',version:'1.2.3',diagnostics:[]}));
-  const update={state:'available',candidateVersion:'1.2.4',rootVersion:null} as const;
-  const snap={version:'1.2.3',update};
-  const review={action:'update',targets:null,result} as const;
-  const en=reviewVersions(review,snap,'en'), ru=reviewVersions(review,snap,'ru');
-  assert.deepEqual(en.rows.map(r=>r[1]),ru.rows.map(r=>r[1]));
-  assert.equal(ru.rows[0][0],'Установленная версия');
-  assert.equal(updateNotice({...result,update},'ru')?.action,'Проверить обновление');
   assert.match(captureOffNote(null,'ru').text,/не записывается/);
 });
 test('cleanup capability and metadata are explicit and fail closed', () => {

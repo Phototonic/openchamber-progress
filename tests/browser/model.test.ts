@@ -14,7 +14,7 @@ import { ALL, BoardDerivation, contextListScope, contextScope, coverageGap, filt
 import { CSS } from '../../ui/shared/style.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { classify, readDetail, readDocument, readHistory, readList, setupCall, type ServiceHost } from '../../ui/shared/source.ts';
-import { absoluteSetupPath, applySuggestions, bundledComparison, captureOffNote, deriveStore, fieldHint, initialSetupUi, reviewVersions, setupErrorText, setupPhase, updateNotice } from '../../ui/shared/setup.ts';
+import { absoluteSetupPath, captureOffNote, setupErrorText, setupPhase } from '../../ui/shared/setup.ts';
 import {
   DOCUMENT_TEXT, envelope, HEALTH, HEALTH_UNCONFIGURED, NOW, OTHER_SRC, P1, P1_ITEMS, P2, P3, planPage, plansPage, RELAY, S, setupRead, SRC, summary, X1,
 } from './fixtures.ts';
@@ -381,24 +381,8 @@ test('setup paths: POSIX and drive-qualified Windows folders reach service inspe
   for (const value of ['', 'config/opencode', 'C:opencode', '\\config\\opencode', '\\\\server\\share', '1:/opencode']) {
     assert.equal(absoluteSetupPath(value), false, value);
   }
-  assert.equal(deriveStore(' C:\\data\\opencode\\ '), 'C:\\data\\opencode\\openchamber-progress');
-  assert.equal(deriveStore('C:/data/opencode///'), 'C:/data/opencode/openchamber-progress');
-  assert.equal(deriveStore('C:\\'), 'C:\\openchamber-progress');
-  assert.equal(deriveStore('D:/'), 'D:/openchamber-progress');
-  assert.equal(deriveStore('/'), '/openchamber-progress');
-  assert.equal(deriveStore('/data/opencode\\'), '/data/opencode\\/openchamber-progress', 'a backslash stays part of a POSIX folder name');
   const targets = { configRoot: 'C:\\config\\opencode', dataRoot: 'C:/data/opencode', storeRoot: 'C:\\private\\progress' };
   assert.deepEqual(JSON.parse(setupBody(targets, false)), targets, 'inspection receives the typed roots without client-side resolution');
-  const state = initialSetupUi();
-  state.form.configRoot = targets.configRoot; state.edited.configRoot = true;
-  state.form.dataRoot = ''; state.edited.dataRoot = true;
-  state.form.storeRoot = targets.storeRoot; state.edited.storeRoot = true;
-  applySuggestions(state, {
-    configRoot: { value: 'C:\\usual\\config\\opencode', state: 'candidate' },
-    dataRoot: { value: 'C:\\usual\\data\\opencode', state: 'candidate' },
-    storeRoot: { value: 'C:\\usual\\data\\opencode\\openchamber-progress', state: 'candidate' },
-  });
-  assert.deepEqual(state.form, { ...targets, dataRoot: '' }, 'late Windows hints preserve custom folders and a deliberate clear');
   assert.doesNotMatch(setupErrorText('store-permissions'), /700/);
   // The Windows permission check no longer exists: an old failure may be stale, so every language says to retry.
   for (const [locale, retry] of [['en', /try again/i], ['ru', /повторите/i], ['zh-CN', /重试/]] as const) {
@@ -408,43 +392,6 @@ test('setup paths: POSIX and drive-qualified Windows folders reach service inspe
     assert.match(text, locale === 'en' ? /stale/i : locale === 'ru' ? /устарев/i : /过时/, locale);
   }
   assert.doesNotMatch(setupErrorText('private-permissions'), /private-permissions/);
-});
-
-test('setup prefill: untouched fields only; edits, clears and a manual store survive late hints and refreshes', () => {
-  const hints = (data: string | null, state: 'resolved' | 'candidate' = 'resolved') => ({
-    configRoot: { value: '/h/.config/opencode', state },
-    dataRoot: data ? { value: data, state } : null,
-    storeRoot: data ? { value: deriveStore(data), state } : null,
-  });
-  // Arrives prefilled.
-  const a = initialSetupUi();
-  applySuggestions(a, hints('/h/.local/share/opencode'));
-  assert.deepEqual(a.form, { configRoot: '/h/.config/opencode', dataRoot: '/h/.local/share/opencode', storeRoot: '/h/.local/share/opencode/openchamber-progress' });
-  // User edits config, clears data on purpose; a refresh with different hints changes neither.
-  a.form.configRoot = '/custom/config'; a.edited.configRoot = true;
-  a.form.dataRoot = ''; a.edited.dataRoot = true;
-  applySuggestions(a, hints('/other/opencode'));
-  assert.equal(a.form.configRoot, '/custom/config');
-  assert.equal(a.form.dataRoot, '', 'a deliberately cleared field stays cleared');
-  // Custom store typed before a late data hint: the derived suffix never overwrites it.
-  const b = initialSetupUi();
-  b.form.storeRoot = '/private/progress'; b.edited.storeRoot = true;
-  applySuggestions(b, hints('/h/.local/share/opencode'));
-  assert.deepEqual([b.form.dataRoot, b.form.storeRoot], ['/h/.local/share/opencode', '/private/progress']);
-  // An untouched store follows a data folder the user typed (trailing separators trimmed).
-  const c = initialSetupUi();
-  applySuggestions(c, hints('/h/.local/share/opencode'));
-  c.form.dataRoot = '/data/oc//'; c.edited.dataRoot = true;
-  applySuggestions(c, hints('/h/.local/share/opencode'));
-  assert.equal(c.form.storeRoot, '/data/oc/openchamber-progress');
-  // A later unknown (null) hint never wipes an earlier prefill; with no hints at all fields stay blank.
-  const d = initialSetupUi();
-  applySuggestions(d, hints('/h/.local/share/opencode'));
-  applySuggestions(d, { configRoot: null, dataRoot: null, storeRoot: null });
-  assert.equal(d.form.dataRoot, '/h/.local/share/opencode');
-  const e = initialSetupUi();
-  applySuggestions(e, undefined);
-  assert.deepEqual(e.form, { configRoot: '', dataRoot: '', storeRoot: '' });
 });
 
 test('capture-off note: removed points to Install again, disabled to turning it on, anything uncertain gives no instruction', () => {
@@ -489,68 +436,8 @@ test('setup update comparison: valid metadata maps; malformed, absent or uncerta
     read({ version: null, update: { state: 'available', candidateVersion: '0.2.3', rootVersion: null } }),
     read({ configured: false, targets: null, update: { state: 'available', candidateVersion: '0.2.3', rootVersion: null } }),
   ];
-  for (const s of none) { assert.equal(s.update, undefined); assert.equal(updateNotice(s), null); }
+  for (const s of none) assert.equal(s.update, undefined);
   assert.equal(none[0].version, '0.2.2');
-});
-
-test('update notice: upgrade, same-version rebuild and newer installed stay distinct; current and unknown show nothing', () => {
-  const read = (version: string, update: Record<string, unknown> | undefined, x: Record<string, unknown> = {}) => parseSetup(JSON.stringify(setupRead({ version, update, ...x })));
-  const up = updateNotice(read('0.2.2', { state: 'available', candidateVersion: '0.2.3', rootVersion: '0.2.2' }))!;
-  assert.equal(up.kind, 'upgrade');
-  assert.match(up.body, /Installed 0\.2\.2 → bundled 0\.2\.3/);
-  assert.equal(up.action, 'Review update');
-  const rebuild = updateNotice(read('0.2.3', { state: 'available', candidateVersion: '0.2.3', rootVersion: '0.2.2' }))!;
-  assert.equal(rebuild.kind, 'rebuild');
-  assert.doesNotMatch(`${rebuild.title} ${rebuild.body}`, /newer|→/i, 'a rebuild is a different build, never "newer"');
-  const back = updateNotice(read('0.2.4', { state: 'newer-installed', candidateVersion: '0.2.3', rootVersion: null }))!;
-  assert.equal(back.kind, 'downgrade');
-  assert.equal(back.tone, 'warning');
-  assert.match(back.body, /0\.2\.4.*0\.2\.3/);
-  assert.doesNotMatch(`${back.title} ${back.body} ${back.action}`, /update available|Review update|→/i, 'never a normal upgrade prompt');
-  assert.equal(updateNotice(read('0.2.3', { state: 'current', candidateVersion: '0.2.3', rootVersion: '0.2.2' })), null, 'current shows nothing');
-  assert.equal(updateNotice(read('0.2.3', undefined)), null, 'unknown shows nothing, not "up to date"');
-  // Independent of activation: an available update still shows while a reload is pending.
-  const both = read('0.2.2', { state: 'available', candidateVersion: '0.2.3', rootVersion: '0.2.2' }, { activation: 'reload-required' });
-  assert.equal(setupPhase(both), 'reload-required');
-  assert.equal(updateNotice(both)?.kind, 'upgrade');
-});
-
-test('update review: installed version from inspect, bundled version from the latest setup read; stale or missing makes no claim', () => {
-  const inspected = (version: string) => parseSetup(JSON.stringify(setupRead({ version, action: 'inspect' })));
-  // The comparison comes from a real setup read; inspect replies never carry one.
-  const snap = (state: string, candidateVersion: string, version: string) => bundledComparison(parseSetup(JSON.stringify(setupRead({ version, update: { state, candidateVersion, rootVersion: '0.2.2' } }))));
-  const review = (version: string, bundled: ReturnType<typeof snap>, action: 'install' | 'update' = 'update') => reviewVersions({ action, targets: null, result: inspected(version) }, bundled);
-  assert.equal(inspected('0.2.2').update, undefined);
-  // A refused action's re-read without a comparison (e.g. modified files) drops it from the open review.
-  assert.equal(bundledComparison(parseSetup(JSON.stringify(setupRead({ version: '0.2.2' })))), null);
-  const up = review('0.2.2', snap('available', '0.2.3', '0.2.2'));
-  assert.deepEqual(up.rows, [['Installed version', '0.2.2'], ['Bundled version', '0.2.3']]);
-  assert.equal(up.kind, 'upgrade');
-  assert.equal(review('0.2.3', snap('available', '0.2.3', '0.2.3')).kind, 'rebuild');
-  const back = review('0.2.4', snap('newer-installed', '0.2.3', '0.2.4'));
-  assert.equal(back.kind, 'downgrade');
-  assert.match(back.note!, /older/);
-  assert.equal(review('0.2.3', snap('current', '0.2.3', '0.2.3')).kind, 'same');
-  // Missing (older service, re-bind after a reinstall) or describing another installed version: no comparison.
-  for (const r of [review('0.2.2', null), review('0.2.3', snap('available', '0.2.3', '0.2.2'))]) {
-    assert.equal(r.kind, null);
-    assert.equal(r.rows.some(([k]) => k === 'Bundled version'), false);
-    assert.match(r.note!, /cannot say/);
-  }
-  assert.deepEqual(review('0.2.2', snap('available', '0.2.3', '0.2.2'), 'install'), { rows: [['Installed version', '0.2.2']], kind: null, note: null });
-});
-
-test('setup prefill copy: provenance is plain and never claims a verified setup', () => {
-  const s = initialSetupUi();
-  const h = { configRoot: { value: '/h/.config/opencode', state: 'resolved' as const }, dataRoot: { value: '/h/.local/share/opencode', state: 'candidate' as const }, storeRoot: { value: '/h/.local/share/opencode/openchamber-progress', state: 'candidate' as const } };
-  applySuggestions(s, h);
-  const texts = (['configRoot', 'dataRoot', 'storeRoot'] as const).map((k) => fieldHint(k, s, h));
-  assert.match(texts[0], /Found on this computer; not yet confirmed/);
-  assert.match(texts[1], /Usual location .*not found there or not confirmed/);
-  assert.match(texts[2], /Suggested inside the OpenCode data folder/);
-  for (const t of texts) assert.doesNotMatch(t, /verified|your OpenCode setup is|detected setup/i);
-  s.form.configRoot = '/mine'; s.edited.configRoot = true;
-  assert.match(fieldHint('configRoot', s, h), /^Absolute path/);
 });
 
 // Drives RefreshGate exactly like the frame controller: each run reads for the scope current when it

@@ -64,6 +64,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - Qualifications follow: distinct files not read, **the list may be incomplete**, and the reading's age. An open change says the list may be incomplete only when its reply was cut short; its other gaps are counted. One quiet timer updates the age and stops when no age is painted.
 - **Refresh** on the stage board reads the list (and Archived, if opened) and keeps an open change. On a change it reads the change and its evidence and drops the documents read. It is `aria-busy` while reading, and focus returns to it.
 - A failed Refresh keeps the last facts, says so in place and keeps Refresh as the retry.
+- **Try again** on a part that could not be read (a list, the change, a document, updates from agents) goes away while it is read, so focus rests on the loading line. It goes on to the change's name, the Archived line or the stage board's heading, or back to Try again if the read fails (`openspec-recovery.ts`).
 - The frame's status line says a result once, only for a refresh the person asked for or a new failure state. The views have no live region of their own.
 
 ## List, Document and History

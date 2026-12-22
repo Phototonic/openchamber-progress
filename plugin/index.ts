@@ -33,6 +33,9 @@ export function setupLegacy(ctx: Plugin.Context, file: string) {
   }, false);
 }
 
+/** After a locked Store kept the companion from starting, context boundaries wait this long before one of them tries again. */
+const START_RETRY_MS=5000;
+
 async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefined, managed: boolean) {
   let b: Binding, store: Store | undefined, active=false, retired=false;
   const abort=new AbortController();
@@ -40,6 +43,8 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
   let deactivate: (() => Promise<void>) | undefined;
   let delegation: Awaited<ReturnType<typeof registerDelegation>> | undefined;
   let firstContext: ((event:SessionHooks['context'])=>Promise<void>) | undefined;
+  let skill: {dispose():Promise<void>} | undefined;
+  let retryAt=0;
   let dormant: {dispose():Promise<void>} | undefined;
   function alive() { return !retired&&!abort.signal.aborted; }
   function guard() {
@@ -70,9 +75,10 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
       return result;
     }
   }
-  async function cleanup() {
-    const pending=[delegation?.dispose(),deactivate?.(),dormant?.dispose()];
-    delegation=undefined;deactivate=undefined;dormant=undefined;
+  async function cleanup(keepDormant=false) {
+    // The skill goes only before a later start adds it again; a retired companion leaves it to the host.
+    const pending=[delegation?.dispose(),deactivate?.(),...(keepDormant?[skill?.dispose()]:[dormant?.dispose()])];
+    delegation=undefined;deactivate=undefined;skill=undefined;firstContext=undefined;if(!keepDormant)dormant=undefined;
     try { await Promise.allSettled(pending); } finally { const opened=store;store=undefined;try{opened?.close();}catch{/* preserve primary diagnostic */} }
   }
   async function initialize() {
@@ -81,11 +87,16 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
     if(starting)return starting;
     starting=(async()=>{
       const selected=read();if(!selected)return false;
-      b=selected;store=new Store(b.database);
+      b=selected;
+      // A lock says nothing about the Store, and neither does a failure to open it: too many open files, an unmounted
+      // folder. The companion stays dormant, and the next report or a later context boundary tries again, each once and
+      // within the ordinary SQLite wait. No timer retries.
+      const locked=()=>{retryAt=performance.now()+START_RETRY_MS;return new ProgressError('busy');};
+      try{store=new Store(b.database);}catch(e){throw storageError(e).code==='busy'?locked():e;}
       try {
         verifyStore(store,b);store.bindReads(b.source.id,b.source.verified);
         const check=()=>{need(alive(),'storage');need(canonical(read())===canonical(b),'binding');};
-        await ctx.skill.transform(editor => editor.add({ id:Skill.ID.make('agent-progress'),name:Skill.Name.make('Agent progress'),description:'Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.',path:Skill.Info.fields.path.make(fileURLToPath(new URL('./SKILL.md',import.meta.url))),content:GUIDANCE }));check();
+        skill=await ctx.skill.transform(editor => editor.add({ id:Skill.ID.make('agent-progress'),name:Skill.Name.make('Agent progress'),description:'Load when writing, receiving or coordinating a plan, and before dispatching sub-agents.',path:Skill.Info.fields.path.make(fileURLToPath(new URL('./SKILL.md',import.meta.url))),content:GUIDANCE }));check();
         // Reuse the activation owner. Deliver its initial context even when the host
         // snapshots callbacks before this deferred registration was admitted.
         // Recurring guidance checks read only the capture control row, never plan snapshots.
@@ -101,7 +112,11 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
         });check();
         store.observeLoaded(b.source.id,b.installId,activationFingerprint({...b,version:managed?RELEASE:b.version},readFileSync(fileURLToPath(import.meta.url)),readFileSync(new URL('./SKILL.md',import.meta.url))));
         active=true;return true;
-      } catch(e) { retired=true;abort.abort();await cleanup();throw e; }
+      } catch(e) {
+        // Locked after the registration began: undo this attempt. Any other failure here is final.
+        if(alive()&&storageError(e).code==='busy'){await cleanup(true);throw locked();}
+        retired=true;abort.abort();await cleanup();throw e;
+      }
     })();
     try{return await starting;}finally{starting=undefined;}
   }
@@ -111,7 +126,7 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
   try {
   // The only dormant hook is boundary-driven; it creates no state and polls nothing.
   dormant=await ctx.session.hook('context',async event=>{
-    if(active||!alive())return;
+    if(active||!alive()||performance.now()<retryAt)return;
     try{if(await initialize())await firstContext?.(event);}catch{/* fixed report failures; no verified guidance */}
   });
   await ctx.tool.transform(editor => {
@@ -186,7 +201,7 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
     });
   });
    await ctx.rpc.register(ProgressStatus,{inspect:async()=>{guard();const tool=(await ctx.tool.list()).find(t=>t.id==='agent_progress_report');guard();return{protocolVersion:2,version:managed?RELEASE:b.version,storeId:b.storeId,sourceId:b.source.id,captureEnabled:store!.list({limit:1}).captureEnabled,toolAvailable:!!tool,codemodeDisabled:tool?.options?.codemode===false};}});
-   await initialize();
+   try{await initialize();}catch(e){if(!alive()||!(e instanceof ProgressError)||e.code!=='busy')throw e;}
    return async () => { retired=true;abort.abort();const cleaning=cleanup();await starting?.catch(()=>{});await cleaning;await cleanup(); };
   } catch(error) {
     // No disposer is returned when setup rejects. Never strand the opened store,
