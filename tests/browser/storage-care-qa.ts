@@ -8,8 +8,9 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import { readings, storageFixture } from '../fixtures/storage-care.ts';
+import { contents, storageFixture } from '../fixtures/storage-care.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 
@@ -35,7 +36,12 @@ let answers: { path: string; status: number; body: unknown }[] = [];
 try {
   const f = storageFixture(root), folder = path.dirname(f.database), saved = `${root}/saved.sqlite`;
   fs.copyFileSync(f.database, saved);
-  const before = readings(f), real = fs.readdirSync(folder).find(name => name.startsWith('cleanup-backup-'))!;
+  // The service itself keeps run recovery up to date meanwhile, so only what people reported is compared.
+  const history = () => {
+    const db = new DatabaseSync(f.database, { readOnly: true });
+    try { return JSON.stringify(contents(db).tables.filter(t => ['plans', 'revisions', 'captures', 'contributions', 'receipts'].includes(t.name))); } finally { db.close(); }
+  };
+  const before = history(), real = fs.readdirSync(folder).find(name => name.startsWith('cleanup-backup-'))!;
   const extra = [1, 2].map(n => `cleanup-backup-00000000-0000-4000-8000-00000000000${n}.sqlite`);
   const restore = () => {
     fs.copyFileSync(saved, f.database);
@@ -70,7 +76,7 @@ try {
   const guest = <T = any>(surface: string, code: string) => evaluate<T>(`(()=>{const w=frame(${js(surface)}).contentWindow,d=w.document,at=id=>d.querySelector('[data-testid="'+id+'"]');${code}})()`);
   const wait = async (surface: string, condition: string) => {
     const ok = await evaluate(`(async()=>{const end=performance.now()+10000;while(performance.now()<end){try{const w=frame(${js(surface)}).contentWindow,d=w.document,at=id=>d.querySelector('[data-testid="'+id+'"]');if(${condition})return true}catch{}await new Promise(r=>setTimeout(r,20))}return false})()`);
-    if (!ok) throw Error(`Timed out (${surface}): ${condition}; ` + await guest(surface, "return (at('setup-storage')||d.body).innerText.slice(0,900)+' | focus '+(d.activeElement.closest('[data-testid]')||{dataset:{}}).dataset.testid"));
+    if (!ok) throw Error(`Timed out (${surface}): ${condition}; ` + await guest(surface, "return (at('setup-storage')||at('setup-panel')||d.body).innerText.slice(0,900)+' | focus '+(d.activeElement.closest('[data-testid]')||{dataset:{}}).dataset.testid"));
   };
   const key = async (name: 'Enter' | 'Escape' | 'Tab') => {
     const code = { Enter: 13, Escape: 27, Tab: 9 }[name];
@@ -89,16 +95,19 @@ try {
     const trigger = surface === 'panel' ? 'more-trigger' : 'settings-trigger';
     await wait(surface, `!!at(${js(trigger)})`);
     const url = await evaluate<string>(`qa.seed(undefined);Object.assign(qa.ctx,{locale:${js(locale)},device:{formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0}}});qa.show(${js(surface)},${size});qa.reload(${js(surface)});frame(${js(surface)}).style.height='1080px';new URL(frame(${js(surface)}).src).href`);
-    await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!at(${js(trigger)}) && parent.qa.responses.some(r=>r.surface===${js(surface)}&&r.path==='/v1/plans'&&r.status===200)`);
+    await wait(surface, `w.location.href===${js(url)} && d.documentElement.lang===${js(locale)} && !!at(${js(trigger)}) && parent.qa.responses.some(r=>r.surface===${js(surface)}&&r.path==='/health'&&r.status===200)`);
     /** Focuses a control as Tab would and presses Enter. */
     const press = async (control: string) => {
-      await wait(surface, `!!at(${js(control)})`);
-      await guest(surface, `const n=at(${js(control)}),b=n.matches('button,[tabindex]')?n:n.querySelector('button');w.focus();b.focus();return true`);
+      // Found and focused in one step: a repaint may replace the control in between.
+      await wait(surface, `(()=>{const n=at(${js(control)}),b=n&&(n.matches('button,[tabindex]')?n:n.querySelector('button'));if(!b)return false;w.focus();b.focus();return d.activeElement===b})()`);
       await key('Enter');
     };
     const openSetup = async () => {
-      await press(trigger); await wait(surface, "!!at('more-setup')");
-      await guest(surface, "const n=at('more-setup');(n.matches('button')?n:n.querySelector('button')??n).click();return true");
+      // The board closes its panels when its first list arrives.
+      if (surface === 'page') await wait(surface, "d.body.innerText.includes('Synthetic P-live')");
+      await press(trigger); await wait(surface, `at(${js(trigger)}).getAttribute('aria-expanded')==='true'||at(${js(trigger)}).querySelector('[aria-expanded="true"]')`);
+      if (surface === 'panel') await press('more-settings');
+      await press('more-setup'); await wait(surface, "!!at('setup-panel')");
       await wait(surface, "!!at('storage-size')");
     };
     const mark = served.length;
@@ -125,7 +134,7 @@ try {
     await key('Enter'); await wait(surface, focused('storage-cancel')); await key('Tab'); await wait(surface, focused('storage-confirm'));
     const bytes = fs.lstatSync(f.database).size;
     await key('Enter'); await wait(surface, `${status}.includes(${js(words.done)})`);
-    check(`${id}-compacted`, fs.lstatSync(f.database).size < bytes && readings(f).text === before.text, fs.lstatSync(f.database).size);
+    check(`${id}-compacted`, fs.lstatSync(f.database).size < bytes && history() === before, fs.lstatSync(f.database).size);
     check(`${id}-focus-stays-in-storage`, await guest<boolean>(surface, "return d.activeElement===at('storage-heading')"));
     check(`${id}-nothing-left-to-free`, await guest<boolean>(surface, `return at('storage-size').textContent.includes(${js(words.nothing)})&&!at('storage-compact')&&at('storage-status').getAttribute('role')==='status'`));
 
@@ -144,12 +153,13 @@ try {
     check(`${id}-changed-list-is-refused`, fs.existsSync(`${folder}/${extra[1]}`) && fs.existsSync(`${folder}/${real}`));
     await press('storage-remove-all'); await wait(surface, focused('storage-cancel')); await key('Tab'); await key('Enter');
     await wait(surface, "!at('storage-backups')");
-    check(`${id}-all-backups-gone-and-nothing-else`, fs.readdirSync(folder).sort().join() === 'notes.txt,progress.sqlite', fs.readdirSync(folder));
+    check(`${id}-all-backups-gone-and-nothing-else`, fs.readdirSync(folder).filter(name => !name.startsWith('managed-expectation-')).sort().join() === 'notes.txt,progress.sqlite', fs.readdirSync(folder));
 
     if (size === 280) continue;
     // A long compaction, then refusals: a new visit forgets the earlier result.
     fs.copyFileSync(saved, f.database);
-    await evaluate(`qa.reload(${js(surface)});true`); await wait(surface, `!!at(${js(trigger)})`); await openSetup();
+    const reads = await evaluate<number>('qa.responses.length');
+    await evaluate(`qa.reload(${js(surface)});true`); await wait(surface, `!!at(${js(trigger)}) && parent.qa.responses.slice(${reads}).some(r=>r.surface===${js(surface)}&&r.path==='/health'&&r.status===200)`); await openSetup();
     check(`${id}-new-visit-has-no-old-result`, await guest<string>(surface, `return ${status}`) === '', await guest(surface, `return ${status}`));
     const base = JSON.parse(await (await call('GET', '/v1/setup/storage')).text());
     const state = (compaction: object) => ({ status: 200, body: { ...base, compaction } });

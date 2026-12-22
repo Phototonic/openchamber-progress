@@ -384,15 +384,15 @@ Store by its file object.
 - `synchronous=EXTRA` also syncs the folder after the journal is deleted, so a power cut cannot bring
   the journal back. The journal is synced before the first page is overwritten.
 - The order is: writer slots, the Store fence, Store identity, journal mode, `integrity_check` and
-  `foreign_key_check`, free space, `VACUUM`, and both checks again. Everything before `VACUUM` only
-  reads. A journal mode other than `delete` is refused, because this analysis does not cover it.
+  `foreign_key_check`, free space, and `VACUUM` last. Everything before it only reads, and nothing after
+  it can fail, so a refusal always means that nothing changed. A journal mode other than `delete` is refused, because this analysis does not cover it.
 - Free space must cover the used pages in the Store's folder and in SQLite's temporary folder, twice
   when both are one volume, plus 64 MiB. SQLite itself also undoes a rewrite that fills the disk.
 - It waits up to five seconds for the lock. A companion's report waits one second. SQLite has no queue.
 - It runs in a worker thread, so health stays quick. The service holds the writer slots until the
   worker exits and answers `busy` without opening the Store while pages are rewritten. Setup status
-  waits up to five seconds for the end. Stopping the service waits for the rewrite; a hard kill is the
-  second row of the table.
+  waits up to five seconds for the end. Stopping the service, politely or not, can end the rewrite at
+  any point: that is the table above.
 - `VACUUM` may renumber the rows of a table that has neither an integer key nor an index, and several
   reads order by row number. Every table has one of the two; a test keeps it so. Row numbers, reading
   order and open paging cursors are part of the before-and-after test.

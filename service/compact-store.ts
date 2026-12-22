@@ -74,8 +74,8 @@ export function compactStore(file: string, storeId: string, compacting: () => vo
     // EXTRA also syncs the folder once the journal is gone, so a power cut cannot bring the old journal back.
     db.exec('PRAGMA synchronous=EXTRA');
     compacting();
+    // Committed or undone as a whole. No check follows: from here on, a refusal would no longer mean "nothing changed".
     db.exec('VACUUM');
-    requireSound(db);
     return { before, after: lstatSync(file).size };
   } catch (e) { throw compactionRefusal(e); }
   finally { store?.close(); }
