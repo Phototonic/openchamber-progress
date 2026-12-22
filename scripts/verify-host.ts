@@ -44,6 +44,11 @@ const run = (command: string, args: string[], cwd = clone, quiet = false): strin
   return result.stdout.trim();
 };
 const commit = (revision: string) => run('git', ['rev-parse', '--verify', '--end-of-options', `${revision}^{commit}`], repository);
+const onPath = (name: string): string => {
+  const found = (process.env.PATH ?? '').split(path.delimiter).map(folder => path.join(folder, name)).find(file => existsSync(file));
+  assert.ok(found, `${name} is not on PATH`);
+  return found;
+};
 const node = (script: string, ...args: string[]) => ['node', '--experimental-strip-types', script, ...args];
 
 type Step = { pair: PairName | 'all'; name: string; pass: boolean; seconds: number; detail?: unknown };
@@ -98,7 +103,7 @@ try {
     hosts.set(name, await provision(hostReleases[name], path.join(work, name), cache, online));
   }
 
-  const offline = offlineEnvironment(path.join(work, 'offline'), { bun: process.env.BUN_BINARY ?? run('sh', ['-c', 'command -v bun']) });
+  const offline = offlineEnvironment(path.join(work, 'offline'), { bun: process.env.BUN_BINARY ?? onPath('bun') });
   const check = (command: string[], timeout: number, env: NodeJS.ProcessEnv = {}) => {
     const result = runOffline(offline, command, { cwd: clone, timeout: timeout * 1000, env });
     assert.equal(result.status, 0, result.signal ? `stopped after ${timeout}s` : `exit ${result.status}`);
