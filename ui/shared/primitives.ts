@@ -394,6 +394,9 @@ export interface MoreRow {
   id: string;
   label: string;
   checked?: boolean;
+  /** With `checked`: one of several that exclude each other (`menuitemradio`). `name` is its accessible name, which begins with the label. */
+  radio?: boolean;
+  name?: string;
   disabled?: boolean;
   destructive?: boolean;
   value?: string;
@@ -408,7 +411,9 @@ export interface MoreRow {
    */
   description?: string;
 }
-export type MoreMenuItem = MenuItem | MoreRow;
+/** Words between the rows: the heading of the rows below it, or a sentence. `status` announces its changes. */
+export interface MoreText { text: string; kind: 'heading' | 'note' | 'status' }
+export type MoreMenuItem = MenuItem | MoreRow | MoreText;
 
 export interface MoreMenuOptions {
   /** Accessible name of the trigger and of the root list. */
@@ -430,6 +435,8 @@ export interface MoreMenuOptions {
   items: MoreMenuItem[];
   onSelect: (id: string) => void;
   onOpen?: () => void;
+  /** After the menu was closed, whatever closed it. */
+  onClose?: () => void;
   /** Built-in language list, reached by a `language` row with no `items`. Omit for a plain menu. */
   languageLabel?: string; automatic?: string; unsupported?: string; languageStatus?: string;
   language?: { preference: string; supported: boolean; pending: boolean; choose: (value: 'auto' | 'en' | 'ru' | 'zh-CN') => void };
@@ -511,16 +518,18 @@ export function moreMenu(options: MoreMenuOptions) {
   };
   const self = { close: () => close() };
   const close = (restore = false) => {
+    const wasOpen = !popup.hidden;
     movedFocus = null;
     popup.hidden = true; trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside, true);
     if (openMenu === self) openMenu = null;
     if (restore) trigger.focus({ preventScroll: true });
+    if (wasOpen) options.onClose?.();
   };
   const outside = (e: Event) => { if (!(e.target instanceof Node) || !root.contains(e.target)) close(); };
   const back = () => { const from = path.pop(); paint(); if (from) focusId(from); };
   const enter = (id: string) => { path.push(id); paint(); focus(0); };
-  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; drill?: boolean; generic?: boolean; description?: string };
+  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; name?: string; drill?: boolean; generic?: boolean; description?: string };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
     // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
@@ -553,6 +562,7 @@ export function moreMenu(options: MoreMenuOptions) {
       // this paint. Release it under the guard before disabling it instead.
       if (o.disabled && b === document.activeElement) b.blur();
       b.disabled = !!o.disabled; b.setAttribute('role', role);
+      if (o.name) b.setAttribute('aria-label', o.name); else b.removeAttribute('aria-label');
       if (o.checked === undefined) b.removeAttribute('aria-checked');
       else b.setAttribute('aria-checked', String(o.checked));
       if (o.drill) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
@@ -588,7 +598,7 @@ export function moreMenu(options: MoreMenuOptions) {
       if (!lang.supported && options.unsupported) note('unsupported', options.unsupported);
       if (options.languageStatus) note('status', options.languageStatus);
     } else {
-      let separator = 0;
+      let separator = 0, text = 0;
       for (const item of level.items) {
         if ('separator' in item) {
           const key = `separator:${separator++}`;
@@ -596,12 +606,21 @@ export function moreMenu(options: MoreMenuOptions) {
           line.setAttribute('role', 'separator'); next.set(key, line);
           continue;
         }
+        if ('kind' in item) {
+          if (item.kind === 'status') note('status', item.text);
+          else {
+            const key = `text:${text++}`;
+            note(key, item.text);
+            next.get(key)!.className = item.kind === 'heading' ? 'ap-more-heading' : 'ap-note';
+          }
+          continue;
+        }
         const more = item as MoreRow;
         const drill = isDrill(more);
         row(item.id, item.label, () => {
           if (drill) enter(item.id);
           else { close(true); options.onSelect(item.id); }
-        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : 'menuitemcheckbox', destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
+        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : more.radio ? 'menuitemradio' : 'menuitemcheckbox', name: more.name, destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
       }
     }
     for (const [key, stale] of rendered) if (!next.has(key)) stale.remove();

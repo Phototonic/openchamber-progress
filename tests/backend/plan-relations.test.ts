@@ -1,3 +1,4 @@
+import { COORDINATION } from '../../plugin/guidance.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -121,7 +122,7 @@ test('registered relate: exact identity, verified ownership, atomic receipt and 
     assert.deepEqual(await call(remove(2)), { plan: 'delivery', rev: 3, structuralRev: 1, title: 'Same title', done: '1/2' });
     assert.deepEqual(await call(relation()), receipt, 'replayed set cannot reattach');
     assert.deepEqual(project(store, source, 'delivery').requires, []);
-    for (const text of [tool.description, skill.content, readFileSync('plugin/SKILL.md','utf8')]) {
+    for (const text of [COORDINATION, readFileSync('plugin/SKILL.md','utf8')]) {
       const sample = text.match(/\{"op":"relate","plan":"delivery"[^`\n]+?\}\}/)?.[0];
       assert.deepEqual(JSON.parse(sample ?? 'null'), relation(4, 7));
       assert.match(text, /unsupported/i);

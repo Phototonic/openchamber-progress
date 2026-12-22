@@ -13,6 +13,7 @@ import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './compon
 import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import { absoluteTime } from './format.ts';
+import { readingSwitch } from './plan-header.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { icon } from './primitives.ts';
 import { openSpecRecovery, READ_AGAIN } from './openspec-recovery.ts';
@@ -546,7 +547,9 @@ function changeChooser(slot: ChangeHeaderSlot, current: StageOrUnknown): HTMLEle
   const { locale, change } = slot;
   const { options, changes } = chooserOptions(slot.stage, locale);
   const id = identityId(change.identity);
-  if (!options.some(o => o.id === id)) return null;
+  if (!options.length) return null;
+  // A change opened from a plan may be on a page that was not read, or in the archive.
+  if (!options.some(o => o.id === id)) options.unshift({ id, label: changeLabel(change.identity).text, hint: stageWord(current, locale) });
   const holder = testid(el('div', 'ap-picker ap-title-picker ap-plan-picker ap-os-chooser'), 'openspec-chooser');
   mountSelect(holder, {
     label: '', value: id, options,
@@ -594,6 +597,7 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     status.append(chip, el('span', 'ap-sr', listJoin(locale)), testid(countsBox(countParts(counted, locale, false), 'ap-os-counts'), 'openspec-change-counts'));
     top.append(status);
   }
+  if (slot.fromPlan) top.append(readingSwitch({ shown: 'openspec', change: fullLabel(change.identity), plan: slot.calls.backToPlan, openspec: () => {} }, locale));
   head.append(top);
   if (placement !== 'rail') head.append(scopeLine(slot.scope, locale));
 

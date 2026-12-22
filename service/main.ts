@@ -22,6 +22,7 @@ import { createBeadsCopies } from './beads-copy.ts';
 import { createBeadsCommands } from './beads-cli.ts';
 import { createBeadsService } from './beads-read.ts';
 import { createBeadsLog } from './beads-diagnostics.ts';
+import { createPlanningToolsCheck } from './planning-tools.ts';
 
 /** Stopping running commands may take the grace period of a signalled group; the whole shutdown stays inside the longer bound. */
 const COMMAND_SHUTDOWN_BOUND_MS=2500,SHUTDOWN_BOUND_MS=4000;
@@ -47,7 +48,7 @@ try {
       if(diagnostic!==null) console.error('agent-progress-openspec',diagnostic);
     },
   });
-  // Beads issue reading. Like the command route above, it looks for nothing, starts nothing and creates no folder until a Beads request needs it.
+  // Beads issue reading. Like the command route above, it reads nothing, starts nothing and creates no folder until a Beads request needs it.
   const observe=createBeadsLog(line=>console.error('agent-progress-beads',line));
   const beads=createBeadsService({stores:createBeadsStores(),copies:createBeadsCopies({environment,observe}),commands:createBeadsCommands({observe})});
   const observations=new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
@@ -63,7 +64,7 @@ try {
     // taken for each request, never held: a request that reopened it must not leave the lookup with a closed one.
     reader:confinedReader,files:fileRoute,command,
     evidence:createEvidenceLookup({store:async()=>(await admittedSetup.currentForRequest()).store??null}),
-  },undefined,beads);
+  },undefined,beads,createPlanningToolsCheck());
   if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV]) marks = new SessionPlanMarkPublisher(
     new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
   server.on('error',()=>{marks?.stop();setup?.close();process.exitCode=1;});

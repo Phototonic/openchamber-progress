@@ -11,7 +11,7 @@ export function hookedHost(directory: string) {
   const ctx: any = {
     location: { directory },
     session: { hook, get: async ({ sessionID }: any) => ({ id: sessionID, agent: 'synthetic', projectID: 'project_fixture', location: { directory } }) },
-    skill: { transform: async (callback: any) => { let id = ''; callback({ add: (value: any) => { id = value.id; assert.ok(!skills.has(id), 'the skill is registered once'); skills.add(id); } }); return { dispose: async () => { skills.delete(id); } }; } },
+    skill: { transform: async (callback: any) => { const ids: string[] = []; callback({ add: ({ id }: any) => { assert.ok(!skills.has(id), 'a skill is registered once'); skills.add(id); ids.push(id); } }); return { dispose: async () => { for (const id of ids) skills.delete(id); } }; } },
     tool: { hook, transform: async (callback: any) => callback({ namespace() {}, add(value: any) { execute = value.execute; } }), list: async () => [] },
     rpc: { register: async () => {} },
   };

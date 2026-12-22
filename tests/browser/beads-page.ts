@@ -6,6 +6,7 @@ import { BEADS_ROUTES } from '../../shared/beads.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import type { BeadsWorld } from './beads-fixture.ts';
 import { DOCUMENT_TEXT, envelope, HEALTH, P1, P1_ITEMS, planPage, plansPage } from './fixtures.ts';
+import { PLANNING_TOOLS_ROUTE, type PlanningTool, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { launchChromium } from './phone-cdp.ts';
 
@@ -21,13 +22,17 @@ const KEYS: Record<string, { key: string; code: string; vk: number; text?: strin
 
 export async function startBeadsPage(options: { chromium: string; artifacts: string; source: boolean; check(ok: unknown, message: string): asserts ok }) {
   /** What the project holds now, and what answers in its place. A test changes them between presses. */
-  const state: { world: BeadsWorld | null; health: Record<string, unknown>; answer: ((path: string, body: string) => { status: number; body: string } | null) | null } = { world: null, health: { beadsIssues: 1 }, answer: null };
+  const state: { /** The folders that use each tool, as the service would see them. */ uses: Partial<Record<PlanningTool, string[]>>; world: BeadsWorld | null; health: Record<string, unknown>; answer: ((path: string, body: string) => { status: number; body: string } | null) | null } = { uses: {}, world: null, health: { beadsIssues: 1 }, answer: null };
   const plan = { ...P1, reportedAt: new Date().toISOString() };
   const shell = await startLanguageFixture({
     source: options.source,
     service: async q => {
       const reply = (body: unknown) => ({ status: 200, body: JSON.stringify(body) });
       if (q.path === BEADS_ROUTES.roots || q.path === BEADS_ROUTES.graph) return state.answer?.(q.path, q.body ?? '') ?? state.world!.answer(q.path, q.body ?? '');
+      if (q.path === PLANNING_TOOLS_ROUTE) {
+        const { directories, tools } = JSON.parse(q.body!) as PlanningToolsRequest;
+        return reply({ used: Object.fromEntries(tools.map(tool => [tool, directories.flatMap((folder, place) => state.uses[tool]?.includes(folder) ? [place] : [])])) });
+      }
       if (q.path === '/health') return reply({ ...HEALTH, ...state.health });
       if (q.path === '/v1/plans') return reply(plansPage([plan], null, { captureEnabled: true }));
       if (q.path === '/v1/plan') return reply(planPage(plan, P1_ITEMS, []));

@@ -30,7 +30,8 @@ them must keep.
 
 | Part | Owns |
 | --- | --- |
-| `plugin/index.ts` | The one report tool (`codemode:false`) and the inline skill. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/index.ts` | The one report tool (`codemode:false`) and the two inline skills. Takes caller IDs and agent from the invocation, and refreshes session, location, project and parent from the host on each call. Ancestry is at most 32 hops; a cycle or an error stays unknown. It never reads activity or messages |
+| `plugin/guidance.ts` | Every word an agent is given about reporting: the section, the tool description and the two skills. `scripts/guidance.ts` writes `plugin/SKILL.md` from it |
 | `plugin/activation.ts` | Advisory guidance, hints and the resume capsule |
 | `plugin/delegation.ts`, `plugin/subagent-runs.ts` | Dispatch hooks, declared delegation and run observations |
 | `plugin/document.ts` | Reading the bound plan document |
@@ -44,7 +45,7 @@ them must keep.
   returned.
 - The service has read-only OpenCode access. That gives it no plugin inventory and no RPC authority.
 - The panel ID stays `agent-progress-probe`, because hosts open that surface by name. The companion
-  and skill ID is `agent-progress`.
+  ID is `agent-progress`, and its skill IDs are `agent-progress` and `agent-progress-coordination`.
 - The runtime starts no process except while answering an OpenSpec read or a Beads read. See [Processes](#processes).
 - Capture and service need the same host, account and local files. Cross-host, container and network
   file system use is not supported.
@@ -687,8 +688,8 @@ owns what.
 
 | Component | Owns | Does not |
 | --- | --- | --- |
-| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
-| `service/openspec-files.ts`, the **file route** | The default schema's rules, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
+| `service/openspec-root.ts`, the **confined reader** | Checking the named directory, requiring a real `openspec` folder directly inside it, every read, listing and walk below it, the bounded no-link reads outside a root, root tokens, and when a folder was last changed. The only code that opens a file for reading | Accept an absolute path or `..`; follow a link; return a canonical path outside `ConfinedRoot.facts` |
+| `service/openspec-files.ts`, the **file route** | The default schema's rules, the order and pages of a list, archived changes, documents, the task and heading parser | Import a file-system or process module (a source scan checks this); write |
 | `service/openspec-precheck.ts`, the **check before a command** | Deciding whether the files a command reads by itself are ones the service would read | Open a file; import a file-system, path or process module; choose the route |
 | `service/command-resolve.ts`, **command resolution**; `service/openspec-resolve.ts` describes OpenSpec to it | Which program file would start and in which form, or a fixed refusal | Start anything; open a file except through the confined reader |
 | `service/openspec-runfolder.ts`, **run folders** | Creating, checking and removing the runtime folder, `runs`, each run folder and its link; clearing leftovers | Start anything; remove recursively (its interface has no tree removal; a source scan checks this) |
@@ -714,6 +715,13 @@ the root again, and only then assemble the reply. Reads never block the event lo
   itself, so another change cannot hold it back. When a change does not pass, the page uses the
   service's own listing and one command set per change; the refused change is read from files and says
   why. When the root does not pass, the whole list comes from files. The check runs once per request.
+- **Order and paging.** `recentPage` in the file route orders the active changes for both routes: the one
+  last worked on first, by times the confined reader looks up (`modifiedAt`), then by name. A continuation
+  holds the place and the time of the first page, because an edit moves a change to the front: changes
+  edited since then are shown again, after all others, so none is lost. Archived changes go by date, newest
+  first. See [the rules](contracts.md#readings).
+- **One name.** A list request with `named` reads that active change through the same code as a single
+  change, then its archived folders from files. It never runs a command that reads every change.
 - **Version memory.** Requests share a running check of the same installation. A failure is remembered
   for 30 seconds, or until the installed files change. The first failure is logged once, with only the
   event and a fixed reason. A waiter that left, a changed root and a refused run folder are not
@@ -772,8 +780,10 @@ The service can read the issues of the Beads store that belongs to a directory. 
 the rules for the store, the copy and the commands are in
 [the contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
 
-**Nothing happens until a view asks.** `service/main.ts` always builds the parts below, but they look for
-no `.beads`, start no `bd` and make no folder before the first Beads request. A project without `.beads`
+**Nothing is read until a view asks.** `service/main.ts` always builds the parts below, but they start no
+`bd`, open nothing in `.beads` and make no folder before the first Beads request. Whether a folder has a `.beads` at
+all is asked separately, by `service/planning-tools.ts`, for the menus
+([Planning tools in use](contracts.md#planning-tools-in-use-additive-v2-read-revision-1)). A project without `.beads`
 costs that request one look and no process. The manifest must declare `bd` as long as the service can run
 it; `scripts/verify-package.ts` checks both.
 
@@ -833,8 +843,8 @@ wording rules and limits.
   worktree from the host's own list, which is asked for once, for at most a second.
 - **What counts as a dispatch or tracker update.** An exact tool name and a complete typed result. Text,
   wrappers, submitted IDs and unknown shapes never count. Titles and bodies are never read as progress.
-- **Text budgets.** The report tool's description is at most 4,096 characters, and the checklist and
-  first example fit in the first 2,048. The section, the description and the skill share one checklist.
+- **Text budgets.** They are in the [contract](contracts.md), and `tests/backend/guidance.test.ts` holds them.
+  The section, the description and the reporting skill share one checklist.
 - Setup failures undo partial registrations and close the Store. Disposal clears memory before it
   unregisters.
 

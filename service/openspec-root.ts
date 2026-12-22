@@ -33,6 +33,8 @@ export interface DialectStat {
   birthtimeNs: bigint;
   ctimeNs: bigint;
   changedMs: number;
+  /** When the content last changed (a folder: when an entry was added, removed or renamed). It only orders lists; it proves nothing. */
+  modifiedMs: number;
   /**
    * A reparse point that is not a symbolic link or junction (Windows). Node's `lstat` reports only symbolic
    * links and junctions (as `link`); a dialect that can see further sets this. Always false on POSIX.
@@ -74,7 +76,7 @@ export const codeOf = (error: unknown): string =>
 function toStat(s: import('node:fs').BigIntStats): DialectStat {
   return {
     kind: s.isSymbolicLink() ? 'link' : s.isFile() ? 'file' : s.isDirectory() ? 'directory' : 'other',
-    dev: s.dev, ino: s.ino, nlink: s.nlink, size: Number(s.size), birthtimeNs: s.birthtimeNs, ctimeNs: s.ctimeNs, changedMs: Number(s.ctimeMs),
+    dev: s.dev, ino: s.ino, nlink: s.nlink, size: Number(s.size), birthtimeNs: s.birthtimeNs, ctimeNs: s.ctimeNs, changedMs: Number(s.ctimeMs), modifiedMs: Number(s.mtimeMs),
     reparse: false,
   };
 }
@@ -532,6 +534,30 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
       }
       catch { return { files: [], skipped: [], complete: false }; }
     },
+    async modifiedAt(folder, files = []) {
+      if (!isRelativeFor(d.flavor, folder)) return null;
+      try {
+        if (await baseFailure() !== null) return null;
+        const found = await locate(d, confinementBase, folder.split('/'), 'directory');
+        if (!found.ok) return null;
+        const before = found.stats[found.stats.length - 1]!;
+        const listed = await listFolder(d, found.target, before, OPENSPEC_LIMITS.workedOnEntries);
+        if (!listed.ok) return null;
+        const names = new Set(listed.entries.filter(entry => entry.kind === 'file').map(entry => entry.name));
+        if (!listed.complete) for (const name of files) names.add(name);
+        let newest = before.modifiedMs;
+        for (const name of names) {
+          if (!isRelativeFor(d.flavor, name) || name.includes('/')) continue;
+          const s = await d.lstat(pathOf(d.flavor).join(found.target, name)).catch(() => null);
+          // Only a file the service would read counts: regular, no link, no second name.
+          if (s !== null && s.kind === 'file' && !s.reparse && s.nlink <= 1n) newest = Math.max(newest, s.modifiedMs);
+        }
+        // The files were looked up by path: the folder must still be the one that was located.
+        const after = await locate(d, confinementBase, folder.split('/'), 'directory');
+        if (!after.ok || after.stats.some((s, i) => !sameFile(s, found.stats[i]!))) return null;
+        return Number.isFinite(newest) ? newest : null;
+      } catch { return null; }
+    },
   };
   return root;
 }
@@ -554,6 +580,7 @@ export function confineToFolder(root: ConfinedRoot, folder: string): ConfinedRoo
     read: async (relative, limitBytes) => inside(relative) ? root.read(relative, limitBytes) : refusedFile,
     list: async relative => inside(relative) ? root.list(relative) : { state: 'not-read', reason: 'path-refused' },
     walk: async (relative, bounds) => inside(relative) ? root.walk(relative, bounds) : { files: [], skipped: [{ path: '', reason: 'path-refused' }], complete: false },
+    modifiedAt: async (relative, files) => inside(relative) ? root.modifiedAt(relative, files) : null,
   };
 }
 
