@@ -79,6 +79,12 @@ export class WorkflowRuns {
   /** The host may have dropped this frame's subscriptions: the next paint registers again, for the session it shows. */
   restart() { this.stale = true; }
 
+  /** For a new account, store or binding: the runs read before are gone at once, and the next paint starts anew. */
+  reset() {
+    this.session = null; this.opening = null; this.stale = this.triedMissing = this.outdated = false;
+    this.watch.follow(null);
+  }
+
   /** The frame is visible again: a read that failed is tried again. */
   visible() { if (this.watch.current.status === 'failed') this.watch.restart(); }
 

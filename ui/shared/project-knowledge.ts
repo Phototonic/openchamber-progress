@@ -93,6 +93,11 @@ export class ProjectKnowledge {
 
   /** The host can drop subscriptions when the frame's context changes: call it wherever `LiveWorkspace.restart` is called. */
   restart() { this.watch.restart(); }
+  /** For a new account, store or binding: nothing read before it may be shown again, not even for the same project ID. */
+  reset() {
+    this.last = null; this.absent = this.again = this.failed = false;
+    this.drop(); this.watch.reset();
+  }
   /** A failed read is being asked again, and nothing says yet how that ends. */
   get retrying() { return this.again; }
   /** The frame is visible again: a subscription that failed is registered again. */
@@ -141,7 +146,7 @@ export class ProjectKnowledge {
       this.read = null;
       // Not answered in full: asked again on the next refresh.
       if (result?.status !== 'ready') this.due = true;
-      this.full = result?.status === 'ready' ? result : { status: 'failed', data: this.full?.data ?? null };
+      this.full = result?.status === 'ready' ? result : { status: 'failed', data: this.full?.data ?? result?.data ?? null };
       this.report();
     });
   }
