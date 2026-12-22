@@ -299,7 +299,7 @@ export class Store {
   saveRunRecoveryWork(job:runs.RecoveryJob,work:runs.RecoveryWork) {return this.transaction(true,()=>runs.saveRecoveryWork(this.db,job,work));}
   claimRunRecovery(source:string,root:string,requestId?:string) { return this.transaction(true,()=>runs.claimRecovery(this.db,source,root,requestId)); }
   runRecoveryAlive(job:runs.RecoveryJob) { return this.transaction(false,()=>runs.recoveryAlive(this.db,job)); }
-  publishRunHistory(job:runs.RecoveryJob,session:runs.HistoricalSession) { return this.transaction(true,()=>runs.publishHistory(this.db,job,session)); }
+  publishRunHistory(job:runs.RecoveryJob,sessions:runs.HistoricalSession[],authorized=()=>true) { return this.transaction(true,()=>runs.publishHistory(this.db,job,sessions,authorized)); }
   finishRunRecovery(job:runs.RecoveryJob,state:'complete'|'partial'|'failed') { return this.transaction(true,()=>runs.finishRecovery(this.db,job,state)); }
   documentCaptures(r: CaptureRequest, cursor?: string) { return this.transaction(false, () => captureIndex(this.db, this.readBinding, r, cursor)); }
   documentComparison(r: CaptureRequest, before: number, after: number) { return this.transaction(false, () => captureComparison(this.db, this.readBinding, r, before, after)); }

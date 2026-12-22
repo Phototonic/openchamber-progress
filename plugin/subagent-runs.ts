@@ -1,5 +1,6 @@
 import type { Plugin } from '@opencode/plugin';
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { Store } from '../shared/store.ts';
 import { identifier, ProgressError, type Actor } from '../shared/progress.ts';
 import { RUN_LIMITS, safeErrorType, type DispatchKey, type ExecutionObservation, type HistoricalSession, type RecoveryJob } from '../shared/subagent-runs.ts';
@@ -7,6 +8,8 @@ import { RUN_LIMITS, safeErrorType, type DispatchKey, type ExecutionObservation,
 const integerTime=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>=0;
 /** The Store was locked: our own write did not happen, which says nothing about host events. */
 const contended=(e:unknown)=>e instanceof ProgressError&&e.code==='busy';
+/** Recovered sessions written under one lock, then the host's event loop gets a turn. */
+const PUBLISH_BATCH=25;
 const object=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Passive projection on the existing delegation hook/event owner. No result text is parsed. */
 export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceId:string;identity(id:string,alive:()=>boolean,signal:AbortSignal):Promise<Actor>;now?:()=>number;alive?:()=>boolean}) {
@@ -157,8 +160,8 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
             catch(error){if(error!==deadlineExpired)throw error;paused=true;break;}
             if(!alive())return;
             if(!Array.isArray(page?.data)||page.data.length>50){incomplete=true;break;}
+            const admitted:HistoricalSession[]=[];
             for(const s of page.data){
-              if(!alive())return;
               if(!identifier(s?.id)||s.parentID!==parent.id||s.location?.directory!==ctx.location.directory||s.projectID!==nativeRoot.projectID){incomplete=true;continue;}
               if(seen.has(s.id))continue;
               const t=s.time;
@@ -167,8 +170,16 @@ export function createRunCapture(ctx:Plugin.Context,options:{store:Store;sourceI
               // published identities before counting the newly admitted tail.
               if(discovered>=RUN_LIMITS.traversal){paused=true;break;}
               seen.add(s.id);discovered++;
-              const projected:HistoricalSession={id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:integerTime(t.idle)?t.idle:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null};
-              store.publishRunHistory(job,projected);queue.push({id:s.id,depth:parent.depth+1});
+              admitted.push({id:s.id,parent:parent.id,agent:s.agent??null,title:s.title??null,createdAt:t.created,updatedAt:t.updated,idleAt:integerTime(t.idle)?t.idle:null,outcome:['succeeded','failed','interrupted'].includes(String(s.outcome))?s.outcome as HistoricalSession['outcome']:null});
+            }
+            // Continuation work is saved only after every admitted session is
+            // published, so stopping between batches leaves the rest to a retry.
+            for(let i=0;i<admitted.length;i+=PUBLISH_BATCH){
+              const batch=admitted.slice(i,i+PUBLISH_BATCH);
+              if(!store.publishRunHistory(job,batch,active))return;
+              for(const s of batch)queue.push({id:s.id,depth:parent.depth+1});
+              await nextTurn();
+              if(disposed||abort.signal.aborted)return;
             }
             if(paused)break;
             const next=page.cursor?.next;

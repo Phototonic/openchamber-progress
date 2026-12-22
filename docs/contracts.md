@@ -3566,6 +3566,10 @@ budget). Each attempt still admits at most 2,000 records/64 calls/10 seconds.
 A page interrupted by the budget retains its cursor, so continuation deduplicates
 the accepted prefix without dropping the unconsumed tail. Skipped or out-of-scope
 metadata leaves coverage partial while recovery advances to later pages and parents.
+Recovered sessions are published at most 25 to a transaction, each of which checks
+the claim, capture generation and binding under its own write lock before writing;
+the host's event loop runs between them. Stopping between batches writes nothing
+more and saves no continuation past an unpublished session, so a retry reaches it.
 Once the remaining work is exhausted, an explicit retry can revisit gaps from the
 root. A pending root from another location retains its request while other roots
 take their turns. Only an offered explicit token

@@ -283,7 +283,7 @@ test('latestForChild prefers dispatch evidence to newer session summaries and le
     f.store.beforeRun({...key,call:'childless'},f.actor(),'subagent',{},10000);
     const {plan,cleanupRev,...r}=request(f);
     f.store.requestRunReconciliation(r);const job=f.store.claimRunRecovery(f.source.id,'A')!;
-    for(const id of ['C1','C2'])f.store.publishRunHistory(job,{id,parent:'A',agent:'explorer',title:'Synthetic history',createdAt:500,updatedAt:9000,idleAt:8000,outcome:'succeeded'});
+    for(const id of ['C1','C2'])f.store.publishRunHistory(job,[{id,parent:'A',agent:'explorer',title:'Synthetic history',createdAt:500,updatedAt:9000,idleAt:8000,outcome:'succeeded'}]);
     f.store.finishRunRecovery(job,'complete');
     const all=[...f.store.subagentRuns(r).data,...f.store.subagentRuns({...r,view:'history'}).data];
     assert.equal(all.find(row=>row.dispatch?.callId==='childless')!.latestForChild,false);
@@ -334,7 +334,7 @@ test('capture generation fences a held after callback and recovery publication',
     const r=request(f);f.store.requestRunReconciliation({storeId:r.storeId,binding:r.binding,source:r.source,root:r.root});const job=f.store.claimRunRecovery(f.source.id,'A')!;
     f.store.setEnabled(false);f.store.setEnabled(true);f.store.afterRun(key,generation,f.actor('C1'),'returned');
     assert.equal(f.store.subagentRuns(request(f)).data[0]!.childSessionId,null);assert.equal(f.store.runRecoveryAlive(job),false);
-    f.store.publishRunHistory(job,{id:'old',parent:'A',agent:null,title:null,createdAt:1,updatedAt:2,idleAt:2,outcome:'succeeded'});
+    f.store.publishRunHistory(job,[{id:'old',parent:'A',agent:null,title:null,createdAt:1,updatedAt:2,idleAt:2,outcome:'succeeded'}]);
     assert.equal(f.store.subagentRuns(request(f)).counts.children,0);
   });
 });

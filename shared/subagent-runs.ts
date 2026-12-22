@@ -1117,8 +1117,14 @@ export function recoveryAlive(db:DatabaseSync,j:RecoveryJob) {
   const c=runControl(db);return c.enabled&&c.generation===j.generation&&!!db.prepare("SELECT 1 FROM runs_jobs WHERE source=? AND root=? AND request_id=? AND claim=? AND state='running'").get(j.source,j.root,j.requestId,j.claim);
 }
 export interface HistoricalSession { id:string; parent:string; agent:string|null; title:string|null; createdAt:number; updatedAt:number; idleAt:number|null; outcome:'succeeded'|'failed'|'interrupted'|null }
-export function publishHistory(db:DatabaseSync,j:RecoveryJob,s:HistoricalSession) {
-  if(!recoveryAlive(db,j))return;
+/** One batch under one write lock. False means the claim or the caller's authority
+ * ended before this batch, which then wrote nothing. */
+export function publishHistory(db:DatabaseSync,j:RecoveryJob,sessions:HistoricalSession[],authorized:()=>boolean) {
+  if(!recoveryAlive(db,j)||!authorized())return false;
+  for(const s of sessions)publishSession(db,j,s);
+  return true;
+}
+function publishSession(db:DatabaseSync,j:RecoveryJob,s:HistoricalSession) {
   need(identifier(s.id)&&identifier(s.parent)&&integer(s.createdAt)&&integer(s.updatedAt)&&(s.idleAt===null||integer(s.idleAt)));
   const recorded=db.prepare('SELECT payload FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL ORDER BY at DESC LIMIT 2').all(j.source,s.id).map(v=>row(v.payload));
   if(recorded.length){

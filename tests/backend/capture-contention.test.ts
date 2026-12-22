@@ -106,3 +106,58 @@ test('two processes keep the ten-second takeover, and only one of two contenders
     }finally{await one.stop();await two.stop();}
   });
 });
+
+const request=(f:any,token?:string)=>({storeId:f.store.list().storeId,binding:{sourceId:f.source.id,verified:true},source:f.source.id,root:'A',...(token?{token}:{})});
+/** A root whose recovery finds `count` sub-agent sessions, 50 to a page. */
+function recoverable(f:any,count:number) {
+  f.store.beforeRun({source:f.source.id,parent:'A',message:'message',call:'call'},f.actor(),'subagent',{},1000);
+  f.store.requestRunReconciliation(request(f));
+  f.ctx.session.list=async({parentID,cursor}:any)=>{
+    const from=Number(cursor??0),ids=parentID==='A'?Array.from({length:Math.min(50,count-from)},(_,i)=>`child-${from+i}`):[];
+    return {data:ids.map(id=>({id,parentID:'A',agent:'synthetic',title:'Synthetic child',projectID:'alpha',location:{directory},time:{created:1000,updated:2000,idle:2000},outcome:'succeeded'})),cursor:{next:from+ids.length<count&&ids.length?String(from+50):null}};
+  };
+  const published=()=>Number(f.store.db.prepare("SELECT count(*) AS n FROM runs_rows WHERE message IS NULL").get()!.n);
+  return published;
+}
+
+test('recovered history is published in bounded transactions with a turn for the host between them',async t=>{
+  await fixture(async f=>{
+    const published=recoverable(f,120),publish=f.store.publishRunHistory,sizes:number[]=[],turns:number[]=[];let turn=0,stop=false;
+    const spin=()=>{turn++;if(!stop)setImmediate(spin);};setImmediate(spin);
+    t.mock.method(f.store,'publishRunHistory',(...args:Parameters<typeof publish>)=>{sizes.push(args[1].length);turns.push(turn);return publish.apply(f.store,args);});
+    try{await f.binding.drainRuns();}finally{stop=true;}
+    assert.deepEqual(sizes,[25,25,25,25,20]);
+    assert.ok(turns.every((value,i)=>i===0||value>turns[i-1]!),`the event loop ran between batches: ${turns}`);
+    assert.equal(published(),120);
+  });
+});
+
+test('stopping between batches publishes nothing more and loses nothing',async t=>{
+  for(const reason of ['claim','generation','authority','lock'])await t.test(reason,async t=>{
+    await fixture(async f=>{
+      const published=recoverable(f,120),publish=f.store.publishRunHistory;let batches=0,release=()=>{};
+      t.mock.method(f.store,'publishRunHistory',(...args:Parameters<typeof publish>)=>{
+        if(++batches===3){
+          if(reason==='claim')f.store.db.prepare("UPDATE runs_jobs SET state='partial',claim=NULL,token='taken-over',reason='capture-unavailable'").run();
+          else if(reason==='generation'){f.store.setEnabled(false);f.store.setEnabled(true);}
+          else if(reason==='authority')return publish.call(f.store,args[0],args[1],()=>false);
+          else release=holdStoreCommit(f.store.file);
+        }
+        return publish.apply(f.store,args);
+      });
+      try{await f.binding.drainRuns();}finally{release();}
+      assert.equal(batches,3);assert.equal(published(),50,'only whole batches committed under the live claim');
+      await f.binding.drainRuns();
+      const stopped=read(f);
+      if(reason!=='generation'){
+        assert.notEqual(stopped.recovery.state,'running');assert.ok(stopped.recovery.token);
+        // Each attempt has a call budget, so an offered token continues it.
+        for(let i=0;i<4&&read(f).recovery.state!=='complete';i++){
+          f.store.requestRunReconciliation(request(f,read(f).recovery.token!));await f.binding.drainRuns();
+        }
+        assert.equal(read(f).recovery.state,'complete');assert.equal(published(),120,'a retry reaches every session exactly once');
+      }
+      assert.equal(read(f).capture.loss,false);
+    });
+  });
+});
