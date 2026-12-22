@@ -82,7 +82,7 @@ Read from OpenCode's release tags and observed on 2.2.4 and 2.4.5:
   add the reminder after a plan-document edit. 1.12.2 recognizes both forms.
 - **`subagent`, from 2.3.0.** Every child is detached. The dispatch returns `running` at once,
   the end of a child wakes its parent with a new message, and interrupting the parent no longer stops
-  the child. The panel shows such a child as running until it ends, and its task stays assigned.
+  the child. Such a child is recorded as running until it ends, and its task stays assigned.
   On 2.2.4 the interruption stops the child and an unreturned dispatch assigns nothing.
 - **Code Mode, from 2.3.1.** A tool call made by a script has a call ID of its own instead of the
   script's. Session, message and agent are the same, so reminders still reach the right agent once.
