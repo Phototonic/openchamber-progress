@@ -9,7 +9,8 @@
 import { createMapCanvas } from './dependency-map-canvas.ts';
 import { paintChange, type ChangeMapViewInput } from './dependency-map-change.ts';
 import type { MapInteractionCommand } from './dependency-map-interaction.ts';
-import { createPlanPaint, type DependencyMapViewInput } from './dependency-map-plan.ts';
+import { createPlanPaint } from './dependency-map-plan.ts';
+import type { DependencyMapViewInput } from './dependency-map-reading.ts';
 import { MAP_CSS } from './dependency-map-style.ts';
 
 export interface DependencyMapView {

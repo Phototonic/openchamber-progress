@@ -1,80 +1,18 @@
 // Draws a plan's map: the state line, filters, task cards, arrows, the completion preview, the inspector and group
 // context, all from one consistent picture. With an interaction binding it draws on the shared canvas; without one it
 // stays the read-only, natively scrolled view, whose scroll position and pending focus it keeps.
-import type { ReadingView } from './app.ts';
-import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
-import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
+import { canAssumeCompletion } from './completion-preview.ts';
 import { appendCompletionResults, button, el, testid } from './components.ts';
-import { attributionCopy, type MapAttributionCopy, type MapTaskAttribution } from './dependency-map-attribution.ts';
-import { MAP_FRAME_PADDING, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
-import { blockerPart, COPY, EN, INCOMPLETE_PREREQUISITES, mapCount, mapNumber, MARK_TEXT, PREVIEW_COPY, readinessNote, type Mark } from './dependency-map-copy.ts';
-import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, icon, mark, markOf, PAD, SVG, type Status } from './dependency-map-drawing.ts';
-import type { MapLayout } from './dependency-map-layout.ts';
-import type { MapPicture, MapSnapshot } from './dependency-map.ts';
-import type { InterfaceLanguage } from './i18n.ts';
-import { EMPTY_LIVE, sessionLabel, type SessionLabel } from './live.ts';
-import { itemNeedsYou, statusMatch, type ItemView, type StatusFilter } from './model.ts';
-
-export interface DependencyMapViewInput extends MapSnapshot {
-  reading?: ReadingView;
-  assignmentLine?: (id: string) => string | null;
-  /** Created by the shell for this paint, mounted here rather than moved after attachment. */
-  viewSwitch?: HTMLElement;
-  /** Existing source/host navigation gate; called only for a proven running assignee. */
-  sessionAction?: (sessionId: string) => HTMLElement | null;
-  language?: InterfaceLanguage;
-  childNeedsYou?: ChildNeedsYou;
-  /** Frame-local, revision-bound assignment/link/report and live-session proof; never layout input.
-   * Absent (map or task entry): provenance/activity unavailable, never “unassigned”. Only a proven
-   * live entry on a current picture permits the session-only “Assigned session active now”. */
-  attribution?: ReadonlyMap<string, MapTaskAttribution>;
-  /** Source-safe session label (`recordedLabel(plan, env)`): host titles only for the verified bound
-   * source. Absent: plain recorded labels (“Session …”) for every session. */
-  label?: SessionLabel;
-  frame: 'board' | 'rail';
-  /** Geometry is computed by the frame owner from the FULL picture, never by the view. */
-  layout: MapLayout | null;
-  facts: MapPicture['facts'] | null;
-  status: StatusFilter;
-  /** null = all groups; '' = no recorded group; otherwise a recorded group subtree. */
-  group: string | null;
-  selected: string | null;
-  onSelect: (id: string) => void;
-  onStatus: (value: StatusFilter) => void;
-  onGroup: (id: string | null) => void;
-  onRetry: () => void;
-  onList: (selected: string | null) => void;
-  /**
-   * Optional: usable canvas width (CSS px inside the map viewport, excluding world padding), reported
-   * when it first becomes known and whenever it changes. Edgeless row packing should use it instead of
-   * the frame width; connected layouts ignore it. Never called for status-only repaints.
-   */
-  onCanvasWidth?: (width: number) => void;
-  /** S3 interaction. Absent: the read-only S2 presentation (native scroll, every card a Tab stop). */
-  interaction?: MapInteractionBinding;
-  /**
-   * Board only, with interaction: the selection panel's width in CSS px (`mapPanelWidth`) once the map
-   * is wide enough for it. The inspector then sits over the canvas's right edge while a task is
-   * selected and is absent otherwise; the canvas never resizes for it. 0/absent: stacked inspector.
-   */
-  panel?: number;
-  /**
-   * Affirmative permission for working-arrow motion from the frame owner (`mapMotionPermitted`):
-   * Map shown in a visible frame, an eligible current picture, and the reported-work gate
-   * (`showsLiveness`). Absent or false: beads stay stationary. Read-only previews never pass it.
-   */
-  motion?: boolean;
-  /**
-   * Coarse primary pointer (`mapCoarsePointer`: the host's optional device hint, else the
-   * `(pointer: coarse)` media query). Presentation only: 44 px controls, touch help wording and the
-   * region's `data-pointer`. Touch gestures follow each event's own pointer type, never this flag.
-   */
-  coarse?: boolean;
-}
+import { MAP_FRAME_PADDING, type MapCanvas } from './dependency-map-canvas.ts';
+import { COPY, EN, mapCount, mapNumber } from './dependency-map-copy.ts';
+import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, mark, markOf, PAD, SVG } from './dependency-map-drawing.ts';
+import { planInspector } from './dependency-map-inspector.ts';
+import { readPlanMap, type DependencyMapViewInput } from './dependency-map-reading.ts';
+import type { ItemView } from './model.ts';
 
 /** One frame's plan drawing on its canvas. */
 export function createPlanPaint(canvas: MapCanvas) {
-  const { uid, binding, useRegion, sizeCanvas, mapToolbar, bindCanvas, mapWorld, setMotion, bindCard, helpDisclosure, placePaint, placeEmpty, whenAttached, restoreCanvas } = canvas;
+  const { uid, useRegion, sizeCanvas, mapToolbar, bindCanvas, mapWorld, setMotion, bindCard, helpDisclosure, placePaint, placeEmpty, whenAttached, restoreCanvas } = canvas;
   // Native scroll position of the read-only canvas, kept across root replacement for the same plan only.
   let scroll = { key: '', left: 0, top: 0 };
   let focusCard: string | null = null;
@@ -83,7 +21,7 @@ export function createPlanPaint(canvas: MapCanvas) {
   function release() { observer?.disconnect(); observer = null; }
   function paint(host: HTMLElement, input: DependencyMapViewInput) {
     const v = input, b = v.interaction ?? null;
-    const language = v.language ?? 'en', c = COPY[language], marks = MARK_TEXT[language];
+    const language = v.language ?? 'en', c = COPY[language];
     const sentenceEnd = language === 'zh-CN' ? '。' : '.';
     const count = (n: number, kind: keyof typeof EN.counts) => mapCount(n, kind, language);
     const st = b?.state() ?? null;
@@ -155,93 +93,17 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
 
     // ── Picture facts (all from one consistent picture)
-    const plan = p.detail.plan, items = p.detail.detail.items;
-    const byId = new Map(items.map(i => [i.id, i]));
-    const tasks = items.filter(i => i.kind === 'task'), groups = items.filter(i => i.kind === 'group');
+    const read = readPlanMap(v, p, layout);
+    const {
+      plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible,
+      edges, shownEdges, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
+      outcomes, newlyReady, remaining, previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents,
+      hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
+      selected, upstreamSet, downstreamSet, related, highlight,
+    } = read;
     const stateCount = (status: ItemView['status']) => mapNumber(tasks.filter(i => i.status === status).length, language);
     region.removeAttribute('aria-labelledby');
     region.setAttribute('aria-label', `${plan.title}. ${count(tasks.length, 'task')}. ${c.stateCounts(stateCount('pending'), stateCount('working'), stateCount('blocked'), stateCount('done'), stateCount('skipped'))}`);
-    const bound = p.detail.snapshot?.identity.binding;
-    const needsYou = (item: ItemView) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item);
-    const stateWord = (item: ItemView, kind: Mark) => needsYou(item) ? c.needsYou : marks[kind];
-    const facts = v.facts?.tasks;
-    const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
-    const childProgress = (id: string) => {
-      const child = childRows.get(id);
-      return child && childTaskProgress(v.current ? child : { ...child, observed: null }, plan.sourceId, language, v.childNeedsYou);
-    };
-    const active = plan.lifecycle === 'active' && plan.cleanup?.state !== 'archived';
-    const guidance = active && v.current;
-    const ancestors = (id: string) => {
-      const out: ItemView[] = []; const seen = new Set<string>([id]);
-      for (let i = byId.get(id); i?.parentId && !seen.has(i.parentId);) { seen.add(i.parentId); i = byId.get(i.parentId); if (i) out.unshift(i); }
-      return out;
-    };
-    const groupPath = (id: string) => ancestors(id).filter(g => g.kind === 'group').map(g => g.title);
-    const groupIds = new Set(groups.map(g => g.id));
-    const groupGone = v.group !== null && v.group !== '' && !groupIds.has(v.group);
-    const inGroup = (id: string) => {
-      if (v.group === null) return true;
-      const chain = ancestors(id).filter(g => g.kind === 'group');
-      return v.group === '' ? chain.length === 0 : chain.some(g => g.id === v.group);
-    };
-    const match = statusMatch(v.status);
-    const visible = new Set(tasks.filter(i => (!match || match(i)) && inGroup(i.id)).map(i => i.id));
-    const edges = layout?.edges ?? [];
-    const shownEdges = edges.filter(([a, b]) => visible.has(a) && visible.has(b));
-    const hiddenTasks = (layout?.order.length ?? tasks.length) - [...visible].filter(id => layout?.positions.has(id) ?? true).length;
-    const hiddenEdges = edges.length - shownEdges.length;
-    // Direct counts per task, and relationships of a shown task whose other end the filters hide.
-    const inCount = new Map<string, number>(), outCount = new Map<string, number>(), hiddenRelCount = new Map<string, number>();
-    const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
-    for (const [a, z] of edges) { bump(outCount, a); bump(inCount, z); if (visible.has(a) !== visible.has(z)) bump(hiddenRelCount, visible.has(a) ? a : z); }
-    const relations = p.detail.detail.relations;
-    const reading = v.reading;
-    const previewAvailable = guidance && reading && facts && relations?.coverage === 'complete'
-      && tasks.filter(i => canAssumeCompletion(i.status)).length >= 2;
-    const saved = reading?.preview;
-    const assumed = previewAvailable && saved?.revision === plan.revision && saved.token === relations.token
-      ? new Set(saved.selected) : null;
-    const outcomes = assumed && facts ? completionOutcomes(facts, assumed) : null;
-    const newlyReady = new Set(outcomes?.ready);
-    const remaining = new Set<string>();
-    for (const wait of outcomes?.waiting.values() ?? []) {
-      for (const pr of wait.prerequisites) if (pr.kind === 'task' && !pr.plan) remaining.add(pr.id);
-    }
-    const previewCopy = PREVIEW_COPY[language];
-    const exitPreview = () => reading?.set({ preview: null }, root => {
-      const target = root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]') ?? root.querySelector<HTMLElement>('[data-testid="map-preview-start"] button');
-      target?.focus({ preventScroll: true });
-    });
-    const setAssumed = (ids: string[], focusCard = false) => {
-      if (!previewAvailable) return;
-      reading.set({ preview: { revision: plan.revision, token: relations.token, selected: ids } }, focusCard
-        ? root => root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')?.focus({ preventScroll: true }) : undefined);
-    };
-    const externalPrereqs = relations?.requires ?? [];
-    const externalDependents = relations?.requiredBy ?? [];
-    const hasExternal = externalPrereqs.length > 0;
-    const unknownLabel = { en: 'Unknown', ru: 'Неизвестно', 'zh-CN': '未知' }[language];
-    const incompleteLabel = INCOMPLETE_PREREQUISITES[language];
-    const externalKey = (endpoint: { plan: string; item: string }) => `${plan.sourceId}/${endpoint.plan}/${endpoint.item}`;
-    const anyRecorded = hasExternal || items.some(i => i.dependencies?.length);
-    const groupOwned = groups.filter(g => g.dependencies?.length);
-    const unlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? [...facts?.get(id)?.unlocksNext ?? []] : [];
-    const externalUnlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? facts?.get(id)?.externalUnlocks?.map(externalKey) ?? [] : [];
-    const titleOf = (id: string) => byId.get(id)?.title ?? id;
-    const sessionName: SessionLabel = v.label ?? ((sid, grammar) => sessionLabel(sid, EMPTY_LIVE, language, grammar));
-    const copies = new Map<string, MapAttributionCopy>();
-    const attributionOf = (id: string) => {
-      let c = copies.get(id);
-      if (!c) copies.set(id, c = attributionCopy(v.attribution?.get(id), v.current, p.graph.revision, sessionName, language));
-      return c;
-    };
-    const selected = v.selected && byId.get(v.selected)?.kind === 'task' ? byId.get(v.selected)! : null;
-    // Upstream/downstream emphasis: fresh on-demand closure walks for the selection only.
-    const upstreamSet = !assumed && selected && layout ? v.facts?.upstream(selected.id) ?? null : null;
-    const downstreamSet = !assumed && selected && layout ? v.facts?.downstream(selected.id) ?? null : null;
-    const related = (id: string) => upstreamSet?.has(id) ? 'upstream' : downstreamSet?.has(id) ? 'downstream' : null;
-    const highlight = !assumed && !!selected && visible.has(selected.id);
     if (highlight) region.dataset.highlight = 'true';
     const roving = b ? st!.roving && visible.has(st!.roving) ? st!.roving : layout?.order.find(id => visible.has(id)) ?? null : null;
 
@@ -542,170 +404,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
     body.append(stage);
 
-    // ── Inspector: literal text only; relationships are explicit records, never inferred.
-    const inspector = testid(el('section', 'ap-map-inspector'), 'map-inspector');
-    inspector.setAttribute('aria-labelledby', `${uid}-inspector`);
-    const ih = el('h3', 'ap-h', c.selected); ih.id = `${uid}-inspector`;
-    inspector.hidden = !selected;
-    if (selected) {
-      inspector.tabIndex = 0;
-      // Every layout can scroll internally; preserve only this reading's same-task position.
-      inspector.dataset.scrollKey = `map-inspector|${st?.identity ?? plan.key}|${selected.id}`;
-      // Stale rail details omit cues such as the "Ready after this" lines on dependents.
-      inspector.toggleAttribute('data-scroll-transient', v.frame === 'rail' && !v.current);
-    }
-    if (panel) {
-      inspector.dataset.placement = 'over';
-      inspector.style.width = `${panel}px`;
-      // Shown only with a selection: no empty panel.
-      if (!selected) inspector.hidden = true;
-      else {
-        // A focusable, labelled region so long content scrolls by keyboard; never modal.
-        const head = el('div', 'ap-map-inspector-head');
-        const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
-        close.type = 'button';
-        close.append(icon('close'));
-        close.setAttribute('aria-label', c.closeDetails);
-        close.title = c.closeDetails;
-        // The same clear-selection action as a background click: “Selection cleared.”, focus to the card.
-        close.onclick = () => { binding()?.dispatch({ type: 'clear' }); };
-        head.append(ih, close);
-        inspector.append(head);
-      }
-    }
-    if (!inspector.firstChild) inspector.append(ih);
-    if (!selected) {
-      inspector.dataset.selected = '';
-      inspector.append(el('p', 'ap-note', tasks.length ? c.select : c.noInspect));
-    } else {
-      const id = selected.id, fact = facts?.get(id), kind = markOf(selected, fact, guidance);
-      inspector.dataset.selected = id;
-      const status = el('p', 'ap-map-card-status');
-      status.dataset.mark = kind;
-      status.append(mark(kind), el('span', 'ap-map-card-word', stateWord(selected, kind)));
-      if (!visible.has(id)) status.append(el('span', 'ap-map-tag', c.hidden));
-      inspector.append(status, el('p', 'ap-map-inspector-title', selected.title));
-      if (!assumed && previewAvailable && canAssumeCompletion(selected.status)) {
-        button(inspector, 'map-preview-start', previewCopy.start, () => setAssumed([id], true), 'ghost');
-      }
-      const note = readinessNote(selected, fact, guidance, language);
-      if (note) inspector.append(el('p', 'ap-note', note));
-      const factsList = el('dl', 'ap-map-facts');
-      const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
-      const child = childProgress(id);
-      if (child) fact2(child.label, testid(el('span', '', child.value), `map-child-fact-${id}`));
-      if (selected.status === 'blocked') {
-        const bl = selected.reportedBlocker;
-        fact2(c.reason, blockerPart(bl, 'reason', language));
-        fact2(c.next, blockerPart(bl, 'nextAction', language));
-      }
-      if (factsList.firstChild) inspector.append(factsList);
-      // Who: verified assignment, link-only and unverified context, reports and session activity,
-      // each as its own recorded fact. Never “unassigned” for a missing projection.
-      const who = attributionOf(id);
-      const ws = testid(el('div', 'ap-map-rel ap-map-who'), 'map-attribution');
-      Object.assign(ws.dataset, { assignment: who.kind, live: who.live?.kind ?? '' });
-      // Only proven current session activity belongs in the compact summary. Full assignment and
-      // report provenance already lives in Troubleshooting → Advanced details.
-      const whoList = el('dl', 'ap-map-facts');
-      const row = (label: string, testId: string, lines: (string | Node)[], note: string | null = null) => {
-        const d = testid(el('div'), testId); d.append(el('dt', '', label));
-        const dd = el('dd');
-        lines.forEach((line, n) => { if (n) dd.append(el('br')); dd.append(line); });
-        if (note) dd.append(el('span', 'ap-map-who-note', note));
-        d.append(dd); whoList.append(d);
-      };
-      let activity: string | Node = who.activity;
-      if (who.live) {
-        // The mark is decorative here: the words beside it say the same thing.
-        const mark = el('span', 'ap-map-live-mark'); mark.dataset.live = who.live.kind; mark.setAttribute('aria-hidden', 'true');
-        const words = el('strong', 'ap-map-who-live'); words.dataset.live = who.live.kind;
-        words.append(mark, who.live.text);
-        activity = words;
-      }
-      if (who.live && who.session) {
-        row(who.session, 'map-attribution-live', [activity]);
-        ws.append(whoList);
-        const open = v.sessionAction?.(v.attribution?.get(id)?.assignment?.childSessionId ?? '');
-        if (open) ws.append(open);
-        inspector.append(ws);
-      }
-      // Relationships: one row per recorded task (mark, title, a short state line). Empty sections are
-      // left out. A dependent this task would unlock says so on its own row instead of its routine
-      // “waiting” word; a word dropped from view stays in the row's accessible name.
-      const unlockIds = new Set(unlocking(id)), unlockKeys = new Set(externalUnlocking(id));
-      const relationList = (label: string, ids: readonly string[], testId: string, kindOf: 'upstream' | 'downstream',
-        stubs: { key: string; status: Status | null }[]) => {
-        const rows = ids.filter(rid => byId.has(rid));
-        if (!rows.length && !stubs.length) return null;
-        const sec = testid(el('div', 'ap-map-rel'), testId);
-        sec.dataset.related = kindOf;
-        sec.append(el('h4', 'ap-map-rel-h', label));
-        const ul = el('ul', 'ap-map-rel-list');
-        // Upstream rows always show their state. Downstream rows keep a routine word (waiting, or not
-        // started while the map updates) for screen readers only, so routine rows stay quiet.
-        const sub = (word: string, quiet: boolean, unlocks: boolean, hidden: boolean) => {
-          const line = el('span', 'ap-map-rel-sub');
-          const lead = el('span', 'ap-sr', `${word}${language === 'zh-CN' ? '，' : ', '}`);
-          if (unlocks) line.append(lead, c.readyAfter);
-          else if (quiet && hidden) line.append(lead, c.hidden);
-          else if (quiet) { line.append(word); line.className = 'ap-sr'; }
-          else line.append(word);
-          if (hidden && (unlocks || !quiet)) line.append(c.hiddenSuffix);
-          return line;
-        };
-        for (const rid of rows) {
-          const r = byId.get(rid)!;
-          const li = el('li');
-          const rk = markOf(r, facts?.get(rid), guidance);
-          const btn = testid(el('button', 'ap-map-rel-item'), `map-relation-${rid}`);
-          btn.type = 'button';
-          btn.append(mark(rk));
-          const text = el('span', 'ap-map-rel-text');
-          const unlocks = kindOf === 'downstream' && unlockIds.has(rid);
-          if (unlocks) li.dataset.unlocks = '';
-          text.append(el('span', 'ap-map-rel-title', r.title),
-            sub(stateWord(r, rk), kindOf === 'downstream' && (rk === 'waiting' || rk === 'pending'), unlocks, !visible.has(rid)));
-          btn.append(text);
-          btn.onclick = () => {
-            // Reveal only what hides the requested task, then select it and move focus there.
-            if (b) { b.dispatch({ type: 'relation', id: rid }); return; }
-            if (match && !match(r)) v.onStatus('all');
-            if (!inGroup(rid)) v.onGroup(null);
-            focusCard = rid; v.onSelect(rid);
-          };
-          li.append(btn); ul.append(li);
-        }
-        for (const stub of stubs) {
-          const li = testid(el('li', 'ap-map-rel-text'), 'map-external-stub');
-          li.dataset.depState = stub.status ?? 'unknown';
-          const unlocks = kindOf === 'downstream' && unlockKeys.has(stub.key);
-          if (unlocks) li.dataset.unlocks = '';
-          li.append(el('span', 'ap-map-rel-title', stub.key), sub(stub.status ? marks[stub.status] : unknownLabel, false, unlocks, false));
-          ul.append(li);
-        }
-        sec.append(ul);
-        return sec;
-      };
-      const upstream = layout ? edges.filter(([, b]) => b === id).map(([a]) => a) : [];
-      // An unlocked task is always a direct dependent; the union only guards against losing one.
-      const downstream = [...new Set([...(layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : []), ...unlockIds])];
-      const order = (ids: string[]) => layout ? [...layout.order.filter(n => ids.includes(n)), ...ids.filter(n => !layout.order.includes(n))] : ids;
-      const prerequisites = relationList(c.prerequisites, order(upstream), 'map-prerequisites', 'upstream',
-        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null })));
-      const dependents = relationList(c.dependents, order(downstream), 'map-dependents', 'downstream',
-        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null })));
-      if (prerequisites) inspector.append(prerequisites);
-      if (dependents) inspector.append(dependents);
-      // Ancestor groups' own recorded prerequisites: labelled group metadata, never task arrows.
-      const owned = ancestors(id).filter(g => g.kind === 'group' && g.dependencies?.length);
-      if (owned.length) {
-        const g = testid(el('div', 'ap-map-rel'), 'map-group-prerequisites');
-        g.append(el('h4', 'ap-map-rel-h', c.groupPrerequisites));
-        for (const o of owned) g.append(el('p', 'ap-note', c.groupLine(o.title, (o.dependencies ?? []).map(titleOf).join('; '))));
-        inspector.append(g);
-      }
-    }
+    const inspector = planInspector(canvas, read, panel, id => { focusCard = id; });
     if (canvasBox) canvasBox.append(inspector); else body.append(inspector);
     region.append(body);
 
