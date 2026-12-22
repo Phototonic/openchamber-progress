@@ -315,7 +315,12 @@ export function createPlanCleanup<U>(deps: PlanCleanupDeps<U>) {
       if (!cleanup.tidy?.result) return;
       if (tidyReconcile) tidyReconcile = false;
       // A result expires only once it has been shown: a hold that outlasts this refresh must not lose it.
-      else if (cleanup.tidy.result === paintedResult) { cleanup = initialCleanup(); deps.paint('action'); }
+      else if (cleanup.tidy.result === paintedResult) {
+        // Undo and Try again go with it: focus on one of them goes where the end of a run leaves it.
+        const at = document.activeElement;
+        if (at?.closest('[data-testid="tidy-actions"]')) askFocus('plans-trigger', controlId(at));
+        cleanup = initialCleanup(); deps.paint('action');
+      }
     },
     beginPaint() {
       if (cleanup.target && !cleanupBusy && !validTarget(cleanup.target)) cleanup = initialCleanup();

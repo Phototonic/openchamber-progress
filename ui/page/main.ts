@@ -107,7 +107,7 @@ const say = (message: string) => announceSearch(--notices, message);
 const regionHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="search-results-heading"], [data-testid="plan-list-heading"]');
 /** After a reading: its entry's menu, or the list's heading when the menu went with the last entry (Hide, or nothing uses the tool). */
 const backToList = (vc: ViewContext<Ui>) => vc.handoff({ to: 'plans-trigger', heading: regionHeading });
-const toRegion = (vc: ViewContext<Ui>, key: 'removed' | 'cleared' | 'updated' | 'resumed') => vc.handoff({ heading: regionHeading, notice: (_heading, locale = vc.env.locale) => copy(locale)[key] });
+const toRegion = (vc: ViewContext<Ui>, key: 'removed' | 'cleared' | 'updated') => vc.handoff({ heading: regionHeading, notice: (_heading, locale = vc.env.locale) => copy(locale)[key] });
 
 /** Whether the controller still runs this frame identity's submitted search (cheap: no view). */
 function isSearching(vc: ViewContext<Ui>) {
@@ -911,7 +911,9 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
       return known && known.revision > plan.revision ? known : plan;
     },
     more: () => { toRegion(vc, 'updated'); search.more(); },
-    retry: () => { toRegion(vc, 'resumed'); if (v.blocked) runSearch(vc, c); else search.more(); },
+    // Focus waits on the heading while the search reads: a new failure offers the retry again and takes it back.
+    retry: () => { vc.handoff({ waiting: regionHeading, heading: root => root.querySelector('[data-testid="search-loading"]') ? null : regionHeading(root),
+      notice: (_heading, locale = vc.env.locale) => copy(locale).resumed, quiet: true }); if (v.blocked) runSearch(vc, c); else search.more(); },
     refresh: () => runSearch(vc, c),
     page: (delta) => { search.showPage(delta); vc.retry(); },
     removeLocation: (part) => removeChip(part),

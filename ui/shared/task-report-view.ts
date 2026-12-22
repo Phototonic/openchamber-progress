@@ -9,6 +9,9 @@ import { reportPhrase } from './history-view.ts';
 import { absoluteTime } from './format.ts';
 import type { SessionLabel } from './live.ts';
 
+/** Older and Latest reports replace the window they stand in: the same control, else the retry, else the task picker follows. */
+const PAGED = readAgain('task-history-loading', { heading: root => root.querySelector<HTMLElement>('[data-testid="task-history-retry"]') ?? root.querySelector<HTMLElement>('[data-testid="task-history-select"]') });
+
 type TaskLoader = (item: string, current: () => boolean, cursor?: string) => Promise<TaskReportWindow>;
 
 export function openTaskReport(reading: ReadingView, scope: string, item: string, load: TaskLoader, cursor?: string) {
@@ -85,10 +88,10 @@ export function taskReportView(detail: PlanDetail, reading: ReadingView, scope: 
     if (result.rows.length) panel.append(list);
     else if (!result.missingAttribution) panel.append(el('p', 'ap-note', words.empty));
     if (result.missingAttribution) panel.append(el('p', 'ap-note', words.unknown));
-    if (result.nextCursor) action(words.older, result.nextCursor);
+    if (result.nextCursor) recovers(testid(action(words.older, result.nextCursor), 'task-history-older'), PAGED);
     else if (!result.complete) panel.append(el('p', 'ap-note', words.partial + ' (r' + result.oldest + ')'));
   }
-  if (saved.cursor && result !== 'loading') action(words.latest);
+  if (saved.cursor && result !== 'loading') recovers(testid(action(words.latest), 'task-history-latest'), PAGED);
   panel.append(controls);
   return section;
 }
