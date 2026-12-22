@@ -945,9 +945,8 @@ scope**; that probe was not an installable production product. It predates the
 [installable distributions](setup.md#v1-installable-artifacts); its limitations
 below describe that probe, not the current installation workflow.
 See `evidence/compatibility/probe.md` for the per-claim record. Primary desktop
-evidence is `evidence/compatibility/ui-probe.md` and `ui-runtime.json`; accepted
-live backend outcomes are in `backend-auth-live.json` and
-`backend-auth-subtests-summary.json` under `evidence/compatibility/`.
+evidence is `evidence/compatibility/ui-probe.md` and `ui-runtime.json`. The
+[live model evidence](#live-model-evidence) section covers what real models showed.
 
 ### Exact dependencies/runtime
 
@@ -1167,9 +1166,9 @@ That live workflow remains an owner-only check, never a paid-model test.
 
 The isolated probe used an independent temporary CLI download. The PATH
 `opencode` wrapper is owned by real OpenChamber and cannot be used for isolation.
-Never bypass it with the bundled executable or stop the real server. Credential
-transfer used only the separately reviewed credential-only test route,
-not by copying a live DB/config/profile. The independent archive came from the official V2 URL:
+Never bypass it with the bundled executable or stop the real server, and never
+copy a live DB, config, profile or credential into an isolated fixture. The
+independent archive came from the official V2 URL:
 
 ```sh
 mkdir -p /tmp/opencode/agent-progress-probe-cli
@@ -1185,9 +1184,7 @@ Recovery on2026-10-24 re-downloaded the official archive: actual version2.1.4,
 same SHA256 shown above. The host restart cleared retained temporary CLI/desktop
 fixtures and the extracted AppImage; repository evidence remains available.
 Future desktop/UI reruns require fixture regeneration; none was performed for this
-recovery. Early live refusals and later accepted z.ai root/native/move/compaction
-successes are distinguished in the dated auth safety/review evidence; final
-credential cleanup and zero owned processes/roots were verified.
+recovery.
 
 ### Current native proof baseline — 2.2.2
 
@@ -1505,64 +1502,29 @@ the earlier defective unknown image remains historical only. Parent acceptance
 and final generated-byte checks remain separate. Linux native proof is not
 Windows, installation, package or release certification.
 
-## Historical Big Pickle attempt — capacity path abandoned
+## Live model evidence
 
-The initial attempt used the already-present **free Big Pickle only**, with no
-sign-in, credential copy, new account or paid fallback. Later bounded tests used
-an existing z.ai key with tiny billed usage; there was no free-model retry or
-automatic fallback.
-The pending OpenAI OAuth attempt was cancelled through the isolated native UI;
-all owned host/CLI/service processes are now stopped.
+No script or test in this repository reads a credential from a running OpenCode,
+copies one into a fixture or calls a hosted model. Native tests use a
+credential-free local scripted provider in an isolated network namespace.
 
-Actual2.1.4 catalog confirms `opencode/big-pickle` enabled/active, tools=true, all
-input/output/cache prices0. Exactly one short synthetic root request selected that
-model explicitly, with temporary `max_tokens:900` model-body override and bounded
-wait. It returned **HTTP429 provider.free-limit** before tokens or tools; session
-usage and cost are0. No retry or other model was used. Catalog/free pricing proof
-does not establish usable allowance. See `backend-model-catalog.json`,
-`backend-model-root.json`, `backend-model-capacity.json` and `probe.md` under
-`evidence/compatibility/`.
+Two sets of bounded live requests were made for the initial OpenCode 2.1.4 probe.
+They cannot be repeated from this checkout, and current releases are not
+certified by them:
 
-```sh
-node scripts/model-probe.ts catalog
-# Historical one-root-attempt command; do not repeat to evade the free limit:
-# node scripts/model-probe.ts root
-./node_modules/.bin/tsc --noEmit --target ES2023 --module NodeNext --moduleResolution NodeNext --skipLibCheck scripts/model-probe.ts
-```
+- **Free model:** the 2.1.4 catalog lists `opencode/big-pickle` as enabled, free and
+  tool-capable. One root request returned **HTTP 429 provider.free-limit** before any
+  token or tool call, so it proves nothing about caller identity. A free catalog
+  price does not establish a usable allowance.
+- **Low-cost model:** `glm-5.3-flash` requests, with a 900-token output cap, proved
+  root attribution, native-child reporting, attribution after a root session move,
+  and manual compaction and resume. Root used 3 dispatches, the native move 5 and
+  compaction 6; all returned 200 without a retry.
 
-The TypeScript helper restores only its temporary config and stops its independent
-CLI. No root manifest/shared/service/UI changes or new dependency were needed.
-The free attempt alone proved no executor identity. Later accepted z.ai evidence
-proves actual caller attribution, native-child reporting, move attribution and
-compaction/resume, with guarded output caps. Inline skill invocation, slim access,
-model-exercised parent relay and exact billed-token measurement remain unproved.
-Probe receipts alone do not prove production membership/assignment enforcement.
-
-## Historical credential-only transfer and bounded live evidence
-
-The reviewed runner copied one active
-existing `zai-coding-plan` key in memory into each fresh isolated destination.
-Real `glm-5.3-flash` calls proved root attribution, native reporting, root move
-attribution and manual compaction/resume. Root used3 admissions/3 dispatches;
-native-move5/5; compaction6/6, including one compaction-kind dispatch. All responses
-were200, with no retries; hooks enforced the900-token output cap and per-run6/12
-bounds. Known destination credential removed, empty store checked before stop,
-fresh roots disposed, zero owned processes/roots verified. Source auth unchanged.
-
-Final claim/gate record: `evidence/compatibility/probe.md`. Sanitized results:
-`backend-auth-live.json`, `backend-auth-subtests-summary.json` and per-scenario
-JSON under `evidence/compatibility/`. `backend-auth-live-review.md` and
-`backend-auth-safety.md` record source/protocol provenance, historical refusals,
-reviewed fixes, hashes and cleanup. Strict typechecks, 25 auth tests and a
-scenario-specific synthetic runtime probe passed before each subtest run.
-
-Limits: slim blocked/uninstalled/no safe binding recipe; model-exercised parent
-relay unexercised (fixture-only); title/generate not dispatched; wire fallback
-unproved; web/relay extension runtimes unexercised. New locations/reload/restart
-remain prohibited while a copied credential exists. Legacy OpenAI capped-route
-incompatibility was not bypassed; z.ai was selected explicitly, not as an automatic
-fallback. These are historical test limitations, not restrictions on the shipped
-production artifacts.
+Inline skill invocation, access from the slim profile, a parent relay performed by a
+model, title generation, wire fallback and exact billed-token measurement remain
+unproved. Probe receipts alone do not prove that production enforces membership or
+assignment.
 
 ## Sub-agent runs revision-1 read seam
 
