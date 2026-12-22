@@ -8,6 +8,7 @@
  * platform: there the runner records each driver's descendants while it runs, stops the driver if they use too much
  * memory together, and stops only those processes once it ends. */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -69,19 +70,30 @@ function processes(): Process[] {
   return found;
 }
 
+/** Set to a new value for each driver and inherited by what it starts, so a process whose parent has already gone is
+ * still known to be the driver's. */
+const OWNER = 'AGENT_PROGRESS_BROWSER_DRIVER';
+
 /** Every process a driver started, including ones it left behind in a session of their own. */
 class Descendants {
   private readonly known = new Map<number, string>();
   /** Most resident memory the recorded processes used together at any update; shared pages count once per process. */
   peak = 0;
-  constructor(pid: number) {
+  private readonly owner: string;
+  constructor(pid: number, owner: string) {
+    this.owner = owner;
     const self = processes().find(p => p.pid === pid);
     if (self) this.known.set(pid, self.started);
   }
-  /** Records new descendants and returns those still running. */
-  update(): number[] {
+  private owns(pid: number): boolean {
+    try { return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`${OWNER}=${this.owner}`); } catch { return false; }
+  }
+  /** Records new descendants and returns those still running. `thorough` also finds the ones whose parent exited
+   * between two updates, which takes a look at every process. */
+  update(thorough = false): number[] {
     const live = processes();
     const same = (p: Process) => this.known.get(p.pid) === p.started;
+    if (thorough) for (const p of live) if (!same(p) && this.owns(p.pid)) this.known.set(p.pid, p.started);
     for (let added = true; added;) {
       added = false;
       const parents = new Set(live.filter(same).map(p => p.pid));
@@ -95,7 +107,7 @@ class Descendants {
   async finish(patience: number): Promise<number> {
     const gone = async (ms: number) => {
       for (const end = Date.now() + ms; ;) {
-        if (!this.update().length) return true;
+        if (!this.update(true).length) return true;
         if (Date.now() >= end) return false;
         await sleep(100);
       }
@@ -107,7 +119,7 @@ class Descendants {
     return left;
   }
   signal(signal: NodeJS.Signals) {
-    for (const pid of this.update()) try { process.kill(pid, signal); } catch { /* already gone */ }
+    for (const pid of this.update(true)) try { process.kill(pid, signal); } catch { /* already gone */ }
   }
 }
 
@@ -120,13 +132,13 @@ export async function run(driver: BrowserDriver, chromium: string, artifactRoot:
   mkdirSync(artifacts, { recursive: true });
   const { args, env } = command(driver, chromium, artifacts);
   const output = openSync(log, 'w');
-  const started = performance.now();
-  const child = spawn(process.execPath, args, { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', output, output] });
+  const started = performance.now(), owner = randomUUID();
+  const child = spawn(process.execPath, args, { cwd: root, env: { ...process.env, ...env, [OWNER]: owner }, stdio: ['ignore', output, output] });
   const exited = new Promise<string>(done => {
     child.once('error', error => done(`did not start: ${error.message}`));
     child.once('exit', (code, signal) => done(code === 0 ? '' : signal ? `stopped by ${signal}` : `exit ${code}`));
   });
-  const descendants = child.pid ? new Descendants(child.pid) : undefined;
+  const descendants = child.pid ? new Descendants(child.pid, owner) : undefined;
   if (descendants) running.add(descendants);
   let stopped = '';
   const stop = (reason: string) => {

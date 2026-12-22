@@ -68,6 +68,5 @@ jobs:
           path: |
             ${{ runner.temp }}/browser-driver-artifacts/**/*.png
             ${{ runner.temp }}/browser-driver-artifacts/**/*results.json
-            ${{ runner.temp }}/browser-driver-artifacts/**/driver.log
           if-no-files-found: ignore
           retention-days: 7

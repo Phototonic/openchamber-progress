@@ -64,10 +64,11 @@ test('the scheduled workflow runs every shard', () => {
   assert.ok(shards);
   assert.deepEqual(shards, shards.map((_, i) => i + 1));
   assert.ok(workflow.includes('--shard "${{ matrix.shard }}/${{ strategy.job-total }}"'));
+  assert.doesNotMatch(workflow, /\.log/, 'whole logs stay out of public artifacts; the runner prints a short excerpt');
 });
 
 /** Runs the stand-in driver. */
-const stand = async (mode: 'fail' | 'leave' | 'hang' | 'grow', timeout = 20, memory?: number) => {
+const stand = async (mode: 'fail' | 'leave' | 'abandon' | 'hang' | 'grow', timeout = 20, memory?: number) => {
   const root = mkdtempSync(join(tmpdir(), 'driver-runner-'));
   const driver: BrowserDriver = { id: 'stand-in', file: '../fixtures/driver-stand-in.ts', env: { DRIVER_STAND_IN: mode }, seconds: 1, timeout };
   try { return { ...await run(driver, process.execPath, root, memory), text: readFileSync(join(root, 'stand-in', 'driver.log'), 'utf8') }; }
@@ -84,6 +85,9 @@ test('the runner stops what a driver leaves behind, in its own session or not', 
   const passed = await stand('leave');
   assert.deepEqual([passed.passed, passed.detail], [true, 'stopped 1 leftover process']);
   assert.equal(running(passed.text.trim()), false);
+  const abandoned = await stand('abandon');
+  assert.deepEqual([abandoned.passed, abandoned.detail], [true, 'stopped 1 leftover process']);
+  assert.equal(running(abandoned.text.trim()), false);
   const expired = await stand('hang', 2);
   assert.deepEqual([expired.passed, expired.detail], [false, 'timed out after 2 s']);
   assert.equal(running(expired.text.trim()), false);

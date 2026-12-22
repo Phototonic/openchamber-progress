@@ -216,7 +216,8 @@ or one that needs a real host; `driver-manifest.test.ts` fails until you do.
 The [Rendered browser drivers workflow](.github/workflows/browser-drivers.yml) runs
 them all in four parallel shards against `dev` every Tuesday, not on pushes or PRs.
 Start it by hand from `main` under **Actions**; its `ref` input takes any branch, tag
-or commit. A failed shard keeps its artifacts for seven days. The OpenSpec rehearsal
+or commit. A failed shard prints the end of each failed driver's log and keeps
+its screenshots and results, not the logs, for seven days. The OpenSpec rehearsal
 against real installed releases stays opt-in through `AP_OPENSPEC_REAL_ROOT`.
 
 `large-plan`, `dependency-map-large` and `large-library` measure timing. Record the

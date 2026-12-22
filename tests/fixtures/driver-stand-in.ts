@@ -3,6 +3,13 @@ import { spawn } from 'node:child_process';
 
 const mode = process.env.DRIVER_STAND_IN;
 if (mode === 'fail') { console.log('said this'); process.exit(3); }
+if (mode === 'abandon') {
+  // Gone before the runner's next look, with a child it never saw.
+  const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+  child.unref();
+  console.log(child.pid);
+  process.exit(0);
+}
 if (mode === 'grow') {
   const kept = Buffer.alloc(300 * 1024 ** 2, 1);
   setTimeout(() => console.log(kept.length), 60_000);
