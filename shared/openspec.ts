@@ -452,7 +452,8 @@ export interface ConfinedRoot {
   stillCurrent(): Promise<boolean>;
   /** Read one regular text file by its path below the `openspec` folder; an absolute path or `..` is refused without touching the file system. */
   read(relative: string, limitBytes?: number): Promise<FileRead>;
-  list(relative: string): Promise<{ state: 'listed'; entries: FolderEntry[]; complete: boolean } | { state: 'missing' } | { state: 'not-read'; reason: IncompleteReason }>;
+  /** A folder's entries by name, at most `entries` of them (never more than `walkEntries`); `complete` is false when it holds more. */
+  list(relative: string, entries?: number): Promise<{ state: 'listed'; entries: FolderEntry[]; complete: boolean } | { state: 'missing' } | { state: 'not-read'; reason: IncompleteReason }>;
   walk(relative: string, bounds?: WalkBounds): Promise<Walk>;
   /**
    * The newest modification time (milliseconds) of a folder and the regular files directly in it; null when it cannot be told.

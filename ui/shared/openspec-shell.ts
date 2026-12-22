@@ -148,6 +148,8 @@ export interface ScopeFacts {
   store: string | null;
   /** The worktree's name or the registered repository's id. */
   label: string;
+  /** Not known to be a project's own folder: a linked worktree, also one the host no longer lists. */
+  worktree: boolean;
   /** Why nothing is read for this scope. */
   unavailable: 'not-known' | 'removed' | null;
   options: readonly ScopeOption[] | null;
@@ -865,7 +867,7 @@ export class OpenSpecReading {
       ...workspace.map((w): ScopeOption => ({ id: JSON.stringify(['directory', w.directory]), kind: w.kind, label: w.name, directory: w.directory, store: null })),
       ...(home !== null ? stores.map((s): ScopeOption => ({ id: JSON.stringify(['store', home, s.id]), kind: 'repository', label: s.id, directory: home, store: s.id })) : []),
     ];
-    return { directory: this.directory, store: this.store, label: this.store ?? entry?.name ?? this.scopeName, unavailable: this.scopeProblem, options, choose: option => this.chooseScope(option) };
+    return { directory: this.directory, store: this.store, label: this.store ?? entry?.name ?? this.scopeName, worktree: entry?.kind !== 'project', unavailable: this.scopeProblem, options, choose: option => this.chooseScope(option) };
   }
 
   private stageReading(): StageReading {

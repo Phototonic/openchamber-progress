@@ -65,14 +65,14 @@ const OPTIONS = [
   { id: 'dir-tree', kind: 'worktree', label: 'sample-export', directory: '/workspace/sample-export', store: null },
   { id: 'repo-shared', kind: 'repository', label: 'shared-specs', directory: DIRECTORY, store: 'shared-specs' },
 ];
-function stageSlot(o: { locale?: Language; placement?: string; active?: any; archived?: any; store?: string | null; unavailable?: string | null; returned?: any; drafts?: boolean; options?: unknown[] | null; label?: string; openChange?: string | null } = {}) {
+function stageSlot(o: { locale?: Language; placement?: string; active?: any; archived?: any; store?: string | null; unavailable?: string | null; returned?: any; drafts?: boolean; options?: unknown[] | null; label?: string; worktree?: boolean; openChange?: string | null } = {}) {
   const c = calls();
   const chosen: unknown[] = [], opened: number[] = [], more: boolean[] = [];
   const placement = o.placement ?? 'rail';
   const drafts = o.drafts === false ? null : el('div'); if (drafts) drafts.dataset.testid = 'openspec-drafts';
   const slot = {
     locale: o.locale ?? 'en', placement, calls: c.calls, drafts, openChange: o.openChange ?? null,
-    scope: { directory: DIRECTORY, store: o.store ?? null, label: o.label ?? o.store ?? 'sample', unavailable: o.unavailable ?? null,
+    scope: { directory: DIRECTORY, store: o.store ?? null, label: o.label ?? o.store ?? 'sample', worktree: o.worktree ?? true, unavailable: o.unavailable ?? null,
       options: placement === 'rail' ? null : (o.options ?? OPTIONS), choose: (option: unknown) => chosen.push(option) },
     stage: { active: o.active ?? ready(page(CHANGES)), archived: o.archived ?? null, returned: o.returned ?? null, openArchived: () => opened.push(1), more: (a: boolean) => more.push(a) },
   };
@@ -253,6 +253,7 @@ test('above the rows: return, heading, scope, the drafts row and the route line,
   const rail = render(stageSlot({ placement: 'rail' }).slot);
   assert.deepEqual(order(rail), ['openspec-scope-line', 'openspec-drafts', 'openspec-stage-route', 'openspec-stages']);
   assert.equal(rail.hook('openspec-scope-line')!.textContent, 'Worktree sample');
+  assert.equal(render(stageSlot({ placement: 'rail', worktree: false }).slot).hook('openspec-scope-line')!.textContent, 'Project folder sample');
   assert.equal(rail.hook('openspec-scope'), null, 'the rail reads the session worktree and offers no choice');
   // No drafts row: the route line still follows the scope.
   assert.deepEqual(order(render(stageSlot({ drafts: false }).slot)).slice(0, 2), ['openspec-scope-line', 'openspec-stage-route']);

@@ -502,7 +502,7 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
         return text === null ? { state: 'not-read', reason: 'file-not-text' } : { state: 'read', text, bytes: got.bytes.length };
       } catch { return { state: 'not-read', reason: 'file-unreadable' }; }
     },
-    async list(relative) {
+    async list(relative, entries = OPENSPEC_LIMITS.walkEntries) {
       if (relative !== '' && !isRelativeFor(d.flavor, relative)) return { state: 'not-read', reason: 'path-refused' };
       try {
         const stale = await baseFailure();
@@ -519,7 +519,7 @@ function makeRoot(d: FsDialect, key: Uint8Array, named: string, facts: RootFacts
           if (!found.ok) return 'missing' in found.failure ? { state: 'missing' } : { state: 'not-read', reason: found.failure.reason };
           before = found.stats[found.stats.length - 1]!;
         }
-        const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, OPENSPEC_LIMITS.walkEntries);
+        const listed = await listFolder(d, parts.length === 0 ? confinementBase : pathOf(d.flavor).join(confinementBase, ...parts), before, Math.min(entries, OPENSPEC_LIMITS.walkEntries));
         if (!listed.ok) return 'missing' in listed.failure ? { state: 'missing' } : { state: 'not-read', reason: listed.failure.reason };
         // Entries with an unusable name are left out, so a listing that left some out is not complete.
         return { state: 'listed', entries: listed.entries, complete: listed.complete && listed.unsafeNames === 0 };
@@ -578,7 +578,7 @@ export function confineToFolder(root: ConfinedRoot, folder: string): ConfinedRoo
     matches: token => root.matches(token),
     stillCurrent: () => root.stillCurrent(),
     read: async (relative, limitBytes) => inside(relative) ? root.read(relative, limitBytes) : refusedFile,
-    list: async relative => inside(relative) ? root.list(relative) : { state: 'not-read', reason: 'path-refused' },
+    list: async (relative, entries) => inside(relative) ? root.list(relative, entries) : { state: 'not-read', reason: 'path-refused' },
     walk: async (relative, bounds) => inside(relative) ? root.walk(relative, bounds) : { files: [], skipped: [{ path: '', reason: 'path-refused' }], complete: false },
     modifiedAt: async (relative, files) => inside(relative) ? root.modifiedAt(relative, files) : null,
   };

@@ -26,6 +26,8 @@ const unread = <T>(): Held<T> => ({ reply: null, at: 0, busy: true, failed: null
 export interface EpicScope {
   /** The host's name of the folder read. */
   label: string;
+  /** Not known to be a project's own folder: a linked worktree, also one the host no longer lists. */
+  worktree: boolean;
   directory: string | null;
   unavailable: 'not-known' | 'removed' | null;
   /** The board's choice; on the rail the folder is the session's. */
@@ -392,12 +394,12 @@ export class BeadsReading {
   private unwatch(): void { this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null; }
 
   private slot(locale: InterfaceLanguage): BeadsSlot {
-    const epic = this.epic;
+    const epic = this.epic, entry = this.directory !== null ? listedFolder(this.workspace(), this.directory) : undefined;
     return {
       locale, placement: this.placement, epics: this.roots, finished: this.finished, replaced: this.replaced,
       scope: {
         directory: this.directory, unavailable: this.scopeProblem, options: this.hooks.surface === 'panel' ? null : this.workspace(), choose: directory => this.chooseScope(directory),
-        label: (this.directory !== null ? listedFolder(this.workspace(), this.directory)?.name : undefined) ?? this.scopeName,
+        label: entry?.name ?? this.scopeName, worktree: entry?.kind !== 'project',
       },
       epic: epic && { ...epic, view: this.view },
       calls: {

@@ -147,7 +147,7 @@ function renderEpics(slot: BeadsSlot): HTMLElement {
     const heading = testid(el('h2', 'ap-h ap-bd-heading', bsay('entry', locale)), 'beads-heading');
     heading.tabIndex = -1;
     box.append(heading, scopeChoice(slot));
-  } else if (scope.label) box.append(el('p', 'ap-note', bsay('worktreeLine', locale, { name: scope.label })));
+  } else if (scope.label) box.append(el('p', 'ap-note', bsay(scope.worktree ? 'worktreeLine' : 'projectLine', locale, { name: scope.label })));
   if (scope.unavailable) { box.append(note('beads-unavailable', bsay(scope.unavailable === 'removed' ? 'worktreeGone' : 'notKnownWorktree', locale))); return box; }
 
   const reply = epics.reply;
