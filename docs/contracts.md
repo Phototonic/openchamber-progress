@@ -212,7 +212,8 @@ Selection resolves the code to `{ text }`; the host retains the URL and selectio
 It sends the link in the message and the unchanged snapshot as separate context only while the link is cited.
 
 Clicking a chip reads the exact current plan through authenticated `GET /v1/plan`, with `mention` and `citation` in place of `source` and `plan`.
-Every page must match the code and token and the original store and plan; unknown, expired or removed citations show one short unavailable line.
+Every page must match the code and token and the original store and plan; unknown, expired or removed citations show one short unavailable line with a retry control.
+While visible, the panel re-reads the first page with the same code and token, and every page only when that page shows a change.
 The panel does not show the model snapshot, fetch the public URL, open a session or fall back to the active chat's plans.
 
 Composer output uses the shared pure summary/readiness owner. It includes the

@@ -215,6 +215,28 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
     y: place(room.height, content.top, content.bottom, inset - card.top * zoom),
   };
 }
+/** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
+export const MAP_REACH = 48;
+/**
+ * The shift that brings the plan back within reach, or null when it already is: a card shows by `MAP_REACH` in
+ * `room`, or cards continue on both sides of the view (a gap between cards, which panning may cross).
+ */
+export function outOfReach(layout: MapLayout, shown: readonly string[], t: Readonly<Transform>, room: { width: number; height: number }): MapPoint | null {
+  const width = layout.metrics.width * t.zoom, height = layout.metrics.height * t.zoom;
+  const reachX = Math.min(MAP_REACH, width, room.width), reachY = Math.min(MAP_REACH, height, room.height);
+  let shift: MapPoint | null = null, left = false, right = false, above = false, below = false;
+  for (const id of shown) {
+    const slot = layout.positions.get(id); if (!slot) continue;
+    const x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom;
+    const to: MapPoint = { x: Math.max(reachX - width - x, Math.min(0, room.width - reachX - x)), y: Math.max(reachY - height - y, Math.min(0, room.height - reachY - y)) };
+    // Rounding at the exact limit is not a loss of the card.
+    if (Math.abs(to.x) < .01 && Math.abs(to.y) < .01) return null;
+    if (!shift || Math.hypot(to.x, to.y) < Math.hypot(shift.x, shift.y)) shift = to;
+    if (Math.abs(to.y) < .01) { if (x + width / 2 < room.width / 2) left = true; else right = true; }
+    if (Math.abs(to.x) < .01) { if (y + height / 2 < room.height / 2) above = true; else below = true; }
+  }
+  return left && right || above && below ? null : shift;
+}
 /** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
 export const MAP_FADE = 36;
 /** CSS px a focus ring or selection outline extends past a card: 2 px outline plus 2 px offset, scaled by zoom. */
@@ -387,6 +409,22 @@ export class DependencyMapInteraction {
     if (old.x === transform.x && old.y === transform.y && old.zoom === transform.zoom) return;
     this.state = { ...this.state, transform }; this.sink({ type: 'viewport', transform: { ...transform } });
   }
+  /**
+   * A pan or zoom that would lose the plan stops with the nearest card still in view. A view that is already away
+   * from the shown cards (after a filter or a layout change) is never pulled back, only kept from moving further.
+   */
+  private reachable(next: Transform): Transform {
+    const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return next;
+    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = mapRoom(i.viewport, this.state.selected);
+    const lost = outOfReach(i.layout, shown, next, room);
+    if (!lost) return next;
+    const old = this.state.transform, before = outOfReach(i.layout, shown, old, room), far = Math.hypot(lost.x, lost.y);
+    const back = { ...next, x: next.x + lost.x, y: next.y + lost.y };
+    if (next.zoom !== old.zoom) return before ? next : back;
+    if (before) return far < Math.hypot(before.x, before.y) ? next : old;
+    // Leaving a wide gap sideways would jump to a card; stay put instead.
+    return far <= Math.hypot(next.x - old.x, next.y - old.y) + .01 ? back : old;
+  }
   private rove() {
     const ids = this.visible;
     this.state = { ...this.state, roving: this.state.selected && ids.includes(this.state.selected) ? this.state.selected : ids.includes(this.state.roving ?? '') ? this.state.roving : ids[0] ?? null };
@@ -490,9 +528,9 @@ export class DependencyMapInteraction {
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
       case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
-      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 })); break; }
+      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;
-      case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y }); break;
+      case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport(this.reachable({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y })); break;
       case 'pointer-down': {
         if (e.touch) {
           const drag = this.drag;
@@ -531,7 +569,7 @@ export class DependencyMapInteraction {
             t = zoomAt(t, zoom / t.zoom, { x: m1.x - drag.origin.x, y: m1.y - drag.origin.y });
           }
           drag.point = { ...a1 }; pinch.point = { ...b1 };
-          this.viewport(t);
+          this.viewport(this.reachable(t));
           break;
         }
         if (drag?.id !== e.pointerId) return false;

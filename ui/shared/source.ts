@@ -671,10 +671,11 @@ export type PlanHeadResult = { ok: true; envelope: EnvelopeView; plan: PlanView;
  * Review preflight: the FIRST page of /v1/plan only, validated envelope and plan metadata. Item and
  * contribution cursors are never followed: one bounded live read, not a detail or history download.
  * Task-row readers may opt into the validated intent overlay and its token on this same head.
+ * `mention`: address the plan by its composer citation, so an expired or removed citation is refused.
  */
-export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, retryBusy = true, relations = false): Promise<PlanHeadResult> {
+export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, retryBusy = true, relations = false, mention?: import('./session-context.ts').MentionItem): Promise<PlanHeadResult> {
   try {
-    const q = { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...(relations ? { planRelations: '1' } : {}) };
+    const q = { ...query(mention ? { mention: mention.code, citation: mention.token } : { source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...(relations ? { planRelations: '1' } : {}) };
     // Cleanup counting deliberately spends exactly one request per budgeted step.
     const first = parsePlanPage(await (retryBusy ? progressRead(host)(ROUTES.plan, q) : call(host, ROUTES.plan, q)));
     if (first.plan.sourceId !== plan.sourceId || first.plan.id !== plan.id) throw new ContractError('The progress service answered for another plan.');
