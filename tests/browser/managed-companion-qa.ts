@@ -63,6 +63,9 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
         }catch{}
       }return null;
     };
+    // The host fades views and dialogs in even with reduced motion; a picture taken halfway shows washed-out colours.
+    const settled=(label:string)=>wait(()=>evaluate(`!document.getAnimations().some(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))&&
+      [...document.querySelectorAll('iframe,[role="dialog"]')].filter(e=>e.checkVisibility({opacityProperty:true})).every(e=>{for(let p=e;p;p=p.parentElement)if(getComputedStyle(p).opacity!=='1')return false;return true;})`),Boolean,`${label} settled`);
     const guest=async<T=any>(surface:string,expression:string):Promise<T|null>=>{const context=await guestContext(surface);if(!context)return null;
       try{return await evaluate<T>(expression,context.id,context.sessionId);}
       catch(e){if(e instanceof Error&&e.message==='browser target gone')return null;throw e;}
@@ -144,7 +147,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await click(input);await send('Input.insertText',{text:extension});
       await click(`[...document.querySelectorAll('button')].findLast(e=>e.checkVisibility()&&/^(Install|Add|Install extension)$/.test(e.textContent.trim()))`);
       await wait(()=>evaluate('document.body.innerText'),v=>v.includes('Add a plugin to OpenCode')&&v.includes('Allow and enable'),'visible plugin disclosure');
-      await shot('approval');await click(text('Allow and enable'));
+      await settled('approval dialog');await shot('approval');await click(text('Allow and enable'));
       await wait(()=>evaluate('document.body.innerText'),v=>!v.includes('Allow and enable'),'approval accepted');await key('Escape');
     };
     const openRail=async()=>{
@@ -250,9 +253,9 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       }
       const shown=await wait(reading,matches,`${label} revision counts`);
       if(inTheme)await wait(()=>guest(surface,'document.documentElement.getAttribute("data-oc-theme")'),v=>v===inTheme,`${label} in the ${inTheme} theme`);
-      // The host fades a view in even with reduced motion; a picture taken halfway shows washed-out colours.
-      await wait(()=>evaluate(`!document.getAnimations().some(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime))&&
-        [...document.querySelectorAll('iframe')].filter(e=>e.checkVisibility({opacityProperty:true})).every(e=>{for(let p=e;p;p=p.parentElement)if(getComputedStyle(p).opacity!=='1')return false;return true;})`),Boolean,`${label} settled`);
+      // The host gives the Work Status frame its height after the content has asked for it; until then the picture is cut.
+      if(surface==='status')await wait(()=>guest(surface,'document.documentElement.scrollHeight<=innerHeight+1'),Boolean,`${label} frame as high as its content`);
+      await settled(label);
       await shot(picture);return shown;
     };
     const views=async(done:number,total:number,revision:number)=>{
