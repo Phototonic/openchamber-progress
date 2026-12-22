@@ -178,3 +178,45 @@ test(`an Updating paint does not rename the focused ${word} card`, () => {
   replace(secondUpdate, settled);
   assert.ok(card.getAttribute('aria-label')?.includes('. Done.'), 'a real change in a current picture replaces the old name');
 });
+
+test('the canvas clears on a background tap\'s click, and a tap whose click lands elsewhere presses nothing', () => {
+  const { exports, page, host, document } = harness();
+  const view = exports.createDependencyMapView();
+  const c = new interaction.DependencyMapInteraction(command => view.command(command));
+  const items: model.ItemView[] = [{ id: 'B', title: 'Write release notes', kind: 'task', status: 'working', dependencies: [] }];
+  const layout = new DependencyMapLayout().compute(graphItems(items), { width: 220, height: 100, columnGap: 70, rowGap: 25 }, 600);
+  c.identify('reading'); c.enter(false);
+  c.reconcile({ identity: 'reading', items, layout, working: ['B'], ready: [], viewport: { width: 600, height: 400 }, status: 'all' });
+  c.dispatch({ type: 'select', id: 'B' });
+  view.render(host, {
+    state: 'ready', current: true, frame: 'board', layout, facts: deriveDependencies(graphItems(items)), interaction: bindingOf(c),
+    picture: { detail: { plan: { key: 'plan', title: 'Release', lifecycle: 'active' }, detail: { items } }, graph: { revision: 1 } },
+    status: 'all', group: null, selected: 'B',
+  });
+  const canvas = host.hook('map-viewport')!, other = page.el('button');
+  let pressed = 0;
+  other.addEventListener('click', () => { pressed++; }); document.body.append(other);
+  const press = (pointerType: string, pointerId: number, target = canvas) => {
+    const at = { pointerId, pointerType, isPrimary: true, button: 0, clientX: 40, clientY: 40 };
+    target.fire('pointerdown', at); target.fire('pointerup', at);
+  };
+  const click = (target: FakeElement, pointerId: number, detail = 1) => target.fire('click', { pointerId, detail });
+  for (const [n, kind] of ['touch', 'pen', 'mouse'].entries()) {
+    c.dispatch({ type: 'select', id: 'B' });
+    press(kind, n + 1);
+    assert.equal(c.value.selected, 'B', `${kind}: the release alone changes nothing`);
+    click(canvas, n + 1);
+    assert.equal(c.value.selected, null, `${kind}: the click clears`);
+    // The page moved in between: this click belongs to the map, the next press and its click do not.
+    c.dispatch({ type: 'select', id: 'B' });
+    press(kind, n + 1);
+    const stray = click(other, n + 1);
+    assert.deepEqual([pressed, stray.defaultPrevented, c.value.selected], [n * 3, true, 'B']);
+    click(other, n + 1);
+    press(kind, n + 1); press(kind, n + 1, other);
+    click(other, n + 1);
+    press(kind, n + 1);
+    click(other, 0, 0);
+    assert.equal(pressed, n * 3 + 3, `${kind}: later and keyboard clicks still work`);
+  }
+});

@@ -302,16 +302,31 @@ try {
   check('board-pinch-out', (await transform('page')).zoom < after.zoom);
   await shot('map-selected', 'page');
   // A background tap clears the selection once.
-  // Clearing removes the inspector below the map. Tap from the top of the page: at its end the shorter page moves
-  // under the finger, and the browser's click then lands on whatever control is there.
-  await guest('page', `d.scrollingElement.scrollTop=0;return true`); await settle('page');
+  // Clearing removes the inspector below the map, so a page scrolled to its end gets shorter and moves under the
+  // finger. The browser's click still belongs to the map: it must not land on whatever control moves there.
+  await guest('page', `d.scrollingElement.scrollTop=d.scrollingElement.scrollHeight;w.__clicks=[];w.addEventListener('click',e=>w.__clicks.push(e.target.closest('[data-testid]')?.dataset.testid??e.target.tagName),true);return true`); await settle('page');
+  const tapScroll = await scrollTop('page');
   // A touch snaps to a button within its few-pixel radius, so the point needs 16 px of clear canvas all round.
-  const empty = await guest<[number, number] | null>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();const clear=(x,y)=>{const n=d.elementFromPoint(x,y);return !!n&&!!n.closest('${viewport}')&&!n.closest('button')};for(let y=v.top+20;y<v.bottom-20;y+=12)for(let x=v.left+20;x<v.right-20;x+=12){if(clear(x,y)&&[[-16,0],[16,0],[0,-16],[0,16]].every(([dx,dy])=>clear(x+dx,y+dy)))return [o.x+x,o.y+y]}return null`);
+  const emptyPoint = () => guest<[number, number] | null>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();const clear=(x,y)=>{const n=d.elementFromPoint(x,y);return !!n&&!!n.closest('${viewport}')&&!n.closest('button')};for(let y=v.top+20;y<v.bottom-20;y+=12)for(let x=v.left+20;x<v.right-20;x+=12){if(clear(x,y)&&[[-16,0],[16,0],[0,-16],[0,16]].every(([dx,dy])=>clear(x+dx,y+dy)))return [o.x+x,o.y+y]}return null`);
+  const empty = await emptyPoint();
   if (!empty) throw new Error('no empty canvas point');
   await tap(empty);
   await wait('page', `!d.querySelector('${inspector}')?.dataset.selected`, 'background tap cleared');
   check('board-background-tap-clears', true);
-  check('board-background-tap-presses-nothing-else', await guest('page', `return d.querySelector('${hook('needs-you-toggle')}').getAttribute('aria-expanded')==='false'`));
+  await wait('page', 'w.__clicks.length', 'the tap delivers its click');
+  await settle('page');
+  const pressed = await guest('page', `return {clicks:w.__clicks,onMap:w.__clicks.every(id=>['map-viewport','map-world'].includes(id)),inbox:d.querySelector('${hook('needs-you-toggle')}').getAttribute('aria-expanded'),scroll:d.scrollingElement.scrollTop}`);
+  check('board-background-tap-presses-nothing-else', pressed.clicks.length === 1 && pressed.onMap && pressed.inbox === 'false', { tapScroll, ...pressed });
+  check('board-background-tap-moved-the-page', pressed.scroll < tapScroll, { tapScroll, ...pressed });
+  // A long press clears only if the browser gives it a click, and the next tap elsewhere still works.
+  await guest('page', `d.querySelector('${hook('map-card-B')}').focus();return true`); await key('Enter');
+  await wait('page', `d.querySelector('${inspector}')?.dataset.selected==='B'`, 'B selected for the long press');
+  await settle('page');
+  const held = await emptyPoint(); if (!held) throw new Error('no empty canvas point for the long press');
+  await guest('page', 'w.__clicks=[];return true');
+  await touch('touchStart', [held]); await new Promise(r => setTimeout(r, 900)); await touch('touchEnd', []); await frames2();
+  const longPress = await guest<string[]>('page', 'return w.__clicks');
+  check('board-long-press-clears-only-with-a-click', await selected('page') === (longPress.length ? '' : 'B'), { longPress, now: await selected('page') });
   // Toolbar buttons are labelled tap alternatives to the gestures.
   const z = (await transform('page')).zoom;
   await tap(await need('page', hook('map-zoom-in')));
@@ -471,8 +486,22 @@ try {
   await mouse('mouseReleased', [bg[0] + 40, bg[1] + 20], 0); await frames2();
   const d2 = await transform('page');
   check('desktop-background-mouse-drag-pans', Math.abs(d2.x - d1.x - 40) < 2 && Math.abs(d2.y - d1.y - 20) < 2, { d1, d2 });
-  await guest('page', `d.querySelector('${hook('map-card-C')}').focus();return true`); await key('Enter');
-  await wait('page', `d.querySelector('${inspector}')?.dataset.selected==='C'`, 'keyboard select C');
+  const selectC = async () => {
+    await guest('page', `d.querySelector('${hook('map-card-C')}').focus();return true`); await key('Enter');
+    await wait('page', `d.querySelector('${inspector}')?.dataset.selected==='C'`, 'keyboard select C');
+  };
+  // A mouse or pen click on the background clears with its click, not with the release before it.
+  for (const pointerType of ['mouse', 'pen']) {
+    await selectC();
+    const at = await emptyPoint(); if (!at) throw new Error('no desktop click point');
+    await guest('page', `w.__order=[];const note=e=>{if(e.pointerType==='${pointerType}')w.__order.push([e.type,d.querySelector('${inspector}')?.dataset.selected??''])};for(const t of ['pointerup','click'])w.addEventListener(t,t==='click'?e=>note(e):e=>queueMicrotask(()=>note(e)),{capture:true,once:true});return true`);
+    for (const [type, buttons] of [['mouseMoved', 0], ['mousePressed', 1], ['mouseReleased', 0]] as const)
+      await c.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons, clickCount: 1, pointerType });
+    await frames2();
+    const order = await guest<string[][]>('page', `return w.__order`);
+    check(`desktop-${pointerType}-background-click-clears`, await selected('page') === '' && JSON.stringify(order) === '[["pointerup","C"],["click","C"]]', { order, now: await selected('page') });
+  }
+  await selectC();
   await key('ArrowLeft');
   check('desktop-keyboard-navigation', (await selected('page')) !== 'C' && await guest('page', `return d.activeElement?.dataset.task===d.querySelector('${inspector}').dataset.selected`));
   await shot('map-desktop', 'page');

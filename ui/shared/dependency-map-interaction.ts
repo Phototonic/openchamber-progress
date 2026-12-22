@@ -168,7 +168,11 @@ export type MapInteractionEvent =
    */
   | { type: 'pointer-down'; pointerId: number; point: MapPoint; background: boolean; primary: boolean; touch?: boolean; origin?: MapPoint }
   | { type: 'pointer-move'; pointerId: number; point: MapPoint }
-  | { type: 'pointer-end'; pointerId: number; point?: MapPoint; cancelled?: boolean };
+  | { type: 'pointer-end'; pointerId: number; point?: MapPoint; cancelled?: boolean }
+  /** Any new press in the frame, before its own pointer-down: an earlier tap can no longer own a click. */
+  | { type: 'press' }
+  /** A pointer's click. `background`: it reached the canvas background. Handled means: it must activate nothing else. */
+  | { type: 'click'; pointerId?: number; background: boolean };
 
 export function zoomAt(t: Readonly<Transform>, factor: number, point: MapPoint): Transform {
   if (!Number.isFinite(factor) || factor <= 0 || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return { ...t };
@@ -284,6 +288,8 @@ export class DependencyMapInteraction {
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
+  /** The pointer of a finished background tap whose click is still to come; that click clears the selection. */
+  private tap: number | null = null;
   private empty(generation: number): MapInteractionState { return { identity: null, transform: { x: 0, y: 0, zoom: 1 }, selected: null, roving: null, status: 'all', group: null, initialFramingDone: false, active: false, generation, dragging: null, pinching: null }; }
   get value(): MapInteractionState { return { ...this.state, transform: { ...this.state.transform } }; }
   get visible(): readonly string[] {
@@ -496,6 +502,7 @@ export class DependencyMapInteraction {
     return true;
   }
   private endDrag() {
+    this.tap = null;
     if (this.pinch) this.sink({ type: 'capture', pointerId: this.pinch.id, capture: false });
     if (this.drag?.captured) this.sink({ type: 'capture', pointerId: this.drag.id, capture: false });
     this.drag = this.pinch = null; this.state = { ...this.state, dragging: null, pinching: null };
@@ -592,8 +599,17 @@ export class DependencyMapInteraction {
         const moved = drag.moved || (e.point && Math.hypot(e.point.x - drag.start.x, e.point.y - drag.start.y) >= drag.slop);
         const clears = drag.clears;
         this.endDrag();
-        if (!e.cancelled && !moved && clears) this.clearSelection(true);
+        // Clearing can shorten the page, so it waits for the tap's click: until then nothing may move under the pointer.
+        this.tap = !e.cancelled && !moved && clears ? e.pointerId : null;
         break;
+      }
+      case 'press': this.tap = null; break;
+      case 'click': {
+        const tap = this.tap; this.tap = null;
+        if (tap === null) return false;
+        if (e.background) { this.clearSelection(true); return false; }
+        // Something else moved the page in between. Without a pointer id the click cannot be proven to be the tap's.
+        return e.pointerId === tap;
       }
       case 'key': {
         if (!e.canvas || e.modified || e.editable) return false;

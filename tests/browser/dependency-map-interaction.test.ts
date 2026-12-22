@@ -234,7 +234,8 @@ test('keys navigate from the actually focused card; its removal moves focus once
 test('background click and Escape clear once; drags and interrupted pointers retain selection', () => {
   const { c, commands } = setup();
   const down = (id: number) => c.dispatch({ type: 'pointer-down', pointerId: id, point: { x: 10, y: 10 }, primary: true, background: true });
-  const end = (id: number, x = 10, cancelled = false) => c.dispatch({ type: 'pointer-end', pointerId: id, point: { x, y: 10 }, cancelled });
+  /** A release and the click a browser may deliver after it, which is what clears. */
+  const end = (id: number, x = 10, cancelled = false) => { c.dispatch({ type: 'pointer-end', pointerId: id, point: { x, y: 10 }, cancelled }); c.dispatch({ type: 'click', pointerId: id, background: true }); };
   c.dispatch({ type: 'select', id: 'B' }); commands.length = 0;
   down(1); end(1, 12);
   assert.equal(c.value.selected, null);

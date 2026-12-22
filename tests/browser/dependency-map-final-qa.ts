@@ -159,6 +159,22 @@ export async function productionMapQa(d: Driver) {
       const released = await evaluate<number>(`(()=>{const mark=qa.preferenceReplies.length;qa.release('preference');return mark})()`);
       await preferenceSettled(released);
       check(`rail-choice:${label}:late-preference-cannot-override`, await guest('panel', `return !!${alpha}`));
+      // A stored choice that arrives while the picker is open leaves it alone, and applies once it is dismissed.
+      await evaluate(`qa.context('other');true`); await wait('panel', `!d.querySelector('${region}')&&!d.querySelector('${hook('plan-view')}')`, 'other session');
+      await evaluate(`qa.holdPreference=true;qa.context('M');true`);
+      await wait('panel', `qa.held.some(h=>h.tag==='preference')&&${planShown()}`, 'remembered plan with its stored choice held');
+      await click('panel', `${hook('plan-selector')} .oc-sdk-trigger`);
+      await wait('panel', `d.querySelector('.oc-sdk-popup [role=option]')`, 'picker open'); await key('End');
+      const popup = () => guest('panel', `const p=d.querySelector('.oc-sdk-popup'),a=d.activeElement;w.__popup??=p;return {same:!!p&&p===w.__popup,focus:!!a?.closest('.oc-sdk-popup'),input:p?.querySelector('input')?.value??null,active:p?.querySelector('[data-active],[data-highlighted],[aria-activedescendant]')?.textContent??a?.getAttribute('aria-activedescendant')??a?.textContent}`);
+      const beforeReply = await popup();
+      const late = await evaluate<number>(`(()=>{const mark=qa.preferenceReplies.length;qa.release('preference');return mark})()`);
+      await preferenceSettled(late); await new Promise(r => setTimeout(r, 700));
+      const afterReply = await popup();
+      check(`rail-choice:${label}:stored-choice-keeps-open-picker`, afterReply.same && afterReply.focus && JSON.stringify(afterReply) === JSON.stringify(beforeReply), undefined, { beforeReply, afterReply });
+      await key('Escape');
+      await wait('panel', `(()=>{const n=d.querySelector('article[data-reading]'),key=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]');return (n?.dataset.source??key[5])==='source-beta'})()`, 'stored choice applied after the picker closed');
+      check(`rail-choice:${label}:stored-choice-applies-after-close`, await guest('panel', `return !d.querySelector('.oc-sdk-popup')&&d.activeElement===d.querySelector('${hook('plan-selector')} .oc-sdk-trigger')`));
+      await pickRail();
     }
     check('rail-choice:no-guest-errors', d.pageErrors().length === 0, undefined, d.pageErrors());
     await photo('round-trip-list', 'panel');

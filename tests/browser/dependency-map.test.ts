@@ -172,6 +172,19 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     assert.equal(preferenceReads, beforeOrdinary + 1, 'ordinary opening of the same session restores normal preferences');
     preferences.shift()!('foreign/same-plan'); await tick();
     assert.equal(railSpec.actionPlan(vc).key, c.plan.key, 'stale or foreign saved keys cannot select an absent source');
+    // A stored choice that arrives while the picker is open waits for it to close; a manual choice retires it.
+    let invalidated = 0; vc.invalidate = () => { invalidated++; };
+    for (const manual of [false, true]) {
+      vc.session = { id: manual ? 'open-2' : 'open-1' }; railSpec.onContext(vc); paint();
+      const before = vc.ui.selected, count = invalidated, trigger = page.body.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger')!;
+      trigger.click(); assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+      preferences.shift()!(otherPlan.key); await tick();
+      assert.equal(vc.ui.selected, before, 'nothing repaints under the open picker'); assert.equal(invalidated, count + 1);
+      if (manual) choosePlan(c.plan.key);
+      trigger.click(); assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+      railSpec.prepareUi(vc); await tick();
+      assert.equal(vc.ui.selected, manual ? c.plan.key : otherPlan.key);
+    }
     records.push('actual-rail-action-saved-choice', 'actual-rail-action-to-ordinary-preference-restore', 'actual-rail-stale-foreign-choice-fallback');
     if (process.env.EVIDENCE) { mkdirSync(process.env.EVIDENCE, { recursive: true }); writeFileSync(`${process.env.EVIDENCE}/results.json`, JSON.stringify({ fixture: MAP_FIXTURE_VERSION, runtime: process.version, passed: true, checks: records, graphRequests: graphCalls(), detailRequests: routes.filter(p => p === '/v1/plan').length, note: 'Real disposable HTTP; semantic mismatch and HTTP faults explicitly injected. No rendered map or rail preference UI integration claimed.' }, null, 2) + '\n'); }
   } finally { map.dispose(); server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); f.cleanup(); }
