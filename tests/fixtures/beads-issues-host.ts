@@ -50,7 +50,7 @@ function inProject(project: string, command: string, ...args: string[]): string 
   assert.equal(result.status, 0, `${path.basename(command)} ${args[0]}`);
   return result.stdout;
 }
-const project = `${root}/project`, worktree = `${root}/worktree`, everyCase = `${root}/every-case`, plain = `${root}/plain`;
+const project = `${root}/project`, worktree = `${root}/offline-notes`, everyCase = `${root}/every-case`, plain = `${root}/plain`;
 const stores = [project, everyCase].map(folder => `${folder}/.beads`);
 
 /** The pictures' project, a linked worktree of it, a store with every case `bd` can make, and a folder without Beads. */
@@ -148,15 +148,21 @@ async function journey() {
     for (const theme of ['light', 'dark'] as const) {
       await ui.theme(theme);
       for (const surface of ['panel', 'page'] as const) if (await guestContext(surface)) await until(surface, `document.documentElement.getAttribute('data-oc-theme')===${literal(theme)}`, `${surface} in the ${theme} theme`);
-      await wait(() => evaluate('!document.getAnimations().some(a=>a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime))'), Boolean, 'the window has settled');
+      const still = '!document.getAnimations().some(a=>a.playState==="running"&&Number.isFinite(a.effect?.getComputedTiming().endTime))';
+      for (const surface of ['panel', 'page'] as const) if (await guestContext(surface)) await until(surface, still, `${surface} has settled`);
+      await wait(() => evaluate(`${still}&&!document.querySelector('[data-sonner-toast]')`), Boolean, 'the window has settled', 30_000);
       await ui.shot(`${name}-${theme}`);
     }
     await ui.theme('light');
   };
   const quiet = (what: string) => check(`${what}: every store keeps its bytes and no copy is left`, unchanged() && !copies()?.length);
 
-  for (const surface of ['panel', 'page'] as const) {
-    const where = surface === 'panel' ? 'side panel' : 'board';
+  // The board comes second, so its issues are what the change made during the first round has freed.
+  const rounds = [
+    { surface: 'panel', where: 'side panel', ready: 'Store changes made', chosen: 'Send saved changes', cause: 'Store changes made without a connection', finished: 'app-12' },
+    { surface: 'page', where: 'board', ready: 'Send in the order', chosen: 'Settle two changes', cause: 'Send in the order they were made', finished: 'app-15' },
+  ] as const;
+  for (const { surface, where, ready, chosen, cause, finished } of rounds) {
     stage = `${where}: epics`;
     if (surface === 'panel') await openRail(); else await openBoard();
     await openBeads(surface);
@@ -168,31 +174,29 @@ async function journey() {
     stage = `${where}: Map`;
     await openEpic(surface, 'app-10');
     check(`${where}: Map opens first, with the issues outside the epic`, await read<number>(surface, `document.querySelectorAll('.ap-map-card').length`) === 15);
-    check(`${where}: Map says what bd says`, /Ready/.test(await label(surface, 'Store changes made') ?? '') && /waiting/i.test(await label(surface, 'Send in the order') ?? ''));
+    check(`${where}: Map says what bd says`, /Ready/.test(await label(surface, ready) ?? '') && /waiting/i.test(await label(surface, chosen) ?? ''));
     await picture(`${surface}-map`);
 
     stage = `${where}: List and one issue`;
     await show(surface, 'list');
     check(`${where}: List has a group for each state`, (await words(surface, 'beads-group-ready')).length === 1 && (await words(surface, 'beads-group-waiting')).length === 1);
     await picture(`${surface}-list`);
-    await press(surface, `[data-testid="beads-row"][aria-label^="Send saved changes"]`);
+    await press(surface, `[data-testid="beads-row"][aria-label^="${chosen}"]`);
     await until(surface, `!!document.querySelector(${literal(hook('beads-details'))})`, 'details of the chosen issue');
-    check(`${where}: details name what is waited for`, (await words(surface, 'beads-waits')).join().includes('Store changes made without a connection'));
+    check(`${where}: details name what is waited for`, (await words(surface, 'beads-waits')).join().includes(cause));
     await picture(`${surface}-list-selected`);
     await show(surface, 'map');
-    check(`${where}: Map keeps the chosen issue`, await read<string>(surface, `document.querySelector('.ap-map-card[aria-current="true"]')?.getAttribute('aria-label')`).then(name => !!name?.startsWith('Send saved changes')));
+    check(`${where}: Map keeps the chosen issue`, await read<string>(surface, `document.querySelector('.ap-map-card[aria-current="true"]')?.getAttribute('aria-label')`).then(name => !!name?.startsWith(chosen)));
     await picture(`${surface}-map-selected`);
     quiet(where);
 
     // A person finishes an issue with their own `bd`; Refresh shows it and keeps the place.
     stage = `${where}: Refresh`;
-    const [finished, freed] = surface === 'panel' ? ['app-12', 'Send saved changes'] : ['app-15', 'Settle two changes'];
-    if (surface === 'page') await press(surface, `.ap-map-card[aria-label^="Settle two changes"]`);
     inProject(project, options.bd, 'close', finished);
     resting = stores.map(snapshot);
     await refresh(surface);
-    await until(surface, `/Ready/.test((${labelled(freed)})?.getAttribute('aria-label')??'')`, `${freed} is ready`);
-    check(`${where}: Refresh shows a change made with bd and keeps the chosen issue`, !!await read(surface, `(${labelled(freed)}).getAttribute('aria-current')==='true'`));
+    await until(surface, `/Ready/.test((${labelled(chosen)})?.getAttribute('aria-label')??'')`, `${chosen} is ready`);
+    check(`${where}: Refresh shows a change made with bd and keeps the chosen issue`, !!await read(surface, `(${labelled(chosen)}).getAttribute('aria-current')==='true'`));
     quiet(`${where} after a change`);
   }
 

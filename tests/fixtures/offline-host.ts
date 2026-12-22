@@ -75,7 +75,7 @@ export async function startOfflineHost(options: OfflineHostOptions, root: string
   };
   if (options.repository) {
     git(['init', '--quiet', '--bare', '--initial-branch=main', bare], root);
-    env.OPENCHAMBER_GIT_BINARY = writeGuestGitRemote(root, GIT_SOURCE, bare).binary;
+    env.OPENCHAMBER_GIT_BINARY = writeGuestGitRemote(root, GIT_SOURCE, bare, projects.map(entry => entry.path)).binary;
   }
 
   // The host reads its whole configuration from the environment of the process that loads it.
