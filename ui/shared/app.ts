@@ -57,7 +57,8 @@ import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { BEADS_CSS, BeadsReading } from './beads-shell.ts';
-import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
+import { PlanningTools } from './planning-tools.ts';
+import { incompleteZeroShown, listedFolder, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
 import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts';
@@ -436,6 +437,19 @@ export function startView<U>(spec: ViewSpec<U>) {
   }) : null;
   /** The Beads reading, beside it: read-only issues, retired with the frame's caches and never a source of task status. */
   const beads: BeadsReading | null = spec.surface !== 'status' ? new BeadsReading({ ...readingHooks, health: () => health as { readonly beadsIssues?: unknown } | null }) : null;
+  /** Which of the two the menus offer. The rail asks about its session's folder, the board about every folder the host lists. */
+  const planningTools: PlanningTools | null = spec.surface !== 'status' ? new PlanningTools({
+    storage: host.storage,
+    service: readingHooks.service,
+    health: () => health as { readonly planningTools?: unknown } | null,
+    context: () => {
+      const c = readingHooks.context();
+      const entry = spec.surface === 'panel' && c.workspace && c.directory !== null ? listedFolder(c.workspace, c.directory) : null;
+      return { account: c.account, folders: c.workspace && (spec.surface === 'panel' ? entry ? [entry.directory] : [] : c.workspace.map(folder => folder.directory)) };
+    },
+    changed: () => bump(),
+  }) : null;
+  if (document.visibilityState === 'hidden') planningTools?.hidden();
   /** Latest context wins: retire the read only when the list scope really changed. */
   function scopeMoved() {
     const key = scopeKey(currentScope());
@@ -501,6 +515,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (cleanup.running) { plan(REFRESH_MS); return; }
     cleanup.expireResult();
     language.refresh();
+    planningTools?.refresh();
     void deviceView?.refresh(ctx.features?.deviceStorage === true);
     const scope = currentScope();
     const key = scopeKey(scope);
@@ -947,6 +962,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       inbox: inboxPanel,
       openspec,
       beads,
+      planningTools,
       knowledge,
       workflows: workflows?.panel() ?? null,
     };
@@ -1004,6 +1020,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     // A change of account, session, worktree, store or the host's workspace list retires the OpenSpec and Beads readings before they paint.
     openspec?.observe();
     beads?.observe();
+    planningTools?.observe();
     spec.paint(root, vc);
     activity.endPaint();
     // The indicator is absent beside the stage board, a change and Beads issues, except for an incomplete zero; with the existing panels it is absent too.
@@ -1212,6 +1229,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
     ctx = next;
     language.ready(next.locale, next.features?.deviceStorage === true);
+    planningTools?.ready(next.features?.deviceStorage === true);
     void deviceView?.refresh(next.features?.deviceStorage === true);
     document.documentElement.lang = paintedLanguage ?? language.snapshot().language;
     // Ready is authoritative, not just a theme notification. Adopt both fields before
@@ -1264,6 +1282,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       delete html.dataset.apHidden;
       alignMotion(mount.firstElementChild);
       language.visible();
+      planningTools?.visible();
       if (ctx) refreshLabels(mount, paintedLanguage ?? language.snapshot().language);
       planLabels();
       digests?.visible();
@@ -1276,6 +1295,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       retireSetupSteps();
       setup.hidden();
       language.hidden();
+      planningTools?.hidden();
       cancellation?.retire();
       if (activity.retire()) { versions.ui++; schedule(); }
       html.dataset.apHidden = '';
@@ -1292,7 +1312,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
   // Focus return re-reads only the shared review checkpoint of an open digest (coalesced).
-  window.addEventListener('focus', () => { continuity.returnFocus(); language.refresh(); digests?.focus(); });
+  window.addEventListener('focus', () => { continuity.returnFocus(); language.refresh(); planningTools?.refresh(); digests?.focus(); });
   window.addEventListener('pagehide', () => {
     hold.dispose();
     disposed = true;
@@ -1306,6 +1326,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     incomplete.dispose();
     openspec?.dispose();
     beads?.dispose();
+    planningTools?.dispose();
     workflows?.dispose();
     inbox?.retire('dispose');
     spec.retire?.('dispose');

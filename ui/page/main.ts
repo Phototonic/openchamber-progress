@@ -10,7 +10,7 @@ import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, 
 import { planPane } from '../shared/plan-pane.ts';
 import { planPicker } from '../shared/plan-header.ts';
 import { peopleBlock } from '../shared/plan-links.ts';
-import { ProgressShell } from '../shared/progress-shell.ts';
+import { ProgressShell, ToolRows } from '../shared/progress-shell.ts';
 import { revealCurrentTask } from '../shared/task-rows.ts';
 import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
@@ -105,6 +105,8 @@ const say = (message: string) => announceSearch(--notices, message);
  * searching, Plans while browsing. Actions whose control leaves the paint hand focus to it once.
  */
 const regionHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="search-results-heading"], [data-testid="plan-list-heading"]');
+/** After a reading: its entry's menu, or the list's heading when the menu went with the last entry (Hide, or nothing uses the tool). */
+const backToList = (vc: ViewContext<Ui>) => vc.handoff({ to: 'plans-trigger', heading: regionHeading });
 const toRegion = (vc: ViewContext<Ui>, key: 'removed' | 'cleared' | 'updated' | 'resumed') => vc.handoff({ heading: regionHeading, notice: (_heading, locale = vc.env.locale) => copy(locale)[key] });
 
 /** Whether the controller still runs this frame identity's submitted search (cheap: no view). */
@@ -405,8 +407,8 @@ startView<Ui>({
     // The map belongs to the selected plan's reading; graph work runs only while Map is the shown tab.
     const mapPlan = read ? selectedPlan(vc) : null;
     // A plan opened from the OpenSpec reading is the board's selection when the list holds it.
-    vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => vc.handoff({ to: 'plans-trigger' }) });
-    vc.beads?.attach({ back: () => vc.handoff({ to: 'plans-trigger' }) });
+    vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => backToList(vc) });
+    vc.beads?.attach({ back: () => backToList(vc) });
     // While OpenSpec changes or Beads issues are shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
     // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
     const readingShown = otherReading(vc);
@@ -797,6 +799,7 @@ function selectionControl(vc: ViewContext<Ui>) {
  * submitted search must be refreshed; with nothing eligible it stays enabled and its panel says so.
  */
 let plansMenu: ReturnType<typeof moreMenu> | null = null;
+const toolRows = new ToolRows();
 function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const tidy = tidyCopy(vc.env.locale);
   const cleanup = vc.health?.planCleanup === 1 && !!vc.read;
@@ -826,19 +829,20 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
       openKnowledge(vc, project.startsWith('p:') ? project.slice(2) : null);
     }, { testId: 'board-project-plans', checked: active, description: entry.description, disabled: selection.mode && vc.cleanup.pending });
   }
-  // Last, a checked entry like Insights; with the entry advertised the menu exists even when nothing else is in it.
+  // Last, a checked entry like Insights; with an entry offered the menu exists even when nothing else is in it.
   for (const kind of ['openspec', 'beads'] as const) {
     const reading = vc[kind];
-    if (!reading?.available) continue;
+    if (!reading || !toolRows.offered(vc, kind, !!plansMenu?.isOpen())) continue;
     const text = reading.entryText(vc.env.locale);
     add(kind, text.entry, () => {
       if (reading.checked) { reading.close(); return; }
       closeReadings(vc);
-      reading.show(reading.defaultDirectory(vc.directory));
+      const start = reading.defaultDirectory(vc.directory);
+      reading.show(vc.planningTools?.startingFolder(kind, start) ?? start);
     }, { testId: `board-${kind}`, checked: reading.checked, description: text.hint });
   }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
-  const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
+  const options = { label: tidy.plansMenu, identity: 'plans', onClose: () => toolRows.closed(vc), items, onSelect: (id: string) => runs.get(id)?.() };
   plansMenu ??= moreMenu(options);
   plansMenu.setOptions(options);
   plansMenu.mount(parent);

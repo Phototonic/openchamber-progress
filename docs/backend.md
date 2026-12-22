@@ -772,8 +772,10 @@ The service can read the issues of the Beads store that belongs to a directory. 
 the rules for the store, the copy and the commands are in
 [the contract](contracts.md#beads-issue-reading-additive-v2-read-revision-1).
 
-**Nothing happens until a view asks.** `service/main.ts` always builds the parts below, but they look for
-no `.beads`, start no `bd` and make no folder before the first Beads request. A project without `.beads`
+**Nothing is read until a view asks.** `service/main.ts` always builds the parts below, but they start no
+`bd`, open nothing in `.beads` and make no folder before the first Beads request. Whether a folder has a `.beads` at
+all is asked separately, by `service/planning-tools.ts`, for the menus
+([Planning tools in use](contracts.md#planning-tools-in-use-additive-v2-read-revision-1)). A project without `.beads`
 costs that request one look and no process. The manifest must declare `bd` as long as the service can run
 it; `scripts/verify-package.ts` checks both.
 

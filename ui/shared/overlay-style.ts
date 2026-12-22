@@ -14,6 +14,7 @@ export const OVERLAY_CSS = `
 .ap-more-popup[data-align="start"]{right:auto;left:0}
 .ap-more .ap-actions-btn.ap-more-text{gap:6px;padding-inline:10px;font:inherit}
 .ap-more-trigger-text{white-space:nowrap}
+.ap-more-heading{margin:0;padding:8px 12px 2px;font-size:12px;font-weight:600;color:var(--oc-muted)}
 .ap-overlay{display:flex;flex-direction:column;min-width:0;min-height:0;box-sizing:border-box;background:var(--oc-elevated,var(--oc-bg));color:var(--oc-fg);border:1px solid var(--oc-border);border-radius:8px;overflow:hidden}
 .ap-dialog{max-height:min(70vh,34rem)}
 .ap-sheet{max-height:min(60vh,28rem);box-shadow:0 -4px 16px color-mix(in srgb,var(--oc-fg) 10%,transparent)}

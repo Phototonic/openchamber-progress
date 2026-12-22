@@ -18,6 +18,8 @@ import { quietAbout } from './notices.ts';
 import { planHeader, planLocation, planStatusLine, progressBlock, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
+import { PLANNING_TOOLS, type PlanningTool } from '../../shared/planning-tools.ts';
+import { planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
 
 export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec' | 'beads';
 /** The panels that hold a reading of their own beside the plan. */
@@ -31,8 +33,51 @@ function languageStatusOf<U>(vc: ViewContext<U>) {
   return vc.language.pending ? lm.saving : vc.language.writeError ? lm.saveFailed : vc.language.readError ? lm.readFailed : vc.language.saveStatus === 'saved' ? lm.saved : '';
 }
 
+/** The Settings rows, the same on the board's gear and in the rail's More. `runs` gets what the choices of a planning tool do. */
+function settingsRows<U>(vc: ViewContext<U>, runs: Map<string, () => void>): MoreMenuItem[] {
+  const t = shellCopy(vc.env.locale), language = resolveLanguage('auto', vc.env.locale), tools = vc.planningTools;
+  const items: MoreMenuItem[] = [{ id: 'language', label: t.language + ' ›' }];
+  const settable = tools ? PLANNING_TOOLS.filter(tool => vc[tool]?.available) : [];
+  if (tools && settable.length) {
+    const words = planningToolsCopy(language), rows: MoreMenuItem[] = [];
+    for (const tool of settable) {
+      const { value, supported, pending } = tools.choice(tool), name = vc[tool]!.entryText(language).entry;
+      if (rows.length) rows.push({ separator: true });
+      rows.push({ kind: 'heading', text: name });
+      for (const choice of TOOL_CHOICES) {
+        const id = `planning-${tool}-${choice}`;
+        rows.push({ id, label: words[choice], name: `${words[choice]}: ${name}`, checked: value === choice, radio: true, disabled: !supported || pending });
+        runs.set(id, () => tools.choose(tool, choice));
+      }
+    }
+    rows.push({ separator: true }, { kind: 'note', text: words.about });
+    if (!tools.choice(settable[0]!).supported) rows.push({ kind: 'note', text: words.unsupported });
+    const status = tools.status(language);
+    if (status) rows.push({ kind: 'status', text: status });
+    items.push({ id: 'planning-tools', label: words.title, items: rows });
+  }
+  return [...items, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }];
+}
+/**
+ * The planning tools' rows of one menu. A tool has its row when the service can read it and it is used here, always shown or
+ * open. While the menu is open no row comes or goes with a late answer: it would move the others from under a finger.
+ */
+export class ToolRows {
+  private readonly shown = new Map<PlanningTool, boolean>();
+  private late = false;
+  offered<U>(vc: ViewContext<U>, tool: PlanningTool, menuOpen: boolean): boolean {
+    const available = !!vc[tool]?.available, now = available && (vc.planningTools?.offered(tool, vc[tool]!.checked) ?? true), before = this.shown.get(tool);
+    if (menuOpen && available && before !== undefined && before !== now) { this.late = true; return before; }
+    this.shown.set(tool, now);
+    return now;
+  }
+  /** For the menu's `onClose`: paints the rows that waited. */
+  closed<U>(vc: ViewContext<U>): void { if (this.late) { this.late = false; vc.invalidate(); } }
+}
+
 /** One frame's plan header, Settings and More menus, and temporary panels. */
 export class ProgressShell {
+  private readonly toolRows = new ToolRows();
   private key = '';
   private panel: SurfacePanel | null = null;
   private closePanel: ((kind: SurfacePanel) => void) | undefined;
@@ -195,11 +240,11 @@ export class ProgressShell {
   }
   settingsButton<U>(vc: ViewContext<U>, openPanel?: (kind: SurfacePanel) => void) {
     const t = shellCopy(vc.env.locale), key = this.key;
-    const languageStatus = languageStatusOf(vc);
+    const languageStatus = languageStatusOf(vc), runs = new Map<string, () => void>();
     const options = {
       label: t.settings, settings: true, onOpen: () => this.menu?.close(),
-      items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }],
-      onSelect: (id: string) => { if (id === 'setup' || id === 'troubleshooting') this.open(vc, id, key, openPanel, 'settings'); },
+      items: settingsRows(vc, runs),
+      onSelect: (id: string) => { if (id === 'setup' || id === 'troubleshooting') this.open(vc, id, key, openPanel, 'settings'); else runs.get(id)?.(); },
       languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language,
     };
     const settings = this.settings ??= moreMenu(options);
@@ -255,15 +300,16 @@ export class ProgressShell {
       add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
     }
     // After Sessions and before the separator when a plan shows its rows; first, then a separator, when it does not.
-    if (openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openReading(vc, 'openspec', key), { description: openspec.entryText(vc.env.locale).hint });
-    if (beads) add('beads', beads.entryText(vc.env.locale).entry, () => this.openReading(vc, 'beads', key), { description: beads.entryText(vc.env.locale).hint });
+    const offers = (tool: PlanningTool) => rail && this.toolRows.offered(vc, tool, !!this.menu?.isOpen());
+    if (offers('openspec') && openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openReading(vc, 'openspec', key), { description: openspec.entryText(vc.env.locale).hint });
+    if (offers('beads') && beads) add('beads', beads.entryText(vc.env.locale).entry, () => this.openReading(vc, 'beads', key), { description: beads.entryText(vc.env.locale).hint });
     if (rail) {
       // The quiet choice and Settings belong to the rail's More, with or without a plan.
       separate();
       add('quiet-plan-filter', t.hideQuiet, () => { void vc.quiet.choose(!vc.quiet.hide); }, { checked: vc.quiet.hide, disabled: vc.quiet.saving, description: quietAbout(vc) });
       const panel = (kind: 'setup' | 'troubleshooting') => runs.set(kind, () => this.open(vc, kind, key, options.openPanel, 'more'));
       panel('setup'); panel('troubleshooting');
-      items.push({ id: 'settings', label: t.settings, items: [{ id: 'language', label: t.language + ' ›' }, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }] });
+      items.push({ id: 'settings', label: t.settings, items: settingsRows(vc, runs) });
     }
     if (cancellation?.eligible && !cancellation.confirmation) { if (rail) separate(); add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open); }
     const reviewKey = options.board && plan && vc.read && vc.ctx.features?.deviceStorage === true ? JSON.stringify([key, vc.read.storeId, vc.read.binding, vc.refreshSerial]) : null;
@@ -280,7 +326,7 @@ export class ProgressShell {
     const holder = testid(el('div', 'ap-actions-hold'), 'surface-more');
     if (plan || rail) {
       const languageStatus = rail ? languageStatusOf(vc) : '';
-      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
+      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onClose: () => this.toolRows.closed(vc), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
       const menu = this.menu ??= moreMenu(menuOptions);
       menu.setOptions(menuOptions);
       menu.mount(options.railActions ?? holder);
