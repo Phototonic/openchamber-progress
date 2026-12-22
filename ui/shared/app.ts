@@ -377,7 +377,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** The host can drop every subscription of the frame when its context changes. All of them start again here, and only here. */
   const restartHostReads = () => { live.restart(); knowledge?.restart(); workflows?.restart(); };
   /** The same for a new account, store or binding, which also ends what was read under the previous one. */
-  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); };
+  const resetHostReads = () => { live.restart(); knowledge?.reset(); workflows?.reset(); if (ctx) spec.hostReadsReset?.(context()); };
 
   const currentScope = () => pinnedPlan() || targetState() ? null : spec.scope({ session, directory }, ui);
   // The proxy cannot abort an already sent request. Retired reads must also stop
@@ -533,6 +533,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (!result.identity) {
         if (!failure || failure.kind !== result.failure.kind) versions.data++;
         failure = result.failure;
+        spec.readFailed?.(context());
         schedule(); plan(RETRY_MS);
         return;
       }
@@ -559,6 +560,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       if (cleanup.supportChanged(health)) versions.data++;
       if (failure?.kind !== 'setup-lost') versions.data++;
       failure = { kind: 'setup-lost', code: result.health.diagnostics.join(',') || 'not-ready', message: 'The progress service reports that it is not set up.' };
+      spec.readFailed?.(context());
       schedule();
       plan(RETRY_MS);
       return;
@@ -643,6 +645,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         }
         if (cleanup.supportChanged(result.health)) versions.data++;
       }
+      if (ctx) spec.readFailed?.(context());
     }
     if (item.kind === 'card') {
       if (!result.ok || result.health.ready) { await openCard(item, generation); return; }

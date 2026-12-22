@@ -213,6 +213,10 @@ export interface ViewSpec<U> {
   reconcilePaint?: (previous: HTMLElement, next: HTMLElement) => HTMLElement;
   /** Optional retry notification on the existing successful refresh cadence; no additional poller. */
   refreshed?: (vc: ViewContext<U>) => void;
+  /** A refresh failed. Unlike a paint, this never waits for an open popup or a text selection. */
+  readFailed?: (vc: ViewContext<U>) => void;
+  /** The account, store or binding changed: what was read under the previous one ends now, before the next read or paint. */
+  hostReadsReset?: (vc: ViewContext<U>) => void;
   quietChanged?: (vc: ViewContext<U>) => void;
   quietSamples?: (vc: ViewContext<U>) => Pick<PlanView, 'lifecycle' | 'reportedAt'>[];
   /** A surface with held previews can refuse an older projection after observing a newer pin. */
