@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
 import {
   arrowCue, arrowCuesEligible, arrowFlowCount, arrowMotionFallback, mapMotionPermitted, MAP_MOTION_LIMITS,
-  readinessNote,
-} from '../../ui/shared/dependency-map-view.ts';
+} from '../../ui/shared/dependency-map-drawing.ts';
+import { readinessNote } from '../../ui/shared/dependency-map-copy.ts';
 
 type Status = 'pending' | 'working' | 'blocked' | 'done' | 'skipped';
 const STATUSES: Status[] = ['pending', 'working', 'blocked', 'done', 'skipped'];

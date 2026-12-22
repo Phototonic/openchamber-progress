@@ -14,7 +14,7 @@ import { ChangeCardIds, changeMap, changeMapCards, mapViewStrings, prerequisiteL
 import { projectArtifacts } from '../../ui/shared/openspec.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { changeGraphItems } from '../../ui/shared/dependency-map-view.ts';
+import { changeGraphItems } from '../../ui/shared/dependency-map-change-frame.ts';
 import { GRAPH_LIMITS } from '../../shared/plan-graph.ts';
 import type { Artifact, ArtifactStatus, ChangeIdentity, ChangeReading, Completeness, TaskCounts } from '../../shared/openspec.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
@@ -262,7 +262,8 @@ test('Work Status links the Map slot without any map code', () => {
 const chromium = process.env.CHROMIUM_PATH;
 const ENTRY = `
 import { mapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
-import { createMapFrame, createDependencyMapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-view.ts', import.meta.url)))};
+import { createMapFrame } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-frame.ts', import.meta.url)))};
+import { createDependencyMapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-view.ts', import.meta.url)))};
 import { DependencyMapLayout } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-layout.ts', import.meta.url)))};
 import { MAP_VIEW_CSS } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
 // The production path: a surface's plan map frame registers the change map renderer.

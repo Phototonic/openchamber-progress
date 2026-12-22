@@ -3,7 +3,7 @@
 // The CSS height expression is evaluated here with the frame's numbers; rendered checks run in Chromium.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mapViewportHeight } from '../../ui/shared/dependency-map-view.ts';
+import { mapViewportHeight } from '../../ui/shared/dependency-map-canvas.ts';
 
 /** Evaluates a min/max/clamp length expression for a frame `h` px tall and the given custom properties. */
 function cssLength(expression: string, h: number, vars: Record<string, number>) {

@@ -7,14 +7,13 @@ import { seedMapAttribution } from '../fixtures/dependency-map-attribution.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { readDetail, readPlanGraph, type ServiceHost } from '../../ui/shared/source.ts';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
-import { mapAttribution, type MapAttributionInput, type MapTaskAttribution } from '../../ui/shared/dependency-map-attribution.ts';
+import { attributionCopy, mapAttribution, type MapAttributionInput, type MapTaskAttribution } from '../../ui/shared/dependency-map-attribution.ts';
 import { runClaim } from '../../ui/shared/census-view.ts';
 import { censusFor, planFacts } from '../../ui/shared/census.ts';
 import { EMPTY_LIVE, sessionLabel, type SessionLabel } from '../../ui/shared/live.ts';
 import { ExecutionBaselines, rosterFor } from '../../ui/shared/subagents.ts';
 import { RunsController, type RunsPanel } from '../../ui/shared/runs.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { attributionCopy } from '../../ui/shared/dependency-map-view.ts';
 
 test('Russian map attribution preserves unavailable versus unassigned', () => {
   const c = attributionCopy(undefined, true, 1, id => id, 'ru');

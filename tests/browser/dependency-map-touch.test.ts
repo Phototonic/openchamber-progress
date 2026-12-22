@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DependencyMapInteraction, MAP_TOUCH, MAP_ZOOM, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
-import { mapCoarsePointer } from '../../ui/shared/dependency-map-view.ts';
+import { mapCoarsePointer } from '../../ui/shared/dependency-map-canvas.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { graphItems } from '../../shared/plan-graph.ts';
