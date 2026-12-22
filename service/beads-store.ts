@@ -338,9 +338,11 @@ export function createBeadsStores(options: BeadsStoresOptions = {}): BeadsStores
   const P = pathOf(d.flavor);
   const spelled = (value: string): string => d.flavor === 'win32' ? value.toLowerCase() : value;
 
-  async function find(request: BeadsStoreRequest): Promise<BeadsStoreSearch> {
+  /** One look at the way to the store and at its small files. */
+  interface Seen { id: BeadsStoreId; location: BeadsLocation; folders: readonly string[]; beads: string; beadsStat: DialectStat; keys: readonly string[] }
+  async function look(request: BeadsStoreRequest): Promise<{ state: 'ready'; seen: Seen } | Exclude<BeadsStoreSearch, { state: 'ready' }>> {
     if (!isSupportedDirectory(request.directory, d.flavor)) return { state: 'invalid' };
-    const listed = [...request.listed ?? []];
+    const listed = request.listed ?? [];
     try {
       let directory: string | null;
       try { directory = localCanonical(d.flavor, await d.realpath(request.directory)); }
@@ -361,31 +363,44 @@ export function createBeadsStores(options: BeadsStoresOptions = {}): BeadsStores
         projectId: metadata.projectId, database,
       };
       const keys = [...chosen.keys, metadata.key];
-      const matches = (other: BeadsStoreId): boolean => sameToken(id.token, other.token) && id.projectId === other.projectId && id.database === other.database;
-      const contents = (): Promise<BeadsContents> => listContents(d, beads, beadsStat, database, keys);
-      return { state: 'ready', store: {
-        id, location, matches, contents,
-        folders: [...new Set([directory, ...(main === null ? [] : [main]), P.dirname(beads)])],
-        async stillCurrent() {
-          const again = await find({ directory: request.directory, listed });
-          return again.state === 'ready' && again.store.matches(id);
-        },
-        async mark() {
-          let last: BeadsStoreReason = 'store-changing';
-          for (let n = 0; n < BEADS_LIMITS.copyAttempts; n++) {
-            const seen = await contents();
-            if (seen.state === 'listed') return { ok: true, mark: seen.mark };
-            if (seen.state !== 'changed') return { ok: false, reason: seen.state === 'conflict' ? 'conflict' : seen.reason };
-            last = seen.otherwise;
-            if (n + 1 < BEADS_LIMITS.copyAttempts) await new Promise<void>(resolve => setTimeout(resolve, BEADS_SETTLE_MS * (n + 1)));
-          }
-          return { ok: false, reason: last };
-        },
-        open: file => openFile(d, beads, database, file),
-      } };
+      return { state: 'ready', seen: { id, location, beads, beadsStat, keys, folders: [...new Set([directory, ...(main === null ? [] : [main]), P.dirname(beads)])] } };
     } catch (error) {
       return { state: 'refused', reason: error instanceof Refused ? error.reason : 'beads-folder-unusable' };
     }
+  }
+
+  async function find(request: BeadsStoreRequest): Promise<BeadsStoreSearch> {
+    const own: BeadsStoreRequest = { directory: request.directory, listed: [...request.listed ?? []] };
+    const first = await look(own);
+    if (first.state !== 'ready') return first;
+    const { id, location, folders } = first.seen;
+    const matches = (other: BeadsStoreId): boolean => sameToken(id.token, other.token) && id.projectId === other.projectId && id.database === other.database;
+    // The metadata and the redirect are part of the mark, so they are read again each time, by the same rules.
+    const contents = async (): Promise<BeadsContents> => {
+      const again = await look(own);
+      if (again.state === 'refused') return again;
+      if (again.state !== 'ready' || !matches(again.seen.id)) return { state: 'conflict' };
+      return listContents(d, again.seen.beads, again.seen.beadsStat, id.database, again.seen.keys);
+    };
+    return { state: 'ready', store: {
+      id, location, folders, matches, contents,
+      async stillCurrent() {
+        const again = await look(own);
+        return again.state === 'ready' && matches(again.seen.id);
+      },
+      async mark() {
+        let last: BeadsStoreReason = 'store-changing';
+        for (let n = 0; n < BEADS_LIMITS.copyAttempts; n++) {
+          const seen = await contents();
+          if (seen.state === 'listed') return { ok: true, mark: seen.mark };
+          if (seen.state !== 'changed') return { ok: false, reason: seen.state === 'conflict' ? 'conflict' : seen.reason };
+          last = seen.otherwise;
+          if (n + 1 < BEADS_LIMITS.copyAttempts) await new Promise<void>(resolve => setTimeout(resolve, BEADS_SETTLE_MS * (n + 1)));
+        }
+        return { ok: false, reason: last };
+      },
+      open: file => openFile(d, first.seen.beads, id.database, file),
+    } };
   }
 
   return { find };
