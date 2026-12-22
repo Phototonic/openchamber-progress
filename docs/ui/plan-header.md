@@ -7,7 +7,16 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 - The title appears once: in the chooser, or as text when there is one plan. A long title is shortened visually and keeps its full text. `plan-title` stays as a focus target. The rail chooser's name includes the position.
 - The DOM order is state word, count, linked-work chips, so the label is read just before the count. The whole-plan count is the header's only fraction; there is no counts line under the bar.
 - The meta line holds location (board), a quiet or stale age, a closed plan's reported span and source warnings. Only an active plan with a report older than one hour shows an age. Items wrap whole. Separators are decoration and never start or end a line or enter a control's name.
+- **From plan: …** is the last item (see [below](#from-plan)).
 - The header keeps its height while detail loads; a failed read releases the reserved line.
+
+## From plan
+
+When you start a session from an OpenChamber plan (**Implement** or **Improve**), OpenChamber stores that session on the plan. The rail names these plans for the selected session, the board for the selected plan's main session. The rail also shows the line without a reported plan. Choosing a title opens the plan in OpenChamber's Project knowledge, which takes the place of the rail.
+
+- OpenChamber keeps only the **last** session of a plan and does not check it. An older session loses its line, and several plans can name one session: all are reachable, two at first when there are more than three. The line proves nothing about tasks, and nothing is derived from it.
+- Without a match, or without a readable list, there is no line and no message.
+- The board shows it only for the verified source. A plan opens only in the project OpenChamber currently shows; otherwise the reason is **Open a session in that project first.** A deleted plan says so.
 
 ## Plan status word
 

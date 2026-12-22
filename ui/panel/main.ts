@@ -27,6 +27,7 @@ import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView 
 import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 
 const messages = {
@@ -85,8 +86,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
   vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  const origin = vc.session ? sessionPlanLink(vc, vc.session.id, sessionProject(vc)) : null;
+  // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
+  if (origin && !plan) (notice ?? bar).after(origin);
   return shell.paint(root, vc, plan, {
-    railActions: chooser,
+    railActions: chooser, origin: plan ? origin : null,
     openPanel: kind => {
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
@@ -288,6 +292,7 @@ startView<Ui>({
     const own = session ? planProject(session.id, directory ?? '', live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(read.plans, live, directory)])];
   },
+  wantKnowledge: vc => vc.read && !vc.mentionReading && !vc.progressContext ? sessionProject(vc) : null,
   wantDetails: (vc) => { const p = current(vc); return p ? [p] : []; },
   // Task reading belongs to the selected session's view of the plan: another session (even of the
   // same plan) or plan starts at Show all again; nothing about it is stored.
@@ -493,6 +498,9 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   }
   return line;
 }
+
+/** The project of the selected session, whose OpenChamber plans may name it. */
+const sessionProject = (vc: ViewContext<Ui>) => vc.session ? vc.knowledge!.projectOf(vc.session.id, vc.directory ?? '', vc.live) : null;
 
 const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
   plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now));

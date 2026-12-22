@@ -76,6 +76,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'reporting-health', file: 'reporting-health-qa.ts', build: 'service', seconds: 20, timeout: 120 },
   { id: 'return-summary-view', file: 'return-summary-view-qa.ts', seconds: 2, timeout: 90 },
   { id: 'session-context', file: 'session-context-qa.ts', build: 'guests', seconds: 22, timeout: 120 },
+  { id: 'session-plan-link', file: 'session-plan-link-qa.ts', args: SOURCE, seconds: 15, timeout: 120 },
   { id: 'setup-needed-action', file: 'setup-needed-action-qa.ts', args: SOURCE, build: 'service', seconds: 21, timeout: 120 },
   { id: 'single-row-map', file: 'single-row-map-qa.ts', env: { MAP_ROW_ARTIFACTS: '{artifacts}' }, build: 'guests', seconds: 15, timeout: 90 },
   { id: 'status-picker', file: 'status-picker-qa.ts', build: 'guests', seconds: 48, timeout: 120 },

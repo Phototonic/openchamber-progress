@@ -2,6 +2,7 @@ import { restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
 import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
+import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';
@@ -347,6 +348,7 @@ startView<Ui>({
     const own = p && trusted(p, vc.env) ? planProject(p.ownerSessionId, p.directory, live) : undefined;
     return [...new Set([...(own ? [own.id] : []), ...projectsFor(vc.read.plans, live, vc.directory, vc.env.boundSource)])];
   },
+  wantKnowledge: vc => planOrigin(vc, selectedPlan(vc)),
   wantDetails: (vc) => {
     if (isSearching(vc)) { const request = search.selectedPlan(); return request && request.key === vc.ui.selected ? [request] : []; }
     // The selected plan's header/legend uses complete detail in all four views, including when
@@ -1087,10 +1089,16 @@ function boardChooser(vc: ViewContext<Ui>, plan: PlanView, listed: PlanView[]) {
   return picker;
 }
 
+/** The project of the selected plan's main session, while that session is known to be this OpenCode's own. */
+function planOrigin(vc: ViewContext<Ui>, plan: PlanView | null) {
+  return plan && vc.read && trusted(plan, vc.env) ? vc.knowledge!.projectOf(plan.ownerSessionId, plan.directory, vc.live) : null;
+}
+
 function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) {
   const t = copy(vc.env.locale);
   return shell.paint(root, vc, plan, {
     board: true, scope: readingScope(vc), picker: null, archived: vc.ui.archived,
+    origin: plan ? sessionPlanLink(vc, plan.ownerSessionId, planOrigin(vc, plan)) : null,
     // While searching, the list is not re-read: only the selection's freshness row is current.
     ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },

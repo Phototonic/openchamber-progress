@@ -1,0 +1,114 @@
+// One frame's hold on OpenChamber's own plans and to-dos: the one project it follows, read to the end.
+// A project ID names a folder path. It stays in memory here and is only handed back to the host.
+import type { HostClient } from '@openchamber/sdk';
+import { HOST_READ_LIMITS, listKnowledge, openKnowledgePlan, watchKnowledge, type HostReading, type KnowledgeData, type KnowledgePlan, type OpenResult } from './host-reads.ts';
+import { planProject, type LiveSnapshot } from './live.ts';
+
+type KnowledgeHost = Pick<HostClient, 'onKnowledge' | 'listProjects' | 'listKnowledge' | 'openKnowledgePlan'>;
+export type KnowledgeReading = HostReading<KnowledgeData>;
+
+/** The subscription carries the first page only. */
+const long = (d: KnowledgeData) => Math.max(d.plansTotal, d.todosTotal) > HOST_READ_LIMITS.knowledgePage;
+
+/**
+ * Follows one project at a time. A project of one page is current through its subscription. A longer one is read again
+ * page by page after each change, at most once per refresh of the frame (`poll`), because every page makes the host
+ * read the whole project.
+ */
+export class ProjectKnowledge {
+  private host: KnowledgeHost;
+  private changed: () => void;
+  private watch;
+  private id: string | null = null;
+  /** The last full read of a longer project, and the subscription's page that asked for the next one. */
+  private full: KnowledgeReading | null = null;
+  private page: KnowledgeData | null = null;
+  private due = false;
+  /** The full read in flight; a new project retires it. */
+  private read: object | null = null;
+  /** The host said that this project is gone, and its list has shown that since. */
+  private absent = false;
+  private last: { session: string; project: string } | null = null;
+
+  constructor(host: KnowledgeHost, changed: () => void) {
+    this.host = host; this.changed = changed;
+    this.watch = watchKnowledge(host, () => this.moved());
+  }
+
+  /** The project on screen, or null for none. `live` shows when a removed project is listed again. */
+  follow(id: string | null, live: LiveSnapshot) {
+    // The project list is on its way back after a restart: nothing says yet that the project is no longer on screen.
+    if (id === null && (live.projectsState === 'off' || live.projectsState === 'loading')) return;
+    if (id !== this.id) {
+      this.id = id; this.absent = false; this.drop();
+      this.watch.follow(id);
+    } else if (id !== null && this.watch.current.status === 'missing' && live.projectsState === 'ready') {
+      if (!live.projects.some(p => p.id === id)) this.absent = true;
+      else if (this.absent) { this.absent = false; this.watch.restart(); }
+    }
+  }
+
+  /** What is known of this project; nothing of any other. */
+  of(id: string | null): KnowledgeReading {
+    if (id === null) return { status: 'off', data: null };
+    if (id !== this.id) return { status: 'loading', data: null };
+    const now = this.watch.current;
+    if (!now.data || !long(now.data)) return now;
+    if (!this.full) return { status: 'loading', data: null };
+    // Without a full read the first page still stands, and its totals say that it is incomplete.
+    return { status: now.status === 'ready' ? this.full.status : now.status, data: this.full.data ?? now.data };
+  }
+
+  /**
+   * The project a session belongs to. The host's lists start again on every change of session, so until they are back a
+   * session keeps the project it had.
+   */
+  projectOf(session: string, directory: string, live: LiveSnapshot): string | null {
+    const project = planProject(session, directory, live);
+    if (project) { this.last = { session, project: project.id }; return project.id; }
+    const last = this.last;
+    if (last?.session !== session || live.projectsState === 'ready' && !live.projects.some(p => p.id === last.project)) return null;
+    return last.project;
+  }
+
+  open(projectId: string, planId: string): Promise<OpenResult> { return openKnowledgePlan(this.host, projectId, planId); }
+
+  /** The host can drop subscriptions when the frame's context changes: call it wherever `LiveWorkspace.restart` is called. */
+  restart() { this.watch.restart(); }
+  /** On the frame's own refresh: reads a longer project that has changed since. */
+  poll() { if (this.due) this.readAll(); }
+  dispose() { this.id = null; this.drop(); this.watch.dispose(); }
+
+  private drop() { this.full = null; this.page = null; this.due = false; this.read = null; }
+
+  private moved() {
+    const now = this.watch.current;
+    if (!now.data) this.drop();
+    else if (now.status === 'ready' && now.data !== this.page) {
+      if (long(now.data)) {
+        this.page = now.data; this.due = true;
+        if (!this.full) this.readAll();
+      } else { this.drop(); this.page = now.data; }
+    }
+    this.changed();
+  }
+
+  private readAll() {
+    const id = this.id;
+    if (this.read || id === null) return;
+    const read = this.read = {};
+    this.due = false;
+    void listKnowledge(this.host, id, () => this.read === read).then(result => {
+      if (this.read !== read) return;
+      this.read = null;
+      // Not answered in full: asked again on the next refresh.
+      if (result?.status !== 'ready') this.due = true;
+      this.full = result?.status === 'ready' ? result : { status: 'failed', data: this.full?.data ?? null };
+      this.changed();
+    });
+  }
+}
+
+/** Every plan whose last session is this one. The host does not check the link, and it proves nothing about tasks. */
+export const plansOfSession = (reading: KnowledgeReading, session: string): KnowledgePlan[] =>
+  reading.data?.plans.filter(p => p.sessionId === session) ?? [];

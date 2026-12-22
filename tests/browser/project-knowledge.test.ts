@@ -1,0 +1,107 @@
+// One frame's hold on OpenChamber's own plans (ui/shared/project-knowledge.ts) and the "From plan" wording.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ProjectKnowledge, plansOfSession } from '../../ui/shared/project-knowledge.ts';
+import { planOpenProblem } from '../../ui/shared/session-plan-link.ts';
+import { EMPTY_LIVE, type LiveSnapshot } from '../../ui/shared/live.ts';
+
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+const A = 'path_synthetic_a', B = 'path_synthetic_b';
+const plan = (id: string, sessionId: string | null = null) => ({ id, title: `Plan ${id}`, source: 'personal', createdAt: 1, progress: null, sessionId });
+const live = (ids: string[], over: Partial<LiveSnapshot> = {}): LiveSnapshot => ({ ...EMPTY_LIVE, projectsState: 'ready', projects: ids.map(id => ({ id, name: id, directory: `/work/${id}` })) as any, ...over });
+
+function fakeHost(plans: Record<string, object[]>) {
+  const h = {
+    plans, lists: [] as { id: string; offset: number }[], subs: [] as { id: string; push: (s: any) => void; open: boolean }[],
+    hold: null as Promise<void> | null, fail: false,
+    page(id: string, offset = 0) {
+      const all = h.plans[id] ?? [], shown = all.slice(offset, offset + 200);
+      return { kind: 'knowledge', projectId: id, state: 'ready', plansTotal: all.length, todosTotal: 0, complete: offset + shown.length >= all.length, plans: shown, todos: [] };
+    },
+    push(id: string) { for (const s of h.subs) if (s.open && s.id === id) s.push(h.page(id)); },
+  };
+  const host = {
+    onKnowledge: async (id: string, push: (s: any) => void) => { const sub = { id, push, open: true }; h.subs.push(sub); queueMicrotask(() => { if (sub.open) push(h.page(id)); }); return () => { sub.open = false; }; },
+    listKnowledge: async (id: string, o: any = {}) => { const offset = o.plansOffset ?? 0; h.lists.push({ id, offset }); await h.hold; if (h.fail) throw Object.assign(new Error('x'), { code: 'TIMEOUT' }); return h.page(id, offset); },
+    listProjects: async () => ({ state: 'ready', projects: Object.keys(h.plans).map(id => ({ id })) }),
+    openKnowledgePlan: async () => {},
+  } as any;
+  return Object.assign(h, { host });
+}
+const many = (n: number, last: string) => Array.from({ length: n }, (_, i) => plan(`p${i}`, i === n - 1 ? last : null));
+
+test('a session link names every plan that points at it and nothing of another project', async () => {
+  const h = fakeHost({ [A]: [plan('a', 'ses_1'), plan('b'), plan('c', 'ses_1')], [B]: [plan('d', 'ses_1')] });
+  let changes = 0; const k = new ProjectKnowledge(h.host, () => { changes++; });
+  k.follow(A, live([A, B])); assert.deepEqual(k.of(A), { status: 'loading', data: null }); await flush();
+  assert.ok(changes > 0);
+  assert.deepEqual(plansOfSession(k.of(A), 'ses_1').map(p => p.id), ['a', 'c']);
+  assert.deepEqual(plansOfSession(k.of(A), 'ses_2'), []);
+  assert.deepEqual(k.of(B), { status: 'loading', data: null });
+  k.follow(B, live([A, B])); assert.equal(k.of(A).data, null, 'the previous project is gone at once');
+  h.subs[0]!.push(h.page(A)); assert.equal(k.of(B).data, null);
+  await flush(); assert.deepEqual(plansOfSession(k.of(B), 'ses_1').map(p => p.id), ['d']);
+  k.dispose(); await flush(); assert.deepEqual(h.subs.map(s => s.open), [false, false]);
+});
+
+test('a longer project is read to its last page, again only on a refresh after a change, and a late page of the previous one is dropped', async () => {
+  const h = fakeHost({ [A]: many(450, 'ses_1'), [B]: [plan('b', 'ses_1')] });
+  const k = new ProjectKnowledge(h.host, () => {});
+  let release!: () => void; h.hold = new Promise(r => { release = r; });
+  k.follow(A, live([A, B])); await flush();
+  assert.deepEqual(k.of(A), { status: 'loading', data: null }, 'no conclusion before the last page');
+  release(); await flush();
+  assert.deepEqual(plansOfSession(k.of(A), 'ses_1').map(p => p.id), ['p449']);
+  assert.equal(k.of(A).data!.coverage, 'unproven');
+  assert.deepEqual(h.lists.map(l => l.offset), [0, 200, 400]);
+  k.poll(); await flush(); assert.equal(h.lists.length, 3, 'nothing changed');
+  h.push(A); h.push(A); await flush(); assert.equal(h.lists.length, 3, 'a change alone reads nothing');
+  k.poll(); k.poll(); await flush(); assert.equal(h.lists.length, 6);
+  h.push(A); h.fail = true; k.poll(); await flush();
+  assert.equal(k.of(A).status, 'failed'); assert.equal(k.of(A).data!.plans.length, 450, 'the last full read stays, as not current');
+  h.fail = false; k.poll(); await flush(); assert.equal(k.of(A).status, 'ready', 'asked again on the next refresh');
+  h.hold = new Promise(r => { release = r; }); h.push(A); k.poll(); await flush();
+  k.follow(B, live([A, B])); release(); await flush();
+  assert.deepEqual(k.of(B).data!.plans.map(p => p.id), ['b']);
+});
+
+test('without a full read the first page stands and says that it is incomplete', async () => {
+  const h = fakeHost({ [A]: many(201, 'ses_1') }); h.fail = true;
+  const k = new ProjectKnowledge(h.host, () => {});
+  k.follow(A, live([A])); await flush();
+  assert.equal(k.of(A).status, 'failed'); assert.equal(k.of(A).data!.plans.length, 200); assert.equal(k.of(A).data!.coverage, 'partial');
+});
+
+test('a restart of the project list keeps the session’s project and subscription; a removed project ends both', async () => {
+  const h = fakeHost({ [A]: [plan('a', 'ses_1')] }), k = new ProjectKnowledge(h.host, () => {});
+  const known = live([A]), back = live([], { projectsState: 'loading' });
+  assert.equal(k.projectOf('ses_1', `/work/${A}`, known), A);
+  k.follow(A, known); await flush();
+  assert.equal(k.projectOf('ses_1', `/work/${A}`, back), A, 'the same session, while the list is on its way');
+  assert.equal(k.projectOf('ses_2', `/work/${A}`, back), null, 'another session is not guessed');
+  k.follow(null, back); assert.equal(h.subs[0]!.open, true);
+  assert.equal(k.projectOf('ses_1', `/work/${A}`, live([])), null);
+  k.follow(null, live([])); await flush(); assert.equal(h.subs[0]!.open, false);
+});
+
+test('a missing project is asked for again once it was off the list and is back, not while it is merely still listed', async () => {
+  const h = fakeHost({ [A]: [plan('a')] }), k = new ProjectKnowledge(h.host, () => {});
+  const subscribe = h.host.onKnowledge;
+  h.host.onKnowledge = async (id: string) => { h.subs.push({ id, push() {}, open: false }); throw Object.assign(new Error('x'), { code: 'NOT_FOUND' }); };
+  k.follow(A, live([A])); await flush(); assert.equal(k.of(A).status, 'missing');
+  k.follow(A, live([A])); await flush(); assert.equal(h.subs.length, 1);
+  k.follow(A, live([B])); h.host.onKnowledge = subscribe;
+  k.follow(A, live([A])); await flush();
+  assert.equal(k.of(A).status, 'ready');
+});
+
+test('a refused opening gives one short reason in each language', () => {
+  assert.equal(planOpenProblem('refused', false, 'en'), 'Open a session in that project first.');
+  assert.equal(planOpenProblem('no-chat', true, 'en'), 'Open a session in that project first.');
+  assert.equal(planOpenProblem('refused', true, 'en'), 'OpenChamber didn’t open the plan.');
+  assert.equal(planOpenProblem('missing', true, 'en'), 'That plan no longer exists.');
+  for (const locale of ['ru', 'zh-CN'] as const) {
+    const said = (['refused', 'missing', 'failed'] as const).map(r => planOpenProblem(r, r !== 'refused', locale));
+    assert.equal(new Set(said).size, 3); assert.ok(said.every(s => !/^[\x00-\x7f]*$/.test(s)));
+  }
+});
