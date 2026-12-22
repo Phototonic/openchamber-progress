@@ -26,8 +26,10 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   for (const folder of [home, project, state, neutral]) mkdirSync(folder, { recursive: true, mode: 0o700 });
   const bd = (args: readonly string[], cwd: string, environment: Record<string, string>) => new Promise<string>((resolve, reject) => {
     execFile(command, [...args], { cwd, env: { ...userIn(home), ...BEADS_ENVIRONMENT, ...environment }, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => error ? reject(new Error(`bd ${args[0]} failed: ${stderr.length} bytes of error output`)) : resolve(stdout));
+      (error, stdout, stderr) => error ? reject(new Error(`bd ${args.join(' ')} failed (${stage}): ${stderr.slice(-4000)}`)) : resolve(stdout));
   });
+  /** Named in a failure. The stores are synthetic, so `bd`'s own words may be shown. */
+  let stage = 'made';
   const inProject = (...args: string[]) => bd(args, project, {});
   const titles = (reply: string): string[] => (JSON.parse(reply) as { data: { title: string }[] }).data.map(row => row.title).sort();
 
@@ -66,6 +68,7 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
 
   /** An idle store: read from a private copy, then directly, in a second full copy because a direct read rewrites files. */
   const compare = async (what: string): Promise<void> => {
+    stage = `${what}, copy`;
     const before = snapshot(path.join(project, '.beads'));
     const mark = await store.mark();
     const copy = await copies.copy(store);
@@ -74,6 +77,7 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
     const replies = await read(copy.copy, READS);
     assert.deepEqual(snapshot(path.join(project, '.beads')), before, `${what}: the source is unchanged`);
     assert.deepEqual(await store.mark(), mark);
+    stage = `${what}, direct`;
     const direct = path.join(root, `direct-${what}`);
     cpSync(path.join(project, '.beads'), direct, { recursive: true });
     for (const [n, name] of READS.entries()) assert.equal(replies[n], await bd(BEADS_COMMANDS[name], neutral, { BEADS_DIR: direct }), `${what}: ${name}`);
@@ -81,6 +85,7 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   await compare('new');
 
   // Copies while another program writes: each must hold the issues of one moment, so 1 to some number without a gap.
+  stage = 'during writes';
   let writing = true;
   const writes = (async () => { for (let n = 5; n <= 24; n++) await inProject('create', '--id', `demo-${n}`, '--title', `Task ${n}`); })().finally(() => { writing = false; });
   let good = 0, changing = 0, highest = 0;
@@ -100,6 +105,7 @@ for (const release of BEADS_TESTED_RELEASES) test(`a private copy answers as the
   await compare('written');
 
   // `bd gc` moves everything into new files.
+  stage = 'during gc';
   let collecting = true;
   const collect = inProject('gc', '--force').finally(() => { collecting = false; });
   let during = 0;
