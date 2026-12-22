@@ -526,7 +526,7 @@ test('Windows: a copy is made and removed by drive paths, with the variables Win
   assert.equal(path.win32.dirname(root), WIN_RUNS);
   assert.deepEqual(run.environment, { HOME: `${root}\\home`, USERPROFILE: `${root}\\home`, APPDATA: `${root}\\home\\AppData\\Roaming`, LOCALAPPDATA: `${root}\\home\\AppData\\Local`, BEADS_DIR: `${root}\\store`, TEMP: `${root}\\tmp`, TMP: `${root}\\tmp` });
   assert.equal(Buffer.from(w.node(`${root}\\store\\embeddeddolt\\demo\\.dolt\\noms\\${TABLE}`)!.bytes).toString(), DATA_FILES[TABLE]);
-  for (const name of ['APPDATA', 'LOCALAPPDATA']) { assert.equal(w.node(run.environment[name]!)?.kind, 'directory', name); w.file(`${run.environment[name]}\\settings.json`, '{}'); }
+  for (const folder of ['Roaming', 'Local'].map(name => `${root}\\home\\AppData\\${name}`)) { assert.equal(w.node(folder)?.kind, 'directory', folder); w.file(`${folder}\\settings.json`, '{}'); }
   // Junctions are removed as folder entries, their target is not.
   w.add(`${root}\\work\\junction`, 'link', { target: 'C:\\Work\\Sample' });
   w.add(`${root}\\tmp\\other`, 'directory', { reparse: true });
