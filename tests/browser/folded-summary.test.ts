@@ -12,12 +12,14 @@ const plan = (session: string) => summary(`plan-${session}`, items, { sessionId:
 async function settle() { for (let i = 0; i < 60; i++) await new Promise<void>(r => setImmediate(r)); }
 
 function section(features: Record<string, true> = { statusSummary: true }) {
-  const page = surfacePage(), state = { store: 'store-1', account: 'first', session: 'A' as string | null, plans: true, verified: true, down: false, refuse: false, scope: 0, locale: 'en' };
+  const page = surfacePage(), state = { store: 'store-1', account: 'first', session: 'A' as string | null, plans: true, verified: true, down: false, refuse: false, scope: 0, locale: 'en', held: null as Promise<void> | null, selecting: false };
+  (page.document as any).getSelection = () => ({ isCollapsed: !state.selecting, rangeCount: 1, getRangeAt: () => ({ intersectsNode: () => true }) });
   let text: string | null = null, last = '';
   const calls: (string | null)[] = [];
   const reply = (value: unknown, status = 200): GuestRequestResult => ({ status, body: JSON.stringify(value) });
   const connection = guestHost({
     serviceRequest: async (q: GuestRequest) => {
+      await state.held;
       if (state.down) return reply({ error: 'busy' }, 503);
       const { session, plan: id, keys } = q.query ?? {}, store = { storeId: state.store, sourceBinding: { sourceId: SRC, verified: state.verified } };
       const all = state.plans ? ['A', 'B'].map(plan) : [];
@@ -71,6 +73,27 @@ test('it is cleared without a plan, by a failed or unverified read, and by anoth
       await change(f); assert.equal(f.text, null, name);
     } finally { f.stop(); }
   }
+});
+
+test('a session left without a read elsewhere is read again before its count returns', async () => {
+  const f = section();
+  try {
+    await f.send(); assert.match(f.text!, clock);
+    f.state.down = true; f.state.session = 'B'; await f.send(); assert.equal(f.text, null);
+    let release!: () => void; f.state.held = new Promise(r => { release = r; }); f.state.down = false;
+    const sent = f.calls.length; f.state.session = 'A'; await f.send();
+    assert.ok(f.calls.slice(sent).every(x => x === null), 'nothing remembered is sent while the read is on its way');
+    f.state.held = null; release(); await settle(); assert.match(f.text!, clock);
+  } finally { f.stop(); }
+});
+
+test('a failed read clears it even while selected text holds back the repaint', async () => {
+  const f = section();
+  try {
+    await f.send(); assert.match(f.text!, clock);
+    f.state.selecting = true; f.state.down = true; await f.refresh(); assert.equal(f.text, null);
+    f.state.down = false; await f.refresh(); assert.match(f.text!, clock);
+  } finally { f.stop(); }
 });
 
 test('an account or store that has the plan too gets a new text, and a good read brings it back after a failure', async () => {

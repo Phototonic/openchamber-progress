@@ -34,8 +34,11 @@ export class FoldedSummary {
 
   /** After a successful refresh. */
   refreshed(vc: ViewContext<unknown>, plan: PlanView | null) { this.confirmed = reading(vc); this.publish(vc, plan); }
-  /** After a paint: a failure, a new choice of plan, or another session, account or store. */
-  painted(vc: ViewContext<unknown>, plan: PlanView | null) { this.publish(vc, plan); }
+  /** After a failed refresh, which a paint can wait behind, and after a paint, such as for a new choice of plan. */
+  updated(vc: ViewContext<unknown>, plan: PlanView | null) { this.publish(vc, plan); }
+
+  /** Another session or directory: coming back to this one needs a new read, even while it is still remembered. */
+  moved(vc: ViewContext<unknown>) { if (this.confirmed !== reading(vc)) this.reset(vc); }
 
   /** Another account, store or binding: cleared at once, until something is read under the new one. */
   reset(vc: ViewContext<unknown>) { this.confirmed = ''; this.publish(vc, null); }

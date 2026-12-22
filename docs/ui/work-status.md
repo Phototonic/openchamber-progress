@@ -29,7 +29,8 @@ count of the plan the card shows, and when it was read (`folded-summary.ts`).
   meanwhile, so it never says anything that goes stale without its time: no working, no Needs you.
 - It is cleared without a plan or tasks, by a failed read, for a plan or setup that is not verified, and with another session,
   account, store or binding: those last three clear it at once, with the other host reads, before anything is read
-  again. A reading remembered from an earlier visit is not used: only a read that succeeded now.
+  again. A failed read clears it at once too, also while an open popup or selected text holds back the repaint. A reading
+  remembered from an earlier visit is not used, not even right after coming back: only a read that succeeded since.
 - An unchanged refresh updates the time without a repaint. Text and time format follow the interface language, as in the
   open card; the host reports no separate time setting. Text longer than the host's 60 characters is not sent. The
   host also cuts what does not fit beside the title, about 150 px at the usual width, so the text stays short: the end is

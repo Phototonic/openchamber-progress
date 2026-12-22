@@ -107,8 +107,9 @@ startView<Ui>({
   scope: ({ session, directory }) => contextListScope(session?.id, directory),
   // The source-wide Needs you count only (no waiting times): its line opens the rail's inbox.
   needsYou: 'count',
-  onContext: (vc) => { enter(vc); },
+  onContext: (vc) => { enter(vc); folded.moved(vc); },
   hostReadsReset: (vc) => { folded.reset(vc); },
+  readFailed: (vc) => { folded.updated(vc, primary(vc)); },
   refreshed: (vc) => {
     // Successful unchanged polls still cross wall-clock boundaries (the one-hour age line and
     // the seven-day Idle word). Invalidate only when either differs from the last paint,
@@ -255,7 +256,7 @@ startView<Ui>({
     root.append(actions);
   },
   afterPaint(root, vc) {
-    folded.painted(vc, primary(vc));
+    folded.updated(vc, primary(vc));
     // Asked once per paint; re-sent a bounded number of times if the host leaves the frame unchanged.
     if (!heights) {
       const sync = heights = new HeightSync({ send: (h) => vc.host.setHeight(h), actual: () => innerHeight, visible: () => document.visibilityState !== 'hidden', afterFrames: afterAnimationFrames });
