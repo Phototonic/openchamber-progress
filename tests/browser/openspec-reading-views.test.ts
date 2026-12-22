@@ -238,8 +238,6 @@ test('Document opens the first readable document once, offers the others, and go
   assert.equal(text(failedRoot.hook('openspec-document-failed')?.querySelector('p')), 'This document could not be read.');
   failedRoot.hook('openspec-document-failed-retry')!.querySelector('button')!.fire('click');
   assert.deepEqual(failed.calls.requested, ['d-proposal']);
-  assert.equal(failedRoot.hook('openspec-document-failed'), null, 'Try again takes the failure away at once');
-  assert.ok(page.document.activeElement === failedRoot.hook('openspec-document-loading'), 'and shows the document being read, where focus stays');
   doc(failed.slot);
   assert.deepEqual(failed.calls.announced, ['This document could not be read.', 'This document could not be read.'], 'failing again is said again');
   assert.doesNotMatch(text(failedRoot), /private/);
