@@ -86,7 +86,7 @@ test('registered relate: exact identity, verified ownership, atomic receipt and 
     assert.throws(() => store!.apply(relation(), actor), { code: 'source-unverified' });
     assert.deepEqual(await call({ ...relation(), relation: { ...relation().relation, plan: 'foreign-target' } }), { error: 'conflict' });
     const receipt = await call(relation());
-    assert.deepEqual(receipt, { plan: 'delivery', rev: 2, structuralRev: 1 });
+    assert.deepEqual(receipt, { plan: 'delivery', rev: 2, structuralRev: 1, title: 'Same title', done: '1/2' });
     assert.deepEqual(await call(relation()), receipt);
     assert.deepEqual(await call(relation(1, 9)), { error: 'operation-reused' });
     assert.deepEqual(await call(relation(), 'api-owner'), { error: 'operation-reused' });
@@ -118,7 +118,7 @@ test('registered relate: exact identity, verified ownership, atomic receipt and 
     assert.equal(ready.requires[0].observed.status, 'done');
     assert.equal(readiness(store, source).group, 'ready');
     assert.match(await mention(), /Suggested next step[^\n]*\nShip delivery/);
-    assert.deepEqual(await call(remove(2)), { plan: 'delivery', rev: 3, structuralRev: 1 });
+    assert.deepEqual(await call(remove(2)), { plan: 'delivery', rev: 3, structuralRev: 1, title: 'Same title', done: '1/2' });
     assert.deepEqual(await call(relation()), receipt, 'replayed set cannot reattach');
     assert.deepEqual(project(store, source, 'delivery').requires, []);
     for (const text of [tool.description, skill.content, readFileSync('plugin/SKILL.md','utf8')]) {

@@ -167,6 +167,6 @@ export class Store {
   changeDigest(request: ChangeDigestRequest) { return changeDigest(this.db, this.readBinding, request); }
   cancelPlan(value: unknown) { need(!this.readOnly,'storage'); return cancelPlan(this.db, this.readBinding, value); }
   apply(value: unknown, actor: Actor, capture?: Capture, child?: Actor, binding?: { generation: number; messageId: string; callId: string; observedAt: string }) : Receipt {
-    return this.transaction(true,()=>applyMutation(this.db, this.readBinding, value,actor,capture,child,binding));
+    return this.transaction(true,()=>applyMutation(this.db, this.readBinding, value,actor,capture,child,binding,true));
   }
 }

@@ -257,6 +257,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await wait(()=>rowState(message),v=>v?.expanded===expanded,`native body disclosure ${method} ${expanded}`);
     };
     const reportRow=async(message:string,output:string,nativeError=false)=>{
+      const saved=nativeError?null:JSON.parse(output),card=saved?.title?[saved.title,...(saved.done?[`${saved.done} done`]:[]),'Open']:null;
       await wait(()=>rowState(message),v=>v?.title==='Agent progress report','neutral report title');
       await rowToggle(message,false);await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1});
       const collapsed=await rowState(message);assert.equal(collapsed.message,message);assert.equal(collapsed.icon,'#oc-list-check-2');assert.ok(collapsed.glyph);assert.equal(collapsed.tabIndex,0);
@@ -264,10 +265,10 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
       await rowToggle(message,true,'pointer');
       // Native error UI flattens whitespace; receipt bodies must retain their
       // actual serialized text. Do not force the error through our text layout.
-      const expanded=await wait(()=>rowState(message),v=>nativeError?v?.body.replace(/\s+/g,' ').includes(output.replace(/\s+/g,' ')):v?.body.includes(output),'literal native output');
+      const expanded=await wait(()=>rowState(message),v=>card?card.every(part=>v?.body.toLowerCase().includes(part.toLowerCase())):nativeError?v?.body.replace(/\s+/g,' ').includes(output.replace(/\s+/g,' ')):v?.body.includes(output),'literal native output');
       if(nativeError)assert.equal(expanded.error,true,'native error styling retained');
       await rowToggle(message,false,'Enter');await rowToggle(message,true,'Space');
-      return {message,title:collapsed.title,icon:collapsed.icon,glyph:collapsed.glyph,collapsed:true,literalOutput:true,pointer:true,enter:true,space:true,nativeError:expanded.error};
+      return {message,title:collapsed.title,icon:collapsed.icon,glyph:collapsed.glyph,collapsed:true,literalOutput:!card,card:!!card,pointer:true,enter:true,space:true,nativeError:expanded.error};
     };
     const rowShot=async(name:string,messages:string[])=>{
       await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1900,deviceScaleFactor:1,mobile:false});

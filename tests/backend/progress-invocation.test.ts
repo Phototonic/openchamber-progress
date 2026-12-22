@@ -69,7 +69,7 @@ test('registered report provides safe recovery hints and executable start help w
     assert.equal(revised.rev,2,'revise sets a group status');
     const final={op:'finish',plan:'grouped-plan',oid:'atomic-finish',rev:2,outcome:'finished',changes:[{id:'t',status:'done'}]};
     assert.deepEqual(await call({...final,rev:1}),{error:'conflict',rev:2});
-    const finished=await call(final);assert.deepEqual(finished,{plan:'grouped-plan',rev:3,structuralRev:2,changed:['t']});
+    const finished=await call(final);assert.deepEqual(finished,{plan:'grouped-plan',rev:3,structuralRev:2,changed:['t'],title:'Grouped',done:'1/1'});
     assert.deepEqual(await call(final),finished);
     assert.deepEqual(await call({...final,changes:[{id:'t',status:'skipped'}]}),{error:'operation-reused'});
     assert.equal((await call({op:'read',plan:'grouped-plan'})).lifecycle,'finished');

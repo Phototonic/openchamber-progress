@@ -42,7 +42,7 @@ test('a commit removes its chunks, a refused one keeps them, and identical retri
     assert.deepEqual(f.chunks(), ['P/one/0', 'P/two/0', 'Q/one/0']);
     const commit = { ...short, oid: 'commit', chunks: 1 };
     const receipt = f.store.apply(commit, f.actor);
-    assert.deepEqual(receipt, { plan: 'P', rev: 1, structuralRev: 1 });
+    assert.deepEqual(receipt, { plan: 'P', rev: 1, structuralRev: 1, title: 'Plan', done: '0/1' });
     // The other session staged at the revision this commit replaced.
     assert.deepEqual(f.chunks(), ['Q/one/0']);
     assert.throws(() => f.store.apply({ ...commit, oid: 'late' }, { ...f.actor, sessionId: 'other-owner' }), { code: 'conflict' });
