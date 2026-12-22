@@ -56,6 +56,7 @@ import { directoryKey } from './path.ts';
 import { LanguageController, type LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
 import { retireSetupSteps } from './setup.ts';
+import { anchorOf, applyAnchor, COMPLETE_TASKS, coverageFocus, coverageLanding, CSS_ESCAPE, FOCUSABLE, focusKey, focusOwner, LIST_FILTER, logicalOf, preserveFocusedTaskRow, READING, restoreLogical, TASKS_HEADING, type Anchor, type FocusKey, type Logical } from './focus-targets.ts';
 import { incompleteZeroShown, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries } from './openspec-shell.ts';
 
 const APP_EN = {
@@ -63,8 +64,6 @@ const APP_EN = {
   copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
   sessionFailed: 'That session could not be opened here.',
   linkFailed: 'Could not open this link.',
-  nearbyFocus: 'The row you were on is no longer shown, so focus moved to a nearby row.',
-  removedFocus: (tasks: boolean) => `The task you were on was removed, so focus moved to ${tasks ? 'Tasks' : 'its group'}.`,
   focusSuffix: (notice: string, name: string) => `${notice}, so focus moved to ${name}.`,
 };
 const APP_RU: typeof APP_EN = {
@@ -72,8 +71,6 @@ const APP_RU: typeof APP_EN = {
   copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
   sessionFailed: 'Не удалось открыть эту сессию здесь.',
   linkFailed: 'Не удалось открыть ссылку.',
-  nearbyFocus: 'Строка больше не отображается, поэтому фокус перемещён на соседнюю строку.',
-  removedFocus: (tasks) => `Задача удалена, поэтому фокус перемещён ${tasks ? 'к задачам' : 'к её группе'}.`,
   focusSuffix: (notice, name) => `${notice}; фокус перемещён к разделу «${name}».`,
 };
 const APP_ZH: typeof APP_EN = {
@@ -81,8 +78,6 @@ const APP_ZH: typeof APP_EN = {
   copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
   sessionFailed: '无法在此处打开该会话。',
   linkFailed: '无法打开此链接。',
-  nearbyFocus: '原先所在行已不再显示，焦点已移到附近的行。',
-  removedFocus: (tasks) => `原来所在的任务已移除，焦点已移至${tasks ? '任务' : '其分组'}。`,
   focusSuffix: (notice, name) => `${notice}，因此焦点已移至${name}。`,
 };
 const APP_COPY: Record<InterfaceLanguage, typeof APP_EN> = { en: APP_EN, ru: APP_RU, 'zh-CN': APP_ZH };
@@ -346,155 +341,7 @@ export interface ViewSpec<U> {
   needsYou?: InboxDemand;
 }
 
-const FOCUSABLE = 'button,summary,[tabindex],a,input,select,textarea';
-const LIST_FILTER = 'list-filter-unfinished';
-/** Plan identity of a plan article: plan IDs and item IDs repeat across sources and plans. */
-const planScope = (n: Element | null | undefined) => {
-  const article = n?.closest<HTMLElement>('article[data-testid^="plan-"]');
-  return article ? `${article.dataset.testid}|${article.dataset.source ?? ''}` : null;
-};
-type FocusKey = NonNullable<ReturnType<typeof focusKey>>;
-const focusKey = (root: HTMLElement, active = document.activeElement as HTMLElement | null) => {
-  if (!active || !root.contains(active)) return null;
-  const owner = active.closest<HTMLElement>('[data-testid]');
-  if (!owner) return null;
-  const focusables = [...owner.querySelectorAll<HTMLElement>(FOCUSABLE)];
-  const picker = owner.dataset.testid === 'plan-selector';
-  // `data-focus-key` tells apart repeated controls that share one hook (for example linked-work chips):
-  // restoration returns only to the control with the same key, never to its first sibling.
-  return { id: owner.dataset.testid!, index: owner === active ? -1 : focusables.indexOf(active), plan: picker ? null : planScope(owner), project: owner.closest<HTMLElement>('[data-project]')?.dataset.project ?? null, reading: !picker && !!active.closest(READING), state: owner.dataset.state ?? null, info: owner.closest<HTMLElement>('[data-info]')?.dataset.info ?? null, key: owner.dataset.focusKey ?? null };
-};
-const focusOwner = (root: HTMLElement, f: FocusKey) => [...root.querySelectorAll<HTMLElement>(`[data-testid="${CSS_ESCAPE(f.id)}"]`)].find(n =>
-  (f.id === 'plan-selector' || planScope(n) === f.plan)
-  && (n.closest<HTMLElement>('[data-project]')?.dataset.project ?? null) === f.project
-  && (n.dataset.state ?? null) === f.state && (n.closest<HTMLElement>('[data-info]')?.dataset.info ?? null) === f.info
-  && (n.dataset.focusKey ?? null) === f.key);
-
-/** Count controls removed by a successful read/dismissal hand focus on within the same scope only. */
-const COVERAGE_CONTROL = '[data-testid="incomplete-counts-toggle"],[data-testid="incomplete-counts-more"],[data-testid="incomplete-counts-dismiss"],[data-testid="incomplete-counts-retry"],[data-testid="incomplete-counts-reopen"]';
-const coverageFocus = (root: HTMLElement, active = document.activeElement as HTMLElement | null) => {
-  if (!active || !root.contains(active) || !active.matches?.(COVERAGE_CONTROL)) return null;
-  const scope = active.closest<HTMLElement>('main')?.dataset.countScope;
-  return scope ? { scope } : null;
-};
-function coverageLanding(root: HTMLElement, from: NonNullable<ReturnType<typeof coverageFocus>>) {
-  if (root.dataset.countScope !== from.scope) return null;
-  return root.querySelector<HTMLElement>('[data-testid="incomplete-counts-toggle"]') ?? root.querySelector<HTMLElement>('[data-testid="incomplete-counts-reopen"]') ?? root.querySelector<HTMLElement>('[data-testid="more-trigger"]');
-}
-
-// Task-reading restoration inside a plan article painted with `data-reading` (its canonical task
-// hierarchy `ul.ap-items`). Its Tasks section carries `data-complete` only when painted from
-// complete detail, with or without task rows; a loading or failed paint has no marker. Rows are `li[data-testid]` (item-*/group-*); a branch's summary is
-// its disclosure's `summary`.
-const READING = 'article[data-reading]';
-const TASKS_HEADING = '.ap-tasks-h';
-const COMPLETE_TASKS = '.ap-tasks[data-complete]';
-/** Logical focus on a canonical row or its summary, with what a fallback needs from the old paint. */
-type Logical = { id: string; summary: boolean; ancestors: string[]; order: string[] };
-/** A row line in view and its viewport offset, or (no row in view) the raw page scroll to keep across a loading paint. */
-type Anchor = { id: string; top: number; next: string[]; facts?: true } | { scroll: number };
-const rowsOf = (list: Element) => [...list.querySelectorAll<HTMLElement>('li[data-testid]')];
-const summaryOf = (li: Element) => li.querySelector<HTMLElement>(':scope > details > summary');
-/** Not hidden by a filter and not folded inside a closed ancestor disclosure. */
-function shownRow(li: HTMLElement, list: Element) {
-  if (li.closest('[hidden]')) return false;
-  for (let d = li.parentElement?.closest('details'); d && list.contains(d); d = d.parentElement?.closest('details')) if (!d.open) return false;
-  return true;
-}
-function logicalOf(active: Element, list: Element): Logical | null {
-  const summary = active.tagName === 'SUMMARY' && !!active.parentElement?.matches('details.ap-group');
-  const row = summary ? active.parentElement!.parentElement : active.matches('li[data-testid]') ? active : null;
-  if (!(row instanceof HTMLElement) || !row.dataset.testid || !list.contains(row)) return null;
-  const ancestors: string[] = [];
-  for (let li = row.parentElement?.closest<HTMLElement>('li[data-testid]'); li && list.contains(li); li = li.parentElement?.closest<HTMLElement>('li[data-testid]')) ancestors.push(li.dataset.testid!);
-  return { id: row.dataset.testid, summary, ancestors, order: rowsOf(list).map((n) => n.dataset.testid!) };
-}
-/** Row line (a task's own row or a branch summary), so a tall open branch is not the anchor itself. */
-const lineOf = (li: Element) => li.querySelector<HTMLElement>(':scope > .ap-item, :scope > details > summary') ?? (li as HTMLElement);
-/**
- * First row line that intersects the viewport, while the document is scrolled. None in view (e.g.
- * the reader is in Readiness above the tasks): no anchor, so plain page-scroll preservation stands.
- */
-function anchorOf(list: Element): Anchor | null {
-  if (!document.scrollingElement?.scrollTop) return null;
-  const rows = rowsOf(list);
-  const bottom = document.documentElement.clientHeight;
-  for (let i = 0; i < rows.length; i++) {
-    const body = rows[i].querySelector<HTMLElement>(':scope > details[open] > .ap-trow-body');
-    const facts = body?.getBoundingClientRect();
-    // Expanded facts now live inside canonical rows. While reading their top edge,
-    // do not anchor the next row below them when these facts change height.
-    if (facts && facts.height > 0 && facts.top <= 0 && facts.bottom > 0) return { id: rows[i].dataset.testid!, top: facts.top, next: rows.slice(i + 1).map(n => n.dataset.testid!), facts: true };
-    const r = lineOf(rows[i]).getBoundingClientRect();
-    if (r.top >= bottom) return null; // rows are in document order: the rest are below the fold too
-    if (r.height > 0 && r.bottom > 0) return { id: rows[i].dataset.testid!, top: r.top, next: rows.slice(i + 1).map((n) => n.dataset.testid!) };
-  }
-  return null;
-}
-/** Keeps the anchor row (or the next surviving one) at its old viewport offset, or the raw page scroll. */
-function applyAnchor(list: Element, anchor: Anchor) {
-  if ('scroll' in anchor) { if (document.scrollingElement && document.scrollingElement.scrollTop !== anchor.scroll) document.scrollingElement.scrollTop = anchor.scroll; return; }
-  const rows = new Map(rowsOf(list).map((n) => [n.dataset.testid!, n]));
-  for (const id of [anchor.id, ...anchor.next]) {
-    const li = rows.get(id);
-    const target = li && anchor.facts && id === anchor.id ? li.querySelector<HTMLElement>(':scope > details[open] > .ap-trow-body') : li ? lineOf(li) : null;
-    const r = li && target && shownRow(li, list) ? target.getBoundingClientRect() : null;
-    if (!r?.height) continue;
-    const delta = r.top - anchor.top;
-    if (Math.abs(delta) >= 1 && document.scrollingElement) document.scrollingElement.scrollTop += delta;
-    return;
-  }
-}
-/**
- * Restores logical focus without scrolling: the same row if it is still shown, otherwise the
- * nearest shown ancestor summary, then the Tasks heading after complete removal. A filtered
- * (still recorded) row may use the next/previous shown task; moved focus gets a local notice.
- */
-function restoreLogical(article: Element, list: Element, want: Logical, language: InterfaceLanguage, focus = (target: HTMLElement) => target.focus({ preventScroll: true })) {
-  const rows = new Map(rowsOf(list).map((n) => [n.dataset.testid!, n]));
-  const exact = rows.get(want.id);
-  let target: HTMLElement | null = exact && shownRow(exact, list) ? (want.summary ? summaryOf(exact) : null) ?? exact : null;
-  const moved = !target;
-  for (const id of want.ancestors) {
-    if (target) break;
-    const li = rows.get(id);
-    if (li && shownRow(li, list)) target = summaryOf(li);
-  }
-  const at = want.order.indexOf(want.id);
-  const task = (id: string) => { const li = id.startsWith('item-') ? rows.get(id) : undefined; return li && shownRow(li, list) ? li : null; };
-  for (let i = at + 1; exact && !target && i < want.order.length; i++) target = task(want.order[i]);
-  for (let i = at - 1; exact && !target && i >= 0; i--) target = task(want.order[i]);
-  target ??= article.querySelector<HTMLElement>(TASKS_HEADING);
-  if (target) focus(target);
-  const notice = article.querySelector('[data-testid="focus-notice"]');
-  if (moved && notice) notice.textContent = exact ? APP_COPY[language].nearbyFocus : APP_COPY[language].removedFocus(!!target?.matches(TASKS_HEADING));
-}
-
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
-
-/**
- * Preserve only a natively focused canonical task row across a same-reading repaint.
- * Fresh children carry the current paint's controls/closures; no old tree is retained.
- * Called after both roots connect, before the old root is removed (native moveBefore).
- */
-export function preserveFocusedTaskRow(previous: HTMLElement, next: HTMLElement) {
-  const active = previous.ownerDocument.activeElement;
-  if (!(active instanceof HTMLLIElement) || !previous.contains(active) || !active.dataset.testid?.startsWith('item-')) return;
-  const before = active.closest<HTMLElement>('article.ap-plan[data-reading]');
-  const article = next.querySelector<HTMLElement>('article.ap-plan[data-reading]');
-  if (!before || !article || before.dataset.testid !== article.dataset.testid || before.dataset.source !== article.dataset.source) return;
-  const list = article.querySelector('ul.ap-items');
-  const fresh = list && [...list.querySelectorAll<HTMLLIElement>('li[data-testid]')].find(n => n.dataset.testid === active.dataset.testid);
-  const parent = fresh?.parentElement as (HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void }) | null;
-  if (!fresh || !list || !shownRow(fresh, list) || !parent || typeof parent.moveBefore !== 'function') return;
-  const navigated = active.hasAttribute('data-nav-target');
-  for (const a of [...active.attributes]) if (!fresh.hasAttribute(a.name)) active.removeAttribute(a.name);
-  for (const a of [...fresh.attributes]) if (active.getAttribute(a.name) !== a.value) active.setAttribute(a.name, a.value);
-  if (navigated) active.dataset.navTarget = '';
-  active.replaceChildren(...fresh.childNodes);
-  parent.moveBefore(active, fresh);
-  fresh.remove();
-}
 
 export function startView<U>(spec: ViewSpec<U>) {
   // SDK options select on pointerenter, including boundary events caused by layout/scroll
@@ -2701,5 +2548,3 @@ export function startView<U>(spec: ViewSpec<U>) {
     overlay.dispose();
   });
 }
-
-const CSS_ESCAPE = (s: string) => (globalThis.CSS?.escape ? globalThis.CSS.escape(s) : s.replace(/["\\]/g, '\\$&'));
