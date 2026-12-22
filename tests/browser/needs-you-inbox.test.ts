@@ -10,6 +10,7 @@ import { InboxController, inboxRequest } from '../../ui/shared/inbox.ts';
 import { checkReading, CompactInbox, inboxSummary, openReading, readingRequest, ReadingFocus, revealInboxTask, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import { itemNeedsYou, type InboxWindowView, type PlanDetail, type ItemView } from '../../ui/shared/model.ts';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import { createPage } from './fake-page.ts';
 import { HEALTH, SRC, OTHER_SRC, envelope, plansPage, summary } from './fixtures.ts';
 
 test('inbox revision negotiation fails closed on absent, malformed and unknown capabilities', () => {
@@ -627,26 +628,22 @@ test('opening a row revalidates the current plan and task before any reveal; not
   assert.equal(checkReading(reading, detail([], 4), plan, ctx, 'en').kind, 'loading', 'detail ahead of its plan metadata waits');
 });
 
-test('data-only cache resets never repeat the reading task reveal or focus', () => {
-  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { hasFocus: () => true } });
-  try {
-    const r = { token: 9, target: { task: 'task-a' } } as InboxReading;
-    const plan = { id: 'plan-alpha', sourceId: SRC } as import('../../ui/shared/model.ts').PlanView;
-    const article = { dataset: { testid: 'plan-plan-alpha', source: SRC }, querySelector: () => ({}) };
-    const root = { querySelectorAll: () => [article] } as unknown as HTMLElement;
-    const focus = new ReadingFocus();
-    let reveals = 0;
-    const paint = () => focus.afterPaint(root, r, { kind: 'ready', plan, reveal: true, notice: null, message: 'Task' }, () => { reveals++; });
-    paint();
-    focus.reset('reset');
-    paint();
-    assert.equal(reveals, 1, 'recovery of the surviving reading must not steal focus again');
-    r.token++;
-    paint();
-    assert.equal(reveals, 2, 'a genuinely new reading still reveals its task');
-  } finally {
-    if (saved) Object.defineProperty(globalThis, 'document', saved);
-    else Reflect.deleteProperty(globalThis, 'document');
-  }
+test('data-only cache resets never repeat the reading task reveal or focus', t => {
+  const page = createPage(); page.install(t);
+  const r = { token: 9, target: { task: 'task-a' } } as InboxReading;
+  const plan = { id: 'plan-alpha', sourceId: SRC } as import('../../ui/shared/model.ts').PlanView;
+  const article = page.el('article', 'ap-plan'), tasks = page.el('div', 'ap-tasks');
+  Object.assign(article.dataset, { testid: 'plan-plan-alpha', source: SRC, reading: 'reading-a' }); tasks.dataset.complete = '';
+  article.append(tasks); page.body.append(article);
+  const root = page.body as unknown as HTMLElement;
+  const focus = new ReadingFocus();
+  let reveals = 0;
+  const paint = () => focus.afterPaint(root, r, { kind: 'ready', plan, reveal: true, notice: null, message: 'Task' }, () => { reveals++; });
+  paint();
+  focus.reset('reset');
+  paint();
+  assert.equal(reveals, 1, 'recovery of the surviving reading must not steal focus again');
+  r.token++;
+  paint();
+  assert.equal(reveals, 2, 'a genuinely new reading still reveals its task');
 });
