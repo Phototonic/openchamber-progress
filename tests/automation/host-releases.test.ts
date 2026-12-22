@@ -87,19 +87,29 @@ test('a gate runs against the oldest supported host unless a pinned one is selec
   assert.throws(() => expectedHost(), /pinned release/);
 });
 
-test('offline commands see loopback only, a synthetic home, a private fixture folder and leave no process', t => {
+test('offline commands see loopback only, a synthetic home, no file of this account and leave no process', t => {
   if (!offlineSupported()) return t.skip('this machine does not permit the isolation');
-  const root = temporary(t), marker = path.join(root, 'late');
+  const root = temporary(t), other = temporary(t), files = path.join(root, 'files'), marker = path.join(files, 'late');
   const offline = offlineEnvironment(root, {});
+  writeFileSync(path.join(other, 'private'), 'private');
   const script = `const fs=require('fs');require('child_process').spawn('sh',['-c','sleep 2; touch ${marker}'],{detached:true,stdio:'ignore'}).unref();
-    console.log(JSON.stringify({uid:process.getuid(),interfaces:Object.keys(require('os').networkInterfaces()),home:process.env.HOME,fixtures:fs.readdirSync('/tmp/opencode'),names:Object.keys(process.env)}))`;
-  const result = runOffline(offline, ['node', '-e', script], { cwd: root, timeout: 20_000, capture: true });
+    console.log(JSON.stringify({uid:process.getuid(),interfaces:Object.keys(require('os').networkInterfaces()),home:process.env.HOME,fixtures:fs.readdirSync('/tmp/opencode'),top:fs.readdirSync('/'),names:Object.keys(process.env)}))`;
+  const result = runOffline(offline, ['node', '-e', script], { cwd: files, timeout: 20_000, capture: true });
   assert.equal(result.status, 0, result.stderr);
   const seen = JSON.parse(result.stdout);
-  assert.deepEqual({ ...seen, names: undefined }, { uid: process.getuid!(), interfaces: ['lo'], home: path.join(root, 'home'), fixtures: [], names: undefined });
+  assert.deepEqual({ ...seen, names: undefined, top: undefined }, { uid: process.getuid!(), interfaces: ['lo'], home: path.join(files, path.basename(root), 'home'), fixtures: [], names: undefined, top: undefined });
+  assert.deepEqual(seen.top.filter((name: string) => !/^(bin|sbin|lib\w*|usr|etc|proc|dev|tmp)$/.test(name)), [], 'no home folder, repository or session socket');
   assert.deepEqual(seen.names.filter((name: string) => !/^(PATH|LANG|HOME|XDG_\w+|TMPDIR|PWD|OLDPWD|SHLVL|_)$/.test(name)), []);
   spawnSync('sleep', ['2.5']);
   assert.equal(existsSync(marker), false, 'the background process ended with the command');
+
+  // Writing works in its own folder and nowhere else, and a link left there leads nowhere on a later run either.
+  const write = `const fs=require('fs');const can=f=>{try{fs.writeFileSync(f,'x');return true}catch{return false}};fs.symlinkSync('${other}','${files}/link');
+    console.log(JSON.stringify([can('${files}/own'),can('${root}/given'),can('${root}/bin/node'),can('${other}/private'),can('/tmp/anything'),can('/etc/anything'),can('${path.resolve('package.json')}')]))`;
+  assert.deepEqual(JSON.parse(runOffline(offline, ['node', '-e', write], { cwd: files, timeout: 20_000, capture: true }).stdout), [true, false, false, false, false, false, false]);
+  const read = runOffline(offline, ['cat', path.join(files, 'link/private'), path.resolve('package.json')], { cwd: files, timeout: 20_000, capture: true });
+  assert.equal(read.stdout, '');
+  assert.equal(readFileSync(path.join(other, 'private'), 'utf8'), 'private');
 });
 
 test('the rehearsal workflow is manual, read-only, bounded and runs the same command as a local rehearsal', () => {
