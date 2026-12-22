@@ -68,3 +68,50 @@ test('only events and calls that would be recorded read the binding, each behind
     assert.equal(f.loss(),0);
   }finally{await f.cleanup();}
 });
+
+const start=(plan:string)=>({op:'start',plan,oid:`start-${plan}`,rev:0,title:'Synthetic plan',items:[{id:'task',title:'Synthetic task',kind:'task'}]});
+
+test('a binding read the system refused for now is refused, and a later one works',async t=>{
+  for(const fault of ['EMFILE','ENFILE','EIO','EAGAIN','EBUSY'])await t.test(fault,async t=>{
+    const f=await companion(t);
+    try{
+      assert.equal((await f.report(start('first'))).rev,1);
+      await f.call('execute.before',dispatch);assert.equal(f.runs().length,1);
+      f.state.fault=fault;
+      const version=f.store.db.prepare('PRAGMA data_version').get()!.data_version;
+      assert.deepEqual(await f.report(start('second')),{error:'busy'});
+      await assert.rejects(f.inspect(),{code:'busy'});
+      await f.call('execute.before',{...dispatch,id:'unverified-call'});
+      await f.emit(execution('started',1));
+      assert.equal(f.store.db.prepare('PRAGMA data_version').get()!.data_version,version,'nothing is written on an unverified binding');
+      f.state.fault=undefined;
+      assert.equal((await f.report(start('second'))).rev,1);
+      assert.equal((await f.inspect()).storeId,f.binding.storeId);
+      await f.call('execute.before',{...dispatch,id:'later-call'});
+      assert.deepEqual(f.runs().map(r=>r.dispatch.callId).sort(),['call','later-call']);
+      assert.equal(f.loss(),1,'the refused calls are disclosed as one gap once the binding is verified');
+    }finally{await f.cleanup();}
+  });
+});
+
+test('a binding proved changed, removed or invalid retires the companion for good',async t=>{
+  const changes:Record<string,(f:Awaited<ReturnType<typeof companion>>)=>void>={
+    changed:f=>fs.writeFileSync(f.file,JSON.stringify({...f.binding,installId:'another-install'})),
+    removed:f=>fs.unlinkSync(f.file),
+    invalid:f=>fs.writeFileSync(f.file,'{'),
+    'removed during the read':f=>{f.state.fault='ENOENT';},
+    // Another platform reports a busy file this way; here it is a real denial.
+    ...(process.platform==='win32'?{}:{denied:(f:Awaited<ReturnType<typeof companion>>)=>{f.state.fault='EACCES';}}),
+  };
+  for(const [name,change] of Object.entries(changes))await t.test(name,async t=>{
+    const f=await companion(t),original=JSON.stringify(f.binding);
+    try{
+      assert.equal((await f.report(start('first'))).rev,1);
+      change(f);assert.ok((await f.report(start('second'))).error);
+      f.state.fault=undefined;fs.writeFileSync(f.file,original,{mode:0o600});fs.chmodSync(f.file,0o600);
+      assert.ok((await f.report(start('second'))).error,'the original bytes do not revive it');
+      assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM plans').get()!.n,1);
+      assert.deepEqual([...f.hooks.values()].flat(),[]);
+    }finally{await f.cleanup();}
+  });
+});

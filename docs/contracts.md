@@ -2727,7 +2727,17 @@ Before configuration it keeps only dormant boundary-driven registration, with no
 Store, capture, delegation observation or verified guidance. Concurrent eligible
 context/report boundaries coalesce initialization. A runtime pins its verified
 selection; changed/disappeared identity retires it rather than selecting another
-Store. Disposal retires authority synchronously before awaiting hook teardown;
+Store. Every report, status read and recorded host event reads that selection again
+first; events and calls the companion never records are dropped before the read.
+Retirement needs a read that finished and proved the selection changed, removed
+(including a path missing part-way through the read) or invalid. A read the system
+refused for now (`EMFILE`, `ENFILE`, `EIO`, `EAGAIN`, `EBUSY`, and on Windows
+`EPERM`/`EACCES`, which it also reports for a file being replaced or held open)
+proves neither: that call is refused and writes nothing, a report returns `busy`,
+advisory guidance is withheld as if capture were off, and a later call verifies
+again. A recordable event refused this way is disclosed as capture loss once the
+selection is verified. Any other failure retires. A failure while the companion is
+still verifying and registering its selection ends that load. Disposal retires authority synchronously before awaiting hook teardown;
 held initialization and reports recheck authority before publishing a load or
 appending report/capture data. This preserves fixed report failures, not graceful
 session cancellation. Restricted effective tools remain restricted.
