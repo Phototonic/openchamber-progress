@@ -85,10 +85,13 @@ export class ProjectKnowledge {
   /** False once the host has said that it does not offer this, or not to us. */
   get offered() { return !this.refused; }
 
-  /** OpenChamber notices a plan file edited as a file only when it is asked: the change then arrives like any other. */
+  /**
+   * OpenChamber notices a plan file edited as a file only when it is asked: the change then arrives like any other. One
+   * page is enough to ask, because every page makes the host read the whole project.
+   */
   refresh() {
     const id = this.id;
-    if (id !== null && !this.asleep) void listKnowledge(this.host, id, () => this.id === id && !this.asleep);
+    if (id !== null && !this.asleep) void this.host.listKnowledge(id).catch(() => {});
   }
 
   open(projectId: string, planId: string): Promise<OpenResult> { return openKnowledgePlan(this.host, projectId, planId); }
