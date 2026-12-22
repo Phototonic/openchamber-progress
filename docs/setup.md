@@ -435,8 +435,8 @@ per-companion-update confirmation. Use **Settings → Extensions → Check for u
 (the icon is labelled **Check installed extensions for updates**), then the
 extension's **Update** action when **Update available** appears. Checking alone
 does not install. Reopening Settings reuses a successful check for up to one hour;
-an explicit check fetches again (`packages/web/server/lib/guests/updates.ts:20,326`
-at OpenChamber tag `v2.8.2`).
+an explicit check fetches again (`packages/web/server/lib/guests/updates.ts:21,327`
+at OpenChamber tag `v2.10.2`).
 
 The ordinary unchanged-permission Git update needed no new approval and retained
 grants, scopes, installation storage, device language, private binding and history.
@@ -482,8 +482,7 @@ separate.
 Package versions are independent of protocol/schema 2. A development checkout can
 share a version label with a release; labels alone do not prove identical bytes.
 
-In an isolated web Git journey, run on a host older than today's floor and not repeated
-on 2.8.2, replacement stopped the old service process;
+In an isolated web Git journey, run on a host older than today's minimum, replacement stopped the old service process;
 subsequent access started a new one with retained progress. The continuously open
 board got a new package execution context; rail and Work Status were checked on
 subsequent access with matching counts. This is not proof that every session or
@@ -805,9 +804,9 @@ Managed service construction and health do no legacy payload/Store preflight.
 Every request and every mutation boundary repeats its path and object checks; no
 result survives a request. The host's liveness deadline is separate from the
 setup deadlines. OpenChamber also limits both the guest bridge and service
-proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:380`,
-`host.ts:521-534`, and `packages/web/server/lib/guests/service.ts:574,667`
-at tag `v2.8.2`). Migration and fresh setup run as separate inspection pages and
+proxy to **20 seconds** per request (`packages/sdk/src/contract.ts:315`,
+`host.ts:209`, and `packages/web/server/lib/guests/service.ts:614,712`
+at tag `v2.10.2`). Migration and fresh setup run as separate inspection pages and
 confirmed steps. The 17-second work and 18-second response deadlines sit below the
 host limit; the undelayed runner gates each request at eight seconds. The native
 suite also exercises pause/reopen/resume, and an independent observer asserts

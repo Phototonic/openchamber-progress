@@ -79,7 +79,7 @@ UI tests (`tests/browser/*.test.ts`) run the real interface source on one shared
 - Compare fake page nodes freely, but never your own objects that link to each other: a failed comparison prints everything they reach.
 - Layout, painting and real input belong in the `*-qa.ts` drivers.
 
-Some backend runtime tests require an independent OpenCode **2.x >= 2.2.2** binary and Linux isolation tools (`unshare -Urn` and `ip`). OpenCode 2.2.2 is the tested baseline; later 2.x releases are accepted but not separately certified. See the [compatibility guide](docs/compatibility.md#progress-resume-capsule-verification) and the relevant test's prerequisites before running them. Never use a live profile, copy authentication, restart a real instance, or call a paid model just to run a test. Report unavailable prerequisites and skipped checks honestly.
+Some backend runtime tests require an independent OpenCode **2.x >= 2.2.2** binary and Linux isolation tools (`unshare -Urn` and `ip`). OpenCode 2.2.4 is the oldest supported version and the one the release checks run; these tests also accept 2.2.2, and later 2.x releases are accepted but not separately certified. See the [compatibility guide](docs/compatibility.md#progress-resume-capsule-verification) and the relevant test's prerequisites before running them. Never use a live profile, copy authentication, restart a real instance, or call a paid model just to run a test. Report unavailable prerequisites and skipped checks honestly.
 
 ### Portable CI — fresh disposable checkout only
 
