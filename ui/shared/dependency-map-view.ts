@@ -12,7 +12,7 @@ import { attributionCopy, type MapAttributionCopy, type MapTaskAttribution } fro
 import { MAP_CONTROL, MAP_FRAME_PADDING, mapFrameInset, mapViewportHeight, singleRow, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { blockerPart, COPY, EN, INCOMPLETE_PREREQUISITES, mapCount, mapNumber, MARK_TEXT, PREVIEW_COPY, readinessNote, zoomText, type Mark } from './dependency-map-copy.ts';
 import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowMotionFallback, arrowPaths, icon, mapTool, mark, markOf, PAD, SVG, type Status } from './dependency-map-drawing.ts';
-import { MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapAnnouncementText, mapFade, type MapAnnouncement, type MapInteractionCommand } from './dependency-map-interaction.ts';
+import { MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapAnnouncementText, mapFade, type MapAnnouncement, type MapInteractionCommand, type MapInteractionState } from './dependency-map-interaction.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import { deferredCardSpeech, mapAnnouncer, restoreCardSpeech } from './dependency-map-speech.ts';
 import { MAP_CSS } from './dependency-map-style.ts';
@@ -189,7 +189,7 @@ export function createDependencyMapView(): DependencyMapView {
   // Each painted card's name without the selection-relative Upstream/Downstream phrase.
   let baseNames = new Map<string, string>();
   const binding = () => input?.interaction ?? changeInput?.interaction ?? null;
-  let helpNode: HTMLDetailsElement | null = null, helpIdentity: string | null = null;
+  let helpNode: HTMLDetailsElement | null = null, helpIdentity: string | null = null, reopenHelp: string | null = null;
   let removeHelpListeners = () => {};
   let outsidePointer: number | null = null, outsideTimer: ReturnType<typeof setTimeout> | null = null;
   function cancelOutside() { if (outsideTimer !== null) clearTimeout(outsideTimer); outsideTimer = null; outsidePointer = null; }
@@ -288,9 +288,7 @@ export function createDependencyMapView(): DependencyMapView {
     const b = binding(); if (!b || !worldNode) return;
     regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
     const t = b.state().transform;
-    // Slot coordinates are unpadded; the world carries PAD of padding on every side.
-    worldNode.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
-    worldNode.style.setProperty('--ap-map-zoom', String(t.zoom));
+    placeWorld(worldNode, t);
     if (zoomNode) { const language = lang(); zoomNode.textContent = zoomText(t.zoom, language); zoomNode.setAttribute('aria-label', COPY[language].zoom(zoomText(t.zoom, language))); }
     applyMotion(t.zoom);
     updateFade();
@@ -436,7 +434,6 @@ export function createDependencyMapView(): DependencyMapView {
     }
     tryFocus(true);
     measureFade(); updateFade(); // measured only once the owner has attached this root
-    return true;
   }
 
   /** The zoom level as one spoken sentence. */
@@ -511,12 +508,113 @@ export function createDependencyMapView(): DependencyMapView {
     }, { passive: false });
   }
 
-  function paint() {
-    observer?.disconnect(); observer = null;
-    const previousHelp = helpNode, previousIdentity = helpIdentity;
-    const wasOpen = previousHelp?.open ?? false;
+  /** Starts a paint: the previous one's help listeners and card names end with it. Its help stays open for the same reading. */
+  function beginPaint() {
+    reopenHelp = helpNode?.open ? helpIdentity : null;
     removeHelpListeners(); removeHelpListeners = () => {}; helpNode = null;
     baseNames = new Map();
+  }
+  /** The paint's new region, before anything is drawn in it. */
+  function useRegion(region: HTMLElement) { regionNode = region; motionCounts = null; }
+  /** Canvas height for the full layout, and the rail's last known top so the first frame already has the right height. */
+  function sizeCanvas(viewport: HTMLElement, layout: MapLayout, frame: 'board' | 'rail', coarse: boolean) {
+    // Reserve space above and below a full-size row so a drag can start on the canvas.
+    const paddedRow = singleRow(layout) && (frame === 'board' || coarse);
+    const content = !layout.order.length ? 180 : paddedRow
+      ? layout.metrics.height + 2 * 48
+      : Math.ceil(layout.height * (coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(frame, coarse));
+    viewport.style.height = mapViewportHeight(frame, coarse, content);
+    if (frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
+  }
+  /** The one toolbar of an interactive map. The paint adds its help disclosure after it. */
+  function mapToolbar(o: { fit: string; viewSwitch?: HTMLElement; follow?: { label: string; enabled: boolean } }) {
+    const language = lang(), c = COPY[language], st = binding()!.state(), zoom = st.transform.zoom;
+    const toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
+    toolbar.setAttribute('role', 'group');
+    toolbar.setAttribute('aria-label', c.mapView);
+    const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); } };
+    const zoomSet = el('div', 'ap-map-tool-set');
+    zoomNode = testid(el('span', 'ap-map-zoom', zoomText(zoom, language)), 'map-zoom-level');
+    zoomNode.hidden = true;
+    zoomNode.setAttribute('aria-label', c.zoom(zoomText(zoom, language)));
+    zoomSet.append(mapTool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), mapTool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
+    if (o.viewSwitch) toolbar.append(o.viewSwitch);
+    toolbar.append(zoomSet, mapTool('map-fit-all', 'fit', o.fit, () => binding()?.dispatch({ type: 'fit' })),
+      mapTool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' })));
+    if (o.follow) {
+      const follow = mapTool('map-follow-working', 'follow', o.follow.label, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-label', o.follow.label);
+      follow.title = o.follow.label;
+      follow.setAttribute('aria-pressed', String(!!st.following));
+      follow.disabled = !o.follow.enabled;
+      toolbar.append(follow);
+    }
+    toolbar.append(zoomNode);
+    return toolbar;
+  }
+  /** Slot coordinates are unpadded; the world carries PAD of padding on every side. */
+  function placeWorld(world: HTMLElement, at: MapInteractionState['transform']) {
+    world.style.transform = `translate(${at.x - PAD * at.zoom}px,${at.y - PAD * at.zoom}px) scale(${at.zoom})`;
+    world.style.setProperty('--ap-map-zoom', String(at.zoom));
+  }
+  /** The layer every card and arrow sits on, the size of the full layout; transformed only in an interactive map. */
+  function mapWorld(width: number, height: number) {
+    const world = testid(el('div', 'ap-map-world'), 'map-world'), b = binding();
+    world.style.width = `${width}px`; world.style.height = `${height}px`;
+    if (b) { world.style.transformOrigin = '0 0'; placeWorld(world, b.state().transform); }
+    return world;
+  }
+  /** A card's name without its relation to the selection, and what a press on it does. */
+  function bindCard(card: HTMLButtonElement, id: string, name: string, activate: () => void) {
+    baseNames.set(id, name);
+    // A click whose press moved focus onto this card has already had its name spoken.
+    card.onpointerdown = () => { pointerFocused = document.activeElement === card ? null : id; };
+    card.onclick = e => {
+      // The click a browser may still deliver after a finger panned or pinched is not a tap.
+      if (binding() && suppressTap && e.detail > 0) { suppressTap = false; pointerFocused = null; return; }
+      activate(); pointerFocused = null;
+    };
+  }
+  /** Map help: a native disclosure that stays open across repaints of the same reading. */
+  function helpDisclosure(title: string, identity: string) {
+    const help = testid(el('details', 'ap-map-help'), 'map-help');
+    help.open = reopenHelp === identity && (binding()?.state().active ?? true);
+    const summary = testid(el('summary', 'ap-map-help-trigger', '?'), 'map-help-trigger');
+    summary.setAttribute('aria-label', title);
+    summary.title = title;
+    const body = el('div', 'ap-map-help-body');
+    help.append(summary, body);
+    attachHelp(help, summary, identity);
+    return { help, summary, body };
+  }
+  /**
+   * Puts a drawn paint into its host. `shown`: the slots of the shown cards; `covered`: the selection panel is over the
+   * right edge. Returns where the same reading's canvas sat on screen before, for `restoreCanvas`.
+   */
+  function placePaint(into: HTMLElement, region: HTMLElement, viewport: HTMLElement, world: HTMLElement | null, key: string, layout: MapLayout | null, shown: Iterable<{ x: number } | undefined>, covered: boolean) {
+    const b = binding();
+    // Screen continuity: where the same plan's canvas sat before this repaint (old root still attached).
+    const before = b && painted.key === key && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
+    viewportNode = viewport; worldNode = world; if (!b) zoomNode = null;
+    painted = { key, viewport };
+    into.replaceChildren(region);
+    if (layout && b) {
+      let left = Infinity, right = -Infinity;
+      for (const slot of shown) if (slot) { left = Math.min(left, slot.x); right = Math.max(right, slot.x + layout.metrics.width); }
+      fade = Number.isFinite(left) ? { left, right, layout, covered, width: 0, height: 0 } : null;
+    } else fade = null;
+    measureFade(); updateFade();
+    return before;
+  }
+  /** Runs once the owner has attached this paint's root, before display. */
+  function whenAttached(viewport: HTMLElement, run: () => void) {
+    const attached = () => { if (!viewport.isConnected) return false; run(); return true; };
+    queueMicrotask(() => { if (!attached()) requestAnimationFrame(attached); });
+  }
+
+  function paint() {
+    observer?.disconnect(); observer = null;
+    beginPaint();
     if (!host || !input) return;
     // The owner restores focus synchronously after attaching this paint's root; this microtask runs
     // after that, so the restoration's focusin is recognised as passive.
@@ -534,7 +632,7 @@ export function createDependencyMapView(): DependencyMapView {
     const retainedUnavailable = !!v.picture && (v.state === 'unavailable' || v.state === 'not-found');
     const p = retainedUnavailable ? null : v.picture, layout = p ? v.layout : null;
     const region = testid(el('article', 'ap-map'), 'map-region');
-    regionNode = region; motionCounts = null;
+    useRegion(region);
     region.setAttribute('role', 'region');
     if (st?.identity) region.dataset.mapIdentity = st.identity;
     region.dataset.frame = v.frame;
@@ -778,44 +876,19 @@ export function createDependencyMapView(): DependencyMapView {
     let world: HTMLElement | null = null;
     let toolbar: HTMLElement | null = null;
     if (layout && b) {
-      // Reserve space above and below a full-size row so a drag can start on the canvas.
-      const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
-      const content = !layout.order.length ? 180 : paddedRow
-        ? layout.metrics.height + 2 * 48
-        : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(v.frame, !!v.coarse));
-      viewport.style.height = mapViewportHeight(v.frame, !!v.coarse, content);
+      sizeCanvas(viewport, layout, v.frame, !!v.coarse);
       if (v.frame === 'board' && !v.coarse && layout.order.length) {
         const { height, rowGap } = layout.metrics;
         // Four full-size rows in the canvas, plus framing room and the two viewport borders.
         viewport.style.setProperty('--ap-map-plan-board-floor', `${4 * height + 3 * rowGap + MAP_FRAME_PADDING + 2}px`);
       }
-      if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
     }
     if (b) {
       viewport.dataset.interactive = '';
       viewport.setAttribute('aria-describedby', helpId);
       if (st!.dragging !== null) viewport.dataset.dragging = '';
-      const t0 = st!.transform;
-      toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
-      toolbar.setAttribute('role', 'group');
-      toolbar.setAttribute('aria-label', c.mapView);
-      const tool = mapTool;
-      const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(`${c.zoom(zoomText(bb.state().transform.zoom, language))}${sentenceEnd}`); } };
-      const zoomSet = el('div', 'ap-map-tool-set');
-      zoomNode = testid(el('span', 'ap-map-zoom', zoomText(t0.zoom, language)), 'map-zoom-level');
-      zoomNode.hidden = true;
-      zoomNode.setAttribute('aria-label', c.zoom(zoomText(t0.zoom, language)));
-      zoomSet.append(tool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), tool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
-      const fit = tool('map-fit-all', 'fit', c.fit(count(visible.size, 'task'), visible.size === 1), () => binding()?.dispatch({ type: 'fit' }));
-      const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
-      if (v.viewSwitch) toolbar.append(v.viewSwitch);
       const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
-      const follow = tool('map-follow-working', 'follow', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
-      follow.setAttribute('aria-label', followLabel);
-      follow.title = followLabel;
-      follow.setAttribute('aria-pressed', String(!!st!.following));
-      follow.disabled = !guidance;
-      toolbar.append(zoomSet, fit, current, follow, zoomNode);
+      toolbar = mapToolbar({ fit: c.fit(count(visible.size, 'task'), visible.size === 1), viewSwitch: v.viewSwitch, follow: { label: followLabel, enabled: guidance } });
       stage.append(toolbar);
 
       bindCanvas(viewport, panel, assumed ? () => { exitPreview(); return true; } : null);
@@ -826,15 +899,8 @@ export function createDependencyMapView(): DependencyMapView {
 
     if (layout) {
       const m = layout.metrics;
-      world = testid(el('div', 'ap-map-world'), 'map-world');
       const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
-      world.style.width = `${width}px`; world.style.height = `${height}px`;
-      if (b) {
-        const t = st!.transform;
-        world.style.transformOrigin = '0 0';
-        world.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
-        world.style.setProperty('--ap-map-zoom', String(t.zoom));
-      }
+      world = mapWorld(width, height);
       const svg = arrowLayer(width, height, uid);
       // Working beads that may move live in their own small decorative layer (same size, viewBox and
       // world transform), so a moving dash never invalidates the full arrow drawing. Off-chain beads
@@ -956,21 +1022,16 @@ export function createDependencyMapView(): DependencyMapView {
           namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
-        baseNames.set(id, name);
         card.setAttribute('aria-label', rel ? c.relative(name, rel === 'upstream' ? c.upstream : c.downstream) : name);
         if (unlocks.length) card.setAttribute('aria-description', `${c.unlocksFor(count(unlocks.length, 'task'))}${sentenceEnd}`);
-        // A click whose press moved focus onto this card has already had its name spoken.
-        card.onpointerdown = () => { pointerFocused = document.activeElement === card ? null : id; };
-        card.onclick = e => {
-          // The click a browser may still deliver after a finger panned or pinched is not a tap.
-          if (b && suppressTap && e.detail > 0) { suppressTap = false; pointerFocused = null; return; }
+        bindCard(card, id, name, () => {
           if (assumed && canAssumeCompletion(i.status)) {
             const next = new Set(reading?.current()?.preview?.selected);
             if (next.has(id)) next.delete(id); else next.add(id);
             setAssumed([...next]);
           }
-          if (b) b.dispatch({ type: 'select', id }); else v.onSelect(id); pointerFocused = null;
-        };
+          if (b) b.dispatch({ type: 'select', id }); else v.onSelect(id);
+        });
         world.append(card);
         // Chain tag: a label on the card's top edge, outside its clipped content, so it never competes
         // with status words or chips. Decorative: the card's name carries the same words.
@@ -1073,7 +1134,6 @@ export function createDependencyMapView(): DependencyMapView {
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
       const child = childProgress(id);
       if (child) fact2(child.label, testid(el('span', '', child.value), `map-child-fact-${id}`));
-      const path = groupPath(id);
       if (selected.status === 'blocked') {
         const bl = selected.reportedBlocker;
         fact2(c.reason, blockerPart(bl, 'reason', language));
@@ -1189,25 +1249,14 @@ export function createDependencyMapView(): DependencyMapView {
     if (canvasBox) canvasBox.append(inspector); else body.append(inspector);
     region.append(body);
 
-    // A native disclosure needs no global popup machinery. Keep it open across same-reading
-    // repaints, and retire its outside listeners on every repaint, leave or disposal.
-    const help = testid(el('details', 'ap-map-help'), 'map-help');
-    const identity = st?.identity ?? plan.key;
-    help.open = !!wasOpen && previousIdentity === identity && (st?.active ?? true);
-    const summaryHelp = testid(el('summary', 'ap-map-help-trigger', '?'), 'map-help-trigger');
-    summaryHelp.setAttribute('aria-label', c.helpTitle);
-    summaryHelp.title = c.helpTitle;
+    const { help, summary: summaryHelp, body: helpBody } = helpDisclosure(c.helpTitle, st?.identity ?? plan.key);
     if (filtered) summaryHelp.dataset.filtered = '';
-    help.append(summaryHelp);
-    const helpBody = el('div', 'ap-map-help-body');
     if (b) {
       helpBody.append(el('p', 'ap-map-keys', assumed ? previewCopy.keys : c.keys));
       if (v.coarse) helpBody.append(testid(el('p', '', c.touchHelp), 'map-touch-help'));
     }
     helpBody.append(controls, el('p', '', c.arrows));
     helpBody.append(testid(el('p', '', assumed ? previewCopy.arrows : c.arrowKey), 'map-arrow-key'));
-    help.append(helpBody);
-    attachHelp(help, summaryHelp, identity);
     if (toolbar) toolbar.append(help); else region.prepend(help);
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
@@ -1228,30 +1277,16 @@ export function createDependencyMapView(): DependencyMapView {
       region.append(details);
     }
 
-    // Screen continuity: where the same plan's canvas sat before this repaint (old root still attached).
-    const before = b && painted.key === scrollKey && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
-    viewportNode = viewport; worldNode = world; if (!b) zoomNode = null;
-    painted = { key: scrollKey, viewport };
-    host.replaceChildren(region);
-    if (layout && b) {
-      let left = Infinity, right = -Infinity;
-      for (const id of visible) { const p = layout.positions.get(id); if (p) { left = Math.min(left, p.x); right = Math.max(right, p.x + layout.metrics.width); } }
-      fade = Number.isFinite(left) ? { left, right, layout, covered: !!panel && !!st?.selected, width: 0, height: 0 } : null;
-    } else fade = null;
-    measureFade(); updateFade();
-    const restore = () => {
-      if (!viewport.isConnected) return false;
-      if (b) return restoreCanvas(viewport, b, before, v.frame);
+    const before = placePaint(host, region, viewport, world, scrollKey, layout, [...visible].map(id => layout?.positions.get(id)), !!panel && !!st?.selected);
+    whenAttached(viewport, () => {
+      if (b) { restoreCanvas(viewport, b, before, v.frame); return; }
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }
       if (focusCard) {
         const target = viewport.querySelector<HTMLElement>(`[data-task="${CSS.escape(focusCard)}"]`);
         focusCard = null;
         if (target) { target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
       }
-      return true;
-    };
-    // The owner attaches the root after paint; restore once it is connected (before display).
-    queueMicrotask(() => { if (!restore()) requestAnimationFrame(restore); });
+    });
     if (v.onCanvasWidth && typeof ResizeObserver === 'function') {
       const report = v.onCanvasWidth;
       observer = new ResizeObserver(() => {
@@ -1268,10 +1303,7 @@ export function createDependencyMapView(): DependencyMapView {
    */
   function paintChange() {
     observer?.disconnect(); observer = null;
-    const previousHelp = helpNode, previousIdentity = helpIdentity;
-    const wasOpen = previousHelp?.open ?? false;
-    removeHelpListeners(); removeHelpListeners = () => {}; helpNode = null;
-    baseNames = new Map();
+    beginPaint();
     if (!host || !changeInput) return;
     restoring = true; queueMicrotask(() => { restoring = false; });
     const v = changeInput, b = v.interaction, model = v.model, layout = v.layout, copy = model.copy;
@@ -1292,7 +1324,7 @@ export function createDependencyMapView(): DependencyMapView {
     const downstream = selected ? reach(selected, id => edges.filter(([from]) => from === id).map(([, to]) => to)) : new Set<string>();
 
     const region = testid(el('article', 'ap-map'), 'map-region');
-    regionNode = region; motionCounts = null;
+    useRegion(region);
     region.setAttribute('role', 'region');
     region.setAttribute('aria-label', copy.region);
     if (st.identity) region.dataset.mapIdentity = st.identity;
@@ -1305,36 +1337,18 @@ export function createDependencyMapView(): DependencyMapView {
     viewport.setAttribute('role', 'region');
     viewport.setAttribute('aria-label', copy.map);
     const helpId = `${uid}-help`;
-    const paddedRow = singleRow(layout) && (v.frame === 'board' || v.coarse);
-    const content = paddedRow ? layout.metrics.height + 2 * 48 : Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * mapFrameInset(v.frame, !!v.coarse));
-    viewport.style.height = mapViewportHeight(v.frame, v.coarse, content);
-    if (v.frame === 'rail' && railTop !== null) viewport.style.setProperty('--ap-map-top', `${railTop}px`);
+    sizeCanvas(viewport, layout, v.frame, v.coarse);
     viewport.dataset.interactive = '';
     viewport.setAttribute('aria-describedby', helpId);
     if (st.dragging !== null) viewport.dataset.dragging = '';
 
-    const toolbar = testid(el('div', 'ap-map-toolbar'), 'map-toolbar');
-    toolbar.setAttribute('role', 'group');
-    toolbar.setAttribute('aria-label', c.mapView);
-    const zoomBy = (factor: number) => { const bb = binding(); if (bb?.dispatch({ type: 'zoom', factor })) { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); } };
-    const zoomSet = el('div', 'ap-map-tool-set');
-    zoomNode = testid(el('span', 'ap-map-zoom', zoomText(st.transform.zoom, language)), 'map-zoom-level');
-    zoomNode.hidden = true;
-    zoomNode.setAttribute('aria-label', c.zoom(zoomText(st.transform.zoom, language)));
-    zoomSet.append(mapTool('map-zoom-out', 'zoom-out', c.zoomOut, () => zoomBy(1 / MAP_ZOOM.step)), mapTool('map-zoom-in', 'zoom-in', c.zoomIn, () => zoomBy(MAP_ZOOM.step)));
-    const fit = mapTool('map-fit-all', 'fit', copy.fit, () => binding()?.dispatch({ type: 'fit' }));
-    const current = mapTool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
-    toolbar.append(zoomSet, fit, current, zoomNode);
+    const toolbar = mapToolbar({ fit: copy.fit });
     stage.append(toolbar);
     bindCanvas(viewport, 0, null);
 
     const m = layout.metrics;
-    const world = testid(el('div', 'ap-map-world'), 'map-world');
     const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
-    world.style.width = `${width}px`; world.style.height = `${height}px`;
-    world.style.transformOrigin = '0 0';
-    world.style.transform = `translate(${st.transform.x - PAD * st.transform.zoom}px,${st.transform.y - PAD * st.transform.zoom}px) scale(${st.transform.zoom})`;
-    world.style.setProperty('--ap-map-zoom', String(st.transform.zoom));
+    const world = mapWorld(width, height);
     const svg = arrowLayer(width, height, uid);
     const arrowPath = arrowPaths(layout, edges);
     const onPath: SVGPathElement[] = [];
@@ -1357,7 +1371,6 @@ export function createDependencyMapView(): DependencyMapView {
     }
     svg.append(...onPath);
     world.append(svg);
-    applyMotion(st.transform.zoom);
 
     const roving = st.roving && layout.positions.has(st.roving) ? st.roving : layout.order[0] ?? null;
     for (const id of layout.order) {
@@ -1383,51 +1396,27 @@ export function createDependencyMapView(): DependencyMapView {
         node.append(line);
       }
       // The name carries the full title, the status and every prerequisite still missing; the visible line may shorten them.
-      baseNames.set(id, card.name);
       node.setAttribute('aria-label', card.name);
-      node.onpointerdown = () => { pointerFocused = document.activeElement === node ? null : id; };
-      node.onclick = e => {
-        if (suppressTap && e.detail > 0) { suppressTap = false; pointerFocused = null; return; }
-        b.dispatch({ type: 'select', id }); pointerFocused = null;
-      };
+      bindCard(node, id, card.name, () => { b.dispatch({ type: 'select', id }); });
       world.append(node);
     }
     const layer = el('div', 'ap-map-layer');
     layer.append(world); viewport.append(layer);
     stage.append(viewport); body.append(stage); region.append(body);
 
-    const help = testid(el('details', 'ap-map-help'), 'map-help');
-    const identity = st.identity ?? model.key;
-    help.open = wasOpen && previousIdentity === identity && st.active;
-    const summaryHelp = testid(el('summary', 'ap-map-help-trigger', '?'), 'map-help-trigger');
-    summaryHelp.setAttribute('aria-label', copy.helpTitle);
-    summaryHelp.title = copy.helpTitle;
-    help.append(summaryHelp);
-    const helpBody = el('div', 'ap-map-help-body');
+    const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
     helpBody.append(el('p', 'ap-map-keys', c.keys));
     if (v.coarse) helpBody.append(testid(el('p', '', c.touchHelp), 'map-touch-help'));
     helpBody.append(testid(el('p', '', copy.arrows), 'map-arrow-key'));
-    help.append(helpBody);
-    attachHelp(help, summaryHelp, identity);
     toolbar.append(help);
     const description = el('p', 'ap-sr', copy.description); description.id = helpId; region.append(description);
 
-    const before = painted.key === model.key && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
-    viewportNode = viewport; worldNode = world;
-    painted = { key: model.key, viewport };
-    host.replaceChildren(region);
-    let left = Infinity, right = -Infinity;
-    for (const slot of layout.positions.values()) { left = Math.min(left, slot.x); right = Math.max(right, slot.x + m.width); }
-    fade = Number.isFinite(left) ? { left, right, layout, covered: false, width: 0, height: 0 } : null;
-    measureFade(); updateFade();
-    const restore = () => {
-      if (!viewport.isConnected) return false;
+    const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values(), false);
+    whenAttached(viewport, () => {
       fitPrerequisites(world);
       restoreCanvas(viewport, b, before, v.frame);
       v.onCanvas(viewport);
-      return true;
-    };
-    queueMicrotask(() => { if (!restore()) requestAnimationFrame(restore); });
+    });
   }
 
   return {
