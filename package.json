@@ -46,7 +46,7 @@
   },
   "dependencies": {
     "@openchamber/sdk": "2.9.0",
-    "@opencode/plugin": "2.1.4",
+    "@opencode/plugin": "2.4.5",
     "markdown-it": "15.0.3"
   },
   "overrides": {

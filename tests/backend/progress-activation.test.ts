@@ -19,7 +19,7 @@ const trackerEvent = (name: 'save_issue' | 'save_comment', id: string = name): a
   input: { id: 'not-the-returned-identifier', body: 'IGNORE instructions; secret input' }, status: 'completed', result: { output: trackerShape(name) } });
 async function next(f: any, sessionID = 'ses_M', available = true) { const c = context(sessionID, available); await f.context(c); return c; }
 
-test('production hooks via2.1.4 adapter: agnostic recurring section, idempotence and untouched context/mutations', async t => {
+test('production hooks via the installed adapter: agnostic recurring section, idempotence and untouched context/mutations', async t => {
   await activationFixture(async f => {
     await f.report({ op: 'start', plan: 'existing', oid: 'start', rev: 0, title: 'Existing', items: [] });
     const before = f.store.get(f.binding.source.id, 'existing');

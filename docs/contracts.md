@@ -932,7 +932,7 @@ host lookup ignoring cancellation cannot start another hop or later inject its
 retired result. Its outstanding call can temporarily suppress further recovery.
 The request-scoped deadline timer is cleared after use; no background poller exists.
 
-OpenCode **2.2.2** scripted-provider integration with the unchanged **2.1.4**
+OpenCode **2.2.2** scripted-provider integration with the then-current **2.1.4**
 plugin/client adapter verifies source-built and emitted-companion production recovery at
 the actual outgoing boundary, not model compliance or desktop-native behavior.
 Earlier2.1.4 integration evidence remains historical, not freshly recertified.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Effect, DateTime } from 'effect';
 import { fromPromise } from '@opencode/plugin/promise/adapter';
 
-test('A1 installed 2.1.4 adapter preserves native post-execute/context fields (fake host, not native proof)', async () => {
+test('A1 installed adapter preserves native post-execute/context fields (fake host, not native proof)', async () => {
   const registered = new Map<string, (event: any) => Effect.Effect<void>>();
   let disposed = 0;
   const lookups: string[] = [];
@@ -41,7 +41,9 @@ test('A1 installed 2.1.4 adapter preserves native post-execute/context fields (f
     for (const event of cases) yield* registered.get('tool:execute.after')!(event);
     const context = { sessionID: identity.sessionID, agent: identity.agent, model: { providerID: 'fixture', id: 'script' }, system: [], messages: [], options: {}, tools: { agent_progress_report: { description: 'fixture', input: {} } } };
     yield* registered.get('session:context')!(context);
-    assert.deepEqual(seen, [...cases, context]);
+    // Newer adapters add an optional tool definition; this fake host supplies none.
+    assert.deepEqual(seen.slice(0, -1).map(({ info, ...event }) => { assert.equal(info, undefined); return event; }), cases);
+    assert.deepEqual(seen.at(-1), context);
   })));
   assert.equal(disposed, 2, 'fake host disposers reached through real adapter');
   assert.deepEqual(lookups, ['ses_child', 'ses_parent'], 'adapter preserves exact lookup IDs and returned parent/project/location metadata');
