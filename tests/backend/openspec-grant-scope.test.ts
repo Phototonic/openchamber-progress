@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
-import { MINIMUM_HOST } from '../../scripts/supported-versions.ts';
+import { expectedHost } from '../../scripts/host-releases.ts';
 
 // The host decides whether a service may start the executables it declares. It makes the declared list part of the service's approval scope and
 // compares scopes for equality: an installation approved for a release that declared none has no effective service grant for this release until
@@ -21,7 +21,7 @@ test('the host treats an earlier service approval as ineffective for the declare
   if (!supplied) return t.skip('not run: supply an isolated host install.js via AGENT_PROGRESS_HOST_MODULE');
   assert.ok(path.isAbsolute(supplied), 'explicit absolute host installer path required');
   const moduleFile = realpathSync(supplied);
-  assert.equal(hostPackageVersion(moduleFile), MINIMUM_HOST, `OpenChamber ${MINIMUM_HOST} host package required`);
+  assert.equal(hostPackageVersion(moduleFile), expectedHost(), `OpenChamber ${expectedHost()} host package required`);
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
   const [sdk, schemas, grant] = await Promise.all([
