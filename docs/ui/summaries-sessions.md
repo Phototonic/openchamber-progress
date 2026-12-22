@@ -47,7 +47,7 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 - The clicked scope stays pinned through chat changes. A new action replaces it. Opening the panel normally follows the current chat: OpenChamber clears the action item when the rail closes. Account, runtime and source changes retire old replies. A session that moved to another project or worktree is checked again. Opening uses no compose, send, status request, background frame or guessed URL.
 - **Show current session** resets the pin in this frame, also when the target is unavailable. It writes nothing. Focus moves to the resulting heading. Chat changes and visibility never unpin. A repeated delivery of the retained item does not undo the reset. A different or cleared item ends that protection. The host item has no per-click ID, so choosing the same session again while the rail stays open can look like a repeat; close the rail first. Never infer a new action from visibility, size or chat changes.
 - Session details may show a **Host-reported agent** (80 code units) and up to five linked issue or change titles (200 each). They are literal, plain-text context, not assignment, authority or completion. Nothing in the Sessions list is a link. Malformed optional data is dropped without losing the session. No URL is fetched.
-- There is no **Open Workflows** action, because the SDK has no supported destination for it.
+- There is no **Open Workflows** action, because the SDK can open one known run but not the Workflows list.
 
 ### Linked work chips
 

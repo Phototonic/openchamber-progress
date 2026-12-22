@@ -542,7 +542,7 @@ action while the rail is open may not pin again until the host clears the item. 
 it when the rail closes. **Show current session** resets the scope without a host write or saved state.
 See [session entry](ui/summaries-sessions.md#native-session-entry-and-optional-host-context). Agent and
 resource titles from the host are information, not authority. There is no link to Workflows, because the
-SDK gives no supported destination.
+SDK can open one known run but not the Workflows list.
 
 ### Labelled delegation rollback
 
