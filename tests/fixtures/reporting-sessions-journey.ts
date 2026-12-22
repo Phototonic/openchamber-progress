@@ -112,8 +112,11 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await browser.selectSession('Other chat');await actions('Reporting coordinator','Open Agent Progress');
   await wait(currentReading,Boolean,'inactive clicked session scope');await browser.shot('session-action');
   await browser.selectSession('No reported plan');await wait(currentReading,Boolean,'pinned scope after chat switch');check('clicked-scope-pinned',true);
-  await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
-  await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'rail no longer visible');await openRail();
+  const reopen=async()=>{
+    await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
+    await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'rail no longer visible');await openRail();
+  };
+  await reopen();
   const pinned=()=>browser.guest('panel','document.querySelector("[data-testid=session-action-scope]")?.textContent??null');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")?.checkVisibility()&&!document.querySelector("[data-testid=session-action-scope],[data-testid=plan-reporting-demo]")'),Boolean,'ordinary reopen shows the current empty session without the old pin or plan');
   check('ordinary-reopen-follows-current-session',true);await browser.shot('ordinary-reopen-current');
@@ -121,11 +124,18 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await wait(pinned,v=>!!v?.includes('Reporting coordinator')&&v.includes('Show current session'),'fresh session action pins again after ordinary reopen');
   check('post-reopen-action-repins',true);
   await guestClick('panel','[data-testid="session-action-reset"] button');
-  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'explicit reset shows actual empty current session');
-  await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'reset focus lands in empty state');
-  check('explicit-reset-current-session-and-focus',true);await browser.shot('session-action-reset');
+  // From 2.10 the host ties the open rail to the clicked session, so the reset adopts that session and not the visible
+  // chat's. Only closing the rail ends that.
+  const reset=()=>browser.guest('panel','!!document.querySelector("[data-testid=plan-reporting-demo]")&&!document.querySelector("[data-testid=session-action-scope]")');
+  const planFocus=()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=plan-title]")');
+  await wait(reset,Boolean,'explicit reset adopts the session the host names');
+  await wait(planFocus,Boolean,'reset focus lands on the plan title');
+  check('explicit-reset-host-session-and-focus',true);await browser.shot('session-action-reset');
   await actions('Reporting coordinator','Open Agent Progress');
-  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'documented identical-item limitation retains reset');check('same-target-repeat-stays-reset-documented-limit',true);
+  await wait(reset,Boolean,'documented identical-item limitation retains reset');check('same-target-repeat-stays-reset-documented-limit',true);
+  await reopen();
+  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")?.checkVisibility()&&!document.querySelector("[data-testid=plan-reporting-demo]")'),Boolean,'reopening after a reset returns to the visible chat');
+  check('reopen-after-reset-follows-visible-chat',true);
   await actions('Other chat','Open Agent Progress');
   await wait(pinned,v=>!!v?.includes('Other chat'),'different session action ends reset');
   await actions('Reporting coordinator','Open Agent Progress');
@@ -137,8 +147,8 @@ export async function reportingSessionsJourney(o:{root:string;binding:Binding;st
   await browser.guest('panel','document.querySelector("[data-testid=session-action-reset] button").focus()');
   await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=session-action-reset]")'),Boolean,'reset owns keyboard focus');
   await key(' ','Space');
-  await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")&&!document.querySelector("[data-testid=session-action-scope]")'),Boolean,'Russian reset returns to current session');
-  await wait(()=>browser.guest('panel','document.hasFocus()&&!!document.activeElement?.closest("[data-testid=empty-state]")'),Boolean,'Russian reset focus');await browser.shot('session-action-reset-ru');check('russian-reset-focus',true);await language('en');
+  await wait(reset,Boolean,'Russian reset adopts the session the host names');
+  await wait(planFocus,Boolean,'Russian reset focus');await browser.shot('session-action-reset-ru');check('russian-reset-focus',true);await language('en');
   await actions('No reported plan','Open Agent Progress');
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=empty-state]")'),Boolean,'complete empty session');await browser.shot('empty-or-unavailable');
   await report({op:'start',plan:'reporting-secondary',oid:'secondary',rev:0,title:'Other reported plan',items:[{id:'other',title:'Other task',kind:'task'}]});

@@ -113,7 +113,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
         const request=serviceRequest(m);
         if(!held&&request?.path===route)held=m;else void resume(m);
       };
-      await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request',requestStage:'Response'}]});
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request*',requestStage:'Response'}]});
       return {
         wait:()=>wait(async()=>!!held,Boolean,'real host service reply held'),
         release:async()=>{if(released)return;released=true;if(held)await resume(held);await send('Fetch.disable');servicePause=undefined;assert.equal(errors.length,0,'response barrier transport');},
@@ -132,17 +132,22 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
           return;
         }
         const request=serviceRequest(m);
+        if(!closing&&request?.method==='POST'&&request.path==='/v1/setup/managed-step'){
+          // A real response is emitted only after the Setup worker releases its slot. The first explicit Setup
+          // operation waits for the status reads already on their way, and later ones wait until they are all done.
+          hold=true;
+          void wait(async()=>inFlight.size===0||closing,Boolean,'in-flight Setup status settled').then(()=>resume(m)).catch(e=>errors.push(e));
+          return;
+        }
         if(closing||request?.method!=='GET'||request.path!=='/v1/setup'){void resume(m).catch(e=>errors.push(e));return;}
         if(hold){held.push(m);return;}
         inFlight.add(requestId);
         void resume(m,true).catch(e=>errors.push(e));
       };
-      await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request',requestStage:'Request'}]});
+      await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request*',requestStage:'Request'}]});
       return {
+        /** For a caller that runs Setup operations itself, outside the browser. */
         settle:async()=>{
-          // A real response is emitted only after the Setup worker releases
-          // its slot. Let all existing reads settle; no new passive status
-          // read may take that slot while the explicit Setup operations run.
           hold=true;
           await wait(async()=>{assert.equal(errors.length,0,'Setup status barrier transport');return inFlight.size===0;},Boolean,'in-flight Setup status settled');
         },
@@ -219,7 +224,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
     const configure=async()=>{
       const barrier=await setupStatusBarrier();
       try {
-        await openRail();await openSetup('panel');await barrier.settle();
+        await openRail();await openSetup('panel');
         await configureFreshSetup({click:selector=>guestClick('panel',selector),wait:async(condition,label)=>{
           await wait(async()=>{
             const state=await guest<{ready:boolean;refusal?:string}>('panel',`(()=>{const d=document;return {ready:${condition},refusal:d.querySelector('[data-testid="setup-migration-failure"]')?.dataset.code}})()`);

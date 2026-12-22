@@ -36,9 +36,13 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   };
   stage('release-pending-cancelled');
   await report({op:'start',plan,oid:'release-start',rev:0,title:'Release synthetic plan',items:['task-a','task-b','task-c'].map(id=>({id,title:id,kind:'task'}))});
-  await browser.selectSession('Release coordinator');await openRail();
-  // The legacy journey deliberately ends with another pinned action. Reset it explicitly.
-  if(await browser.guest('panel','!!document.querySelector("[data-testid=session-action-reset]")'))await guestClick('panel','[data-testid="session-action-reset"] button');
+  await browser.selectSession('Release coordinator');
+  // The sessions journey deliberately ends with a pinned action. The host ties the open rail to that session until it closes.
+  if(await browser.nativeControls.guestContext('panel')){
+    await browser.nativeControls.click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
+    await wait(()=>browser.nativeControls.guestContext('panel'),v=>!v,'pinned rail closed');
+  }
+  await openRail();
   await report({op:'delegate',plan,oid:'release-pending',rev:await rev(),assign:['task-a']});
   await intent('waiting','delegation-pending');await browser.shot('release-intent-pending');
   check('plan-and-task-hooks-source-revision',!!await browser.guest('panel',`(()=>{const p=document.querySelector('${planNode}'),t=p?.querySelector('[data-testid="item-task-a"]');return p?.dataset.source===${javascriptLiteral(binding.source.id)}&&p.dataset.revision===${javascriptLiteral(String(await rev()))}&&!!t})()`));

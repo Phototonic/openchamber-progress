@@ -173,7 +173,7 @@ try {
   if(hold&&request?.path==='/v1/plans'&&request.query?.session===fixture.sessions.source.id){held={id:m.params.requestId,path:request.path,session:request.query.session};hold=false;}
   else void send('Fetch.continueRequest',{requestId:m.params.requestId}).catch(()=>{});
  };
- await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request',requestStage:'Request'}]});
+ await send('Fetch.enable',{patterns:[{urlPattern:'*/api/guests/agent-progress-probe/service/request*',requestStage:'Request'}]});
  const baseline=await evaluate<number>('document.querySelectorAll("iframe").length');
  hold=true;await click(textTarget('Insert handoff'));
  await wait(async()=>held,Boolean,'clicked source read held');
