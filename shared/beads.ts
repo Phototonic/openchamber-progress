@@ -290,7 +290,7 @@ export interface BeadsLink extends BeadsLinkFacts { target: BeadsLinkTarget }
 export interface BeadsGraph { root: string; issues: BeadsIssue[]; links: BeadsLink[] }
 export type BeadsGraphResult =
   | { state: 'read'; graph: BeadsGraph }
-  /** The whole list was read and does not hold this id (deleted, renamed or never there). */
+  /** The whole list was read and does not hold this id (deleted, renamed or never there). Never beside a reason that withdraws readiness. */
   | { state: 'root-not-listed' }
   /** Not read, or withheld at a limit: completeness says which. */
   | { state: 'not-read' };
@@ -538,13 +538,14 @@ export function classifyBeads(reads: BdReads, now: number): Map<string, BeadsRea
   }));
   const ahead = (issue: BdIssue | undefined): boolean => !!issue && issue.facts.deferUntil !== null && Date.parse(issue.facts.deferUntil) > now;
 
-  /** Whether a link would hold its issue back as the list shows it. Used against a "ready" only. */
-  const stillHolds = (link: BdLink, target: BdIssue): boolean => {
-    if (link.role !== 'waits-for') return !settled(target);
-    if (link.alsoBlocks && !settled(target)) return true;
+  /** A `waits-for` link is about the spawner's children, whatever became of the spawner itself. */
+  const childrenHold = (link: BdLink): boolean => {
     const spawned = below.get(link.to);
     return !!spawned?.open && !(link.children === 'any' && spawned.closed);
   };
+  /** Whether a link would hold its issue back as the list shows it. Used against a "ready" only. */
+  const stillHolds = (link: BdLink, target: BdIssue): boolean =>
+    link.role === 'waits-for' ? childrenHold(link) || (link.alsoBlocks && !settled(target)) : !settled(target);
   const ownDoubt = (issue: BdIssue): Doubt | null => {
     let worst: Doubt | null = null;
     for (const link of issue.links) {
@@ -578,54 +579,87 @@ export function classifyBeads(reads: BdReads, now: number): Map<string, BeadsRea
     }
   }
 
-  // bd names the parent when a block is inherited. Follow its own answers up to the ancestor with a link of its own.
-  const carriers = new Map<string, string | null>();
-  const carrierOf = (start: string): string | null => {
+  /**
+   * What holds an issue back by its own links: those bd names in `blocked_by`, and more. bd does not name a
+   * closed or pinned spawner whose children are still open, so those come from the links; and it names an
+   * open spawner even when nothing waits there. That one is `idle`: kept only when nothing else explains the block.
+   */
+  interface OwnCauses { waits: BeadsWait[]; idle: BeadsWait[]; contradicted: string | null }
+  const causes = new Map<string, OwnCauses>();
+  const ownCauses = (issue: BdIssue): OwnCauses => {
+    const own = issue.facts.id, held = causes.get(own);
+    if (held) return held;
+    const found: OwnCauses = { waits: [], idle: [], contradicted: null };
+    const links = holding.get(own)!, by = blocked.get(own) ?? [], named = new Set(by), through = null;
+    const spawner = (link: BdLink): BeadsWait => ({ kind: 'children', issue: link.to, children: link.children ?? 'all', through });
+    for (const blocker of by) {
+      const link = links.get(blocker), target = byId.get(blocker);
+      if (!link) { if (!issue.parents.includes(blocker)) found.contradicted ??= blocker; }
+      else if (isOtherProjectRef(blocker)) found.waits.push({ kind: 'other-project', issue: blocker, through });
+      else if (link.role === 'waits-for') {
+        const blocks = link.alsoBlocks && !!target && !settled(target), children = childrenHold(link);
+        if (blocks) found.waits.push({ kind: 'blocker', issue: blocker, through });
+        if (children) found.waits.push(spawner(link));
+        if (!blocks && !children) found.idle.push(spawner(link));
+      } else if (target && settled(target)) found.contradicted ??= blocker;
+      else if (target?.facts.gate) {
+        const { kind, expiresAt } = target.facts.gate;
+        found.waits.push({ kind: 'gate', issue: blocker, gate: kind, expired: expiresAt !== null && Date.parse(expiresAt) <= now, through });
+      } else found.waits.push({ kind: 'blocker', issue: blocker, through });
+    }
+    // Only for an issue bd does not call ready: this explains its answer and never replaces it.
+    if (!ready.has(own) && !settled(issue)) for (const link of links.values()) {
+      if (link.role === 'waits-for' && !named.has(link.to) && childrenHold(link)) found.waits.push(spawner(link));
+    }
+    causes.set(own, found);
+    return found;
+  };
+  const heldBack = (issue: BdIssue): boolean => blocked.has(issue.facts.id) || ownCauses(issue).waits.length > 0;
+
+  // bd names the parent when a block is inherited. Follow its own answers up to the ancestor with a cause of its own.
+  const carriers = new Map<string, BdIssue | null>();
+  const carrierOf = (start: BdIssue): BdIssue | null => {
     const path = new Set<string>();
-    let at = start, found: string | null = null;
+    let at = start, found: BdIssue | null = null;
     for (;;) {
-      const held = carriers.get(at);
+      const id = at.facts.id, held = carriers.get(id);
       if (held !== undefined) { found = held; break; }
-      const issue = byId.get(at), by = blocked.get(at);
-      if (!issue || !by || path.has(at)) break;
-      path.add(at);
-      if (by.some(blocker => holding.get(at)!.has(blocker))) { found = at; break; }
-      const parent = by.find(blocker => issue.parents.includes(blocker));
-      if (parent === undefined) break;
-      at = parent;
+      if (path.has(id)) break;
+      path.add(id);
+      const own = ownCauses(at);
+      if (own.waits.length > 0 || own.contradicted !== null) { found = at; break; }
+      const named = (blocked.get(id) ?? []).find(blocker => at.parents.includes(blocker));
+      const above = (named !== undefined ? [named] : own.idle.length > 0 ? at.parents : []).map(parent => byId.get(parent)).find(parent => parent && heldBack(parent));
+      if (!above) { if (own.idle.length > 0) found = at; break; }
+      at = above;
     }
     for (const step of path) carriers.set(step, found);
     return found;
   };
 
-  const blockedState = (issue: BdIssue): BeadsWait[] | BeadsReadiness => {
-    const own = issue.facts.id, by = blocked.get(own)!;
-    const carrierId = carrierOf(own);
-    if (carrierId === null) {
-      const parent = by.find(blocker => issue.parents.includes(blocker));
-      return parent === undefined ? unknown('blocked-contradicted', by[0]) : [{ kind: 'parent', through: parent }];
-    }
-    const carrier = byId.get(carrierId)!, through = carrierId === own ? null : carrierId;
+  /** The answer for everything one carrier holds back, itself (`through` null) or what lies below it. */
+  const explained = new Map<string, BeadsWait[] | BeadsReadiness>();
+  const explain = (carrier: BdIssue, through: string | null): BeadsWait[] | BeadsReadiness => {
+    const key = JSON.stringify([carrier.facts.id, through]), held = explained.get(key);
+    if (held) return held;
+    const own = ownCauses(carrier), waits = (own.waits.length > 0 ? own.waits : own.idle).map(wait => ({ ...wait, through }) as BeadsWait);
     const conditional = carrier.links.find(link => link.role === 'conditional');
-    if (conditional) return unknown('conditional-link', conditional.to, through);
-    const waits: BeadsWait[] = [];
-    for (const blocker of blocked.get(carrierId)!) {
-      const link = holding.get(carrierId)!.get(blocker);
-      const target = byId.get(blocker);
-      if (!link) {
-        if (!carrier.parents.includes(blocker)) return unknown('blocked-contradicted', blocker, through);
-        waits.push({ kind: 'parent', through: blocker });
-      } else if (isOtherProjectRef(blocker)) waits.push({ kind: 'other-project', issue: blocker, through });
-      else if (target && settled(target)) return unknown('blocked-contradicted', blocker, through);
-      else if (link.role === 'waits-for') waits.push({ kind: 'children', issue: blocker, children: link.children ?? 'all', through });
-      else if (target?.facts.gate) {
-        const { kind, expiresAt } = target.facts.gate;
-        waits.push({ kind: 'gate', issue: blocker, gate: kind, expired: expiresAt !== null && Date.parse(expiresAt) <= now, through });
-      } else waits.push({ kind: 'blocker', issue: blocker, through });
-    }
     // Whether another project's work is done cannot be seen from here, so on its own it proves nothing.
-    const foreign = waits.find(wait => wait.kind === 'other-project');
-    return foreign && waits.every(wait => wait.kind === 'other-project') ? unknown('blocker-in-other-project', foreign.issue, through) : waits;
+    const foreign = own.waits.find(wait => wait.kind === 'other-project');
+    const answer = conditional ? unknown('conditional-link', conditional.to, through)
+      : own.contradicted !== null ? unknown('blocked-contradicted', own.contradicted, through)
+      : foreign?.kind === 'other-project' && own.waits.every(wait => wait.kind === 'other-project') ? unknown('blocker-in-other-project', foreign.issue, through)
+      : waits;
+    explained.set(key, answer);
+    return answer;
+  };
+  const blockedState = (issue: BdIssue): BeadsWait[] | BeadsReadiness => {
+    const carrier = carrierOf(issue);
+    if (carrier) return explain(carrier, carrier === issue ? null : carrier.facts.id);
+    if (ownCauses(issue).idle.length > 0) return explain(issue, null);
+    const parent = blocked.get(issue.facts.id)!.find(blocker => issue.parents.includes(blocker))!;
+    const listed = byId.get(parent);
+    return listed && !heldBack(listed) ? unknown('blocked-contradicted', parent) : [{ kind: 'parent', through: parent }];
   };
   const waiting = (waits: BeadsWait[]): BeadsReadiness =>
     ({ state: 'waiting', waits: waits.slice(0, BEADS_LIMITS.waitsPerIssue), waitsOmitted: Math.max(0, waits.length - BEADS_LIMITS.waitsPerIssue) });
@@ -637,10 +671,10 @@ export function classifyBeads(reads: BdReads, now: number): Map<string, BeadsRea
     if (issue.pinned || BEADS_TYPES_NOT_OFFERED.has(issue.typeName)) return { state: 'not-offered' };
     if (issue.statusName === 'deferred') {
       if (deferUntil !== null && !ahead(issue)) return unknown('wake-date-passed');
-      const others = blocked.has(own) ? blockedState(issue) : [];
+      const others = heldBack(issue) ? blockedState(issue) : [];
       return waiting([{ kind: 'deferred', until: deferUntil, through: null }, ...(Array.isArray(others) ? others : [])]);
     }
-    const isReady = ready.has(own), isBlocked = blocked.has(own);
+    const isReady = ready.has(own), isBlocked = heldBack(issue);
     const category = BUILT_IN_STATUSES.get(issue.statusName) ?? statuses?.get(issue.statusName);
     if (category !== undefined && category !== 'active') return isReady ? unknown('ready-contradicted') : { state: 'held', category };
     if (category === undefined && !isReady) return unknown('status-unknown');
@@ -832,7 +866,8 @@ export const parseBeadsGraphReply = (body: string, request: BeadsGraphRequest): 
     need(store.state === 'ready' && readinessAgrees(graph.issues, completeness) && !completeness.reasons.some(reason => isOneOf(BEADS_REPLY_REASONS, reason)));
     result = { state: 'read', graph };
   } else if (v.result.state === 'root-not-listed') {
-    need(store.state === 'ready');
+    // An id that is missing from a list that was not whole proves nothing.
+    need(store.state === 'ready' && !completeness.reasons.some(withdrawsReadiness));
     result = { state: 'root-not-listed' };
   } else {
     need(v.result.state === 'not-read' && (store.state === 'none' || !completeness.complete));
