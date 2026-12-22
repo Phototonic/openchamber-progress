@@ -50,6 +50,8 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let model: SuppliedMapModel | null = null, layout: MapLayout | null = null, layoutKey = '';
   let host: HTMLElement | null = null, painted: SuppliedMapInput | null = null, painting = false;
+  /** The owner's selection: as last painted, or as the reader changed it here since. The owner need not paint for that. */
+  let wanted: string | null = null;
   let canvas = { width: 0, height: 0 }, measured: HTMLElement | null = null, measurement = 0;
   const end = () => model?.language === 'zh-CN' ? '。' : '.';
   // The controller's own sentences speak of tasks and filters; this map says what happened in its owner's words.
@@ -68,7 +70,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     if (adopting && command.type !== 'viewport') return;
     if (command.type === 'announce') { view.command({ ...command, text: spoken(command) }); return; }
     view.command(command);
-    if (command.type === 'selection') model?.selection?.changed(command.id);
+    if (command.type === 'selection' && model?.selection) { wanted = command.id; model.selection.changed(command.id); }
     if (command.type === 'selection' && !painting && host?.isConnected && painted) repaint(host, painted);
   });
   // A repaint in place replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
@@ -93,10 +95,9 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   /** The owner's selection wins over the one held here (it may have changed in another view); adopting it is not a move of the reader's. */
   let adopting = false;
   const adopt = () => {
-    const wanted = model?.selection;
-    if (!wanted || wanted.id === interaction.value.selected) return;
+    if (!model?.selection || wanted === interaction.value.selected) return;
     adopting = true;
-    try { interaction.dispatch(wanted.id !== null && layout?.positions.has(wanted.id) ? { type: 'select', id: wanted.id } : { type: 'clear' }); } finally { adopting = false; }
+    try { interaction.dispatch(wanted !== null && layout?.positions.has(wanted) ? { type: 'select', id: wanted } : { type: 'clear' }); } finally { adopting = false; }
   };
   const reconcile = () => {
     if (!model || !layout || canvas.width <= 0 || canvas.height <= 0) return;
@@ -162,7 +163,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   return {
     draw(next) {
       if (model?.key !== next.key) forget();
-      model = next;
+      model = next; wanted = next.selection?.id ?? null;
       interaction.identify(next.key);
       if (!interaction.value.active) interaction.enter(false);
       if (!layoutFor(next)) return null;

@@ -30,7 +30,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 - Reads happen when the list or an epic is opened, when **Finished epics** is opened for the first time, and on **Refresh**. There is no polling.
 - What was read stays on screen while it is read again. **Refresh** keeps the epic, the selection, scroll and focus: every issue has a key made from the account, the store and its exact id.
 - **What a failed read leaves.** A refused service, a store that is being written, or a reply without an epic keeps the last reading, with its own time and the reason above it. A store that can no longer be shown (gone, moved, another version) drops it.
-- **Replaced and renamed.** Another store under the same folder sends the reader back to the list and says so. An epic that is no longer listed says it was removed or renamed and the list is read again. A selected issue that left the epic says so once.
+- **Replaced and renamed.** Another store under the same folder sends the reader back to the list and says so. Finished epics of one store never stand beside the list of another: the older of the two is dropped and read again. An epic that is no longer listed says it was removed or renamed and the list is read again. A selected issue that left the epic says so once.
 - A different account or session closes the reading. Another folder drops it and reads the list. A late reply paints nothing.
 
 ## Epics

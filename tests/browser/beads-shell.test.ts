@@ -185,6 +185,42 @@ test('a list from another store closes the epic read from the first one', async 
   assert.deepEqual([f.slot().epic, f.slot().replaced], [null, true]);
 });
 
+test('finished epics of another store never stand beside the list', async () => {
+  const moved = world(releaseRows(), { id: { ...STORE_ID, database: 'other' } });
+  // The list comes from the new store and the finished epics cannot be read, in either order.
+  for (const listFirst of [true, false]) {
+    const f = fixture();
+    f.reading.show(DIR); await f.answer('roots', ok(world().roots()));
+    f.slot().calls.openFinished(); await f.answer('roots', ok(world().roots(true)));
+    assert.ok(f.slot().finished.reply);
+    f.reading.refreshList();
+    const [list, finished] = f.take('roots').slice(-2);
+    for (const [read, reply] of listFirst ? [[list, ok(moved.roots())], [finished, failed('failed')]] as const : [[finished, failed('failed')], [list, ok(moved.roots())]] as const) { read!.resolve(reply); await f.settle(); }
+    assert.deepEqual([f.slot().epics.reply.store.id.database, f.slot().finished.reply], ['other', null], `list first: ${listFirst}`);
+    assert.deepEqual([f.take('roots').length, f.take('roots').at(-1)!.request.closed], [5, true], 'what was open is read again');
+    await f.answer('roots', ok(moved.roots(true)));
+    assert.equal(f.slot().finished.reply.store.id.database, 'other');
+  }
+  // Finished epics that come from a newer store than the list: the list is read again.
+  const f = fixture();
+  f.reading.show(DIR); await f.answer('roots', ok(world().roots()));
+  f.slot().calls.openFinished(); await f.answer('roots', ok(moved.roots(true)));
+  assert.deepEqual([f.take('roots').length, f.take('roots').at(-1)!.request.closed], [3, undefined]);
+  await f.answer('roots', ok(moved.roots()));
+  assert.deepEqual([f.slot().epics.reply.store.id.database, f.slot().finished.reply.store.id.database, f.take('roots').length], ['other', 'other', 3]);
+  // And when that fails, the list of the store before is not shown beside them.
+  const late = fixture();
+  late.reading.show(DIR); await late.answer('roots', ok(world().roots()));
+  late.slot().calls.openFinished(); await late.answer('roots', ok(moved.roots(true)));
+  await late.answer('roots', failed('failed'));
+  assert.deepEqual([late.slot().epics.reply, late.slot().epics.failed], [null, 'failed']);
+  // A project without Beads any more keeps none of them.
+  f.reading.refresh();
+  const [list, finished] = f.take('roots').slice(-2);
+  finished!.resolve(failed('failed')); list!.resolve(ok(world([], { store: { state: 'none' } as BeadsStore }).roots())); await f.settle();
+  assert.equal(f.slot().finished, null);
+});
+
 test('a read that fails in passing keeps the last reading with its age; a store that can no longer be shown drops it', async () => {
   const cases: [unknown, boolean][] = [
     [failed('failed'), true], [failed('busy'), true],
