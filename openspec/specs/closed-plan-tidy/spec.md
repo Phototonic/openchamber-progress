@@ -116,10 +116,10 @@ The board SHALL offer one Tidy entry in its Plans menu, outside any project's fo
 - **THEN** focus moves to the Plans menu trigger with the menu closed, under the same deferral and drop rules as before
 - **AND** where another requirement of this capability speaks of the Tidy button being absent or reappearing, that means the Tidy entry being unavailable or available again
 
-#### Scenario: OpenSpec stage board or change shown
-- **WHEN** the OpenSpec stage board or a change is shown on the board
+#### Scenario: Project plans or a change shown
+- **WHEN** Project plans or a change is shown on the board
 - **THEN** the Plans menu, and the Tidy entry in it, returns with Back to plans
-- **AND** the stage board's heading row keeps no Plans menu trigger
+- **AND** the heading row of Project plans keeps no Plans menu trigger
 
 ### Requirement: Tidy covers every closed plan in the board's scope
 

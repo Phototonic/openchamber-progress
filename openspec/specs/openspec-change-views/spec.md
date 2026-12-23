@@ -2,25 +2,25 @@
 
 ## Purpose
 
-Show an OpenSpec change read-only on the rail and board: a stage board and, for one change, its Map, List, Document and History.
+Show OpenSpec changes read-only on the rail and board: their section in the Project plans list and, for one change, its Map, List, Document and History.
 
 ## Requirements
 
-### Requirement: A slim stage board picks a change
+### Requirement: The Project plans list picks a change
 
-The rail and the board SHALL each offer one entry, OpenSpec changes, inside an existing menu, that opens the stage board of one worktree: its changes as plain rows grouped under Planning, Ready, In progress, Complete and Archived, in that order, each group with its count. A row SHALL show the change's name, both progress counts with their units and any coverage qualifier. The stage board MUST NOT add a card, banner, group border or second bank of controls.
+The rail and the board SHALL list a worktree's changes in the OpenSpec section of Project plans, the one entry and list shared by every planning tool, with the same row every tool's plans have. Changes SHALL stand by stage in the order Planning, Ready, In progress, Complete, then those whose stage is not known, and Archived SHALL be the section's fold. A row SHALL show the change's name, its stage as one word and its task count with any coverage qualifier; both progress counts SHALL be in the open change's header. The section MUST NOT add a card, banner, group border or controls of its own beyond Explore and Propose.
 
 #### Scenario: Two changes at once
 - **WHEN** a worktree holds one change with only a proposal and another with some tasks checked
-- **THEN** the first is listed under Planning and the second under In progress, each with its own two counts
+- **THEN** the first is listed before the second, with Planning and In progress as their words, and the second shows how many tasks are done
 
-#### Scenario: Archived stage
-- **WHEN** the stage board opens
-- **THEN** Archived is closed and shows no rows until the reader opens it, and an archived change with unchecked tasks states them on its row
+#### Scenario: Archived changes
+- **WHEN** the list opens
+- **THEN** Archived is closed, shows no count and is not read until the reader opens it
 
 #### Scenario: Stage unknown
 - **WHEN** a change's stage is unknown
-- **THEN** it is listed after the five stages under a heading that says the stage is not known, with the reason on its row, and it stays selectable
+- **THEN** it is listed after the changes whose stage is known, its row says so, and it stays selectable
 
 #### Scenario: Unusual names
 - **WHEN** a change folder's name does not match the shared name pattern, or holds control or direction-changing characters
@@ -31,42 +31,38 @@ The rail and the board SHALL each offer one entry, OpenSpec changes, inside an e
 - **THEN** one line says which of the two it is, and a failed read says so with a retry instead of either line
 
 #### Scenario: OpenSpec reading unavailable
-- **WHEN** the service does not advertise OpenSpec reading
-- **THEN** the entry is absent, and nothing on either surface mentions OpenSpec
+- **WHEN** the service does not advertise OpenSpec reading, or the reader hides OpenSpec in Planning tools
+- **THEN** Project plans has no OpenSpec section, and its entry is absent only when no other planning tool is offered either
 
-### Requirement: The stage board takes an existing place on each surface
+### Requirement: The list takes an existing place on each surface
 
-On the rail the stage board SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the plan list's column, and the detail column below the 820 CSS pixel browse breakpoint, with one action back to plans. Above its rows it SHALL show that return, its heading, what it is scoped to, one row of two buttons, Explore and Propose, and the route line. That two-button row is allowed and is not a second bank of controls.
+On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the plan list's column, and the detail column below the 820 CSS pixel browse breakpoint, with one action back to plans. Above its sections it SHALL show that return, its heading, the folder it is scoped to and one reading line with one Refresh for every tool. Explore and Propose SHALL sit side by side in one row inside the OpenSpec section.
 
 #### Scenario: Rail
-- **WHEN** the reader chooses OpenSpec changes in the rail's More
-- **THEN** the stage board replaces the view below the plan header as a temporary panel with Back, as Sessions does, and names its worktree
+- **WHEN** the reader chooses Project plans in the rail's More
+- **THEN** the list replaces the view below the plan header as a temporary panel with Back, as Sessions does, and names its folder
 - **AND** for a session without a plan the panel is shown in the same way without a plan header above it
 
 #### Scenario: Wide board
-- **WHEN** the reader chooses OpenSpec changes in the Plans menu on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the stage board replaces the plan list in its column, with Back to plans above its heading, and a chosen change opens in the detail column beside it
-- **AND** while no change is chosen yet the detail column shows a neutral empty state, in the existing empty-detail pattern or a plain Choose a change line, and not the previous plan reading
+- **WHEN** the reader chooses Project plans in the Plans menu on a board at or above the 820 CSS pixel browse breakpoint
+- **THEN** the list replaces the plan list in its column, with Back to plans above its heading, and a chosen change opens in the detail column beside it
+- **AND** while nothing is chosen yet the detail column shows a plain Choose a plan line, and not the previous plan reading
 
 #### Scenario: Narrow board
-- **WHEN** the reader chooses OpenSpec changes on a board below the 820 CSS pixel browse breakpoint
-- **THEN** the stage board takes the detail column, with Back to plans above its heading, and the plan chooser's row is not shown with it
+- **WHEN** the reader chooses Project plans on a board below the 820 CSS pixel browse breakpoint
+- **THEN** the list takes the detail column, with Back to plans above its heading, and the plan chooser's row is not shown with it
 
-#### Scenario: Explore and Propose
-- **WHEN** the stage board is shown on either surface
-- **THEN** Explore and Propose sit side by side in one row above the route line, and no further bank of controls is added
-
-#### Scenario: Back to plans from the board's stage board
+#### Scenario: Back to plans from the board's list
 - **WHEN** the reader activates Back to plans
 - **THEN** the plan list and the plan reading are shown as they were left
 
-### Requirement: The stage board is scoped to one worktree
+### Requirement: The list is scoped to one worktree
 
-On the rail the stage board SHALL read the selected session's worktree. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. The board SHALL name its worktree, and a registered store SHALL be a separate choice labelled with its id. Changes of different worktrees or stores MUST NOT share a list.
+On the rail the list SHALL read the selected session's worktree, or the worktree of the change the plan follows. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. The board SHALL name its worktree, and a registered store SHALL be a separate choice labelled with its id. Changes of different worktrees or stores MUST NOT share a list.
 
 #### Scenario: The same name in two worktrees
 - **WHEN** two worktrees each hold a change named `add-export` and the reader switches the board from one to the other
-- **THEN** each stage board lists only its own worktree's change, with that worktree named in the header
+- **THEN** each list has only its own worktree's change, with that worktree named above it
 
 #### Scenario: Session outside the host's list
 - **WHEN** the selected session's directory is neither a project root nor a ready worktree in the host's current list
@@ -74,11 +70,11 @@ On the rail the stage board SHALL read the selected session's worktree. On the b
 
 #### Scenario: A store with a same-named change
 - **WHEN** the reader chooses the registered store `shared-specs`, which holds a change named like a local one
-- **THEN** the stage board shows only that store's changes, and its header names it by its id as a registered OpenSpec repository, not as a worktree
+- **THEN** the list shows only that store's changes and no other tool's plans, and names it by its id as a registered OpenSpec repository, not as a worktree
 
 ### Requirement: A change opens in the existing shell and views
 
-A chosen change SHALL open in the same shell as a plan with the existing Map, List, Document and History views and no other view. Its header SHALL show the change's name, a stage chip, both progress counts with their units and the read route. Where the stage board is not shown beside it, the name SHALL be a chooser of that worktree's changes in stage order, each with its stage as the option's hint. One action SHALL return to the plan reading, which SHALL be as it was left.
+A chosen change SHALL open in the same shell as a plan with the existing Map, List, Document and History views and no other view. Its header SHALL show the change's name, a stage chip, both progress counts with their units and the read route. Where the list is not shown beside it, the name SHALL be a chooser of every plan the list holds, in the list's order. One action SHALL return to the plan reading, which SHALL be as it was left.
 
 #### Scenario: A change with only a proposal
 - **WHEN** the reader opens a change that holds only a proposal
@@ -86,19 +82,19 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 
 #### Scenario: Switching changes
 - **WHEN** the reader opens the header's chooser
-- **THEN** it lists that worktree's changes in stage order, the five stages and then those whose stage is not known, each option showing its stage as its hint, with no group headings
-- **AND** choosing one opens it without returning to the stage board
+- **THEN** it holds every listed plan of that worktree, the changes in stage order among them
+- **AND** choosing one opens it without returning to the list
 
-#### Scenario: Beside the stage board
+#### Scenario: Beside the list
 - **WHEN** a change is open on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the stage board stays in the list column, the header shows the change's name without a chooser, and choosing another row opens that change
+- **THEN** the list stays in the list column, the header shows the change's name without a chooser, and choosing another row opens that change
 
 #### Scenario: Back to plans
 - **WHEN** the reader returns to plans from a change
 - **THEN** the plan that was selected before, its view and its reading position are shown again
 
 #### Scenario: Parts of the plan reading stay with the plan
-- **WHEN** the stage board or a change is shown
+- **WHEN** Project plans or a change is shown
 - **THEN** the "Counts may be incomplete." indicator is not shown, on either surface, except beside an incomplete zero count in the rail footer or the board's top bar, and it is shown again under its existing rules when the reader returns to plans
 - **AND** a possibly low count of a change carries the plus mark, with its reason on the change's row or route line
 
@@ -197,7 +193,7 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 
 ### Requirement: The read route is stated in one quiet line
 
-The stage board and an open change SHALL state the read route in one quiet line with the time of the reading and a Refresh action. On the file route the line SHALL say that files were read directly, standard layout only, and give the reason when there is one: the command was not found, its version or its installed form is not supported, it cannot be used for this folder, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
+An open change SHALL state the read route in one quiet line with the time of the reading and a Refresh action. In the list the OpenSpec section SHALL say it when files were read directly, and the reading line's details SHALL say it otherwise. On the file route the line SHALL say that files were read directly, standard layout only, and give the reason when there is one: the command was not found, its version or its installed form is not supported, it cannot be used for this folder, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
 
 #### Scenario: Command route
 - **WHEN** a reading came from the command
@@ -231,7 +227,7 @@ The stage board and an open change SHALL state the read route in one quiet line 
 
 ### Requirement: Selections are not stored and stale readings are retired
 
-A chosen worktree, store or change MUST NOT be stored: after a reload the surface SHALL show the plan reading. A change of session, worktree, store, account or of the host's workspace list SHALL retire the reading together with replies still in flight. A refused or conflicting read SHALL return the reader to the stage board with the reason.
+A chosen worktree, store or change MUST NOT be stored: after a reload the surface SHALL show the plan reading. A change of session, worktree, store, account or of the host's workspace list SHALL retire the reading together with replies still in flight. A refused or conflicting read SHALL return the reader to the list with the reason.
 
 #### Scenario: Reload
 - **WHEN** the reader reloads the frame while a change is open
@@ -247,21 +243,21 @@ A chosen worktree, store or change MUST NOT be stored: after a reload the surfac
 
 ### Requirement: The new surfaces follow the slim style
 
-The stage board, the change header and the change's views SHALL be built from the existing chips, chooser, menus, footer bar and quiet text, in English, Russian and Simplified Chinese with their plural forms. Text SHALL fit at 390, 375 and 320 CSS pixels without overlap, shortened counts or sideways scrolling; coarse-pointer targets SHALL be at least 44 CSS pixels, and forced colours SHALL keep system colours.
+The list, the change header and the change's views SHALL be built from the existing chips, chooser, menus, footer bar and quiet text, in English, Russian and Simplified Chinese with their plural forms. Text SHALL fit at 390, 375 and 320 CSS pixels without overlap, shortened counts or sideways scrolling; coarse-pointer targets SHALL be at least 44 CSS pixels, and forced colours SHALL keep system colours.
 
 #### Scenario: Fit by measurement
-- **WHEN** the stage board and a change's header are shown at 390, 375 and 320 CSS pixels in the three languages with a long change name and the longest stage label
+- **WHEN** the list and a change's header are shown at 390, 375 and 320 CSS pixels in the three languages with a long change name and the longest stage label
 - **THEN** no text overlaps a neighbour, neither count is shortened or broken across lines, and anything shortened keeps its full wording in its accessible name
 
 #### Scenario: Plain words
-- **WHEN** the stage board, the change header, the four views and their notices are rendered in each language
+- **WHEN** the list, the change header, the four views and their notices are rendered in each language
 - **THEN** no visible string or accessible name contains an internal term that the plain-language rule lists, such as the words for store, coverage, source or reported, or the phrase "at least"
 - **AND** a limited reading is worded as the standard layout only, and what agents sent is worded as updates from agents
 - **AND** a registered store is named as a registered OpenSpec repository with its id shown literally
 
 #### Scenario: Keyboard and assistive technology
 - **WHEN** the reader uses only the keyboard or a screen reader
-- **THEN** every stage group, row, chooser, document choice and action is reachable in reading order with a meaningful name and its selected or expanded state
+- **THEN** every section, row, chooser, document choice and action is reachable in reading order with a meaningful name and its selected or expanded state
 
 #### Scenario: Rail footer and other surfaces
 - **WHEN** a change is open on the rail
@@ -269,7 +265,7 @@ The stage board, the change header and the change's views SHALL be built from th
 
 ### Requirement: The route line explains version problems
 
-The stage board and change SHALL distinguish a failed version check, an untested release and a version mismatch in the existing localized route line. Only a validated plain version may be displayed. No command output, file path or unproven cause SHALL appear.
+The list and change SHALL distinguish a failed version check, an untested release and a version mismatch in the existing localized route line. Only a validated plain version may be displayed. No command output, file path or unproven cause SHALL appear.
 
 #### Scenario: Version check failed
 - **WHEN** files are shown after a failed version check

@@ -16,7 +16,7 @@ The service SHALL read the OpenSpec changes of one worktree through authenticate
 
 #### Scenario: Service without the flag
 - **WHEN** the interface talks to a service whose ready health does not advertise the flag
-- **THEN** it offers no OpenSpec entry and sends no OpenSpec request
+- **THEN** Project plans has no OpenSpec section and no OpenSpec request is sent
 - **AND** nothing on any surface says that a worktree has no changes
 
 #### Scenario: No OpenSpec folder
