@@ -151,6 +151,11 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **AND** when the side panel cannot be reached the answer is copied and the session opens, and the button says from then on that it copies
 - **AND** an inbox read that began before the answer arrived neither clears nor changes it
 
+#### Scenario: Edited after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader edits it on the board and adds it again
+- **THEN** the later version replaces the earlier one in the side panel, which never shows the earlier one as unsent
+- **AND** words the reader typed in the side panel itself are kept
+
 #### Scenario: Side panel without a chat
 - **WHEN** the side panel is in its own window, which has no chat, and the board hands it an answer
 - **THEN** nothing is added, a notice there says so and offers the answer to copy, and the row is marked

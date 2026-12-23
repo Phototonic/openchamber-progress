@@ -114,6 +114,8 @@ interface Answer {
   /** The blocker details the text answers. */
   revision: number | null;
   text: string;
+  /** The words in it that were typed in this frame. Null for an answer the board handed over: its next version takes its place. */
+  own: string | null;
   state: ReplyState;
   note: 'notAdded' | 'changed' | null;
   /** It may be in the chat already. */
@@ -130,8 +132,8 @@ interface Answer {
 interface Attempt { key: string; account: string; route: ReplyRoute; answer: Answer | null; own: string | null }
 type Outcome = 'added' | 'notAdded' | 'unsure' | 'copied' | 'uncopied';
 
-const newAnswer = (row: InboxRowView | null, revision: number | null, text: string): Answer =>
-  ({ row, revision, text, state: 'typing', note: null, again: false, missing: false, gone: false, fresh: null, undelivered: false });
+const newAnswer = (row: InboxRowView | null, revision: number | null, text: string, own: string | null): Answer =>
+  ({ row, revision, text, own, state: 'typing', note: null, again: false, missing: false, gone: false, fresh: null, undelivered: false });
 const revisionOf = (row: InboxRowView) => row.blocker.state === 'reported' ? row.blocker.reportedRevision : null;
 const unsent = (a: Answer) => (a.state === 'typing' || a.state === 'uncopied') && !!answerOf(a.text);
 
@@ -200,11 +202,11 @@ export class Replies {
     const a = this.answers.get(row.rowKey);
     if (a?.state === 'busy') return;
     if (!a) {
-      const next = newAnswer(row, revisionOf(row), text);
+      const next = newAnswer(row, revisionOf(row), text, text);
       this.answers.set(row.rowKey, next);
       this.reconcile(row.rowKey, next);
     } else {
-      a.text = text; a.state = 'typing';
+      a.text = a.own = text; a.state = 'typing';
       // A change the paint has not shown yet still has to be seen.
       if (a.revision === revisionOf(row)) a.note = null;
     }
@@ -248,8 +250,8 @@ export class Replies {
     this.taken.add(item.id);
     const message = item.head + item.answer, held = this.answers.get(item.row);
     if (held?.state === 'busy') { this.tell('notAdded', message); return; }
-    const own = held && unsent(held) && answerOf(held.text) !== item.answer ? held.text : null;
-    const answer = newAnswer(held?.row ?? null, item.revision, item.answer);
+    const own = held && unsent(held) && held.own !== null && answerOf(held.own) !== item.answer ? held.own : null;
+    const answer = newAnswer(held?.row ?? null, item.revision, item.answer, null);
     answer.fresh = performance.now();
     this.answers.set(item.row, answer);
     const age = Date.now() - item.at;
@@ -348,7 +350,7 @@ export class Replies {
     a.note = outcome === 'notAdded' ? 'notAdded' : null;
     if (outcome === 'added' || outcome === 'unsure') a.again = true;
     // The rail held other unsent words for this task: they come back, before the ones that did not arrive.
-    if (own !== null) { a.text = outcome === 'added' ? own : `${own}\n\n${a.text}`; a.state = 'typing'; }
+    if (own !== null) { a.text = outcome === 'added' ? own : `${own}\n\n${a.text}`; a.own = own; a.state = 'typing'; }
     this.reconcile(key, a);
   }
 

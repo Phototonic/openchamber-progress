@@ -318,6 +318,38 @@ test('rail: a busy rail offers the board’s answer to copy, and its own words a
   });
 });
 
+test('rail: a later version of the board’s answer replaces the one that did not arrive', async t => {
+  /** The host refuses to open the chat for the first `times` attempts. */
+  const refusing = (s: TestContext, times: number) => {
+    const f = fixture(s, 'panel', { openSession: id => { if (times-- > 0) throw failure('NO_SESSION'); f.state.visible = id; } });
+    return f;
+  };
+  const hand = async (f: ReturnType<typeof fixture>, answer: string) => { f.replies.take(f.item({ answer })); await f.pass(300); };
+  const shows = (f: ReturnType<typeof fixture>) => [f.view().text, f.view().state, f.replies.unsent(row().rowKey)];
+  await t.test('the second attempt works: nothing unsent is left', async s => {
+    const f = refusing(s, 1);
+    await hand(f, 'CSV'); assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+    await hand(f, 'CSV edited'); assert.deepEqual(shows(f), ['CSV edited', 'added', false]);
+    assert.deepEqual(f.of('compose').map(c => c[1].text), [`${FRAME}CSV edited`]);
+  });
+  await t.test('the second attempt is refused too: only the later version is kept', async s => {
+    const f = refusing(s, 2);
+    await hand(f, 'CSV'); await hand(f, 'CSV edited');
+    assert.deepEqual(shows(f), ['CSV edited', 'typing', true]); assert.equal(f.view().line, en.notAdded);
+  });
+  await t.test('once it was edited here, the words are the rail’s own', async s => {
+    const f = refusing(s, 1);
+    await hand(f, 'CSV'); f.replies.type(row(), 'CSV, typed here'); await hand(f, 'CSV edited');
+    assert.deepEqual(shows(f), ['CSV, typed here', 'typing', true]);
+  });
+  await t.test('own words stay beside each version, without the older one', async s => {
+    const f = refusing(s, 2); f.replies.type(row(), 'JSON');
+    await hand(f, 'CSV'); assert.equal(f.view().text, 'JSON\n\nCSV');
+    await hand(f, 'CSV edited'); assert.equal(f.view().text, 'JSON\n\nCSV edited');
+    await hand(f, 'CSV again'); assert.deepEqual(shows(f), ['JSON', 'typing', true]);
+  });
+});
+
 test('a changed request keeps typed words and drops what was handed over', async t => {
   await t.test('typed', async s => {
     const f = fixture(s); f.replies.settle([row()], true); f.replies.kept(row().rowKey); f.replies.type(row(), 'CSV');
