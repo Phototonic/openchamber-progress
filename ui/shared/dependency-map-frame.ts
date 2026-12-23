@@ -10,11 +10,12 @@ import { mapAttribution, type MapTaskAttribution } from './dependency-map-attrib
 import { mapCoarsePointer, mapFitLimit, mapFrameInset, pointerHint, railRoom, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, mapPanelWidth } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_TOUCH } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createSuppliedMapFrame } from './dependency-map-supplied-frame.ts';
 import { MAP_INSPECTOR_DEFAULT_CAP } from './dependency-map-style.ts';
+import type { MapMoment } from './dependency-map-reading.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapSnapshot } from './dependency-map.ts';
 import { resolveLanguage } from './i18n.ts';
@@ -34,6 +35,10 @@ export interface MapFramePaint {
   /** This surface's ONE existing run visit (board: the plan's coordinator; rail: the selected session), or null. */
   runs: { request: RunRequest; panel: RunsPanel | null } | null;
   census: Census;
+  /** Drawn under the canvas, with the selected task's details beside it (or in its place, in a narrow frame). */
+  strip?: HTMLElement | null;
+  /** The plan at an earlier time. `showMoment` changes it without a paint; the next paint says it again. */
+  moment?: MapMoment | null;
 }
 /**
  * One production map frame (board or rail): the frame-local snapshot coordinator, full-plan layout
@@ -54,6 +59,8 @@ export interface MapFrame<U> {
   /** Explicit task reveal from another control in this reading, without moving keyboard focus. */
   revealTask: (id: string) => boolean;
   paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
+  /** Shows the painted plan at an earlier time, or as it is now (null), in place. False: nothing painted to change. */
+  showMoment: (moment: MapMoment | null) => boolean;
   /** `listFocus`: the frame's List control (rail switch / board Progress tab), when nothing else took focus. */
   afterPaint: (root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, listFocus: (root: HTMLElement) => HTMLElement | null) => void;
   /**
@@ -224,8 +231,6 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const graph = snapshot.picture?.graph ?? null, width = canvasWidth || CARD_METRICS.width;
       const coarse = mapCoarsePointer(vc.device);
       // Same graph: reuse the full-plan layout (edgeless packing only re-packs for a new canvas width).
-      // Board selection panel: from the measured map and canvas widths, never from the selection.
-      const panel = mapPanelWidth(frame, mapWidth, canvasWidth);
       const reusable = graph === lastGraph && lastLayout && (lastLayout.edges.length > 0 || packedWidth === width);
       const layout = graph && innerWidth > 0 ? reusable ? lastLayout : geometry.compute(graph.items, CARD_METRICS, width) : null;
       // A new edgeless packing changes the content-height frame. Do not consume initial framing
@@ -241,7 +246,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
-            status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight, cover: panel ? panel + MAP_PANEL.margin : 0 },
+            status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight },
             framingMax: mapFitLimit(frame, layout, coarse), framingInset: mapFrameInset(frame, coarse),
             // A coarse pointer frames at full size: 75% card text is too small at arm's length.
             ...(coarse ? { readable: MAP_TOUCH.readable } : {}),
@@ -274,7 +279,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, strip: input.strip, moment: input.moment,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
         onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
@@ -282,6 +287,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       });
       return { snapshot, selected: state.selected };
     },
+    showMoment: moment => shown && view.showMoment(moment),
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;
       stopMeasuring();

@@ -2,7 +2,8 @@
 // stylesheet so Work Status, which never mounts the map, ships no map code.
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
 // (!important, style.ts) still stop the one map animation, so it never sets !important itself.
-import { MAP_PANEL } from './dependency-map-interaction.ts';
+/** Container width from which the details sit beside the strip, and selecting never moves anything. */
+export const MAP_WIDE = 760;
 /** The default ceiling, and the smallest ceiling retained when a desktop rail runs out of room. */
 export const MAP_INSPECTOR_DEFAULT_CAP = 340;
 export const MAP_CSS = `
@@ -55,14 +56,18 @@ export const MAP_CSS = `
 .ap-map-pair .oc-sdk-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
 .ap-map-body{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
 .ap-map-stage{display:flex;flex-direction:column;min-width:0}
-/* Wide board: the selection panel sits over the canvas's right edge while a task is selected. The
-   frame decides when (MAP_PANEL in dependency-map-interaction.ts) and sets its width inline, so the
-   canvas never resizes for it. No transition or animation, so reduced motion has nothing to remove. */
-.ap-map-canvas{position:relative;min-width:0}
-.ap-map-inspector[hidden]{display:none}
-.ap-map-inspector[data-placement="over"]{position:absolute;z-index:2;top:8px;right:8px;bottom:8px;max-width:calc(100% - 16px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--oc-border);box-shadow:0 8px 24px color-mix(in srgb,var(--oc-fg) 16%,transparent)}
-.ap-map-inspector[data-placement="over"]:focus{outline:none}
-.ap-map-inspector[data-placement="over"]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+/* Under the canvas: the owner's strip, with the selected task's details beside it in a row of fixed height, so
+   selecting never moves anything. In a narrow frame the details take the strip's place. */
+.ap-map-under{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.ap-map-strip{min-width:0;box-sizing:border-box}
+@container ap-map (max-width:${MAP_WIDE-1}px){.ap-map-under[data-details]>.ap-map-strip{display:none}}
+@container ap-map (min-width:${MAP_WIDE}px){
+  .ap-map-under{height:226px}
+  .ap-map-under[data-details]:has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
+  .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:226px;max-height:none!important;overflow:auto}
+}
+.ap-map-inspector:focus{outline:none}
+.ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-map-inspector-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .ap-map-inspector-head .ap-h{margin:0}
 .ap-map-viewport{position:relative;min-width:0;min-height:0;max-height:64vh;overflow:auto;border:1px solid var(--oc-border);border-radius:var(--oc-radius,10px);background-color:color-mix(in srgb,var(--oc-fg) 2.5%,var(--oc-bg));background-image:radial-gradient(circle at 1px 1px,color-mix(in srgb,var(--oc-fg) 14%,transparent) 1px,transparent 1.5px);background-size:20px 20px;background-attachment:local}
@@ -73,7 +78,7 @@ export const MAP_CSS = `
 .ap-map[data-frame="rail"] .ap-map-viewport[data-interactive]{height:clamp(320px,54vh,60vh);max-height:none}
 /* The plan renderer alone supplies this minimum. It may exceed the normal height cap, but keep
    part of the page outside the wheel-panning canvas even on a short, wide frame. */
-@container ap-map (min-width:${MAP_PANEL.minMap}px){
+@container ap-map (min-width:${MAP_WIDE}px){
   .ap-map-viewport[data-interactive]{min-height:min(var(--ap-map-plan-board-floor,0px),max(0px,100vh - 88px))}
 }
 /* Touch: the interactive canvas owns its gestures (touch-action:none): one finger pans, two pinch the
@@ -92,16 +97,18 @@ export const MAP_CSS = `
 .ap-map[data-pointer="coarse"] .ap-map-rel-item{min-height:44px;align-items:center}
 .ap-map[data-pointer="coarse"] .ap-map-rel-item>.ap-map-mark{margin-top:0}
 .ap-map-viewport[data-dragging]{cursor:grabbing}
-/* Edge fade: cut-off content fades over 36 CSS px at a side edge, per side and only while content continues
-   (data-fade-left / data-fade-right, set by the view). The mask is on the untransformed layer inside the
-   viewport, so the frame's border and corners, the toolbar and the selection panel are never faded. A side
-   clears while a focused or selected card is in its strip. Forced colours show cut-off cards at full contrast. */
+/* Edge fade: cut-off content fades over 36 CSS px at an edge, only while content continues past it
+   (data-fade-*, set by the view). The mask is on the untransformed layer inside the viewport, so the
+   frame's border and corners and the toolbar are never faded. An edge clears while a focused or
+   selected card is in its strip. Forced colours show cut-off cards at full contrast. */
 .ap-map-layer{position:absolute;inset:0}
-.ap-map-viewport{--ap-fade-start:0px;--ap-fade-end:0px}
+.ap-map-viewport{--ap-fade-start:0px;--ap-fade-end:0px;--ap-fade-top:0px;--ap-fade-bottom:0px}
 .ap-map-viewport[data-fade-left]{--ap-fade-start:36px}
 .ap-map-viewport[data-fade-right]{--ap-fade-end:36px}
-.ap-map-viewport:is([data-fade-left],[data-fade-right])>.ap-map-layer{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%);mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%)}
-@media (forced-colors:active){.ap-map-viewport:is([data-fade-left],[data-fade-right])>.ap-map-layer{-webkit-mask-image:none;mask-image:none}}
+.ap-map-viewport[data-fade-top]{--ap-fade-top:36px}
+.ap-map-viewport[data-fade-bottom]{--ap-fade-bottom:36px}
+.ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
+@media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
 .ap-map-toolbar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:4px 2px}
@@ -272,6 +279,14 @@ export const MAP_CSS = `
 .ap-map-unlock-icon{flex:none;display:inline-block;width:6px;height:6px;margin-right:1px;border-top:1.6px solid currentColor;border-right:1.6px solid currentColor;transform:rotate(45deg)}
 .ap-map-empty{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:16px;text-align:center;font-size:12.5px;color:var(--oc-muted);pointer-events:none}
 .ap-map-empty>*{pointer-events:auto}
+/* The plan at an earlier time: a task that was not in it yet is faint, with a plain ring. */
+.ap-map-card[data-absent]{opacity:.45;border-style:dashed}
+.ap-map-card-number{color:var(--oc-muted)}
+.ap-map-ticks{display:flex;align-items:center;gap:3px;min-width:0;margin-top:auto;font-size:11px;line-height:16px;color:var(--oc-muted);font-variant-numeric:tabular-nums}
+.ap-map-ticks>i{flex:none;box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--oc-muted) 70%,transparent);border-radius:3px}
+.ap-map-ticks>i.ap-on{border-color:var(--oc-success);background:var(--oc-success)}
+.ap-map-ticks>.ap-map-ticks-bar{flex:1 1 auto;width:auto;max-width:120px;height:7px;border:0;background:linear-gradient(to right,var(--oc-success) calc(var(--ap-part) * 100%),color-mix(in srgb,var(--oc-muted) 35%,transparent) 0)}
+.ap-map-ticks-count{margin-left:auto}
 /* Status marks: 14px, one shape per state (forced colours keep the shapes via system colours) */
 .ap-map-mark{position:relative;flex:none;display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;forced-color-adjust:none}
 .ap-map-mark::after{content:"";display:block}
@@ -291,7 +306,6 @@ export const MAP_CSS = `
 .ap-map-mark[data-mark="unknown"]{border:1.5px dashed color-mix(in srgb,var(--oc-muted) 85%,transparent)}
 .ap-map-mark[data-mark="unknown"]::after{content:"?";color:var(--oc-muted);font-size:9px;font-weight:700;line-height:1}
 .ap-map-mark[data-mark="pending"]{border:1.5px solid color-mix(in srgb,var(--oc-muted) 75%,transparent)}
-/* Inspector: literal text; stacked in the rail and a narrow board, over the canvas on a wide board */
 /* Positioned so screen-reader-only text inside scrolls with the panel, never stretching the page. */
 .ap-map-inspector{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}
 .ap-map-inspector .ap-map-card-status{font-size:12px;flex-wrap:wrap}
@@ -336,7 +350,7 @@ export const MAP_CSS = `
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline:calc(3 * var(--ap-map-px)) solid CanvasText;outline-offset:calc(2 * var(--ap-map-px))}
 .ap-map-card[data-related]{border-color:CanvasText}
 .ap-map-card-rel{color:CanvasText;border-color:CanvasText}
-.ap-map-inspector[data-placement="over"]{border:2px solid CanvasText;background:Canvas;box-shadow:none}
+.ap-map-inspector{border:2px solid CanvasText;background:Canvas}
 .ap-map-close{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}
 .ap-map .ap-map-edge[data-path]{stroke:Highlight;stroke-width:3}
 .ap-map .ap-map-marker-path .ap-map-arrowhead{fill:Highlight}

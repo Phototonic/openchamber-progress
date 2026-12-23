@@ -310,36 +310,46 @@ test('an explicit task reveal takes control while following a different task', (
   assert.deepEqual(c.value.transform, revealed);
 });
 
-test('edge fade: per side, only where content continues, clear for a focused or selected card in its strip and at a panel-covered edge', () => {
-  const content = { left: 0, right: 800 }, none: { x: number; y: number }[] = [], card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
+test('edge fade: per side, only where content continues, clear for a focused or selected card in its strip', () => {
+  const content = { left: 0, top: 0, right: 800, bottom: 100 }, none: { x: number; y: number }[] = [], card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
   assert.equal(MAP_FADE, 36);
+  const sides = (...input: Parameters<typeof mapFade>) => { const { left, right } = mapFade(...input); return { left, right }; };
   // Content cut at both edges fades on both sides.
-  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, frame, false, none, card), { left: true, right: true });
+  assert.deepEqual(sides({ x: -150, y: 0, zoom: .8 }, content, frame, none, card), { left: true, right: true });
   // The plan's left edge at the margin: nothing continues to the left, so only the right fades.
-  assert.deepEqual(mapFade({ x: 16, y: 0, zoom: .8 }, content, frame, false, none, card), { left: false, right: true });
+  assert.deepEqual(sides({ x: 16, y: 0, zoom: .8 }, content, frame, none, card), { left: false, right: true });
   // Everything inside the frame (Fit): no fade at all, and an exactly-touching edge does not count as continuing.
-  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: .4 }, content, frame, false, none, card), { left: false, right: false });
-  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: 340 / 800 }, content, frame, false, none, card), { left: false, right: false });
-  // The board's selection panel covers the right edge: no right fade, the left still follows its own content.
-  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, frame, true, none, card), { left: true, right: false });
+  assert.deepEqual(sides({ x: 0, y: 0, zoom: .4 }, content, frame, none, card), { left: false, right: false });
+  assert.deepEqual(sides({ x: 0, y: 0, zoom: 340 / 800 }, content, frame, none, card), { left: false, right: false });
   // A focused or selected card inside a strip keeps that side clear (its ring and outline are never dimmed); a card clear of both strips changes nothing.
   const t = { x: -150, y: 0, zoom: .8 };
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 290, y: 0 }], card), { left: true, right: true }, 'x=290: card spans 82..258, clear of both 36 px strips');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 0 }], card), { left: true, right: false }, 'x=580: card spans 314..490, inside the right strip');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 0, y: 0 }], card), { left: false, right: true }, 'x=0: card spans -150..26, inside the left strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: 290, y: 0 }], card), { left: true, right: true }, 'x=290: card spans 82..258, clear of both 36 px strips');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 0 }], card), { left: true, right: false }, 'x=580: card spans 314..490, inside the right strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: 0, y: 0 }], card), { left: false, right: true }, 'x=0: card spans -150..26, inside the left strip');
   // A card wholly off-screen is not "in the strip".
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 800, y: 0 }], card), { left: true, right: true });
+  assert.deepEqual(sides(t, content, frame, [{ x: 800, y: 0 }], card), { left: true, right: true });
   // A card in the strip's columns but vertically outside the frame is not visible there, so it clears nothing.
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 600 }], card), { left: true, right: true }, 'y=600 puts the card at 480..560, below the 300 px frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 0, y: -300 }], card), { left: true, right: true }, 'y=-300 puts the card at -240..-160, above the frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 200 }], card), { left: true, right: false }, 'y=200 puts the card at 160..240, inside the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 600 }], card), { left: true, right: true }, 'y=600 puts the card at 480..560, below the 300 px frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 0, y: -300 }], card), { left: true, right: true }, 'y=-300 puts the card at -240..-160, above the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 200 }], card), { left: true, right: false }, 'y=200 puts the card at 160..240, inside the frame');
   // The ring a focused card draws extends 4 px beyond its box (scaled by zoom, at least 4): a ring drawn just inside a strip or the frame still clears that side.
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: -35, y: 0 }], card), { left: false, right: true }, 'card right edge at -2 px: its ring reaches 2 px into the left strip');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: -38.75, y: 0 }], card), { left: true, right: true }, 'card right edge at -5 px: its ring ends at -1 px, outside the frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 615, y: 0 }], card), { left: true, right: false }, 'card left edge 2 px beyond the frame: its ring reaches 2 px in');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 618.75, y: 0 }], card), { left: true, right: true }, 'card left edge 5 px beyond the frame: its ring stays outside');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -102.5 }], card), { left: true, right: false }, 'card bottom 2 px above the frame: its ring reaches 2 px in');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -106.25 }], card), { left: true, right: true }, 'card bottom 5 px above the frame: its ring stays outside');
+  assert.deepEqual(sides(t, content, frame, [{ x: -35, y: 0 }], card), { left: false, right: true }, 'card right edge at -2 px: its ring reaches 2 px into the left strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: -38.75, y: 0 }], card), { left: true, right: true }, 'card right edge at -5 px: its ring ends at -1 px, outside the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 615, y: 0 }], card), { left: true, right: false }, 'card left edge 2 px beyond the frame: its ring reaches 2 px in');
+  assert.deepEqual(sides(t, content, frame, [{ x: 618.75, y: 0 }], card), { left: true, right: true }, 'card left edge 5 px beyond the frame: its ring stays outside');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: -102.5 }], card), { left: true, right: false }, 'card bottom 2 px above the frame: its ring reaches 2 px in');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: -106.25 }], card), { left: true, right: true }, 'card bottom 5 px above the frame: its ring stays outside');
+});
+
+test('edge fade works the same at the top and bottom, where a map that runs down continues', () => {
+  const content = { left: 0, top: 0, right: 220, bottom: 800 }, card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
+  const ends = (y: number, keep: { x: number; y: number }[] = []) => { const { top, bottom, left, right } = mapFade({ x: 10, y, zoom: 1 }, content, frame, keep, card); assert.deepEqual([left, right], [false, false]); return [top, bottom]; };
+  assert.deepEqual(ends(-150), [true, true]);
+  assert.deepEqual(ends(16), [false, true]);
+  assert.deepEqual(ends(-516), [true, false]);
+  assert.deepEqual(ends(-150, [{ x: 0, y: 350 }]), [true, false], 'a kept card in the bottom strip clears it');
+  assert.deepEqual(ends(-150, [{ x: 0, y: 100 }]), [false, true], 'and one in the top strip clears that');
+  assert.deepEqual(ends(-150, [{ x: 0, y: 200 }]), [true, true], 'a card between the strips changes nothing');
 });
 
 /** How much of the best-placed shown card is in view, in CSS px on its worse axis (negative: none). */

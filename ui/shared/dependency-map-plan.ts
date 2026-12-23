@@ -4,11 +4,11 @@
 import { canAssumeCompletion } from './completion-preview.ts';
 import { appendCompletionResults } from './completion-view.ts';
 import { button, el, testid } from './components.ts';
-import { MAP_FRAME_PADDING, type MapCanvas } from './dependency-map-canvas.ts';
-import { COPY, EN, mapCount, mapNumber } from './dependency-map-copy.ts';
+import { MAP_FRAME_PADDING, underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
+import { COPY, EN, mapCount, mapNumber, type Mark } from './dependency-map-copy.ts';
 import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, mark, markOf, PAD, SVG } from './dependency-map-drawing.ts';
 import { planInspector } from './dependency-map-inspector.ts';
-import { readPlanMap, type DependencyMapViewInput } from './dependency-map-reading.ts';
+import { readPlanMap, type DependencyMapViewInput, type MapMoment } from './dependency-map-reading.ts';
 import { recovers } from './focus-handoff.ts';
 import type { ItemView } from './model.ts';
 import { partRecovery } from './notices.ts';
@@ -26,14 +26,15 @@ export function createPlanPaint(canvas: MapCanvas) {
   let observer: ResizeObserver | null = null, canvasWidth = 0;
   /** Stops watching the last paint's width. */
   function release() { observer?.disconnect(); observer = null; }
+  /** Puts the last paint's cards and arrows at an earlier time, or back to now. */
+  let patch: ((moment: MapMoment | null) => void) | null = null;
   function paint(host: HTMLElement, input: DependencyMapViewInput) {
+    patch = null;
     const v = input, b = v.interaction ?? null;
     const language = v.language ?? 'en', c = COPY[language];
     const sentenceEnd = language === 'zh-CN' ? '。' : '.';
     const count = (n: number, kind: keyof typeof EN.counts) => mapCount(n, kind, language);
     const st = b?.state() ?? null;
-    // Wide board: the selection panel over the canvas's right edge (0: the stacked inspector).
-    const panel = b && v.frame === 'board' ? Math.max(0, v.panel ?? 0) : 0;
     // Unavailable/not found never draw a diagram, even when the coordinator still holds an older
     // picture (e.g. replacement detail without usable identity): no stale map presented as Updating.
     const retainedUnavailable = !!v.picture && (v.state === 'unavailable' || v.state === 'not-found');
@@ -105,7 +106,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible,
       edges, shownEdges, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
       outcomes, newlyReady, remaining, previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents,
-      hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
+      hasExternal, incompleteLabel, anyRecorded, marks, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
       selected, upstreamSet, downstreamSet, related, highlight,
     } = read;
     const stateCount = (status: ItemView['status']) => mapNumber(tasks.filter(i => i.status === status).length, language);
@@ -221,7 +222,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       toolbar = mapToolbar({ fit: c.fit(count(visible.size, 'task'), visible.size === 1), viewSwitch: v.viewSwitch, follow: { label: followLabel, enabled: guidance } });
       stage.append(toolbar);
 
-      bindCanvas(viewport, panel, assumed ? () => { exitPreview(); return true; } : null);
+      bindCanvas(viewport, assumed ? () => { exitPreview(); return true; } : null);
     } else {
       if (scroll.key !== scrollKey) scroll = { key: scrollKey, left: 0, top: 0 };
       viewport.addEventListener('scroll', () => { scroll = { key: scrollKey, left: viewport.scrollLeft, top: viewport.scrollTop }; }, { passive: true });
@@ -392,16 +393,13 @@ export function createPlanPaint(canvas: MapCanvas) {
       // inside the viewport, never on the viewport itself (its border and corners stay crisp).
       if (b) { const layer = el('div', 'ap-map-layer'); layer.append(world); viewport.append(layer); } else viewport.append(world);
     }
-    // Wide board: the canvas and the selection panel share one positioned box (the panel sits over
-    // the canvas's right edge, after the canvas in DOM and Tab order); otherwise the inspector stacks.
     if (assumed) {
       const bar = testid(el('div', 'ap-map-preview-bar'), 'map-preview');
       bar.append(el('span', 'ap-note', previewCopy.guide));
       button(bar, 'map-preview-exit', previewCopy.exit, exitPreview, 'ghost');
       stage.append(bar);
     }
-    const canvasBox = panel ? el('div', 'ap-map-canvas') : null;
-    if (canvasBox) { canvasBox.append(viewport); stage.append(canvasBox); } else stage.append(viewport);
+    stage.append(viewport);
     if (assumed && outcomes) {
       const details = testid(el('details', 'ap-map-preview-results'), 'map-preview-results');
       const summary = el('summary', '', previewCopy.results);
@@ -411,8 +409,9 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
     body.append(stage);
 
-    const inspector = planInspector(canvas, read, panel, id => { focusCard = id; });
-    if (canvasBox) canvasBox.append(inspector); else body.append(inspector);
+    const inspector = planInspector(canvas, read, id => { focusCard = id; });
+    const under = underCanvas(v.strip, inspector);
+    if (under) body.append(under);
     region.append(body);
 
     const { help, summary: summaryHelp, body: helpBody } = helpDisclosure(c.helpTitle, st?.identity ?? plan.key);
@@ -443,7 +442,39 @@ export function createPlanPaint(canvas: MapCanvas) {
       region.append(details);
     }
 
-    const before = placePaint(host, region, viewport, world, scrollKey, layout, [...visible].map(id => layout?.positions.get(id)), !!panel && !!st?.selected);
+    // The live words and marks of every card and arrow, so an earlier time can be undone without a paint.
+    if (world) {
+      const cards = [...world.querySelectorAll<HTMLElement>('.ap-map-card')].map(node => {
+        const row = node.querySelector<HTMLElement>('.ap-map-card-status')!;
+        return { node, id: node.dataset.task!, row, live: { mark: node.dataset.mark!, row: [...row.childNodes], label: node.getAttribute('aria-label')! } };
+      });
+      const arrows = [...world.querySelectorAll<SVGPathElement>('.ap-map-edge')].map(node => ({ node, tone: node.dataset.tone!, arrow: node.dataset.arrow, marker: node.getAttribute('marker-end')! }));
+      patch = moment => {
+        region.toggleAttribute('data-moment', !!moment);
+        if (moment) canvas.revokeMotion();
+        for (const { node, id, row, live } of cards) {
+          const status = moment?.statusOf(id);
+          node.toggleAttribute('data-absent', !!moment && !status);
+          const next = moment ? status ?? 'pending' : live.mark;
+          if (node.dataset.mark === next && (moment ? node.dataset.at === (status ?? '') : node.dataset.at === undefined)) continue;
+          node.dataset.mark = next;
+          if (!moment) { delete node.dataset.at; row.replaceChildren(...live.row); node.setAttribute('aria-label', live.label); continue; }
+          node.dataset.at = status ?? '';
+          const word = status ? marks[status] : '';
+          row.replaceChildren(mark(next as Mark), el('span', 'ap-map-card-word', word));
+          node.setAttribute('aria-label', [titleOf(id), word, moment.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
+        }
+        for (const { node, tone, arrow, marker } of arrows) {
+          if (!moment) { node.dataset.tone = tone; if (arrow) node.dataset.arrow = arrow; node.setAttribute('marker-end', marker); continue; }
+          const from = moment.statusOf(node.dataset.from!), next = from === 'done' || from === 'skipped' ? 'quiet' : 'open';
+          node.dataset.tone = next; delete node.dataset.arrow;
+          node.setAttribute('marker-end', `url(#${uid}-arrow-${node.dataset.path ? 'path' : next})`);
+        }
+      };
+      if (v.moment) patch(v.moment);
+    }
+
+    const before = placePaint(host, region, viewport, world, scrollKey, layout, [...visible].map(id => layout?.positions.get(id)));
     whenAttached(viewport, () => {
       if (b) { restoreCanvas(viewport, b, before, v.frame); return; }
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }
@@ -462,5 +493,5 @@ export function createPlanPaint(canvas: MapCanvas) {
       observer.observe(viewport);
     }
   }
-  return { paint, release };
+  return { paint, release, showMoment: (moment: MapMoment | null) => { if (!patch) return false; patch(moment); return true; } };
 }

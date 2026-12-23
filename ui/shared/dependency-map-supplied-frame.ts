@@ -5,7 +5,7 @@ import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { mapCoarsePointer, mapFitLimit, mapFrameInset, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { CARD_METRICS, PAD } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, mapAnnouncementText, mapPanelWidth, type MapInteractionCommand } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, MAP_TOUCH, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapCard, SuppliedMapInput, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
@@ -91,8 +91,6 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     focusOwner: owns => interaction.focusOwner(owns && shown()),
   };
   const coarse = () => mapCoarsePointer({ pointer: document.documentElement.dataset.devicePointer } as ViewContext<unknown>['device']);
-  // The details lie over a wide board's canvas; the canvas is as wide as its map.
-  const panelWidth = () => model?.selection ? mapPanelWidth(model.frame, canvas.width, canvas.width) : 0;
   /** The owner's selection wins over the one held here (it may have changed in another view); adopting it is not a move of the reader's. */
   let adopting = false;
   const adopt = () => {
@@ -102,7 +100,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   };
   const reconcile = () => {
     if (!model || !layout || canvas.width <= 0 || canvas.height <= 0) return;
-    const touch = coarse(), panel = panelWidth();
+    const touch = coarse();
     // The first paint of a map frames current work; a selection made elsewhere is adopted once that is done.
     if (interaction.value.initialFramingDone) adopt();
     painting = true;
@@ -112,7 +110,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
         items: model.cards.map((card): ItemView => ({ id: card.id, title: card.name, kind: 'task', status: STATUS[card.mark], dependencies: card.requires })),
         // Focus current work frames what can be worked on now, with its neighbours.
         working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
-        viewport: { width: canvas.width, height: canvas.height, cover: panel ? panel + MAP_PANEL.margin : 0 },
+        viewport: { width: canvas.width, height: canvas.height },
         framingMax: mapFitLimit(model.frame, layout, touch), framingInset: mapFrameInset(model.frame, touch),
         ...(touch ? { readable: MAP_TOUCH.readable } : {}),
       });
@@ -126,7 +124,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     canvas = { width, height };
     if (layout && (layout.edges.length === 0 || model?.packUnlinked)) layoutFor(model!);
     reconcile();
-    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout!, panel: panelWidth() });
+    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout! });
   };
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
@@ -170,7 +168,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
       if (!layoutFor(next)) return null;
       reconcile();
       const node = host = testid(el('div', 'ap-map-host'), hostId);
-      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), panel: panelWidth(), onCanvas };
+      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), onCanvas };
       view.renderSupplied(node, painted);
       if (refocus) {
         const id = refocus; refocus = null;

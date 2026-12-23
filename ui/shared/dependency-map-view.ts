@@ -10,7 +10,7 @@ import { createMapCanvas } from './dependency-map-canvas.ts';
 import { paintSupplied, type SuppliedMapInput } from './dependency-map-supplied.ts';
 import type { MapInteractionCommand } from './dependency-map-interaction.ts';
 import { createPlanPaint } from './dependency-map-plan.ts';
-import type { DependencyMapViewInput } from './dependency-map-reading.ts';
+import type { DependencyMapViewInput, MapMoment } from './dependency-map-reading.ts';
 import { MAP_CSS } from './dependency-map-style.ts';
 
 export interface DependencyMapView {
@@ -30,6 +30,8 @@ export interface DependencyMapView {
   /** Hidden, left or disposed: revoke the stored and painted arrow-motion permission in place
    * (no repaint). Only a later paint with fresh permission can restore it. */
   revokeMotion: () => void;
+  /** Puts the painted plan at an earlier time (null: now) without a paint. False: no plan's map is painted. */
+  showMoment: (moment: MapMoment | null) => boolean;
   dispose: () => void;
 }
 /** QA vocabulary: map-region data-{state,current,revision,tasks,edges,highlight}; map-card-ID
@@ -39,7 +41,7 @@ export interface DependencyMapView {
  * map-announcer outside the root; plan-view, plan-view-{list,map}. Attribution (S4): card
  * data-{attribution,live}, map-card-who-ID, map-card-live-ID; inspector map-attribution
  * data-{assignment,live} with map-attribution-live, present only for proven session activity.
- * Wide board: map-inspector data-placement="over" (hidden without a selection) and map-inspector-close.
+ * Under the canvas: map-under, with the owner's strip and map-inspector (hidden without a selection) with map-inspector-close.
  * No data-reading article.
  * These describe semantic facts, not styling or incidental DOM nesting.
  */
@@ -87,6 +89,11 @@ export function createDependencyMapView(): DependencyMapView {
     revokeMotion() {
       if (input?.motion) input = { ...input, motion: false };
       canvas.revokeMotion();
+    },
+    showMoment(moment) {
+      if (!input || !plan.showMoment(moment)) return false;
+      input = { ...input, moment };
+      return true;
     },
     dispose() {
       plan.release(); canvas.dispose();
