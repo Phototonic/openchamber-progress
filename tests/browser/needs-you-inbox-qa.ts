@@ -503,6 +503,15 @@ const reads = (f: string, n = 2) => evaluate<number>('qa.requests.length').then(
 const FRAME_A = 'Reply about “Choose CSV or JSON” in “Export pipeline”:\n\n', FRAME_D = 'Reply about “Approve the window” in “Rollout checklist”:\n\n';
 const backToM = async () => { await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2)); };
 
+/**
+ * The rail's list of all plans, also straight after a chat switch. Until the host has listed the sessions again the open list ends with
+ * "Some waits may be missing."; that line then goes, and the sheet, which stands on the footer bar, moves its upper part down by it.
+ */
+const allPlans = async () => {
+  await sheet(); await wait('panel', `!d.querySelector('[data-testid="needs-you-observed-partial"]')`);
+  await click('panel', '[data-testid="needs-you-scope-all"] button', false, undefined, true); await wait('panel', count(3));
+};
+
 /** All of the box is on screen, above the keyboard and inside the sheet that scrolls it. */
 const boxVisible = (keyboard = 0) => guest<{ whole: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();
   return {whole:b.top>=s.top-1&&b.bottom<=s.bottom+1&&b.bottom<=w.innerHeight-${keyboard}&&s.top>=0,box:[b.top,b.bottom],sheet:[s.top,s.bottom],height:w.innerHeight,wide:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
@@ -541,7 +550,7 @@ async function verifyAnswers() {
 
   // Another chat of the project, by keyboard alone; what was typed before is marked on its closed row.
   await click('panel', open('task-b')); await click('panel', FIELD); await type('Looks good');
-  await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3));
+  await allPlans();
   check('answer-mark-on-closed-row', await guest('panel', `return d.querySelector('${row('task-b')} [data-testid="needs-you-reply-mark"]')?.textContent==='Unsent answer'`));
   await shot('answer-mark');
   await clearHost();
@@ -553,7 +562,7 @@ async function verifyAnswers() {
   await backToM();
 
   // The chat does not come: nothing is written, the words stay.
-  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await allPlans(); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
   await append(' again'); await clearHost(); await evaluate('qa.stuck=true;true');
   await click('panel', PRESS); await wait('panel', `d.querySelector(${js(PRESS)}).getAttribute('aria-busy')==='true'`);
   await shot('answer-busy');
@@ -573,7 +582,7 @@ async function verifyAnswers() {
   await evaluate(`qa.move(${js(S.U)},${js(project.directory)});true`); await backToM();
 
   // The item leaves while its answer is typed: the row stays, uncounted, and its words can be copied.
-  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await allPlans(); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
   await append(' Friday'); await tabTo('panel', PRESS); await announceLog(); real.resolvePlan('plan-beta', true); await wait('panel', count(2));
   const gone = await box('panel');
   check('answer-item-left-keeps-focus-and-is-announced', await guest('panel', `return !!${focusAt(PRESS)}&&w.outcomes.filter(t=>t.startsWith('That no longer waits for you')).length===1`), await guest('panel', 'return {at:d.activeElement?.outerHTML.slice(0,200),said:w.outcomes}'));
@@ -613,7 +622,8 @@ async function verifyAnswers() {
   // The next answer starts anew; this one is copied from here on.
   await click('page', FIELD); await guest('page', `d.querySelector(${js(FIELD)}).select();return true`); await type('The window is fine.');
   check('answer-board-no-second-promise', (await box('page')).button === 'Copy and open', await box('page'));
-  await evaluate("qa.reload('page');true"); await wait('page', count(3));
+  // The page before the reload shows the same count.
+  const reloaded = await evaluate<number>("qa.reload('page')"); await wait('page', `w.location.search==='?reload=${reloaded}'&&${count(3)}`);
   if (await guest('page', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false'`)) await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true);
   await wait('page', `!!d.querySelector(${js(row('task-d'))})`); await click('page', open('task-d')); await wait('page', `!!d.querySelector(${js(FIELD)})`); await clearHost();
   await click('page', FIELD); await type('The window is fine. Start after nine, and write down what you change.');
@@ -623,7 +633,7 @@ async function verifyAnswers() {
   await wait('page', count(3)); await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]').hidden`);
   await evaluate(`qa.show('panel',600);true`); await backToM();
   // The rail remembers what it added for the board.
-  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await reads('panel'); await click('panel', open('task-d')); await wait('panel', line('Added to the chat. You send it there.'));
+  await allPlans(); await reads('panel'); await click('panel', open('task-d')); await wait('panel', line('Added to the chat. You send it there.'));
   await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2));
   await click('panel', open('task-a')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
 }
