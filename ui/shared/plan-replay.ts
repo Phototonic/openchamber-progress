@@ -152,6 +152,9 @@ export class PlanReplay {
     const moments = this.moments(timeline, input.detail), before = this.drawn;
     if (before?.root.isConnected) this.atEnd = before.scroller.scrollTop + before.scroller.clientHeight >= before.scroller.scrollHeight - 2;
     this.drawn = this.draw(input, view, moments);
+    // The lanes are as high as before from the start, or the place the frame gives back would be another lane's.
+    const fitted = before?.scroller.style.getPropertyValue('--ap-lane-fit');
+    if (fitted) this.drawn.scroller.style.setProperty('--ap-lane-fit', fitted);
     // The rows are being read again: the reader's moment waits for them.
     if (!moments) this.halt();
     if (this.at && moments) {
@@ -389,9 +392,13 @@ export class PlanReplay {
     // The scale, the handle and the axis end where the bars do, also beside a scroll bar that came with a lower frame.
     const beside = () => d.body.style.setProperty('--ap-bar', `${Math.max(0, box.offsetWidth - box.clientWidth)}px`);
     if (!lane) { beside(); return; }
+    const top = box.scrollTop, was = lane.getBoundingClientRect().height;
     box.style.removeProperty('--ap-lane-fit');
     const room = box.getBoundingClientRect().height, height = lane.getBoundingClientRect().height;
     if (room > 0 && height > 0 && box.scrollHeight > box.clientHeight + 1) box.style.setProperty('--ap-lane-fit', `${room / Math.max(1, Math.floor(room / height + .01))}px`);
+    // Measuring may have cut the way there is to scroll: the same lane stays the first.
+    const place = was > 0 ? top * lane.getBoundingClientRect().height / was : top;
+    if (Math.abs(box.scrollTop - place) > .5) box.scrollTop = place;
     beside();
   }
   /** The room for the lanes changes without a paint when the frame does. */
