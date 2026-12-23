@@ -162,7 +162,7 @@ try {
       const button=d.querySelector('[data-testid="rail-footer"] .ap-footer-entry'),b=button.getBoundingClientRect();
       return {width:w.innerWidth,height:w.innerHeight,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse',
         selected:d.querySelector('[data-testid="map-inspector"]').dataset.selected,viewport:box('map-viewport'),
-        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),dependents:box('map-dependents'),
+        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),dependents:box('map-dependents'),answer:(n=>n&&(r=>({top:r.top,bottom:r.bottom}))(n.getBoundingClientRect()))(d.querySelector('.ap-map-ask>.ap-reply')),
         footerUsable:button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}`);
   };
   const select = async (task: string) => {
@@ -182,20 +182,21 @@ try {
     }
   };
   await captureSelection('long');
-  // The canvas fills the rail and keeps its size; long details grow with their content and the page scrolls to the rest.
-  check('selected-tall:whole-details-without-a-second-scroll', stacked(tall) && tall.inspector.top < tall.footer.top - 150 &&
-    tall.inspector.scroll <= tall.inspector.client && !!tall.dependents && tall.dependents.bottom <= tall.inspector.bottom, tall);
+  // A task that waits for the person has its answer box in view whatever the length of its request, which scrolls behind it.
+  const answerable = (m: Awaited<ReturnType<typeof measure>>) => stacked(m) && m.inspector.bottom <= m.footer.top &&
+    m.answer.top >= m.inspector.top + 40 && m.answer.bottom <= m.inspector.bottom && m.inspector.scroll > m.inspector.client && !!m.dependents;
+  check('selected-tall:answer-in-view', answerable(tall) && Math.abs(tall.inspector.height - 380) <= 1, tall);
   await select('draft');
   const short = await measure();
   await captureSelection('short');
   check('selected-short:intrinsic-height', stacked(short) && short.inspector.scroll <= short.inspector.client &&
-    short.inspector.height < tall.inspector.height && Math.abs(short.viewport.height - tall.viewport.height) <= 1 &&
+    short.inspector.height < tall.inspector.height && short.viewport.height >= tall.viewport.height && short.viewport.height - tall.viewport.height <= 110 &&
     Math.abs(short.footer.top - tall.footer.top) <= 1, short);
   await select('review');
   await resize(390, 1250);
   const compact = await measure();
-  check('selected-resize:canvas-gives-way-first', stacked(compact) && compact.selected === 'review' &&
-    compact.viewport.height < tall.viewport.height && compact.inspector.top < compact.footer.top - 150 && compact.inspector.scroll <= compact.inspector.client, compact);
+  check('selected-resize:canvas-gives-way-first', answerable(compact) && compact.selected === 'review' &&
+    compact.viewport.height < tall.viewport.height, compact);
   await resize(390, 560);
   const shrunk = await measure();
   const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-dependents');
@@ -207,7 +208,7 @@ try {
   const pageHeight = await guest(`const sr=[...d.querySelector('[data-testid="map-inspector"]').querySelectorAll('.ap-sr')],h=()=>d.scrollingElement.scrollHeight;
     const shown=h();sr.forEach(n=>n.style.display='none');const hidden=h();sr.forEach(n=>n.style.display='');return {shown,hidden,restored:h()}`);
   check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
-    shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
+    shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 190 &&
     reached.scrolled && reached.dependents && reached.indicator, { ...shrunk, reached });
   // Screen-reader-only words inside the scrolling panel are laid out within it, so they can't
   // stretch the rail page below its footer.
@@ -249,8 +250,8 @@ try {
     bottom.beforeRelease > bottom.staleTop + 1 && Math.abs(bottom.restored - bottom.beforeRelease) <= 1, bottom);
   await resize(390, 1500);
   const grown = await measure();
-  check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&
-    grown.inspector.height === tall.inspector.height && grown.inspector.scroll <= grown.inspector.client, grown);
+  check('selected-resize:space-restored', grown.selected === 'review' && answerable(grown) &&
+    grown.inspector.height === tall.inspector.height && Math.abs(grown.viewport.height - tall.viewport.height) <= 1, grown);
   for (const [width, height] of [[320, 520], [844, 390]]) {
     await resize(width, height, true);
     await evaluate(`(()=>{const w=frame('panel').contentWindow;w.__beforePhonePost??=w.postMessage;w.postMessage=function(m,o){if(m?.type==='ready')m={...m,payload:{...m.payload,device:{formFactor:'phone',pointer:'coarse'}}};return w.__beforePhonePost.call(w,m,o)};qa.ready('panel');return true})()`);
@@ -266,8 +267,8 @@ try {
   await openMap('P-selected-large', 'Editorial checklist — 100 tasks', 100);
   await select('review');
   const large = await measure();
-  check('selected-large-plan:retains-default-room', stacked(large) && large.viewport.height >= 280 &&
-    large.inspector.height >= Math.min(large.inspector.scroll, 340), large);
+  check('selected-large-plan:retains-default-room', answerable(large) && large.viewport.height >= 280 &&
+    Math.abs(large.inspector.height - 1080 * .29) <= 1, large);
   await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
   await settle();
   await captureSelection('large-plan');

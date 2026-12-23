@@ -5,7 +5,7 @@
 /** Container width from which the details sit beside the strip, and selecting never moves anything. */
 export const MAP_WIDE = 760;
 /** Height of the row under the canvas: fixed in a wide frame, the most in a narrow one. A short frame gives the map its share. */
-const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)', MAP_ASK = 'clamp(190px,29dvh,260px)';
+const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)', MAP_ASK = 'clamp(190px,29dvh,380px)';
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). A card's and an arrow's colours, borders and strength cross over
    when its state or the selection changes, so a plan played back over time reads calmly; panning, zooming, layout and

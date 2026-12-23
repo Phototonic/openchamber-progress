@@ -166,14 +166,15 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const strip = !!under && !('quiet' in under.dataset) && !!under.querySelector(':scope>.ap-map-strip'), wide = region.clientWidth >= MAP_WIDE;
     // Stacked cards under a supplied map may be higher than a timeline would be: the map keeps its size, and the page scrolls to the rest.
     const low = 'kind' in region.dataset && region.dataset.pointer !== 'coarse';
+    const answering = !wide && details && !!under!.querySelector('.ap-map-ask') && region.dataset.pointer !== 'coarse';
     let kept = 0, asked = 0;
     if (strip) {
       if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(row, timelineRow(false, innerHeight)) : row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
       kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
       // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.
-      if (!wide && details && under!.querySelector('.ap-map-ask') && region.dataset.pointer !== 'coarse') { asked = Math.max(0, row - kept); kept += asked; }
-    } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22));
+      if (answering) { asked = Math.max(0, row - kept); kept += asked; }
+    } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), answering ? row : 0);
     if (under) {
       // The strip down to its handle: its lanes begin there.
       const lanes = under.querySelector('.ap-strip-lanes');
