@@ -415,8 +415,9 @@ export function readSlimPlan(text: string): PlanContent {
     const numbered = split && (/\d/.test(split[1]!) || split[2] === '');
     return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
   });
-  // The names become alternatives of one pattern, so there are only as many as the plan has items.
-  const labels = [...new Set(rows.slice(0, L.itemsPerPlan).map(at => at.label))].sort((a, b) => b.length - a.length), known = new Set(rows.map(at => at.label.toLowerCase()));
+  // The names become alternatives of one pattern, so there are only as many as the plan has items. A pattern has a greatest
+  // length too: what is longer than a title is a text, which no other row names.
+  const labels = [...new Set(rows.slice(0, L.itemsPerPlan).map(at => at.label))].filter(at => at.length <= T.title).sort((a, b) => b.length - a.length), known = new Set(rows.map(at => at.label.toLowerCase()));
   // Ids of one form (U1, U1.2, 3, …) are one pattern, however many there are. It also finds the ids of that form
   // that the table does not have, so that a wrong one is said and not lost.
   const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;

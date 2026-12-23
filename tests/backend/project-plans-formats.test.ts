@@ -199,6 +199,15 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.equal(readSlimRouter('status: active\n'), null);
 });
 
+test('OmO-Slim: a first cell that is a whole text is not looked for in the other rows', () => {
+  const table = (first: string) => `| Unit | Prerequisites |\n|---|---|\n| ${first} | U1 |\n| U1 | none |\n| Write the page | Read the page |\n| Read the page | none |\n`;
+  for (const words of [20, 60, 20_000]) {
+    const plan = readSlimPlan(table('some words '.repeat(words)));
+    assert.equal(plan.items.length, 4, `${words} words`);
+    assert.deepEqual([plan.items[0]!.waits, plan.items[2]!.waits], [[plan.items[1]!.key], [plan.items[3]!.key]], 'the ids are found as before');
+  }
+});
+
 test('GSD: a plan is done once its summary is there, and its result is a separate matter', () => {
   const roadmap = readGsdRoadmap(`# Roadmap
 ## Phase Details
