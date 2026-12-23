@@ -222,6 +222,30 @@ export async function productionMapQa(d: Driver) {
         if(i){loadTimes.push(elapsed);cpuSamples.push({action:'load',...difference(cpuBefore,await cpu())});streams.push(await evaluate(`qa.replies.slice(${mark}).filter(r=>r.frame==='${s}')`));}
       }
       const load=stat(loadTimes); check(`${name}:load-budget`,load.median<=2000,undefined,load);
+      { // Not timed: opening a large plan draws its cards once, though the canvas is measured first, and selecting restyles no document.
+        const {identifier}=await c.send('Page.addScriptToEvaluateOnNewDocument',{source:`{const seen=new WeakSet();window.__mapCards=0;window.__langWrites=0;
+          new MutationObserver(rs=>{for(const r of rs){if(r.type==='attributes'){window.__langWrites++;continue}for(const n of r.addedNodes)if(n.nodeType===1)for(const k of [n,...n.querySelectorAll('.ap-map-card[data-task]')])if(k.matches('.ap-map-card[data-task]')&&!seen.has(k)){seen.add(k);window.__mapCards++}}}).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['lang']})}`});
+        await reload(s);
+        if (s==='page') { await wait(s,`d.querySelector('[data-testid="plan-row-P-large-dependencies"]')`,'large board'); await click(s,'[data-testid="plan-row-P-large-dependencies"]'); }
+        await ready(s); await frames2();
+        const opened=await guest(s,'return {cards:w.__mapCards,lang:w.__langWrites}');
+        check(`${name}:cards-drawn-once`,opened.cards===980,undefined,opened);
+        await select(s,'T-01-00'); await frames2();
+        check(`${name}:selection-keeps-document-language`,await guest(s,'return w.__langWrites')===opened.lang);
+        await c.send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+        // The rail can open hidden: it has no size to measure until it is shown, and then draws the whole plan.
+        if (s==='panel') await d.show([],width);
+        await reload(s);
+        if (s==='panel') {
+          const cards=`d.querySelectorAll('.ap-map-card[data-task]').length`;
+          await wait(s,`d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`,'large map read while hidden'); await frames2();
+          const hidden=await guest(s,`return {width:d.querySelector('${hook('map-viewport')}')?.clientWidth,cards:${cards}}`);
+          await d.show([s],width); await wait(s,`${cards}===980`,'large map drawn when shown');
+          check(`${name}:drawn-when-shown`,hidden.width===0&&hidden.cards===0,undefined,hidden);
+        }
+        if (s==='page') { await wait(s,`d.querySelector('[data-testid="plan-row-P-large-dependencies"]')`,'large board'); await click(s,'[data-testid="plan-row-P-large-dependencies"]'); }
+        await ready(s); await frames2();
+      }
       const actions: Record<string,unknown>={};
       const action=async(label:string,before:()=>Promise<unknown>,run:()=>Promise<unknown>)=>{
         const times:number[]=[];for(let i=0;i<4;i++){await before();await frames2();const cpuBefore=await cpu(),start=performance.now();await run();await frames2();const elapsed=performance.now()-start;if(i){times.push(elapsed);cpuSamples.push({action:label,...difference(cpuBefore,await cpu())});}}

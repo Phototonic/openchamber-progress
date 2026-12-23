@@ -244,12 +244,13 @@ export function createPlanPaint(canvas: MapCanvas) {
       for (const k of ['width', 'height', 'viewBox']) flowLayer.setAttribute(k, svg.getAttribute(k)!);
       flowLayer.setAttribute('aria-hidden', 'true'); flowLayer.setAttribute('focusable', 'false');
       const cues = !assumed && arrowCuesEligible(plan, v);
-      const arrowPath = arrowPaths(layout, shownEdges);
+      const drawnEdges = v.outline ? [] : shownEdges;
+      const arrowPath = arrowPaths(layout, drawnEdges);
       const onPath: SVGPathElement[] = [];
       const sel = selected?.id;
       const chainOf = (from: string, to: string) => !highlight || !sel ? null : (to === sel || upstreamSet?.has(to)) && upstreamSet?.has(from) ? 'upstream' as const : (from === sel || downstreamSet?.has(from)) && downstreamSet?.has(to) ? 'downstream' as const : null;
       const flows = cues ? arrowFlowCount(shownEdges, id => byId.get(id)?.status, id => visible.has(id), highlight && sel ? (a, z) => !!chainOf(a, z) : null) : 0;
-      for (const [from, to] of shownEdges) {
+      for (const [from, to] of drawnEdges) {
         const d = arrowPath(from, to);
         const prereq = byId.get(from)?.status;
         const tone = prereq === 'done' ? 'quiet' : 'open';
@@ -290,7 +291,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       const working = [...visible].filter(id => byId.get(id)?.status === 'working' && (!highlight || id === selected?.id || related(id))).length;
       setMotion(v.motion === true && cues && b ? { arrows: edges.length, flows: Math.max(flows, working) } : null);
 
-      for (const id of layout.order) {
+      for (const id of v.outline ? [] : layout.order) {
         if (!visible.has(id)) continue;
         const i = byId.get(id), slot = layout.positions.get(id);
         if (!i || !slot) continue;

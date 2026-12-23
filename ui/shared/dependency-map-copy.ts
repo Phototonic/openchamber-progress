@@ -213,8 +213,12 @@ const ZH: typeof EN = {
   },
 };
 export const COPY: Record<InterfaceLanguage, typeof EN> = { en: EN, ru: RU, 'zh-CN': ZH };
+/** Made once for each language: a card's name asks for several plurals, and a plan can have a thousand cards. */
+const pluralRules = new Map<InterfaceLanguage, Intl.PluralRules>();
 function mapNoun(n: number, kind: keyof typeof EN.counts, language: InterfaceLanguage) {
-  const category = new Intl.PluralRules(language).select(n);
+  let rules = pluralRules.get(language);
+  if (!rules) pluralRules.set(language, rules = new Intl.PluralRules(language));
+  const category = rules.select(n);
   const index = ({ one: 0, few: 1, many: 2, other: 3 } as Record<string, number>)[category] ?? 3;
   return COPY[language].counts[kind][index];
 }

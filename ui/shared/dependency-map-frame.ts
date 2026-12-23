@@ -81,6 +81,9 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
 }
 const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas');
 
+/** With more tasks than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
+const OUTLINE_FIRST = 200;
+
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
   // A surface that carries a plan's map (the rail, the board) draws a change's map and a Beads epic's too.
   registerChangeMap(changeMap);
@@ -246,13 +249,16 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         }
         return line?.running ? latestLine(line.running, vc.env, line.text) : null;
       };
+      // The tasks with a time the store can prove, found once for all cards.
+      const timed = snapshot.current ? snapshot.picture?.detail.detail : null;
+      const known = timed && new Map(timed.items.filter(i => i.status === 'working' ? !!timed.timing?.[i.id] : i.status === 'done' && timed.reportedDurations?.doneMs.has(i.id)).map(i => [i.id, i]));
       host.dataset.canvasWidth = String(measured.width);
       view.render(host, {
         reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
         assignmentLine: id => assignmentLines?.get(id) ?? null,
         // Only a time the store can prove: no "unknown" on a card.
         time: id => {
-          const ready = snapshot.current ? snapshot.picture?.detail : null, item = ready?.detail.items.find(i => i.id === id);
+          const ready = snapshot.current ? snapshot.picture?.detail : null, item = known?.get(id);
           const label = item && (elapsedLabel(ready!.plan, item, ready!.detail, vc.env) ?? doneSpanLabel(item, ready!.detail, vc.env.locale));
           return label && label.dataset.kind !== 'unknown' ? label : null;
         },
@@ -265,7 +271,10 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, strip: input.strip, moment: input.moment,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, strip: input.strip,
+        // A large plan is not drawn twice to open it. A hidden frame draws it when it is shown and has a size.
+        outline: !!canvasObserver && !(measured.width > 0) && (layout?.order.length ?? 0) > OUTLINE_FIRST,
+        moment: input.moment,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
         onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
