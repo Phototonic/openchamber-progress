@@ -89,10 +89,10 @@ export class ToolPlans {
   /** Project plans was just opened: with one unfinished plan that plan is shown at once. Any move of the reader's ends it. */
   private arriving = false;
   /**
-   * Where the reader was when they went over to the agents' plans: the folder, and the plan if one was open. The switch leads back
-   * there. Only the place is kept, in this frame; everything is read again.
+   * Where the reader was when they went over to the agents' plans: the folder, the plan if one was open, and whether the finished
+   * plans were unfolded, which some tools list only then. The switch leads back there. Only the place is kept, in this frame; everything is read again.
    */
-  private left: { account: string | null; session: string | null; directory: string; plan: { tool: PlanningTool; key: string } | null } | null = null;
+  private left: { account: string | null; session: string | null; directory: string; plan: { tool: PlanningTool; key: string } | null; folded: boolean } | null = null;
   /** Whose reading this is: the account and, on the rail, the session it was opened in. */
   private at: { account: string | null; session: string | null } = { account: null, session: null };
   /** The plan that was left, until its list has been read again. */
@@ -219,7 +219,7 @@ export class ToolPlans {
     if (this.scope.problem === 'waiting') return;
     if (this.planOpen || this.scope.problem !== null) { this.arriving = false; return; }
     const { shown, pending, notes, unread } = this.sections(this.hooks.language()), back = this.returning;
-    if (back && orderedCards(shown).some(({ tool, row }) => tool === back.tool && row.key === back.key)) { this.reach(back.tool, back.key); return; }
+    if (back && shown.some(({ tool, rows, fold }) => tool === back.tool && [...rows, ...fold?.rows ?? []].some(row => row.key === back.key))) { this.reach(back.tool, back.key); return; }
     if (this.busy()) return;
     if (pending || shown.some(section => section.state === 'reading')) return;
     this.arriving = false;
@@ -259,6 +259,7 @@ export class ToolPlans {
       this.scope.begin(kept ? kept.directory : start);
       this.open = true;
       this.returning = kept?.plan ?? null;
+      this.folded = kept?.folded ?? false;
       this.arriving = !kept || kept.plan !== null;
       this.ensure();
       this.changed();
@@ -280,8 +281,9 @@ export class ToolPlans {
     this.openspec?.stopSeeking();
     if (!this.open) return;
     const { opened } = this, { directory } = this.scope;
+    const over = opened !== null && this.sections(this.hooks.language()).shown.some(({ tool, fold }) => tool === opened.tool && fold?.rows.some(row => row.key === opened.key));
     this.left = this.store !== null || directory === null || this.scope.problem !== null ? null
-      : { account: this.at.account, session: this.at.session, directory, plan: opened ? { tool: opened.tool, key: opened.key } : this.returning };
+      : { account: this.at.account, session: this.at.session, directory, plan: opened ? { tool: opened.tool, key: opened.key } : this.returning, folded: this.folded || over };
     this.batch(() => {
       this.open = false;
       this.reset();

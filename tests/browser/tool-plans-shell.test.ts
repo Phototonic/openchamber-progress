@@ -286,6 +286,17 @@ test('going over to the agents\' plans keeps the place: the folder and the open 
     f.state.account = 'b'; await f.open();
     assert.equal(f.plans.planOpen, false, 'another account starts at the list');
   }
+  // A finished plan too, whichever way its tool lists those: the fold is as it was left, so what is a listing of its own is read again.
+  for (const surface of ['panel', 'page'] as const) for (const title of ['Albums', '2027-01-10-tidy-settings', 'New settings page']) {
+    const f = fixture({ surface });
+    await f.open();
+    f.root.hook('tool-plans-fold')!.open = true; f.root.hook('tool-plans-fold')!.fire('toggle'); await f.drawn();
+    await f.pick(title);
+    f.plans.close(); await f.open();
+    assert.ok(f.plans.planOpen, `${surface}: ${title} is open again`);
+    f.plans.showList(); await f.drawn();
+    assert.ok(f.row(title), `${surface}: and stands among the finished plans, which are still unfolded`);
+  }
   const rail = fixture();
   await rail.open(); await rail.pick('Billing'); rail.plans.close();
   rail.state.session = 's2'; await rail.open();
