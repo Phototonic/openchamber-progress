@@ -277,6 +277,8 @@ export const MAP_CSS = `
 .ap-map-card-number{color:var(--oc-muted);font-weight:600}
 .ap-map-ticks{display:flex;flex:1 1 auto;align-items:center;gap:3px;min-width:0;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-variant-numeric:tabular-nums}
 .ap-map-ticks>i{flex:none;box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--oc-muted) 60%,var(--oc-bg));border-radius:3px;transition:background-color .3s,border-color .3s}
+/* A selection on a map with supplied states changes its cards in place, at once: fading hundreds of them costs more than drawing them. */
+.ap-map[data-kind] :is(.ap-map-card,.ap-map-edge,.ap-map-ticks>i){transition:none}
 .ap-map-ticks>i.ap-on{border-color:var(--oc-success);background:var(--oc-success)}
 .ap-map-ticks>.ap-map-ticks-bar{flex:1 1 auto;width:auto;max-width:110px;height:7px;border:0;border-radius:4px;background:linear-gradient(to right,var(--oc-success) calc(var(--ap-part) * 100%),color-mix(in srgb,var(--oc-muted) 35%,var(--oc-bg)) 0)}
 .ap-map-ticks-count{margin-left:auto}

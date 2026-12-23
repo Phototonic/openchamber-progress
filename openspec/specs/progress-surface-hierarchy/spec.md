@@ -79,35 +79,35 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 
 ### Requirement: One More menu for secondary content
 
-Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available, and for a closed or archived plan its single-plan cleanup. The rail's More SHALL add OpenSpec changes when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Hidden items SHALL stay reachable in Needs you.
+Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available, and for a closed or archived plan its single-plan cleanup. The rail's More SHALL add Project plans when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Hidden items SHALL stay reachable in Needs you.
 
 #### Scenario: Entries by surface
 - **WHEN** the reader opens More for a selected plan on the rail and on the board
 - **THEN** both list Copy update and Handoff note when summaries are available, Preview completions when List offers the completion preview, Sessions and, when eligible, Finish as cancelled
-- **AND** the rail's More also lists OpenSpec changes when the service advertises OpenSpec reading, Hide quiet plans and Settings, and the rail has no separate Settings gear, while the board's More holds plan actions only, never OpenSpec changes, and its Settings gear in the top bar offers only Language, Setup and Troubleshooting, independently of plan availability
+- **AND** the rail's More also lists Project plans when the service can read at least one planning tool the settings offer, Hide quiet plans and Settings, and the rail has no separate Settings gear, while the board's More holds plan actions only, never Project plans, and its Settings gear in the top bar offers only Language, Setup and Troubleshooting, independently of plan availability
 
 #### Scenario: Order of the rail's More
 - **WHEN** the reader opens the rail's More for a selected plan
-- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and OpenSpec changes; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, or for a closed plan Archive or Restore and then Delete permanently, each row present under its own rule
-- **AND** OpenSpec changes comes directly after Sessions and before the separator that precedes Hide quiet plans
+- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and Project plans; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, or for a closed plan Archive or Restore and then Delete permanently, each row present under its own rule
+- **AND** Project plans comes directly after Sessions and before the separator that precedes Hide quiet plans
 
-#### Scenario: OpenSpec changes without a plan
-- **WHEN** the service advertises OpenSpec reading and the reader opens the rail's More for a session without a plan
-- **THEN** OpenSpec changes is the first row, followed by a separator, Hide quiet plans and Settings
-- **AND** choosing it opens the stage board of the selected session's worktree
+#### Scenario: Project plans without a plan
+- **WHEN** Project plans is offered and the reader opens the rail's More for a session without a plan
+- **THEN** Project plans is the first row, followed by a separator, Hide quiet plans and Settings
+- **AND** choosing it opens the list for the selected session's worktree
 
-#### Scenario: More with a change open
-- **WHEN** an OpenSpec change is open on the rail and the reader opens More
-- **THEN** Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled are absent, and OpenSpec changes is the first row, followed by a separator, Hide quiet plans and Settings
-- **AND** choosing OpenSpec changes returns to the stage board, and the board's More, which holds plan actions only, is not offered for a change
+#### Scenario: More with a project's plan open
+- **WHEN** a plan of a planning tool is open on the rail and the reader opens More
+- **THEN** Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled are absent, and Project plans is the first row, followed by a separator, Hide quiet plans and Settings
+- **AND** choosing Project plans returns to the list, and the board's More, which holds plan actions only, is not offered for it
 
-#### Scenario: OpenSpec reading unavailable
-- **WHEN** the service does not advertise OpenSpec reading
-- **THEN** More has no OpenSpec row on either surface and no separator added for one, and its other rows and their order are unchanged
+#### Scenario: No planning tool offered
+- **WHEN** the service can read no planning tool that the settings offer
+- **THEN** More has no Project plans row on either surface and no separator added for one, and its other rows and their order are unchanged
 
 #### Scenario: Panels replace the view
-- **WHEN** the reader opens Sessions, Setup or Troubleshooting, or the stage board from the rail's OpenSpec changes
-- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces and for the rail's stage board; for Setup or Troubleshooting, More on the rail and Settings on the board
+- **WHEN** the reader opens Sessions, Setup or Troubleshooting, or the list from the rail's Project plans
+- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces and for the rail's Project plans; for Setup or Troubleshooting, More on the rail and Settings on the board
 - **AND** opening Setup reads status only and leaving it retires its presentation without authorizing another step
 
 #### Scenario: Menu keyboard use
@@ -391,7 +391,7 @@ Destinations longer than 2,048 characters or containing a username or password M
 
 ### Requirement: Library controls belong to the board
 
-The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights and OpenSpec changes. No second search or bank of controls SHALL appear above the rows.
+The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos, Today and Project plans. No second search or bank of controls SHALL appear above the rows.
 
 #### Scenario: Browse and narrow a multi-project library
 - **WHEN** the reader opens Filters and changes Hide quiet plans, or expands a project's Finished group
@@ -407,25 +407,25 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 - **WHEN** the reader opens the Plans menu
 - **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the scope and effect its former button had
 - **AND** Select plans and Insights are listed under their existing eligibility, the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, and Escape returns focus to the menu's trigger
-- **AND** the menu is absent when it would be empty, and it is never empty while the service advertises OpenSpec reading
+- **AND** the menu is absent when it would be empty, and it is never empty while Project plans is offered
 - **AND** while the reader is selecting, the selection bar's Done control stays visible and leaves Select mode
 
-#### Scenario: OpenSpec changes in the Plans menu
-- **WHEN** the service advertises OpenSpec reading and the reader opens the Plans menu
-- **THEN** OpenSpec changes is the last row, after Insights, and like Insights it is a checked entry whose state says whether its view, the stage board, is shown
-- **AND** the keyboard reaches the rows in the order Select plans, the Tidy entry, Insights, OpenSpec changes, each present under its own rule
-- **AND** choosing it shows the stage board in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and hides the browse list, a shown search and its results included
+#### Scenario: Project plans in the Plans menu
+- **WHEN** Project plans is offered and the reader opens the Plans menu
+- **THEN** Project plans is the last row and, like Insights, a checked entry whose state says whether its view is shown
+- **AND** the keyboard reaches the rows in the order Select plans, the Tidy entry, Insights, Plans & to-dos, Today, Project plans, each present under its own rule
+- **AND** choosing it shows the list of the project's plans in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and hides the browse list, a shown search and its results included
 - **AND** Back to plans restores the list, its header row and the Plans menu, and the search and filter the reader had, scope included
 
-#### Scenario: Plans menu with only the OpenSpec entry
-- **WHEN** the service advertises OpenSpec reading while Select plans, the Tidy entry and Insights are all unavailable, and the browse list's header row is shown
-- **THEN** the Plans menu is present and holds OpenSpec changes alone
+#### Scenario: Plans menu with only Project plans
+- **WHEN** Project plans is offered while every other entry is unavailable, and the browse list's header row is shown
+- **THEN** the Plans menu is present and holds Project plans alone
 - **AND** while the library is loading or has failed the board still mounts no Plans menu, as before
-- **AND** without OpenSpec reading the menu has no OpenSpec row, its other rows are unchanged, and it is absent when it would be empty
+- **AND** when Project plans is not offered the menu has no such row, its other rows are unchanged, and it is absent when it would be empty
 
 #### Scenario: Narrow board header
 - **WHEN** the board is below the 820 CSS pixel browse breakpoint
-- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row, which is not shown while the OpenSpec stage board or a change takes the detail column
+- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row, which is not shown while Project plans or a plan opened from it takes the detail column
 - **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
 
 #### Scenario: Search results read like browse rows

@@ -178,9 +178,23 @@ test('nothing painted: a moment is refused', t => {
   assert.equal(createDependencyMapView().showMoment({ statusOf: () => 'done', label: 'Earlier' }), false);
 });
 
+/** A supplied map on the page, with a selection its owner does not repaint for. */
+function suppliedMap(t: Parameters<Page['install']>[0], cards: (Partial<SuppliedMapCard> & { id: string })[]) {
+  const page = createPage(); page.install(t, GLOBALS);
+  const renderer = createSuppliedMapFrame('sample-host');
+  const host = renderer.draw({
+    key: 'k', kind: 'files', language: 'en', frame: 'board', current: [],
+    cards: cards.map(card => ({ title: card.id, kind: 'plan-item', mark: 'pending', word: 'Not done', keyWord: 'Not done', after: null, name: card.id, requires: [], settled: false, skipped: false, ...card })),
+    copy: { map: 'Map', region: 'Tasks', fit: 'Fit', helpTitle: 'Help', arrows: '', description: '', focused: '', moved: '' },
+    selection: { id: null, changed() {}, title: 'Details', close: 'Close', body: () => page.el('div') as unknown as HTMLElement },
+  });
+  page.body.append(host as never);
+  return { page, renderer };
+}
+
 test('supplied cards show steps as squares, many as a bar, and their place in the file', t => {
   const page = createPage(); page.install(t, GLOBALS);
-  const card = (id: string, more: Partial<SuppliedMapCard>): SuppliedMapCard => ({ id, title: id, kind: 'pending', mark: 'pending', word: 'Not done', after: null, name: id, requires: [], settled: false, skipped: false, ...more });
+  const card = (id: string, more: Partial<SuppliedMapCard>): SuppliedMapCard => ({ id, title: id, kind: 'pending', mark: 'pending', word: 'Not done', keyWord: 'Not done', after: null, name: id, requires: [], settled: false, skipped: false, ...more });
   const renderer = createSuppliedMapFrame('sample-host');
   const host = renderer.draw({
     key: 'k', kind: 'change', language: 'en', frame: 'board', current: [],
@@ -199,6 +213,41 @@ test('supplied cards show steps as squares, many as a bar, and their place in th
   assert.match(two.textContent!, /4\/20/);
   assert.equal(three.querySelectorAll('.ap-map-ticks').length, 0);
   assert.match(three.querySelector('.ap-map-card-number')!.textContent!, /3/);
+  renderer.forget();
+});
+
+test('the key of a supplied map has the words its owner gives, and one mark can stand for two', t => {
+  const { page, renderer } = suppliedMap(t, [
+    { id: 'one', mark: 'done', word: 'Written', keyWord: 'Written' }, { id: 'two', mark: 'done', word: '3/3', keyWord: 'Done' },
+    { id: 'three', word: 'Not done' }, { id: 'four', mark: 'waiting', word: 'Waits for three', keyWord: 'After another task', requires: ['three'] },
+  ]);
+  const key = page.body.querySelector('[data-testid="map-key"]')!;
+  assert.deepEqual([...key.querySelectorAll('.ap-map-mark')].map(m => [m.dataset.mark, m.parentElement!.textContent]), [['waiting', 'After another task'], ['pending', 'Not done'], ['done', 'Written'], ['done', 'Done']]);
+  renderer.forget();
+});
+
+test('selecting on a supplied map keeps its cards and arrows and changes only their emphasis and the details', async t => {
+  const { page, renderer } = suppliedMap(t, [{ id: 'one', settled: true }, { id: 'two', requires: ['one'], ticks: { done: 1, total: 4 } }, { id: 'three', requires: ['two'] }, { id: 'four' }]);
+  const all = (selector: string) => [...page.body.querySelectorAll(selector)];
+  // The canvas gets a size: the frame measures it once the paint is attached.
+  for (let paint = 0; paint < 3; paint++) { for (const node of all('.ap-map-viewport')) Object.assign(node, { clientWidth: 900, clientHeight: 600 }); await Promise.resolve(); }
+  await settled();
+  const cards = all('.ap-map-card'), arrows = all('.ap-map-edge');
+  const card = (id: string) => cards.find(c => c.dataset.task === id)!, state = () => cards.map(c => [c.dataset.task, c.getAttribute('aria-current'), c.dataset.related ?? null, c.tabIndex]);
+  (card('two') as unknown as HTMLElement).click();
+  assert.ok([...cards, ...arrows].every(node => node.isConnected), 'nothing is drawn again');
+  assert.deepEqual(state().sort(), [['four', null, null, -1], ['one', null, 'upstream', -1], ['three', null, 'downstream', -1], ['two', 'true', null, 0]]);
+  assert.deepEqual(arrows.map(a => [a.dataset.from, a.dataset.path]).sort(), [['one', 'upstream'], ['two', 'downstream']]);
+  const head = all('.ap-map-inspector-head');
+  assert.equal(head.length, 1);
+  assert.equal(head[0]!.querySelectorAll('.ap-map-mark-part').length, 1, 'the head of the details shows the ticked part, as the card does');
+  (card('four') as unknown as HTMLElement).click();
+  assert.deepEqual(state().sort(), [['four', 'true', null, 0], ['one', null, null, -1], ['three', null, null, -1], ['two', null, null, -1]]);
+  assert.ok(arrows.every(a => a.dataset.path === undefined));
+  assert.equal(all('.ap-map-inspector').length, 1);
+  (all('[data-testid="map-inspector-close"]')[0] as unknown as HTMLElement).click();
+  assert.equal(all('.ap-map-inspector-head').length, 0);
+  assert.equal((page.body.querySelector('.ap-map') as unknown as HTMLElement).dataset.highlight, undefined);
   renderer.forget();
 });
 

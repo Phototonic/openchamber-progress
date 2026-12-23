@@ -92,12 +92,13 @@ button{font:inherit}
    are what was reported; the rest is a faint block and a skipped task a hollow one, so neither reads as done. */
 .ap-seg{display:flex;gap:2px;height:6px;min-width:0}
 .ap-seg>*{display:block;box-sizing:border-box;flex:1 1 0;min-width:3px;height:100%;margin:0;padding:0;border:0;border-radius:var(--ap-seg-radius,2px);background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 15%,transparent))}
-.ap-seg>[data-k="done"]{background:var(--oc-success)}
-.ap-seg>[data-k="working"]{background:var(--oc-info)}
-.ap-seg>[data-k="blocked"]{background:var(--oc-warning)}
+:is(.ap-seg,.ap-wall)>[data-k="done"]{background:var(--oc-success)}
+:is(.ap-seg,.ap-wall)>[data-k="working"]{background:var(--oc-info)}
+:is(.ap-seg,.ap-wall)>[data-k="blocked"]{background:var(--oc-warning)}
+:is(.ap-seg,.ap-wall)>[data-k="unknown"]{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oc-fg) 30%,var(--oc-bg))}
 .ap-seg>[data-k="skipped"]{background:none;border:1px dashed color-mix(in srgb,var(--oc-muted) 75%,transparent)}
 /* Forced colours: solid, highlight, hatched, outlined and dashed */
-@media(forced-colors:active){.ap-seg{forced-color-adjust:none}.ap-seg>*{border:1px solid CanvasText;background:Canvas}.ap-seg>[data-k="done"]{background:CanvasText}.ap-seg>[data-k="working"]{background:Highlight}.ap-seg>[data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}.ap-seg>[data-k="skipped"]{border-style:dashed;border-color:GrayText;background:Canvas}}
+@media(forced-colors:active){:is(.ap-seg,.ap-wall){forced-color-adjust:none}:is(.ap-seg,.ap-wall)>*{border:1px solid CanvasText;background:Canvas}:is(.ap-seg,.ap-wall)>[data-k="done"]{background:CanvasText}:is(.ap-seg,.ap-wall)>[data-k="working"]{background:Highlight}:is(.ap-seg,.ap-wall)>[data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}:is(.ap-seg,.ap-wall)>[data-k="unknown"]{border-style:dashed;box-shadow:none}.ap-seg>[data-k="skipped"]{border-style:dashed;border-color:GrayText;background:Canvas}}
 
 /* Reported in-progress work: readable blue status text. Motion only under [data-motion="on"]
    (active plan, working tasks, fresh read, capture on), on one shared 2.4 s phase (app.ts alignMotion).

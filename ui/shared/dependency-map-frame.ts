@@ -8,7 +8,7 @@ import { el, elapsedLabel, recordedLabel, testid } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
 import { mapAttribution, type MapTaskAttribution } from './dependency-map-attribution.ts';
 import { BASE_WIDTH, MapArrangement } from './dependency-map-arrange.ts';
-import { mapCoarsePointer, mapFraming, mapRoom, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
+import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction } from './dependency-map-interaction.ts';
@@ -24,6 +24,9 @@ import { latestLine } from './latest-call.ts';
 import { itemNeedsYou, type PlanView } from './model.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
+import { registerFilePlanMap } from './project-plans-file-view.ts';
+import { registerMiniMap } from './project-plans-visuals.ts';
+import { mapMini } from './map-mini.ts';
 import { doneSpanLabel } from './reported-durations-view.ts';
 import type { RunsPanel } from './runs.ts';
 
@@ -79,15 +82,14 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
   let frame: SuppliedMapRenderer | null = null;
   return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
 }
-const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas');
-
-/** With more tasks than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
-const OUTLINE_FIRST = 200;
+const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas'), filePlanMap = lazyMap('file-plan-map-canvas');
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
-  // A surface that carries a plan's map (the rail, the board) draws a change's map and a Beads epic's too.
+  // A surface that carries a plan's map (the rail, the board) draws the maps of the other planning tools' plans too.
   registerChangeMap(changeMap);
   registerBeadsMap(beadsMap);
+  registerFilePlanMap(filePlanMap);
+  registerMiniMap(mapMini);
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement.

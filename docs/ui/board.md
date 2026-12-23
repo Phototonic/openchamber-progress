@@ -20,10 +20,10 @@
 
 - From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
 - The bar has search, **Filters**, **Needs you** and **Settings** (Language, [Planning tools](shared.md#planning-tools), Setup, Troubleshooting). Settings stays available in empty, setup and failed states. Setup or Troubleshooting opened before there is a plan stays open when the first list or the first plan arrives. Another account, store, list or plan closes it.
-- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos), [Today](#today), OpenSpec changes and [Beads issues](beads.md), each only when the service offers it, the last two also only as [Planning tools](shared.md#planning-tools) says. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos), [Today](#today) and [Project plans](project-plans.md), each only when it is offered, Project plans as [Planning tools](shared.md#planning-tools) says. It is painted only with the plan list. The plan's **More** holds plan actions only.
 - During search the results own navigation and the chooser is absent.
 
-![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights, Plans & to-dos and, last, OpenSpec changes (synthetic example)](../images/board-plans-menu-openspec.png)
+![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights, Plans & to-dos and, last, Project plans (synthetic example)](../images/board-plans-menu-project-plans.png)
 
 ## Plans & to-dos
 
@@ -37,7 +37,7 @@
 - A plan's thin bar and count are the plan file's own ticks. The tooltip and the spoken text say so. They never join a reported count. A plan without checkboxes has neither.
 - An empty project is one line, and only when the host vouches for it. An incomplete list says so, with its numbers when they are known. Of a project with more than 200 plans or to-dos that was read to its end, it says that every reported entry is here and that OpenChamber doesn’t confirm so long a list is complete. Each group shows 20 entries, then **Show all**. A failed read keeps the last entries and offers **Try again**, a [retry that can clear by itself](shared.md#repainting).
 - Opening it, or switching project, asks the host once, because it notices a plan edited as a file only when asked. Later edits of that kind can arrive late.
-- **Back to plans**, a chosen plan, a filter, search, Insights, OpenSpec or Beads closes it. Opening moves focus to its heading, Back to the Plans menu. Below 820 px it takes the place of the rows. The project and the open groups are kept only while it is open.
+- **Back to plans**, a chosen plan, a filter, search, Insights or Project plans closes it. Opening moves focus to its heading, Back to the Plans menu. Below 820 px it takes the place of the rows. The project and the open groups are kept only while it is open.
 
 ## Today
 
@@ -49,9 +49,9 @@
 - The day is the reader's own, from midnight to midnight on this device; **Today** and **Yesterday** choose it. The page sends its two instants, so a day with a clock change is 23 or 25 hours long, and after midnight the day moves on. **Yesterday** changes only Finished. The other two sections say that they are about now.
 - It shows every project whatever the board's filters are, and says so while a filter, a search or Archived plans is on. Archived plans appear only on the day they closed, marked **Archived**. Plans of another OpenCode setup are left out, with a line that says it.
 - If anything was cut or unreadable, it says it is incomplete, counts carry a plus sign, an unread time is **Time unknown**, and an empty section does not claim that there is nothing.
-- A row opens its plan at that task, in the List. A plan the list does not hold is read first, as from an [OpenSpec change](openspec.md); if it cannot be opened, Today stays and says so.
+- A row opens its plan at that task, in the List. A plan the list does not hold is read first, as from [Project plans](project-plans.md); if it cannot be opened, Today stays and says so.
 - The day is read when Today opens and asked for again on the ordinary refresh, with the stamp of what is held. An unchanged day is one short reply and paints nothing. A refresh keeps focus, open folds and the row at the top of the window where it is. Nothing is read while Today is closed or the frame is hidden, and a late reply for another day, account or store is dropped.
-- **Back to plans** returns to the board with its search, filters and selection as they were, and moves focus to the Plans menu. A filter, a search, Insights, OpenSpec or Beads closes Today too. The chosen day and open folds are kept only while it is open.
+- **Back to plans** returns to the board with its search, filters and selection as they were, and moves focus to the Plans menu. A filter, a search, Insights or Project plans closes Today too. The chosen day and open folds are kept only while it is open.
 - The entry is there only when the service announces the [Today read](../contracts.md#today-additive-v2-read) and the OpenCode setup is verified.
 
 ![Today on the board: finished tasks by plan on the left, moving and waiting work on the right (synthetic example)](../images/board-today.png)

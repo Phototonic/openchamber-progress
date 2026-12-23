@@ -17,11 +17,12 @@ type Language = typeof LANGUAGES[number];
 /** The clipboard the page writes to, and whether it refuses. */
 const clipboard = { writes: [] as string[], fail: false };
 const navigator = { clipboard: { writeText: (text: string) => { clipboard.writes.push(text); return clipboard.fail ? Promise.reject(new Error('denied')) : Promise.resolve(); } } };
-const { page, exports } = loadUi('ui/shared/openspec-drafts.ts', { globals: { navigator } });
+const { page, exports, internals } = loadUi('ui/shared/openspec-drafts.ts', { globals: { navigator } });
 const { document, body } = page;
 /** Presses the button inside a hook's holder. */
 const press = (box: FakeElement, id: string) => box.querySelector(`[data-testid="${id}"] button`)!.click();
 const { drafts, draftsStrings, draftText, draftNames, availability } = exports;
+const { projectPlansStrings } = internals;
 const { COMPOSE_DRAFT_CSS } = loadUi('ui/shared/compose-draft.ts').exports;
 const S = draftsStrings as Record<string, Record<Language, string>>;
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -74,12 +75,20 @@ function stageSlot(o: { locale?: Language; store?: string | null; answer?: () =>
   return { slot, composed: c.composed, announced: c.announced };
 }
 /** Render into the document, as the frame does: the previous paint is replaced. */
-function paint(slot: unknown): FakeElement | null {
+function paint(slot: any): FakeElement | null {
   body.replaceChildren();
-  const node = drafts.renderDrafts(slot) as FakeElement | null;
-  if (node) body.append(node);
+  if (slot.where === 'stage') { const node = drafts.renderDrafts(slot) as FakeElement; body.append(node); return node; }
+  // In a change's header the buttons, what came of them, and what is to be said of them stand in three places.
+  const made = drafts.changeDrafts(slot, slot.change) as { button: FakeElement | null; result: FakeElement; lines: string[] } | null;
+  lines = made ? [...made.lines] : [];
+  if (!made) return null;
+  const node = page.el('div');
+  node.append(...made.button ? [made.button] : [], made.result);
+  body.append(node);
   return node;
 }
+/** What the last change painted says of its drafts, behind the ⓘ of its header. */
+let lines: string[] = [];
 const buttonLabels = (box: FakeElement) => box.querySelectorAll('button').map(b => b.textContent);
 
 // --- the expected sentences, written out ------------------------------------------------------------
@@ -136,7 +145,7 @@ test('rendered drafts hand exactly the template to the host, once, in the interf
     assert.deepEqual(stage.composed, [EXPECTED[l].explore, EXPECTED[l].propose]);
     const change = changeSlot({ locale: l, identity: repo('add-export') });
     const head = paint(change.slot)!;
-    assert.deepEqual(buttonLabels(head), [S.apply![l], S.archive![l]]);
+    assert.deepEqual(buttonLabels(head), [projectPlansStrings.draftPlan[l], S.archive![l]]);
     press(head, 'openspec-draft-apply'); await settle();
     press(paint(change.slot)!, 'openspec-draft-archive'); await settle();
     assert.deepEqual(change.composed, [EXPECTED[l].apply + EXPECTED[l].repo, EXPECTED[l].archive + EXPECTED[l].repo]);
@@ -226,20 +235,24 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
 test('rendered availability: Apply leaves with its reason, Archive states unchecked tasks and its draft is unchanged', async () => {
   const blocked = paint(changeSlot({ identity: wt('add-export'), over: { stage: 'planning', applyMissing: ['tasks'], taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true } } }).slot)!;
   assert.deepEqual(buttonLabels(blocked), ['Archive']);
-  assert.equal(blocked.hook('openspec-draft-apply-why')!.textContent, 'Write tasks first; then the change can be applied.');
+  assert.deepEqual(lines, ['Write tasks first; then the change can be applied.']);
+  assert.equal(blocked.querySelector('button')!.dataset.variant, 'outline', 'a change that is still written is not asked to be archived');
   assert.equal(blocked.hook('openspec-draft-archive-why'), null);
 
   const unchecked = changeSlot({ identity: wt('add-export'), over: { taskCounts: tracked(9, 12) } });
   const box = paint(unchecked.slot)!;
-  assert.deepEqual(buttonLabels(box), ['Apply', 'Archive']);
+  assert.deepEqual(buttonLabels(box), ['Continue in chat', 'Archive']);
   const why = box.hook('openspec-draft-archive-why')!;
   assert.equal(why.textContent, 'Tasks still unchecked: 3.');
+  assert.deepEqual(lines, ['Tasks still unchecked: 3.'], 'and it can be seen as well');
+  assert.deepEqual(box.querySelectorAll('button').map(b => b.dataset.variant), ['default', 'outline'], 'one main button');
   assert.ok(box.hook('openspec-draft-archive')!.querySelector('button')!.getAttribute('aria-describedby')!.split(' ').includes(why.id), 'Archive\'s description is its own');
   press(box, 'openspec-draft-archive'); await settle();
   const finished = changeSlot({ identity: wt('add-export'), over: { stage: 'complete', taskCounts: tracked(12, 12) } });
   const done = paint(finished.slot)!;
   assert.deepEqual(buttonLabels(done), ['Archive']);
-  assert.equal(done.hook('openspec-draft-apply-why')!.textContent, 'Every task is checked.');
+  assert.deepEqual(lines, ['Every task is checked.']);
+  assert.equal(done.querySelector('button')!.dataset.variant, 'default', 'archiving is what is left to do');
   press(done, 'openspec-draft-archive'); await settle();
   assert.equal(unchecked.composed[0], finished.composed[0], 'the draft is the same as for a finished change');
 
@@ -252,17 +265,17 @@ test('old budget replies with a stage past planning keep Apply available when th
   for (const stage of ['planning', 'unknown', 'in-progress']) {
     const slot = changeSlot({ budgetCut: true, over: { stage, taskCounts: tracked(1, 2) } }).slot;
     const box = paint(slot)!;
-    assert.deepEqual(buttonLabels(box), stage === 'in-progress' ? ['Apply', 'Archive'] : ['Archive']);
+    assert.deepEqual(buttonLabels(box), stage === 'in-progress' ? ['Continue in chat', 'Archive'] : ['Archive']);
   }
 });
 
 test('Explore and Propose depend on no change; a change not read yet offers nothing until its reading comes', () => {
-  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore', 'Propose']);
+  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore an idea', 'Propose a change']);
   assert.equal(paint(changeSlot({ state: 'loading' }).slot), null);
   assert.equal(paint(changeSlot({ state: 'failed' }).slot), null);
   // Read once, then read again: the row stays while the reading comes back.
   paint(changeSlot({ key: 'same-change' }).slot);
-  assert.deepEqual(buttonLabels(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot)!), ['Apply', 'Archive']);
+  assert.deepEqual(buttonLabels(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot)!), ['Continue in chat', 'Archive']);
   drafts.retire('close');
   assert.equal(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot), null, 'retiring forgets what was read');
 });
@@ -393,7 +406,7 @@ test('the only way out is the shell\'s compose callback: no host, send, session,
   const source = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
   const code = source('ui/shared/openspec-drafts.ts'), row = source('ui/shared/compose-draft.ts');
   const imports = [...code.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]);
-  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './compose-draft.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts']);
+  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './compose-draft.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts', './project-plans-copy.ts']);
   assert.match(code, /^import type \{[^}]*\} from '\.\/openspec-shell\.ts'/m, 'only types from the seam');
   assert.deepEqual([...row.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]), ['./components.ts', './i18n.ts'], 'the shared row knows neither reading');
   assert.equal([...row.matchAll(/calls\.composeDraft\(/g)].length, 1, 'one place asks');

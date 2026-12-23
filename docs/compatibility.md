@@ -377,7 +377,7 @@ never run, and the page says why files were used. Shims are known only by the fo
 - Run folders are created with mode 0700 on POSIX. The check requires the right owner and no write access
   for group or others, not exactly 0700. Listing a run folder uses its path after `lstat`. Abusing these
   limits needs write access to the user's own private folders.
-- Each page of the stage board runs about ten commands. A page that runs out of time says so.
+- Each page of the OpenSpec changes in Project plans runs about ten commands. A page that runs out of time says so.
 - Evidence attaches too little on purpose when an agent paraphrased a task or the worktree is gone.
 
 ## Beads issue reading

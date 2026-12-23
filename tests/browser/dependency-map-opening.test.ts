@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { DependencyMapInteraction, fitProjection, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { DependencyMapInteraction, fitProjection, openingFrame, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
 import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
 import { mapFrameInset, mapFraming, mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
@@ -70,9 +70,10 @@ test('current-work opening uses direct neighbours only and picks working before 
   const items = [task('N', 'blocked'), task('W1', 'working'), task('W2', 'working'), task('R'), task('D', 'pending', ['W1']), task('T', 'pending', ['D'])];
   const near = open(items, 930, 300, { needsYou: ['N'] });
   assert.equal(near.c.value.transform.zoom, .8);
-  // Work group is too tall: the card is framed alone, in the middle.
-  const slot = near.input.layout.positions.get('W1')!;
-  assert.equal(near.c.value.transform.y, 150 - (slot.y + metrics.height / 2) * .8);
+  // Work group is too tall: the card is framed alone, in the middle but for the 6 px that give the card above it its margin.
+  const slot = near.input.layout.positions.get('W1')!, centred = 150 - (slot.y + metrics.height / 2) * .8;
+  assert.equal(centred, 10);
+  assert.equal(near.c.value.transform.y, 16);
   const blocked = open(items, 330, 300, { working: [], needsYou: ['N'], ready: ['R'] });
   assert.equal(blocked.c.value.transform.y, 16, 'Needs you outranks ready; its row is the first, so the plan starts at the margin');
   const ready = open(items, 330, 300, { working: [], needsYou: [], ready: ['R'] });
@@ -252,6 +253,24 @@ test('Focus current work equals the opening frame after panning, Fit and filters
     f.c.reconcile({ ...f.input, working: ['W'] });
     assert.deepEqual(f.c.value.transform, panned);
   }
+});
+
+test('the opening view leaves no card at an edge: it moves a little, or is drawn a little smaller', () => {
+  const size = { width: 106, height: 64 };
+  const layoutOf = (places: [number, number][]) => ({ order: places.map((_, i) => `${i}`), positions: new Map(places.map(([x, y], i) => [`${i}`, { x, y, column: 0, row: 0 }])), metrics: size }) as unknown as MapInteractionInput['layout'];
+  const edges = (layout: MapInteractionInput['layout'], t: { x: number; y: number; zoom: number }) => [...layout.positions.values()].map(p => ({ left: p.x * t.zoom + t.x, top: p.y * t.zoom + t.y, right: (p.x + size.width) * t.zoom + t.x, bottom: (p.y + size.height) * t.zoom + t.y }));
+  // Three columns that miss the canvas by a few pixels: at 100% the first card would stand at the left edge and the third at the right one.
+  const wide = layoutOf([[0, 0], [132, 0], [264, 0], [396, 0], [528, 0]]), room = { width: 372, height: 280 };
+  const t = openingFrame(wide, wide.order, ['2'], room, 1, .8);
+  assert.ok(t.zoom >= .85 && t.zoom < 1, `${t.zoom}`);
+  for (const box of edges(wide, t)) for (const gap of [box.left, room.width - box.right]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(box));
+  assert.equal(openingFrame(wide, wide.order, ['2'], room, 1).zoom, 1, 'never under the smallest zoom it is given');
+  // Rows a small move sets free: the target stays whole and the zoom as it was.
+  const tall = layoutOf([[0, 0], [0, 80], [0, 160], [0, 290], [0, 420], [0, 550]]), view = { width: 372, height: 244 };
+  const moved = openingFrame(tall, tall.order, ['2'], view, 1, .8), rows = edges(tall, moved);
+  assert.equal(moved.zoom, 1);
+  assert.ok(rows[2]!.top >= 16 && rows[2]!.bottom <= view.height - 16);
+  for (const box of rows) for (const gap of [box.top, view.height - box.bottom]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(rows));
 });
 
 test('a filter that hides cards frames the visible plan: no band where the hidden cards were', () => {

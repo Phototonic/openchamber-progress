@@ -1,14 +1,15 @@
-// The seam between the frame and the OpenSpec views.
+// The reader of OpenSpec, and the seam to its views. The shell of Project plans (project-plans-shell.ts) owns the entry, the
+// folder choice, the list and which plan is open.
 //
 // Three things live here and nothing else:
-// - the switch that turns the entry on, and the marker the built bundles carry;
-// - the frame's second kind of reading, `OpenSpecReading`: the stage board's list and one change, keyed,
-//   retired with the replies still in flight whenever the session, worktree, store, account or the host's workspace
-//   list changes, and never written anywhere (it has no storage handle);
+// - the switch that builds this reader in, and the marker the built bundles carry;
+// - `OpenSpecReading`: the list of changes and one change, keyed, retired with the replies still in flight whenever the
+//   session, worktree, store, account or the host's workspace list changes, and never written anywhere (it has no storage
+//   handle);
 // - the slots the four view modules fill, with the fixed callbacks every slot gets. View modules import only
 //   types from this file and never each other.
 //
-// With the switch off the frame builds no reading, the menus list what they always listed and nothing is requested.
+// With the switch off the frame builds no such reader and requests nothing of OpenSpec.
 import { archiveChangeName, recordedTarget, type RecordedTarget } from '../../shared/openspec.ts';
 import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, Completeness, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
 import type { Envelope } from '../../shared/progress.ts';
@@ -16,9 +17,13 @@ import { openSpecEnabled } from './adapter.ts';
 import { surfaceViewSwitch } from './plan-header.ts';
 import type { DetailView } from './default-view.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { resolveLanguage } from './i18n.ts';
-import { directoryKey } from './path.ts';
-import type { LiveSnapshot } from './live.ts';
+import type { PlanningTool } from './planning-tools.ts';
+import type { PlanRow, ToolSection } from './project-plans-list.ts';
+import type { SheetFolds, SheetMode } from './project-plans-pages.ts';
+import type { MiniTask } from './project-plans-visuals.ts';
+import type { PlanFrame } from './project-plans-parts.ts';
+import type { ToolReading } from './project-plans-reading.ts';
+import { listedFolder, type Placement, type ScopeProblem, type WorkspaceEntry } from './project-plans-scope.ts';
 import { changeKey, listKey, mergeChangePage, ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
 import {
   readOpenSpecChange, readOpenSpecChanges, readOpenSpecDocumentText, readOpenSpecEvidence,
@@ -26,13 +31,12 @@ import {
 } from './source.ts';
 import { composeDraft, type DraftOutcome } from './compose-draft.ts';
 import { drafts } from './openspec-drafts.ts';
-import { boardView, BOARD_VIEW_CSS } from './openspec-board-view.ts';
-import { mapView, MAP_VIEW_CSS } from './openspec-map-view.ts';
+import { boardView, BOARD_VIEW_CSS, identityId } from './openspec-board-view.ts';
+import { mapView } from './openspec-map-view.ts';
 import { readingViews, READING_VIEWS_CSS } from './openspec-reading-views.ts';
-import { OPENSPEC_SHELL_CSS } from './openspec-style.ts';
 
 // ---------------------------------------------------------------------------------------------
-// The switch. Go-live edits this line and nothing else in this file: the boolean below and the
+// The switch. The boolean below and the
 // marker the packaging check reads both follow it, so the built rail and board bundles say which
 // way they were built (`agent-progress-openspec-entry=off` or `=on`).
 // ---------------------------------------------------------------------------------------------
@@ -40,17 +44,6 @@ import { OPENSPEC_SHELL_CSS } from './openspec-style.ts';
 export const OPENSPEC_ENTRY_MARKER: string = 'agent-progress-openspec-entry=on';
 /** True when the entry is built in. A method call, so a bundler keeps the marker literal instead of folding it away. */
 export const OPENSPEC_ENTRY: boolean = OPENSPEC_ENTRY_MARKER.endsWith('=on');
-
-// ---------------------------------------------------------------------------------------------
-// Words of the entry itself: the menu rows, the rail panel's heading and the empty detail column beside the stage board. Everything else a view says is in that view's own table.
-// ---------------------------------------------------------------------------------------------
-
-const ENTRY = {
-  en: { entry: 'OpenSpec changes', hint: 'Show the OpenSpec changes of this worktree', choose: 'Choose a change' },
-  ru: { entry: 'Изменения OpenSpec', hint: 'Показать изменения OpenSpec в этом рабочем дереве', choose: 'Выберите изменение' },
-  'zh-CN': { entry: 'OpenSpec 变更', hint: '显示此工作树的 OpenSpec 变更', choose: '选择一个变更' },
-} satisfies Record<InterfaceLanguage, { entry: string; hint: string; choose: string }>;
-export const openspecEntryText = (locale: string) => ENTRY[resolveLanguage('auto', locale)];
 
 /** What a surface answers when a plan is opened from a change. Anything but `opened` leaves the reading where it is. */
 export type OpenPlanOutcome =
@@ -97,9 +90,6 @@ export const openPlanFailureText = (language: InterfaceLanguage, outcome: Exclud
 // What the slots receive
 // ---------------------------------------------------------------------------------------------
 
-/** `rail`: a temporary panel. `board`: the plan list's column with a change beside it. `board-narrow`: the detail column alone. */
-export type Placement = 'rail' | 'board' | 'board-narrow';
-
 export type Read<T> =
   | { state: 'loading' }
   | { state: 'ready'; value: T; at: number }
@@ -112,16 +102,10 @@ export interface OpenSpecCalls {
    * leaves the reading where it is and is said once.
    */
   openPlan(plan: PlanRef): void;
-  /** Return to plans; the plan reading is as it was left. */
-  back(): void;
   /** Return to the plan this change was opened from, which the surface still has selected. */
   backToPlan(): void;
-  /** Read the stage board, or the open change, once more. */
+  /** Read the open change once more. */
   refresh(): void;
-  /** Read the stage board's list once more, whatever is shown beside it; an open change stays open and is not read again. */
-  refreshList(): void;
-  /** Open this change (from the stage board or the header's chooser). */
-  chooseChange(identity: ChangeIdentity): void;
   /** Open a link through the host. The view decides which links are active: only http and https. */
   openUrl(url: string): void;
   /** A reporter session's title from the host's live list, or the short label of its id when the host has none. */
@@ -132,26 +116,11 @@ export interface OpenSpecCalls {
   composeDraft(text: string): Promise<DraftOutcome>;
 }
 
-export interface ScopeOption {
-  id: string;
-  kind: 'project' | 'worktree' | 'repository';
-  /** The host's name of the folder, or the registered repository's id. Literal text. */
-  label: string;
-  directory: string;
-  store: string | null;
-}
-/** What the stage board is scoped to. `options` is for the board only; on the rail the worktree is the session's. */
+/** What the list of changes is scoped to. */
 export interface ScopeFacts {
   directory: string | null;
+  /** The registered repository it shows, or null for the folder's own changes. */
   store: string | null;
-  /** The worktree's name or the registered repository's id. */
-  label: string;
-  /** Not known to be a project's own folder: a linked worktree, also one the host no longer lists. */
-  worktree: boolean;
-  /** Why nothing is read for this scope. */
-  unavailable: 'not-known' | 'removed' | null;
-  options: readonly ScopeOption[] | null;
-  choose(option: ScopeOption): void;
 }
 
 export interface ListPage {
@@ -170,16 +139,24 @@ export interface StageReading {
   active: Read<ListPage>;
   /** Archived reads only once opened. */
   archived: Read<ListPage> | null;
-  /** Why the reader is back on the stage board: a refused or conflicting read of a change. */
+  /** The last page of each that was read, shown while it is read again and after a reading that failed. */
+  held: HeldPages;
+  /** Why the reader is back on the list: a refused or conflicting read of a change. */
   returned: { reason: OpenSpecFailureReason } | null;
-  openArchived(): void;
   more(archived: boolean): void;
 }
+type ReadyPage = Extract<Read<ListPage>, { state: 'ready' }>;
+interface HeldPages { active: ReadyPage | null; archived: ReadyPage | null }
 
 export interface DocumentAccess {
   /** The document the reader chose, or null for the default. */
   selected: string | null;
+  /** Show this document, from wherever its page stands. */
   select(id: string): void;
+  /** A task document as sections or as its text, and the sections the reader opened or folded. */
+  mode: SheetMode;
+  setMode(mode: SheetMode): void;
+  folds: SheetFolds;
   /** Read state of one document, or null before it was asked for. */
   text(id: string): Read<OpenSpecDocumentText> | null;
   request(id: string): void;
@@ -196,6 +173,11 @@ export interface ChangeReading {
   /** List's filter: unfinished tasks only. Held in memory for this reading, never stored. */
   unfinished: boolean;
   setUnfinished(unfinished: boolean): void;
+  /** The Map's selected card: an artifact or a task group. `quiet`: the map repaints its own part. */
+  selected: string | null;
+  select(card: string | null, quiet?: boolean): void;
+  /** The groups the reader opened or folded in the List. */
+  groups: SheetFolds;
   documents: DocumentAccess;
 }
 
@@ -204,35 +186,29 @@ export interface SlotBase {
   readonly placement: Placement;
   readonly calls: OpenSpecCalls;
 }
-/** A change's identity as a comparable string: a view marks the row whose key is `openChange` as the current one. */
-export const identityKey = (identity: ChangeIdentity): string => JSON.stringify(identity);
-
-export interface StageBoardSlot extends SlotBase {
-  /** The key (see `identityKey`) of the change open beside the stage board, or null while none is open. */
-  readonly openChange: string | null;
-  readonly scope: ScopeFacts;
+export interface ChangesSlot {
+  readonly locale: InterfaceLanguage;
   readonly stage: StageReading;
-  /** The one row of Explore and Propose, from the drafts slot, to be placed above the route line. */
-  readonly drafts: HTMLElement | null;
+  /** The one row of Explore and Propose, from the drafts slot. */
+  readonly drafts: () => HTMLElement | null;
+  /** The small maps read for the cards of this list, by the row's key. */
+  readonly drawings: ReadonlyMap<string, readonly MiniTask[] | null>;
 }
+/** `button` is null where no draft may be built; `result` then says why. */
+export interface ChangeDrafts { button: HTMLElement | null; result: HTMLElement; lines: readonly string[] }
 export interface ChangeHeaderSlot extends SlotBase {
   readonly scope: ScopeFacts;
   readonly stage: StageReading;
   readonly change: ChangeReading;
   /** This change was opened from a plan the surface has kept: its header offers the way back. Never on the rail, whose plan header stays. */
   readonly fromPlan: boolean;
-  /** A chooser of the worktree's changes: on the rail and the narrow board, never beside the stage board. */
-  readonly chooser: boolean;
+  readonly frame: PlanFrame;
   /** Apply and Archive, from the drafts slot. */
-  readonly actions: HTMLElement | null;
+  readonly actions: ChangeDrafts | null;
 }
 export interface MapSlot extends SlotBase { readonly change: ChangeReading }
 export interface ReadingViewSlot extends SlotBase { readonly change: ChangeReading }
-export interface DraftsSlot extends SlotBase {
-  readonly where: 'stage' | 'change';
-  readonly scope: ScopeFacts;
-  readonly change: ChangeReading | null;
-}
+export interface DraftsSlot extends SlotBase { readonly scope: ScopeFacts }
 
 /**
  * Optional hooks a view module may take, so view-local state (a map frame, a focus) needs nothing from the shell itself.
@@ -242,7 +218,7 @@ export interface ViewLifecycle {
   sync?(change: ChangeReading | null): void;
   /** After the frame attached its paint. */
   afterPaint?(root: HTMLElement): void;
-  /** The stage board or the open change was read again. */
+  /** The list or the open change was read again. */
   refreshed?(): void;
   /** The reading ended or was retired: held readings are no longer current. */
   retire?(reason: 'close' | 'retire' | 'dispose'): void;
@@ -250,29 +226,36 @@ export interface ViewLifecycle {
 
 /** Each view module fills its slots and brings its own strings and stylesheet text. */
 export interface BoardViewModule extends ViewLifecycle {
-  renderStageBoard(slot: StageBoardSlot): HTMLElement;
+  /** Said when the list could not be read. */
+  listFailed(locale: InterfaceLanguage): string;
+  changesSection(slot: ChangesSlot): ToolSection;
+  /** The row of the open change, as last read. */
+  changeRow(change: ChangeReading, stage: StageReading, locale: InterfaceLanguage): PlanRow;
   renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement;
 }
-export interface MapViewModule extends ViewLifecycle { renderMap(slot: MapSlot): HTMLElement }
+export interface MapViewModule extends ViewLifecycle {
+  renderMap(slot: MapSlot): HTMLElement;
+  /** What the small map of a change draws, or null when its artifacts are not known. */
+  drawing(reply: ChangeReply): MiniTask[] | null;
+}
 export interface ReadingViewsModule extends ViewLifecycle {
   renderList(slot: ReadingViewSlot): HTMLElement;
   renderDocument(slot: ReadingViewSlot): HTMLElement;
   renderHistory(slot: ReadingViewSlot): HTMLElement;
 }
-export interface DraftsModule extends ViewLifecycle { renderDrafts(slot: DraftsSlot): HTMLElement | null }
+export interface DraftsModule extends ViewLifecycle {
+  renderDrafts(slot: DraftsSlot): HTMLElement;
+  changeDrafts(slot: DraftsSlot, change: ChangeReading): ChangeDrafts | null;
+}
 
-/** The stylesheet text of the shell and its views, appended to the frame's stylesheet. */
-export const OPENSPEC_CSS = OPENSPEC_SHELL_CSS + BOARD_VIEW_CSS + MAP_VIEW_CSS + READING_VIEWS_CSS;
+/** The stylesheet text of the views, appended to the frame's stylesheet. */
+export const OPENSPEC_CSS = `\n.ap-openspec{display:flex;flex-direction:column;gap:12px;min-width:0}` + BOARD_VIEW_CSS + READING_VIEWS_CSS;
 
 // ---------------------------------------------------------------------------------------------
 // The reading
 // ---------------------------------------------------------------------------------------------
 
 export type Shown = 'none' | 'stage' | 'change';
-
-/** A directory the host lists (a project root or a ready worktree), with the host's name for it. */
-/** `project` is the key of the project root whose worktree this is. */
-export interface WorkspaceEntry { directory: string; name: string; kind: 'project' | 'worktree'; project?: string }
 
 export interface OpenSpecHooks {
   /** A proxy whose requests are refused once `current` is false. */
@@ -300,18 +283,19 @@ export interface OpenSpecHooks {
   notify(text: string): void;
   /** The interface language; English when absent. */
   language?(): InterfaceLanguage;
-  /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
-  wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
   /** The rail's directory is the session's own, the board's is the reader's choice. */
   surface: 'panel' | 'page';
 }
 
+const CARD = 'card';
 interface ListState {
   active: Read<ListPage>;
   archived: Read<ListPage> | null;
+  held: HeldPages;
   returned: { reason: OpenSpecFailureReason } | null;
 }
+const newList = (held: HeldPages = { active: null, archived: null }): ListState => ({ active: { state: 'loading' }, archived: null, held, returned: null });
 interface ChangeState {
   key: string;
   identity: ChangeIdentity;
@@ -322,11 +306,16 @@ interface ChangeState {
   unfinished: boolean;
   selectedDocument: string | null;
   documents: Map<string, Read<OpenSpecDocumentText>>;
+  selected: string | null;
+  mode: SheetMode;
+  /** Opened or folded by the reader: sections of the task document, and groups of the List. */
+  sections: Map<string, boolean>;
+  groups: Map<string, boolean>;
   /** Moves on Refresh: a document reply of an older generation is dropped. */
   generation: number;
 }
 
-/** The refusals that take the reader back to the stage board; every other failure of a change read is shown where it is. */
+/** The refusals that take the reader back to the list; every other failure of a change read is shown where it is. */
 const STAGE_REFUSALS: ReadonlySet<OpenSpecFailureReason> = new Set(['conflict', 'not-found', 'invalid', 'unsupported']);
 const failedRead = (read: Extract<OpenSpecRead<unknown>, { ok: false }>): Read<never> => ({ state: 'failed', reason: read.reason, failure: read.failure });
 
@@ -339,7 +328,8 @@ function planChangeRow(target: RecordedTarget, rows: readonly ChangeSummary[]): 
   return rows.find(row => row.identity.name === target.name) ?? null;
 }
 
-export class OpenSpecReading {
+export class OpenSpecReading implements ToolReading {
+  readonly tools: readonly PlanningTool[] = ['openspec'];
   private readonly hooks: OpenSpecHooks;
   private readonly gate = new ReadingGate();
   private shownKind: Shown = 'none';
@@ -348,10 +338,8 @@ export class OpenSpecReading {
   /** The frame's directory as it was when the rail's reading began or last moved. */
   private frameDirectory: string | null = null;
   private settledWorkspace: readonly WorkspaceEntry[] = [];
-  /** The host's name of the folder last resolved, kept for the line that says it is gone. */
-  private scopeName = '';
-  private onBack: (() => void) | null = null;
-  private scopeProblem: ScopeFacts['unavailable'] = null;
+  private leaveReading: (() => void) | null = null;
+  private scopeProblem: ScopeProblem = null;
   private list: ListState | null = null;
   private change: ChangeState | null = null;
   private openPlan: ((plan: PlanRef) => OpenPlanOutcome | Promise<OpenPlanOutcome>) | null = null;
@@ -366,8 +354,11 @@ export class OpenSpecReading {
   /** Moves on every time the reading is dropped (closed, retired or disposed). */
   private lifetime = 0;
   private disposed = false;
-  private unsubscribe: (() => void) | null = null;
-  private wasWide: boolean | null = null;
+  /** The change being read for its card, until it answered: the service reads one thing of a root at a time, so every other read waits for it. */
+  private cardRead: Promise<unknown> | null = null;
+  /** What was read for the cards of this list. Asked once each, whatever came of it. */
+  private readonly drawings = new Map<string, readonly MiniTask[] | null>();
+  private readonly drawingAsked = new Set<string>();
   /** Why readings were retired, oldest first. Held in memory for tests and never stored. */
   readonly retired: RetireReason[] = [];
 
@@ -378,7 +369,7 @@ export class OpenSpecReading {
   /** The entry is offered: the service advertises OpenSpec reading. */
   get available(): boolean { return !this.disposed && openSpecEnabled(this.hooks.health()); }
   get shown(): Shown { return this.shownKind; }
-  /** What the menus' checked entry says. */
+  /** It holds, or is reading, the changes of a folder. */
   get checked(): boolean { return this.shownKind !== 'none'; }
   /**
    * Which reading this is: it moves on whenever the reading is closed or retired, so a surface that began something while one
@@ -386,12 +377,25 @@ export class OpenSpecReading {
    */
   get epoch(): number { return this.lifetime; }
   get changeOpen(): boolean { return this.shownKind === 'change'; }
-  get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
   get scopeDirectory(): string | null { return this.directory; }
-  entryText(locale: string) { return openspecEntryText(locale); }
+  get listBusy(): boolean { return this.checked && this.scopeProblem === null && (this.list?.active.state === 'loading' || this.list?.archived?.state === 'loading'); }
+  get planBusy(): boolean { return this.change?.change.state === 'loading'; }
+  get cardBusy(): boolean { return this.cardRead !== null; }
+  get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
+    const change = this.shownKind === 'change' ? this.changeReading() : null;
+    if (!change) return null;
+    const row = boardView.changeRow(change, this.stageReading(), this.hooks.language?.() ?? 'en');
+    return { tool: 'openspec', key: row.key, row };
+  }
+  /** The registered repositories the command listed, or null while that is not known. */
+  get stores(): readonly string[] | null {
+    const read = this.list?.active.state === 'ready' ? this.list.active : this.list?.held.active;
+    return read?.value.stores.state === 'listed' ? read.value.stores.stores.map(store => store.id) : null;
+  }
 
-  /** The surface says how a plan is opened from here. */
-  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome>; back?(): void }): void { this.openPlan = surface.openPlan; this.onBack = surface.back ?? null; }
+  /** The surface says how a plan is opened from here, and the shell how the whole reading is left once it is. */
+  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome>; close?(): void }): void { this.openPlan = surface.openPlan; this.leaveReading = surface.close ?? null; }
+  private finish(): void { if (this.leaveReading) this.leaveReading(); else this.close(); }
 
   /**
    * The surface decides whether the plan can be shown, and may have to read it first. The reading stays open meanwhile and
@@ -399,11 +403,11 @@ export class OpenSpecReading {
    */
   private openLinkedPlan(plan: PlanRef): void {
     const surface = this.openPlan;
-    if (!surface) { this.close(); return; }
+    if (!surface) { this.finish(); return; }
     const turn = ++this.opening;
     const settle = (outcome: OpenPlanOutcome) => {
       if (turn !== this.opening || this.disposed || this.shownKind === 'none') return;
-      if (outcome === 'opened') { this.close(); return; }
+      if (outcome === 'opened') { this.finish(); return; }
       this.hooks.notify(openPlanFailureText(this.hooks.language?.() ?? 'en', outcome));
     };
     let answer: OpenPlanOutcome | Promise<OpenPlanOutcome>;
@@ -426,6 +430,8 @@ export class OpenSpecReading {
   }
   /** This plan's change is being looked for. */
   seekingFor(plan: string): boolean { return this.seeking?.plan === plan && this.seeking.live(); }
+  /** The reader chose something else: a change still being looked for must not replace it. */
+  stopSeeking(): void { if (this.seeking) { this.seeking = null; this.hooks.changed(); } }
   /** This plan's change is the one open. */
   openFor(plan: string): boolean { return this.origin !== null && this.origin.plan === plan && this.origin.change === this.change; }
 
@@ -443,7 +449,7 @@ export class OpenSpecReading {
     } };
     this.seeking = seeking;
     const named = change.target.kind === 'active' ? change.target.name : archiveChangeName(change.target.entry)!;
-    void readOpenSpecChanges(this.hooks.service(seeking.live), this.hooks.health(), { directory: change.directory, named }).then(result => {
+    void this.send(() => readOpenSpecChanges(this.hooks.service(seeking.live), this.hooks.health(), { directory: change.directory, named })).then(result => {
       if (!seeking.live()) return;
       this.seeking = null;
       const row = result.ok ? planChangeRow(change.target, result.reply.changes) : null;
@@ -531,22 +537,17 @@ export class OpenSpecReading {
     this.origin = null;
     this.seeking = null;
     this.listWaits = false;
+    this.dropCards();
     for (const module of this.modules()) module.retire?.(reason);
   }
 
   private modules(): ViewLifecycle[] { return [boardView, mapView, readingViews, drafts]; }
 
-  /** The listed folder that is this directory, compared exactly. */
-  private listed(directory: string): WorkspaceEntry | undefined {
-    return listedFolder(this.workspace(), directory);
-  }
-
   /** The directory a request names is the host's own spelling of a listed folder; anything else is not known and reads nothing. */
   private resolveScope(): void {
-    const entry = this.directory !== null ? this.listed(this.directory) : undefined;
+    const entry = this.directory !== null ? listedFolder(this.workspace(), this.directory) : undefined;
     if (!entry) { this.scopeProblem = 'not-known'; return; }
     this.directory = entry.directory;
-    this.scopeName = entry.name;
     this.scopeProblem = null;
   }
 
@@ -556,26 +557,27 @@ export class OpenSpecReading {
     this.gate.observe(this.readingContext());
   }
 
-  /** The folder a board would start on: the one the host lists that is this directory, else the first it lists, else none. */
-  defaultDirectory(directory: string | null): string | null {
-    const workspace = this.workspace();
-    return (directory !== null ? listedFolder(workspace, directory) : undefined)?.directory ?? workspace[0]?.directory ?? null;
-  }
-
   // -- opening and closing ----------------------------------------------------------------------
 
   /**
-   * Show the stage board. `directory` is the folder to read: the session's on the rail, the reader's default on the
-   * board. It must be one the host lists, exactly, or nothing is requested and the board says it is not known. While a change is open this returns to the stage board.
+   * Read the changes of `directory`: the session's folder on the rail, the reader's choice on the board. It must be one the host
+   * lists, exactly, or nothing is requested.
    */
   show(directory: string | null): void {
     if (this.disposed || !this.available) return;
-    // The reader chose for themselves: a plan's change still being looked for must not replace it.
-    const sought = this.seeking !== null;
-    this.seeking = null;
-    if (this.shownKind === 'change') { this.change = null; this.shownKind = 'stage'; this.readWaitingList(); this.hooks.changed(); return; }
-    if (this.shownKind === 'stage') { if (sought) this.hooks.changed(); return; }
+    this.stopSeeking();
+    if (this.shownKind !== 'none') return;
     this.begin(directory);
+    this.hooks.changed();
+  }
+  /** Close the open change and keep the list. */
+  leave(): void {
+    this.stopSeeking();
+    if (this.shownKind !== 'change') return;
+    this.opening++; // a plan still being read for this change is not wanted any more
+    this.change = null; this.origin = null;
+    this.shownKind = 'stage';
+    this.readWaitingList();
     this.hooks.changed();
   }
   private begin(directory: string | null, listLater = false): void {
@@ -586,7 +588,7 @@ export class OpenSpecReading {
     this.settleScope();
     this.shownKind = 'stage';
     if (this.scopeProblem !== null) return;
-    if (listLater) { this.list = { active: { state: 'loading' }, archived: null, returned: null }; this.listWaits = true; }
+    if (listLater) { this.list = newList(); this.listWaits = true; }
     else this.readList(false);
   }
   /** Read the list that waited for a change to be read first. */
@@ -602,7 +604,6 @@ export class OpenSpecReading {
     this.shownKind = 'none';
     this.drop('close');
     this.directory = null; this.store = null; this.scopeProblem = null;
-    this.unwatch();
     this.hooks.changed();
   }
 
@@ -613,10 +614,29 @@ export class OpenSpecReading {
     this.disposed = true;
     this.drop('dispose');
     this.shownKind = 'none';
-    this.unwatch();
   }
 
   // -- reads ------------------------------------------------------------------------------------
+
+  /** Send a read of the reader's, after the one for a card that is still on its way: beside it the service would refuse this one as busy. */
+  private send<T>(read: () => Promise<T>): Promise<T> { return this.cardRead ? this.cardRead.then(read) : read(); }
+  /** The small maps belong to the list they were read for. */
+  private dropCards(): void { this.gate.begin(CARD); this.drawings.clear(); this.drawingAsked.clear(); }
+  readCard(_tool: PlanningTool, key: string): boolean {
+    if (this.disposed || this.directory === null || this.scopeProblem !== null || this.cardRead || this.drawingAsked.has(key)) return false;
+    const listed = this.listed(key), reading = this.pages().some(page => page.more === 'loading') || [...this.change?.documents.values() ?? []].some(read => read.state === 'loading');
+    if (!listed || listed.token === null || reading) return false;
+    this.drawingAsked.add(key);
+    const ticket = this.gate.begin(CARD), request = { directory: this.directory, token: listed.token, identity: listed.change.identity };
+    const read = readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), request).then(result => {
+      if (this.cardRead === read) this.cardRead = null;
+      if (!this.accept(ticket)) return;
+      if (result.ok) this.drawings.set(key, mapView.drawing(result.reply));
+      this.hooks.changed();
+    });
+    this.cardRead = read;
+    return true;
+  }
 
   private scope() { return { account: this.hooks.context().account ?? '', directory: this.directory ?? '' }; }
   private now() { return (this.hooks.now ?? Date.now)(); }
@@ -632,18 +652,19 @@ export class OpenSpecReading {
   private setPage(archived: boolean, read: Read<ListPage>): void {
     if (!this.list) return;
     if (archived) this.list.archived = read; else this.list.active = read;
+    if (read.state === 'ready') this.list.held[archived ? 'archived' : 'active'] = read;
   }
 
   private readList(archived: boolean, cursor?: string): void {
     if (this.directory === null || this.scopeProblem !== null) return;
     const directory = this.directory, store = this.store;
     const ticket = this.gate.begin(listKey(this.scope(), store, archived));
-    this.list ??= { active: { state: 'loading' }, archived: null, returned: null };
+    this.list ??= newList();
     const held = this.page(archived);
     if (cursor === undefined) this.setPage(archived, { state: 'loading' });
     else if (held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: 'loading' } });
     const request = { directory, ...(store !== null ? { store } : {}), ...(archived ? { archived: true } : {}), ...(cursor !== undefined ? { cursor } : {}) };
-    void readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request).then(result => {
+    void this.send(() => readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request)).then(result => {
       if (!this.accept(ticket) || !this.list) return;
       if (!result.ok) {
         if (cursor !== undefined && held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: { failed: result.failure } } });
@@ -651,6 +672,7 @@ export class OpenSpecReading {
       } else {
         const reply = result.reply;
         const previous = cursor !== undefined && held?.state === 'ready' ? held.value : null;
+        if (!previous && !archived) this.dropCards();
         const changes = previous ? mergeChangePage(previous.changes, reply.changes) : [...reply.changes];
         // The held reply stands for the whole listing; its completeness gathers every page's, so a later page cut short says so.
         const merged = previous ? { ...previous.reply, completeness: mergeCompleteness(previous.reply.completeness, reply.completeness) } : reply;
@@ -660,32 +682,42 @@ export class OpenSpecReading {
     });
   }
 
-  /** Choose a change: its facts and its evidence are two reads, and the second never blocks the first. */
-  chooseChange(identity: ChangeIdentity): void {
-    if (this.disposed || this.directory === null || this.scopeProblem !== null || !this.list) return;
-    const token = this.tokenFor(identity);
-    if (token === null) return;
-    this.openChange(identity, token);
+  /** Open a listed change: its facts and its evidence are two reads, and the second never blocks the first. */
+  openRow(_tool: PlanningTool, key: string): boolean {
+    if (this.disposed || this.directory === null || this.scopeProblem !== null || !this.list) return false;
+    const listed = this.listed(key);
+    if (!listed || listed.token === null) return false;
+    if (this.change && identityId(this.change.identity) === key) return true;
+    this.openChange(listed.change.identity, listed.token);
     this.hooks.changed();
+    return true;
+  }
+  /** The key of the listed active change with this name, or null. */
+  rowNamed(name: string): string | null {
+    const change = this.pages().flatMap(page => page.changes).find(at => at.identity.name === name && at.identity.archive === null);
+    return change ? identityId(change.identity) : null;
+  }
+  private pages(): ListPage[] {
+    const { list } = this;
+    if (!list) return [];
+    return [list.active.state === 'ready' ? list.active : list.held.active, list.archived?.state === 'ready' ? list.archived : list.held.archived].flatMap(read => read ? [read.value] : []);
   }
   private openChange(identity: ChangeIdentity, token: string): void {
-    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), generation: 0 };
+    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), selected: null, mode: 'sections', sections: new Map(), groups: new Map(), generation: 0 };
     this.shownKind = 'change';
     this.seeking = null;
     if (this.list) this.list.returned = null;
     this.readChange(this.change);
   }
 
-  private tokenFor(identity: ChangeIdentity): string | null {
-    const wanted = JSON.stringify(identity);
-    for (const read of [this.list?.active, this.list?.archived]) {
-      if (read?.state === 'ready' && read.value.changes.some(c => JSON.stringify(c.identity) === wanted)) return read.value.token;
-    }
+  /** A listed change with the root token of its page: the page that is read, or the one shown while it is read again. */
+  private listed(key: string): { change: ChangeSummary; token: string | null } | null {
+    for (const page of this.pages()) { const change = page.changes.find(at => identityId(at.identity) === key); if (change) return { change, token: page.token }; }
     return null;
   }
 
   /**
-   * A refused or conflicting read returns the reader to the stage board with the reason, whatever read it was. The list a
+   * A refused or conflicting read returns the reader to the list with the reason, whatever read it was. The list a
    * conflict read again replaces the held one; the change and its token are dropped.
    */
   private returnToStage(result: { reason: OpenSpecFailureReason; list?: { ok: true; reply: ChangesReply } | { ok: false } | null }): void {
@@ -694,7 +726,9 @@ export class OpenSpecReading {
         const reply = result.list.reply;
         // A page still on its way was asked of the root that moved: its reply must never overwrite the recovered list or bring back the old token.
         this.gate.retire();
-        this.list.active = { state: 'ready', at: this.now(), value: { reply, changes: [...reply.changes], next: reply.next, more: 'idle', token: reply.root.token, stores: reply.stores } };
+        this.dropCards();
+        this.list.held = { active: null, archived: null };
+        this.setPage(false, { state: 'ready', at: this.now(), value: { reply, changes: [...reply.changes], next: reply.next, more: 'idle', token: reply.root.token, stores: reply.stores } });
         this.list.archived = null;
       }
       this.list.returned = { reason: result.reason };
@@ -707,7 +741,7 @@ export class OpenSpecReading {
     if (this.directory === null || held.token === null) return;
     const { identity, token } = held, directory = this.directory;
     const ticket = this.gate.begin(held.key);
-    void readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity }).then(result => {
+    void this.send(() => readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity })).then(result => {
       if (!this.accept(ticket) || this.change !== held) return;
       if (!result.ok && STAGE_REFUSALS.has(result.reason)) this.returnToStage(result);
       else if (!result.ok) held.change = failedRead(result); // a busy service, a failed or malformed read: said in place, nothing taken away
@@ -727,7 +761,8 @@ export class OpenSpecReading {
     }
     held.evidence = { state: 'loading' };
     const ticket = this.gate.begin(JSON.stringify(['evidence', held.key]));
-    void readOpenSpecEvidence(this.hooks.service(ticket.live), this.hooks.health(), { directory: this.directory, token: held.token, identity: held.identity, storeId: source.storeId, binding: source.binding }).then(result => {
+    const request = { directory: this.directory, token: held.token, identity: held.identity, storeId: source.storeId, binding: source.binding };
+    void this.send(() => readOpenSpecEvidence(this.hooks.service(ticket.live), this.hooks.health(), request)).then(result => {
       if (!this.accept(ticket) || this.change !== held) return;
       held.evidence = result.ok ? { state: 'ready', value: result.reply, at: this.now() } : failedRead(result);
       this.hooks.changed();
@@ -744,7 +779,7 @@ export class OpenSpecReading {
     const generation = held.generation;
     const ticket = this.gate.begin(JSON.stringify(['document', held.key, id]));
     const { token, identity } = held, directory = this.directory;
-    void readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id }).then(result => {
+    void this.send(() => readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id })).then(result => {
       if (!this.accept(ticket) || this.change !== held || held.generation !== generation) return;
       // The root moved under the open change: its token is stale, so it is dropped with the rest of the change.
       if (!result.ok && result.reason === 'conflict') { this.returnToStage(result); this.hooks.changed(); return; }
@@ -753,28 +788,23 @@ export class OpenSpecReading {
     });
   }
 
-  /** Read the stage board, or the open change with its evidence, once more. An open document is read again when asked for. */
-  refresh(): void {
-    if (this.disposed || this.shownKind === 'none') return;
-    if (this.scopeProblem === 'removed') { this.hooks.changed(); return; }
-    if (this.scopeProblem !== null) { this.settleScope(); if (this.scopeProblem !== null) { this.hooks.changed(); return; } }
-    if (this.shownKind === 'change' && this.change) {
-      this.change.change = { state: 'loading' };
-      this.change.documents = new Map();
-      this.change.generation++;
-      this.readChange(this.change);
-    } else this.rereadList();
-    for (const module of this.modules()) module.refreshed?.();
-    this.hooks.changed();
+  /** Read the open change with its evidence once more. An open document is read again when asked for. */
+  refreshPlan(): void {
+    this.reread(() => {
+      const { change } = this;
+      if (!change) return;
+      change.change = { state: 'loading' };
+      change.documents = new Map();
+      change.generation++;
+      this.readChange(change);
+    });
   }
-
-  /** The stage board's own Refresh: the list is read again even while a change is open beside it, which keeps its reading. */
-  refreshList(): void {
+  /** Read the list again; an open change keeps its reading. */
+  refreshList(): void { this.reread(() => this.rereadList()); }
+  private reread(run: () => void): void {
     if (this.disposed || this.shownKind === 'none') return;
-    if (this.scopeProblem === 'removed') { this.hooks.changed(); return; }
-    if (this.scopeProblem !== null) { this.settleScope(); if (this.scopeProblem !== null) { this.hooks.changed(); return; } }
-    this.rereadList();
-    for (const module of this.modules()) module.refreshed?.();
+    if (this.scopeProblem !== null && this.scopeProblem !== 'removed') this.settleScope();
+    if (this.scopeProblem === null) { run(); for (const module of this.modules()) module.refreshed?.(); }
     this.hooks.changed();
   }
 
@@ -785,20 +815,20 @@ export class OpenSpecReading {
    */
   private rereadList(): void {
     const archivedOpen = !!this.list?.archived;
-    this.list = null;
+    this.list = newList(this.list?.held);
     this.listWaits = false;
     this.readList(false);
     if (archivedOpen) this.readList(true);
   }
 
-  /** The reader's own choice of what the stage board lists: another folder or a registered repository. Retires what was read. */
-  chooseScope(option: ScopeOption): void {
-    if (this.disposed || this.shownKind === 'none' || this.hooks.surface === 'panel') return;
-    const entry = this.listed(option.directory);
+  /** The reader's own choice of what is listed: another folder or a registered repository. Retires what was read. */
+  chooseScope(option: { directory: string; store: string | null }): void {
+    if (!this.available || this.hooks.surface === 'panel') return;
+    const entry = listedFolder(this.workspace(), option.directory);
     if (!entry) return;
+    this.frameDirectory = this.hooks.context().directory;
     this.directory = entry.directory;
     this.store = option.store;
-    this.scopeName = entry.name;
     this.scopeProblem = null;
     // What was read belongs to the folder or repository it was read for: retire it, then read the new one.
     this.drop('retire');
@@ -809,7 +839,8 @@ export class OpenSpecReading {
     this.hooks.changed();
   }
 
-  private openArchived(): void {
+  /** Archived changes are read once their fold is opened. */
+  openFold(): void {
     if (!this.list || this.list.archived) return;
     this.readList(true);
     this.hooks.changed();
@@ -824,47 +855,23 @@ export class OpenSpecReading {
 
   // -- the slots --------------------------------------------------------------------------------
 
-  private watch(): void {
-    const wide = this.hooks.wide;
-    if (this.unsubscribe || !wide) return;
-    this.wasWide = wide.matches();
-    this.unsubscribe = wide.subscribe(() => {
-      const now = wide.matches();
-      if (now !== this.wasWide) { this.wasWide = now; if (this.shownKind !== 'none') this.hooks.changed(); }
-    });
-  }
-  private unwatch(): void { this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null; }
-
   private calls(): OpenSpecCalls {
     return {
       openPlan: plan => this.openLinkedPlan(plan),
       openUrl: url => { this.hooks.openUrl(url); },
       sessionLabel: id => this.hooks.sessionLabel(id),
       announce: text => { if (!this.disposed) this.hooks.announce(text); },
-      back: () => { this.close(); this.onBack?.(); },
-      backToPlan: () => { this.close(); },
-      refresh: () => this.refresh(),
-      refreshList: () => this.refreshList(),
-      chooseChange: identity => this.chooseChange(identity),
+      backToPlan: () => this.finish(),
+      refresh: () => this.refreshPlan(),
       composeDraft: text => composeDraft(this.hooks.compose, text),
     };
   }
 
-  private scopeFacts(): ScopeFacts {
-    const workspace = this.workspace();
-    const entry = this.directory !== null ? this.listed(this.directory) : undefined;
-    const stores = this.list?.active.state === 'ready' && this.list.active.value.stores.state === 'listed' ? this.list.active.value.stores.stores : [];
-    const home = this.directory;
-    const options: ScopeOption[] | null = this.hooks.surface === 'panel' ? null : [
-      ...workspace.map((w): ScopeOption => ({ id: JSON.stringify(['directory', w.directory]), kind: w.kind, label: w.name, directory: w.directory, store: null })),
-      ...(home !== null ? stores.map((s): ScopeOption => ({ id: JSON.stringify(['store', home, s.id]), kind: 'repository', label: s.id, directory: home, store: s.id })) : []),
-    ];
-    return { directory: this.directory, store: this.store, label: this.store ?? entry?.name ?? this.scopeName, worktree: entry?.kind !== 'project', unavailable: this.scopeProblem, options, choose: option => this.chooseScope(option) };
-  }
+  private scopeFacts(): ScopeFacts { return { directory: this.directory, store: this.store }; }
 
   private stageReading(): StageReading {
     const list = this.list;
-    return { active: list?.active ?? { state: 'loading' }, archived: list?.archived ?? null, returned: list?.returned ?? null, openArchived: () => this.openArchived(), more: archived => this.morePage(archived) };
+    return { active: list?.active ?? { state: 'loading' }, archived: list?.archived ?? null, held: list?.held ?? { active: null, archived: null }, returned: list?.returned ?? null, more: archived => this.morePage(archived) };
   }
 
   private changeReading(): ChangeReading | null {
@@ -876,74 +883,54 @@ export class OpenSpecReading {
       setView: view => { if (own() && held.view !== view) { held.view = view; this.hooks.changed(); } },
       unfinished: held.unfinished,
       setUnfinished: unfinished => { if (own() && held.unfinished !== unfinished) { held.unfinished = unfinished; this.hooks.changed(); } },
+      selected: held.selected,
+      select: (card, quiet) => { if (own() && held.selected !== card) { held.selected = card; if (!quiet) this.hooks.changed(); } },
+      groups: { get: id => held.groups.get(id), set: (id, open) => { if (own() && held.groups.get(id) !== open) { held.groups.set(id, open); this.hooks.changed(); } } },
       documents: {
         selected: held.selectedDocument,
-        select: id => { if (own()) { held.selectedDocument = id; this.hooks.changed(); } },
+        select: id => { if (own()) { held.selectedDocument = id; held.view = 'document'; this.hooks.changed(); } },
+        mode: held.mode, setMode: mode => { if (own()) { held.mode = mode; this.hooks.changed(); } },
+        folds: { get: id => held.sections.get(id), set: (id, open) => { held.sections.set(id, open); } },
         text: id => held.documents.get(id) ?? null,
         request: id => { if (own()) this.requestDocument(held, id); },
       },
     };
   }
 
-  /**
-   * What the open reading draws, or null when nothing is shown. The stage board and a change are two parts: on the wide board
-   * the stage board is the list column's and the change (or a neutral empty state) is the detail column's; everywhere else
-   * only the detail part exists and holds whichever is shown. The views never see anything but these slots.
-   */
-  render(locale: InterfaceLanguage): OpenSpecParts | null {
-    if (this.shownKind === 'none') return null;
-    this.watch();
-    const placement = this.placement, base = { locale, placement, calls: this.calls() };
-    const scope = this.scopeFacts(), stage = this.stageReading();
-    const shownChange = this.changeReading();
-    boardView.sync?.(shownChange); drafts.sync?.(shownChange);
-    mapView.sync?.(shownChange?.view === 'map' ? shownChange : null);
-    readingViews.sync?.(shownChange && shownChange.view !== 'map' ? shownChange : null);
-    const part = (kind: 'stage' | 'change', ...children: HTMLElement[]) => {
-      const box = document.createElement('div');
-      box.className = 'ap-openspec';
-      box.dataset.testid = `openspec-${kind}`;
-      box.dataset.placement = placement;
-      box.append(...children);
-      return box;
-    };
-    const stageBoard = () => part('stage', boardView.renderStageBoard({ ...base, scope, stage, openChange: shownChange ? identityKey(shownChange.identity) : null, drafts: drafts.renderDrafts({ ...base, where: 'stage', scope, change: null }) }));
-    const change = shownChange;
-    const changeDetail = change ? (() => {
-      const slot: ReadingViewSlot = { ...base, change };
-      return part('change',
-        boardView.renderChangeHeader({ ...base, scope, stage, change, fromPlan: placement !== 'rail' && this.origin !== null && this.origin.change === this.change, chooser: placement !== 'board', actions: drafts.renderDrafts({ ...base, where: 'change', scope, change }) }),
-        surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined),
-        change.view === 'map' ? mapView.renderMap(slot)
-          : change.view === 'list' ? readingViews.renderList(slot)
-          : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot));
-    })() : null;
-    if (placement !== 'board') return { column: null, detail: changeDetail ?? stageBoard() };
-    return { column: stageBoard(), detail: changeDetail ?? this.emptyDetail(locale) };
+  listProblem(locale: InterfaceLanguage): string | null { return this.list?.active.state === 'failed' ? boardView.listFailed(locale) : null; }
+  sections(locale: InterfaceLanguage): ToolSection[] {
+    const base = { locale, placement: 'rail' as const, calls: this.calls() };
+    return [boardView.changesSection({ locale, stage: this.stageReading(), drawings: this.drawings, drafts: () => drafts.renderDrafts({ ...base, scope: this.scopeFacts() }) })];
+  }
+
+  /** The open change: its header, the switch of its views and the one that is shown. The views never see anything but their slots. */
+  renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement {
+    const change = this.changeReading()!, base = { locale, placement: frame.placement, calls: this.calls() }, scope = this.scopeFacts(), slot: ReadingViewSlot = { ...base, change };
+    const box = document.createElement('div');
+    box.className = 'ap-openspec';
+    box.dataset.testid = 'openspec-change';
+    box.dataset.placement = frame.placement;
+    box.append(
+      boardView.renderChangeHeader({ ...base, frame, scope, stage: this.stageReading(), change, fromPlan: frame.placement !== 'rail' && this.origin !== null && this.origin.change === this.change, actions: drafts.changeDrafts({ ...base, scope }, change) }),
+      surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined),
+      change.view === 'map' ? mapView.renderMap(slot)
+        : change.view === 'list' ? readingViews.renderList(slot)
+        : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot));
+    return box;
+  }
+  beforePaint(): void {
+    const shown = this.shownKind === 'change' ? this.changeReading() : null;
+    boardView.sync?.(shown); drafts.sync?.(shown);
+    mapView.sync?.(shown?.view === 'map' ? shown : null);
+    readingViews.sync?.(shown && shown.view !== 'map' ? shown : null);
   }
 
   /** The frame attached its paint: each view may settle what it holds in the document. */
-  afterPaint(root: HTMLElement): void {
-    if (this.shownKind === 'none') return;
-    for (const module of this.modules()) module.afterPaint?.(root);
-  }
-
-  /** Beside the stage board with no change chosen yet: no plan is shown there, only a neutral line. */
-  private emptyDetail(locale: InterfaceLanguage): HTMLElement {
-    const text = openspecEntryText(locale);
-    const box = document.createElement('div');
-    box.className = 'ap-openspec ap-openspec-empty';
-    box.dataset.testid = 'openspec-detail-empty';
-    box.setAttribute('role', 'status');
-    const title = document.createElement('p');
-    title.textContent = text.choose;
-    box.append(title);
-    return box;
+  afterPaint(root: HTMLElement): boolean {
+    if (this.shownKind !== 'none') for (const module of this.modules()) module.afterPaint?.(root);
+    return false;
   }
 }
-
-/** The two columns of the wide board; `column` is null where the stage board takes the detail column. */
-export interface OpenSpecParts { column: HTMLElement | null; detail: HTMLElement }
 
 /** The completeness of pages read one after another: incomplete when any page is, with the reasons of every page. */
 function mergeCompleteness(held: Completeness, page: Completeness): Completeness {
@@ -952,43 +939,9 @@ function mergeCompleteness(held: Completeness, page: Completeness): Completeness
   return { complete: held.complete && page.complete, reasons };
 }
 
-/** The listed folder that is `directory`, compared as the frame compares folders. Nothing else is ever read: no containing folder, no recorded plan path. */
-export function listedFolder(workspace: readonly WorkspaceEntry[], directory: string): WorkspaceEntry | undefined {
-  const key = directoryKey(directory);
-  return workspace.find(entry => directoryKey(entry.directory) === key);
-}
-
-/**
- * The directories the host lists right now: its project roots and its ready worktrees, each once, with the host's name.
- * Only a directory in this list can be read, and only the host's own spelling of it travels in a request.
- */
-export function workspaceEntries(snapshot: Pick<LiveSnapshot, 'projects' | 'worktrees'>): WorkspaceEntry[] {
-  const found = new Map<string, WorkspaceEntry>();
-  for (const p of snapshot.projects) found.set(directoryKey(p.directory), { directory: p.directory, name: p.name, kind: 'project' });
-  for (const p of snapshot.projects) {
-    const trees = snapshot.worktrees.get(p.id);
-    if (trees?.state !== 'ready') continue;
-    for (const w of trees.records) if (w.status === 'ready' && !found.has(directoryKey(w.directory))) found.set(directoryKey(w.directory), { directory: w.directory, name: w.name, kind: 'worktree', project: directoryKey(p.directory) });
-  }
-  return [...found.values()];
-}
-
-/**
- * The list when the host has settled it, else null: a failed project list, or any list still loading, says nothing about what
- * is gone. A failed worktree list says nothing about that one project's worktrees: the ones the host listed before, in `held`,
- * stand, and the other projects are not held up by it.
- */
-export function settledWorkspaceEntries(snapshot: Pick<LiveSnapshot, 'projectsState' | 'projects' | 'worktrees'>, held: readonly WorkspaceEntry[]): WorkspaceEntry[] | null {
-  if (snapshot.projectsState === 'loading' || snapshot.projectsState === 'error') return null;
-  for (const trees of snapshot.worktrees.values()) if (trees.state === 'loading') return null;
-  const listed = workspaceEntries(snapshot), known = new Set(listed.map(entry => directoryKey(entry.directory)));
-  const failed = new Set(snapshot.projects.filter(p => snapshot.worktrees.get(p.id)?.state === 'error').map(p => directoryKey(p.directory)));
-  return [...listed, ...held.filter(entry => entry.project !== undefined && failed.has(entry.project) && !known.has(directoryKey(entry.directory)))];
-}
-
 /**
  * An incomplete zero in the rail footer or the board's top bar: the Needs you entry is painted with no number while the
- * count behind it may be low. That is the one case where the indicator is shown beside the stage board or a change.
+ * count behind it may be low. That is the one case where the indicator is shown beside Project plans.
  */
 export function incompleteZeroShown(root: ParentNode, inbox: { model: { availability: string; complete: boolean } } | null, truncated: boolean): boolean {
   if (!inbox || inbox.model.availability !== 'ready' || (inbox.model.complete && !truncated)) return false;

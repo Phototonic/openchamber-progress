@@ -3,12 +3,11 @@
 //   flow   entry, epics, Refresh, a renamed or replaced project, late replies, and that nothing is read by itself.
 //   map    cards, arrows and their styles, keyboard, the shared selection, a circle, and an epic of 500 issues.
 //   draft  Draft prompt of a ready issue: what the host is given, its answers, focus, languages and pictures.
-//   setting  Planning tools in Settings: which rows the menus have, what each choice does, and that it is kept.
 //   fit    280 px to a wide page, touch, three languages, long names, plain wording, forced colours, reduced motion; pictures.
 //
 // Synthetic SDK host and fresh Chromium only: no service, command, store, profile, model or network.
 //
-// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|draft|setting|fit]
+// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|draft|fit]
 import type nodeAssert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +15,7 @@ import type { BeadsStore } from '../../shared/beads.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { bsay } from '../../ui/shared/beads-copy.ts';
 import { beadsWorld, manyRows, RELEASE_CUSTOM, releaseRows, row, STORE_ID } from './beads-fixture.ts';
-import { hook, PROJECT, startBeadsPage, TREE, type BeadsPage, type Case, type Locale } from './beads-page.ts';
+import { hook, PROJECT, startToolPlansPage, TREE, type ToolPlansPage, type Case, type Locale } from './tool-plans-page.ts';
 import { countedAssertions } from './counted-assert.ts';
 import { internalCopy } from './interface-copy.ts';
 import { chromiumPath } from './phone-cdp.ts';
@@ -26,7 +25,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'map', 'draft', 'setting', 'fit'].includes(only)) throw Error('--only takes flow, map, draft, setting or fit');
+if (only !== undefined && !['flow', 'map', 'draft', 'fit'].includes(only)) throw Error('--only takes flow, map, draft or fit');
 const wants = (part: string) => only === undefined || only === part;
 const counted = countedAssertions(), assert: typeof nodeAssert = counted.assert;
 const checks: string[] = [], measurements: Record<string, unknown>[] = [];
@@ -36,47 +35,52 @@ const release = (options: Parameters<typeof beadsWorld>[1] = {}, rows = releaseR
 const RAIL: Case = { placement: 'rail', width: 390 }, BOARD: Case = { placement: 'board', width: 1280 }, NARROW: Case = { placement: 'board-narrow', width: 390, coarse: true };
 const EPIC = 'app-10', SEND = 'Send saved changes', STORE = 'Store changes made without a connection';
 
-const page: BeadsPage = await startBeadsPage({ chromium: chromiumPath(option('--chromium')), artifacts, source: process.argv.includes('--source'), check: (ok, message) => { assert.ok(ok, message); } });
+const page: ToolPlansPage = await startToolPlansPage({ chromium: chromiumPath(option('--chromium')), artifacts, source: process.argv.includes('--source'), check: (ok, message) => { assert.ok(ok, message); } });
 const { state } = page;
 const say = (text: string) => { page.phase = text; };
 const done = (what: string) => { checks.push(`${page.phase}: ${what}`); };
 const idle = () => page.wait(`!d.querySelector('[data-testid$="-refresh"][aria-busy="true"]')`, 'the read is over');
 /** One Refresh on the page: beside the list on the wide board, in the epic's header elsewhere. */
-const again = () => hook(page.placement === 'board' ? 'beads-epics-refresh' : 'beads-epic-refresh');
-async function open(at: Case, epic = EPIC) { await page.fresh(at); await page.openEntry(); await page.openEpic(epic); }
+const again = () => hook(page.placement === 'board' ? 'tool-plans-refresh' : 'beads-epic-refresh');
+async function open(at: Case, epic = EPIC) { await page.fresh(at); await page.openEntry(); await page.openEpic(epic); await page.drawn(); }
 
 async function flow() {
   for (const at of [RAIL, BOARD, NARROW]) {
     say(`flow ${at.placement}`);
     state.world = release(); state.health = {}; state.answer = null;
     await page.fresh(at, false);
-    const [trigger, entry] = at.placement === 'rail' ? ['more-trigger', 'more-beads'] : ['plans-trigger', 'board-beads'];
+    const [trigger, entry] = at.placement === 'rail' ? ['more-trigger', 'more-tool-plans'] : ['plans-trigger', 'board-tool-plans'];
     // A board without entries takes its Plans menu away, at times only after the first paint: open it if it is still there.
     await page.guest(`const n=d.querySelector(${JSON.stringify(hook(trigger))});(n?.matches('button')?n:n?.querySelector('button'))?.click()`);
     await page.wait(`!d.querySelector(${JSON.stringify(hook(trigger))})||!!d.querySelector('[role="menu"]')`, 'the menu opens, or there is none');
     assert.equal(await page.present(hook(entry)), false, `${page.phase}: no entry unless the service offers it`);
 
-    state.health = { beadsIssues: 1, openspecChanges: 1 };
+    state.health = { beadsIssues: 1 };
     await page.fresh(at);
     assert.equal((await page.requests()).length, 0, `${page.phase}: nothing is read before the entry is chosen`);
     await page.openEntry();
-    assert.deepEqual(await page.texts(hook('beads-epic-row')), ['Offline mode 2 ready 1/13 done', 'Faster search 1 ready 0/2 done'], `${page.phase}: epics with what can be picked up`);
-    assert.match(await page.text(hook('beads-loose')) ?? '', /^3 issues outside any epic/, page.phase);
-    await page.click(hook('beads-finished-toggle'), `d.querySelectorAll('[data-testid="beads-epic-row"]').length===3`);
-    await page.click(hook('beads-finished-toggle'), `!d.querySelector('[data-testid="beads-finished"]').open`);
-    await page.click(hook('beads-epics-refresh')); await idle();
-    assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-finished"]').open`), false, `${page.phase}: a folded group stays folded`);
+    await page.drawn();
+    assert.deepEqual(await page.texts(hook('tool-plans-row')), ['Offline mode 1/13 Needs you', 'Faster search 0/2'], `${page.phase}: a card for each epic, and that a person has to do something`);
+    assert.match(await page.guest<string>(`return d.querySelector('[data-testid="tool-plans-row"]').getAttribute('aria-label')`), /1 of 13 done.*Needs you.*2 ready/, page.phase);
+    // The small maps: one read for each, from what the service holds.
+    assert.deepEqual([await page.guest(`return d.querySelectorAll('.ap-tp-thumb svg').length`), (await page.requests('/v1/beads/graph')).length], [2, 2], page.phase);
+    await page.about('tool-plans-corner'); assert.match(await page.text(hook('tool-plans-corner-about')) ?? '', /3 issues outside any epic/, page.phase); await page.press('Escape');
+    await page.click(hook('tool-plans-fold-toggle'), `d.querySelectorAll('[data-testid="tool-plans-row"]').length===3`);
+    await page.click(hook('tool-plans-fold-toggle'), `!d.querySelector('[data-testid="tool-plans-fold"]').open`);
+    await page.click(hook('tool-plans-refresh')); await idle();
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="tool-plans-fold"]').open`), false, `${page.phase}: a folded group stays folded`);
     await page.openEpic(EPIC);
     if (at.placement !== 'board') assert.match((await page.focused()).name, /Offline mode/, `${page.phase}: focus is on the epic`);
-    assert.equal(await page.text(hook('beads-epic-counts')), '2 ready 1/13 done', page.phase);
+    assert.match(await page.text(hook('beads-epic-counts')) ?? '', /^1\/13/, page.phase);
     assert.equal(await page.present(hook('beads-epic-state')), false, `${page.phase}: a ready epic has no chip`);
 
     // List: groups in order, the reason on each row, the details, and a jump that leads to the named issue.
     await page.view('list');
-    assert.deepEqual(await page.texts('.ap-bd-list .ap-pgroup-h'), ['Ready · 2', 'In progress · 2', 'Waiting · 7', 'Unknown · 1', 'Outside this epic · 2', 'Done · 1'], page.phase);
+    assert.deepEqual(await page.texts('[data-testid="beads-list"] .ap-pgroup-h'), ['Needs a person · 1', 'Ready · 2', 'In progress · 2', 'Waiting · 7', 'Unknown · 1', 'Outside this epic · 1', 'Done · 1'], page.phase);
     const send = page.row((await page.keyOf(SEND))!), store = page.row((await page.keyOf(STORE))!);
     assert.match(await page.text(send) ?? '', /^Send saved changes Waiting for Store changes made without a connection$/, page.phase);
-    assert.match(await page.text(store) ?? '', /Finishing this releases Send saved changes.*Beads: robin/, page.phase);
+    assert.match(await page.text(store) ?? '', /^Store changes made without a connection Finishing this releases Send saved changes, Send in the order they were made$/, `${page.phase}: one line under a title`);
+    assert.match(await page.guest<string>(`return d.querySelector(${js(store)}).getAttribute('aria-label')`), /Finishing this releases Send saved changes.*Beads: robin/, `${page.phase}: the name says the rest too`);
     await page.click(send, `!!d.querySelector('[data-testid="beads-details"]')`);
     assert.equal(await page.guest(`return d.querySelector(${js(send)}).getAttribute('aria-expanded')`), 'true', page.phase);
     await page.click(`${hook('beads-waits')} button`, `d.querySelector(${js(store)}).getAttribute('aria-expanded')==='true'`);
@@ -87,7 +91,7 @@ async function flow() {
     const before = await page.guest<number[]>(`return [w.scrollY,...[...d.querySelectorAll('.ap-detail,.ap-plan-list')].map(n=>n.scrollTop)]`);
     await page.press('Enter'); await idle();
     await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>n.textContent.includes('read again'))`, 'the end of the read is spoken');
-    assert.equal((await page.focused()).id, page.placement === 'board' ? 'beads-epics-refresh' : 'beads-epic-refresh', `${page.phase}: focus stays on Refresh`);
+    assert.equal((await page.focused()).id, page.placement === 'board' ? 'tool-plans-refresh' : 'beads-epic-refresh', `${page.phase}: focus stays on Refresh`);
     assert.deepEqual(await page.guest(`return [w.scrollY,...[...d.querySelectorAll('.ap-detail,.ap-plan-list')].map(n=>n.scrollTop)]`), before, `${page.phase}: nothing scrolls`);
     assert.equal(await page.guest(`return d.querySelector(${js(store)}).getAttribute('aria-expanded')`), 'true', `${page.phase}: the open issue stays open`);
 
@@ -104,19 +108,20 @@ async function flow() {
     assert.equal(await page.present(hook('beads-details')), false, page.phase);
     // Other data under the same folder.
     state.world = release({ id: { ...STORE_ID, token: 'B'.repeat(43) } });
-    await page.click(again()); await page.exists(hook('beads-replaced')); await page.exists(hook('beads-epic-row'));
+    await page.click(again()); await page.exists(hook('beads-replaced')); await page.exists(hook('tool-plans-row'));
     assert.equal(await page.present(hook('beads-epic-header')), false, `${page.phase}: back on the list`);
 
     // Nothing is read by itself.
-    const sent = (await page.requests()).length;
+    const sent = await page.drawn();
     for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(80); }
     assert.equal((await page.requests()).length, sent, `${page.phase}: no polling`);
 
     // Leaving, and the other reading. Until then the plan's state and progress do not stand over the epic's.
     await page.openEpic(EPIC);
     for (const id of ['state-word', 'plan-progress']) assert.equal(await page.present(hook(id)), false, `${page.phase}: ${id} does not stand over the epic`);
-    const back = at.placement === 'rail' ? 'surface-panel-back' : 'beads-back';
-    await page.click(`${hook(back)} button`, `!d.querySelector('[data-testid^="beads-"]')`);
+    if (at.placement === 'rail') await page.click(hook('tool-plans-all'), `!!d.querySelector('[data-testid="tool-plans-row"]')`);
+    const back = at.placement === 'rail' ? 'surface-panel-back' : 'tool-plans-back';
+    await page.click(`${hook(back)} button`, `!d.querySelector('[data-testid^="beads-"],[data-testid="tool-plans-list"]')`);
     assert.equal((await page.focused()).id, trigger, `${page.phase}: Back returns to the menu`);
     if (at.placement === 'rail') assert.equal(await page.present(hook('state-word')), true, `${page.phase}: the plan says its state again`);
     done('epics, List, Refresh, replaced data, no polling');
@@ -128,12 +133,12 @@ async function flow() {
   await page.evaluate(`qa.holds.push({tag:'late',kind:'service',path:'/v1/beads/graph'})`);
   await page.click(hook('beads-epic-refresh'), `!!d.querySelector('[data-testid="beads-epic-refresh"][aria-busy="true"]')`);
   await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`);
-  await page.exists(hook('beads-epic-row'));
-  assert.equal(await page.evaluate(`qa.release('late')`), 1);
+  await page.exists(hook('tool-plans-row'));
+  assert.ok(await page.evaluate<number>(`qa.release('late')`) >= 1);
   await sleep(200);
   assert.equal(await page.present(hook('beads-epic-header')), false, 'a reply for the folder that was left paints nothing');
   await page.evaluate(`qa.context('session-other')`);
-  await page.gone(hook('beads-epics-list'));
+  await page.gone(hook('tool-plans-list'));
   await page.evaluate(`qa.ready('panel',{directory:${js(PROJECT)}})`);
   done('folder and session changes');
 
@@ -149,37 +154,37 @@ async function flow() {
     await page.evaluate(`qa.reload(${js(page.surface)})`);
     await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
     await page.openEntry();
-    await page.exists(hook('beads-epic-row'));
+    await page.exists(hook('tool-plans-row'));
     assert.deepEqual(JSON.parse((await page.requests())[0]!.body).listed.toSorted(), [TREE, other], `${page.phase}: the other folders are exactly what the host did list`);
-    if (at.placement === 'rail') { await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`); await page.exists(hook('beads-epic-row')); done('the other folders are read'); continue; }
+    if (at.placement === 'rail') { await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`); await page.exists(hook('tool-plans-row')); done('the other folders are read'); continue; }
     await hostLists(true);
-    await page.pick(hook('beads-scope'), 'beta-tree');
+    await page.pick(hook('tool-plans-scope'), 'beta-tree');
     await page.openEpic(EPIC);
     await hostLists(false);
     await sleep(200);
     assert.equal(await page.text(hook('beads-epic-name')), 'Offline mode', `${page.phase}: a list that failed later proves nothing gone`);
-    assert.equal(await page.present(hook('beads-unavailable')), false, page.phase);
+    assert.equal(await page.present(hook('tool-plans-unavailable')), false, page.phase);
     done('the other folders are read, and nothing listed before is called gone');
   }
 
   say('flow nothing to show');
   const refusals: [BeadsStore, RegExp][] = [
-    [{ state: 'none' }, /does not use Beads/], [{ state: 'refused', reason: 'command-not-found', version: null }, /Install Beads/],
+    [{ state: 'none' }, /^No project plans in this folder/], [{ state: 'refused', reason: 'command-not-found', version: null }, /Install Beads/],
     [{ state: 'refused', reason: 'version-not-tested', version: '1.9.7' }, /bd 1\.9\.7 is not supported yet/], [{ state: 'refused', reason: 'store-too-large', version: null }, /too large/],
   ];
   for (const [store, words] of refusals) {
     state.world = release({ store });
     await page.fresh(RAIL); await page.openEntry();
-    assert.match(await page.text(`${hook('beads-none')},${hook('beads-problem')}`) ?? '', words);
-    assert.equal(await page.present(hook('beads-epic-row')), false);
-    // The wide board does not ask for a choice there is not.
+    assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);
+    assert.equal(await page.present(hook('tool-plans-row')), false);
+    // The wide board has no empty place beside the words.
     await page.fresh(BOARD); await page.openEntry();
-    assert.match(await page.text(`${hook('beads-none')},${hook('beads-problem')}`) ?? '', words);
-    assert.equal(await page.present('.ap-detail'), false, `${page.phase}: nothing to choose, so no place for it`);
+    assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);
+    assert.equal(await page.present('.ap-tool-plans-column'), false, `${page.phase}: one place, over the whole width`);
   }
   state.world = release({ reasons: ['request-timed-out'] });
   await open(RAIL); await page.view('list');
-  assert.ok((await page.texts('.ap-bd-list .ap-pgroup-h')).every(text => !/^(Ready|Waiting)/.test(text)), 'nothing is called ready or waiting when that could not be read');
+  assert.ok((await page.texts('[data-testid="beads-list"] .ap-pgroup-h')).every(text => !/^(Ready|Waiting)/.test(text)), 'nothing is called ready or waiting when that could not be read');
   await page.exists(hook('beads-problem'));
   done('refusals and an unproven reading');
 }
@@ -250,10 +255,15 @@ async function map() {
 
   say('map 500 issues');
   state.world = beadsWorld(manyRows(500));
-  await open(BOARD, 'big-0');
+  await page.fresh(BOARD);
+  await page.guest(`const seen={cards:new Set(),maps:new Set()};w.__drawn=()=>[seen.cards.size,seen.maps.size];new w.MutationObserver(all=>{for(const one of all)for(const n of one.addedNodes)if(n.nodeType===1)for(const k of [n,...n.querySelectorAll('.ap-map-card,.ap-map-host')]){if(k.matches('.ap-map-card'))seen.cards.add(k);if(k.matches('.ap-map-host'))seen.maps.add(k)}}).observe(d.body,{childList:true,subtree:true});return 1`);
+  await page.openEntry(); await page.openEpic('big-0'); await page.drawn();
   await page.wait(`d.querySelectorAll('.ap-map-card').length===499`, 'every card is drawn');
+  const [drawn, maps] = await page.guest<[number, number]>(`return w.__drawn()`);
+  assert.equal(drawn, 499 * maps, 'and drawn once each time the panel is painted, though the canvas is measured first');
   const timing = await page.guest<Record<string, number>>(`const time=f=>{const t=w.performance.now();f();d.body.offsetHeight;return Math.round(w.performance.now()-t)};
     const cards=[...d.querySelectorAll('.ap-map-card')];return {select:time(()=>cards[200].click()),another:time(()=>d.querySelectorAll('.ap-map-card')[260].click())}`);
+  assert.deepEqual(await page.guest(`return w.__drawn()`), [drawn, maps], 'selecting draws no card again');
   const listed = await page.evaluate<number>(`(async()=>{const w=frame('page').contentWindow,d=w.document,t=w.performance.now();d.querySelector('[data-testid="plan-view-list"] button').click();while(!d.querySelector('[data-testid="beads-list"]'))await new Promise(r=>w.requestAnimationFrame(r));d.body.offsetHeight;return Math.round(w.performance.now()-t)})()`);
   const opened = await page.evaluate<number>(`(async()=>{const w=frame('page').contentWindow,d=w.document,t=w.performance.now();const n=d.querySelector('[data-testid="beads-row"][aria-expanded="false"]'),key=n.dataset.focusKey;n.click();while(d.querySelector('[data-testid="beads-row"][aria-expanded="true"]')?.dataset.focusKey!==key)await new Promise(r=>w.requestAnimationFrame(r));d.body.offsetHeight;return Math.round(w.performance.now()-t)})()`);
   measurements.push({ issues: 500, ...timing, listed, opened });
@@ -269,14 +279,12 @@ const fits = (selector: string) => page.guest<string[]>(`const out=[],vw=w.inner
   for(const n of d.querySelectorAll(${js(selector)})){if(n.closest('.ap-map-viewport')||n.closest('.ap-sr'))continue;const r=n.getBoundingClientRect(),cs=w.getComputedStyle(n);if(r.width<=1||r.height<=1||cs.visibility==='hidden')continue;const id=String(n.dataset.testid||n.className||n.tagName).slice(0,48);
     if(r.right>vw+1||r.left<-1)out.push(id+' outside '+Math.round(r.left)+'..'+Math.round(r.right));
     if(/(hidden|clip)/.test(cs.overflowX)&&n.clientWidth>0&&n.scrollWidth>n.clientWidth+1&&cs.textOverflow!=='ellipsis')out.push(id+' cut '+n.scrollWidth+'>'+n.clientWidth)}return out`);
-const PARTS = '.ap-beads, .ap-beads *';
+const PARTS = '.ap-tool-plans, .ap-tool-plans *';
 /** The names in a card's own lines end inside it. */
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
 /** Titles that show part of a line: squeezed by the words below them. */
 const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const s=getComputedStyle(n),lines=(n.clientHeight-parseFloat(s.paddingTop))/parseFloat(s.lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
-/** Items that start a wrapped line and still draw their "·" outside it. */
-const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
-const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
+const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 /** Draft prompt: exactly one append to the composer for each press, its three answers, and focus that stays. */
 async function draft() {
@@ -289,7 +297,7 @@ async function draft() {
     say(`draft ${at.placement} ${at.width} ${locale}`);
     state.world = release(); state.answer = null; state.health = { beadsIssues: 1 };
     await open(at); await host('added');
-    const store = (await page.keyOf(STORE))!, send = (await page.keyOf(SEND))!, reads = (await page.requests()).length;
+    const store = (await page.keyOf(STORE))!, send = (await page.keyOf(SEND))!, reads = await page.reads();
     const fitting = async (what: string) => {
       await sleep(150);
       assert.deepEqual(await fits(PARTS), [], `${page.phase}: ${what} fits`);
@@ -316,7 +324,9 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
     await host('refused');
     await page.click(PROMPT, `!!d.querySelector('[data-testid="beads-draft-text"]')`);
     assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]').value`), text, `${page.phase}: the same text to copy`);
+    assert.equal(await page.reads(), reads, `${page.phase}: a draft reads nothing`);
     await page.click(again()); await idle();
+    const after = await page.drawn();
     assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]')?.value??null`), text, `${page.phase}: a Refresh keeps it`);
     await page.guest('w.scrollTo(0,0);return 1'); await fitting('a refused draft'); await page.shot(`${name}-list-refused`);
     assert.equal((await sent()).length, 2, `${page.phase}: nothing is tried again by itself`);
@@ -330,7 +340,7 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
     assert.equal(await page.present(hook('beads-draft')), false, page.phase);
     await page.click(page.row(store), `!!d.querySelector(${js(PROMPT)})`);
     assert.equal(await page.text(NOTICE), '', page.phase);
-    assert.equal((await page.requests()).length, reads + (page.placement === 'board' ? 2 : 1), `${page.phase}: a draft reads nothing; only Refresh did`);
+    assert.equal(await page.reads(), after, `${page.phase}: a draft reads nothing; only Refresh did`);
     done('one append for each press, three answers, focus');
   }
   say('draft, an id a draft cannot carry');
@@ -341,89 +351,6 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
   assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
   await page.guest(`d.querySelector('[data-testid="beads-draft-none"]').scrollIntoView({block:'center'});return 1`); await page.shot('draft-rail-280-odd-id');
   done('says why there is none');
-}
-
-/** Planning tools: Automatic, Always show and Hide, as a person uses them. */
-async function setting() {
-  const TOOLS = '/v1/planning-tools', OPEN = '[role="menu"]:not([hidden])', menu = `!!d.querySelector('${OPEN}')`;
-  const inMenu = (id: string) => `!!d.querySelector('${OPEN} [data-menu-id="${id}"]')`;
-  for (const at of [RAIL, BOARD, NARROW]) {
-    const rail = at.placement === 'rail', trigger = hook(rail ? 'more-trigger' : 'plans-trigger');
-    const rows = { openspec: hook(rail ? 'more-openspec' : 'board-openspec'), beads: hook(rail ? 'more-beads' : 'board-beads') };
-    const choice = (tool: string, value: string) => `${OPEN} [data-menu-id="planning-${tool}-${value}"]`;
-    /** The entries the closed menu would show; a board without any may have no Plans menu. */
-    const shown = async () => {
-      if (!await page.present(trigger)) return [];
-      await page.click(trigger, menu);
-      const found = await page.guest<string[]>(`return ${js(Object.entries(rows))}.filter(([,s])=>d.querySelector('${OPEN} '+s)).map(([id])=>id)`);
-      await page.press('Escape'); await page.gone(OPEN);
-      return found;
-    };
-    const until = async (expected: string[], what: string) => { let last: string[] = []; for (let i = 0; i < 40; i++) { last = await shown(); if (last.join() === expected.join()) return; await sleep(100); } assert.deepEqual(last, expected, `${page.phase}: ${what}`); };
-    const settings = async () => {
-      if (rail) { await page.click(trigger, inMenu('settings')); await page.click(`${OPEN} [data-menu-id="settings"]`, inMenu('planning-tools')); }
-      else await page.click(hook('settings-trigger'), inMenu('planning-tools'));
-      await page.click(`${OPEN} [data-menu-id="planning-tools"]`, `!!d.querySelector(${js(choice('beads', 'auto'))})`);
-    };
-    /** The rows follow a choice once the device has kept it. */
-    const saved = async (tool: string, value: string) => { for (let i = 0; !await page.evaluate(`[...qa.maps.values()].some(m=>m.get('planning-tool-${tool}.v1')?.choice===${js(value)})`); i++) { assert.ok(i < 60, `${page.phase}: ${tool} ${value} is saved`); await sleep(50); } await sleep(50); };
-    const choose = async (tool: string, value: string) => { await settings(); await page.click(choice(tool, value)); await page.gone(choice(tool, value)); await saved(tool, value); };
-
-    say(`setting ${at.placement}`);
-    state.world = release(); state.answer = null; state.uses = { beads: [PROJECT] };
-    state.health = { beadsIssues: 1, openspecChanges: 1, planningTools: 1 };
-    await page.fresh(at);
-    await until(['beads'], 'Automatic shows only what the project uses');
-    assert.equal((await page.requests()).length, 0, `${page.phase}: no issue is read for that`);
-    // The page holds the rail and the board, which ask each for itself: the session's folder, and every listed one.
-    const folders = rail ? [PROJECT] : [PROJECT, TREE], asked = async () => (await page.requests(TOOLS)).map(q => JSON.parse(q.body)).filter(q => q.directories.length === folders.length);
-    assert.deepEqual(await asked(), [{ directories: folders, tools: ['openspec', 'beads'] }], `${page.phase}: one look, at the listed folders only`);
-    for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(60); }
-    assert.equal((await asked()).length, 1, `${page.phase}: an ordinary refresh does not look again`);
-
-    await settings();
-    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${OPEN} [role="menuitemradio"]')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('aria-checked')])`), ['OpenSpec changes', 'Beads issues'].flatMap(name => [[`Automatic: ${name}`, 'true'], [`Always show: ${name}`, 'false'], [`Hide: ${name}`, 'false']]), page.phase);
-    assert.deepEqual(await page.texts('.ap-more-heading'), ['OpenSpec changes', 'Beads issues'], page.phase);
-    assert.equal(await page.guest(`const m=d.querySelector('[role="menu"]:not([hidden])').getBoundingClientRect();return m.left>=0&&m.right<=w.innerWidth+1&&m.top>=0`), true, `${page.phase}: the menu fits`);
-    await page.shot(`setting-${at.placement}-light`);
-    await page.press('Escape'); await page.gone(OPEN);
-    await choose('beads', 'hide'); await until([], 'Hide takes the row away');
-    await choose('openspec', 'show'); await until(['openspec'], 'Always show shows a tool nobody uses');
-    await settings();
-    assert.equal(await page.guest(`return d.querySelector(${js(choice('beads', 'hide'))}).getAttribute('aria-checked')`), 'true', page.phase);
-    await page.press('Escape'); await page.gone(OPEN);
-    await choose('beads', 'auto'); await choose('openspec', 'auto'); await until(['beads'], 'Automatic again');
-
-    // A row whose tool is hidden while its reading is open stays until the reading is left; then focus is not lost.
-    await page.openEntry();
-    await choose('beads', 'hide');
-    assert.equal(await page.present(hook('beads-epics-list')), true, `${page.phase}: the open reading stays`);
-    const back = hook(rail ? 'surface-panel-back' : 'beads-back');
-    await page.click(`${back} button`, `!d.querySelector('[data-testid="beads-epics-list"]')`);
-    assert.equal((await page.focused()).id, rail ? 'more-trigger' : 'plan-list-heading', `${page.phase}: focus is on More, or on the list's heading when the menu has gone`);
-    await until([], 'left, the hidden tool has no row');
-    done('automatic, always show and hide');
-  }
-
-  // An older service says nothing about use, so nothing is hidden and nothing is asked.
-  say('setting, a service without the look');
-  state.uses = {}; state.health = { beadsIssues: 1, openspecChanges: 1 };
-  await page.fresh(RAIL);
-  for (let i = 0; !await page.evaluate(`qa.storageLog.some(q=>q.surface==='panel'&&q.key==='planning-tool-beads.v1')`); i++) { assert.ok(i < 60, `${page.phase}: the choices are read`); await sleep(50); }
-  await sleep(100);
-  await page.click(hook('more-trigger'), menu);
-  assert.equal(await page.present(`${OPEN} ${hook('more-openspec')}`) && await page.present(`${OPEN} ${hook('more-beads')}`), true, page.phase);
-  assert.equal((await page.requests(TOOLS)).length, 0, page.phase);
-  for (const [locale, dark] of [['ru', false], ['zh-CN', true], ['en', true]] as const) {
-    say(`setting in ${locale}`);
-    state.uses = { beads: [PROJECT] }; state.health = { beadsIssues: 1, openspecChanges: 1, planningTools: 1 };
-    await page.fresh({ placement: 'rail', width: 280, coarse: true, locale, dark });
-    await page.click(hook('more-trigger'), inMenu('settings')); await page.click(`${OPEN} [data-menu-id="settings"]`, inMenu('planning-tools'));
-    await page.click(`${OPEN} [data-menu-id="planning-tools"]`, inMenu('planning-beads-hide'));
-    assert.equal(await page.guest(`const m=d.querySelector('[role="menu"]:not([hidden])');const r=m.getBoundingClientRect();return r.left>=0&&r.right<=w.innerWidth+1&&m.scrollWidth<=m.clientWidth+1`), true, `${page.phase}: the menu fits 280 px`);
-    await sleep(150); await page.shot(`setting-rail-280-${locale}-${dark ? 'dark' : 'light'}`);
-  }
-  state.health = { beadsIssues: 1 };
 }
 
 async function fit() {
@@ -437,7 +364,7 @@ async function fit() {
       await sleep(120);
       assert.deepEqual(await fits(PARTS), [], `${page.phase}: ${what} fits`);
       if (at.coarse) assert.deepEqual(await small(), [], `${page.phase}: ${what} can be pressed by a finger`);
-      const words = await page.guest<string>(`return [...d.querySelectorAll('.ap-beads')].map(n=>n.innerText+' '+[...n.querySelectorAll('[aria-label]')].map(x=>x.getAttribute('aria-label')).join(' ')).join(' ')`);
+      const words = await page.guest<string>(`return [...d.querySelectorAll('.ap-tool-plans')].map(n=>n.innerText+' '+[...n.querySelectorAll('[aria-label]')].map(x=>x.getAttribute('aria-label')).join(' ')).join(' ')`);
       assert.deepEqual(internalCopy(words, literals), [], `${page.phase}: plain words in ${what}`);
       if (locale !== 'en') assert.ok(!words.includes(bsay('sectionReleases', 'en')) && !words.includes('Waiting for'), `${page.phase}: ${what} is translated`);
     };
@@ -506,7 +433,6 @@ async function fit() {
     if (title) { await page.click(page.row((await page.keyOf(title))!), `!!d.querySelector('[data-testid="beads-details"]')`); await page.exists(hook('beads-why')); }
     await sleep(200);
     assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
-    assert.deepEqual(await strayDots(), [], `${page.phase}: no separator starts a line`);
     if (name === 'states-not-proven') assert.match((await page.texts(hook('beads-epic-counts')))[0]!, /1\/13/, `${page.phase}: the epic and the list count alike`);
     await page.shot(`state-${name}-${at.placement}-${at.dark ? 'dark' : 'light'}`);
   }
@@ -516,7 +442,6 @@ try {
   if (wants('flow')) await flow();
   if (wants('map')) await map();
   if (wants('draft')) await draft();
-  if (wants('setting')) await setting();
   if (wants('fit')) await fit();
   assert.deepEqual(page.errors, [], 'no browser errors');
   writeFileSync(join(artifacts, 'beads-results.json'), `${JSON.stringify({ chromium: page.browser.version, assertions: counted.count(), checks, measurements }, null, 2)}\n`);

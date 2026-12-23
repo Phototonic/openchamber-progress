@@ -16,7 +16,7 @@ type Outcome = 'added' | 'refused' | 'uncertain';
 const page = surfacePage();
 // One graph of modules, so List, Map and the draft hold the same row.
 const { internals } = loadUi('ui/shared/beads-shell.ts', { page });
-const { listView, issueDrafts, issueDraftText, draftId, beadsMap, beadsStrings, composeDraftStrings, composeDraft } = internals;
+const { listView, issueDrafts, issueDraftText, draftId, beadsMap, beadsStrings, projectPlansStrings, composeDraftStrings, composeDraft } = internals;
 const { body } = page.document;
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const EXPECTED: Record<Language, string> = {
@@ -41,12 +41,12 @@ test('the draft is one fixed sentence in each language, and the host gets exactl
     assert.equal(issueDraftText('app-12', locale), EXPECTED[locale]);
     assert.doesNotMatch(EXPECTED[locale], /^\s*\/|\n|\{\w+\}/);
     const at = slotOf('app-12', { locale }), box = list(at.slot), holder = box.hook('beads-draft-prompt')!;
-    assert.equal(holder.textContent, beadsStrings.draftPrompt[locale]);
+    assert.equal(holder.textContent, projectPlansStrings.draftTask[locale]);
     press(box); await settle();
     assert.deepEqual(at.composed, [EXPECTED[locale]]);
     assert.deepEqual(at.announced, [composeDraftStrings.draftAdded[locale]], 'said once');
     assert.equal(box.hook('beads-draft-notice')!.textContent, composeDraftStrings.draftAdded[locale]);
-    for (const key of ['draftPrompt', 'draftText', 'noDraftId']) assert.deepEqual(internalCopy(beadsStrings[key][locale], ['Beads', 'bd show']), [], `${key} ${locale}`);
+    for (const key of ['draftText', 'noDraftId']) assert.deepEqual(internalCopy(beadsStrings[key][locale], ['Beads', 'bd show']), [], `${key} ${locale}`);
     issueDrafts.retire();
   }
 });

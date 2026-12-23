@@ -3,7 +3,7 @@
 import { statusLabel, type ItemStatus } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 
-export interface BarCounts { done: number; total: number; working: number; blocked: number; /** Outside `total`: never done, never remaining. */ skipped?: number }
+export interface BarCounts { done: number; total: number; working: number; blocked: number; /** Outside `total`: never done, never remaining. */ skipped?: number; /** Within `total`: a state that was not read. */ unknown?: number }
 export interface BarTask { id: string; title: string; status: ItemStatus }
 export interface BarOptions {
   /** Every counted and skipped task, once complete rows are known. */
@@ -22,7 +22,15 @@ export interface ProgressBar {
   select(id: string | null): void;
 }
 
-const ORDER: readonly ItemStatus[] = ['done', 'working', 'blocked', 'pending', 'skipped'];
+type Kind = ItemStatus | 'unknown';
+/** What a bar holds, in the order it is drawn. */
+export const BAR_ORDER: readonly Kind[] = ['done', 'working', 'blocked', 'unknown', 'pending', 'skipped'];
+export function barShares(counts: BarCounts): Record<Kind, number> {
+  let left = Math.max(0, counts.total);
+  const take = (wanted = 0) => { const n = Math.min(left, Math.max(0, wanted)); left -= n; return n; };
+  const done = take(counts.done), working = take(counts.working), blocked = take(counts.blocked), unknown = take(counts.unknown);
+  return { done, working, blocked, unknown, pending: left, skipped: Math.max(0, counts.skipped ?? 0) };
+}
 const PITCH = 10;
 /** A block is a control only where it can be hit: the least width with its gap, for a mouse and for a finger. */
 const HIT = { fine: 13, coarse: 27 };
@@ -54,27 +62,22 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
   root.dataset.testid = 'progress-bar';
   let counts: BarCounts = { done: 0, total: 0, working: 0, blocked: 0 }, tasks: readonly BarTask[] | null = null, chosen: string | null = null, mode = '';
 
-  /** What the bar holds, in the order it is drawn. */
-  const parts = () => {
-    const total = Math.max(0, counts.total), left = Math.max(0, total - counts.done - counts.working - counts.blocked);
-    return { done: counts.done, working: counts.working, blocked: counts.blocked, pending: left, skipped: Math.max(0, counts.skipped ?? 0) } as Record<ItemStatus, number>;
-  };
-  const paint = (node: HTMLElement, status: ItemStatus) => { put(node, 'data-k', status); put(node, 'data-status', status); };
+  const paint = (node: HTMLElement, status: Kind) => { put(node, 'data-k', status); put(node, 'data-status', status); };
   const mark = () => { for (const node of root.children as Iterable<HTMLElement>) if (node.dataset.block !== undefined) put(node, 'aria-pressed', String(node.dataset.block === chosen)); };
   /** One Tab stop: the arrows move inside. */
   const stop = (node: HTMLElement | null | undefined) => { if (!node) return; for (const other of root.children as Iterable<HTMLElement>) other.tabIndex = other === node ? 0 : -1; };
 
   function draw() {
-    const each = parts(), n = ORDER.reduce((sum, k) => sum + each[k], 0);
+    const each = barShares(counts), n = BAR_ORDER.reduce((sum, k) => sum + each[k], 0);
     // Before the bar is attached its width is not known; the observer corrects this guess before anything is painted.
     const width = root.clientWidth || Math.max(0, (globalThis.innerWidth || 480) - 110);
     const blocks = n > 0 && n * pitch <= width, list = blocks && tasks?.length === n ? tasks : null;
     const buttons = !!list && !!pick && n * (coarse() ? HIT.coarse : HIT.fine) <= width;
-    const next = `${buttons ? 'button' : blocks ? 'block' : 'part'}:${blocks ? n : ORDER.filter(k => each[k] > 0).join()}`;
+    const next = `${buttons ? 'button' : blocks ? 'block' : 'part'}:${blocks ? n : BAR_ORDER.filter(k => each[k] > 0).join()}`;
     if (next !== mode) {
       const held = root.contains(document.activeElement);
       mode = next; root.dataset.draw = buttons || blocks ? 'blocks' : 'parts';
-      root.replaceChildren(...Array.from({ length: blocks ? n : ORDER.filter(k => each[k] > 0).length }, () => {
+      root.replaceChildren(...Array.from({ length: blocks ? n : BAR_ORDER.filter(k => each[k] > 0).length }, () => {
         const node = document.createElement(buttons ? 'button' : 'i');
         if (buttons) { (node as HTMLButtonElement).type = 'button'; node.tabIndex = -1; } else node.setAttribute('aria-hidden', 'true');
         return node;
@@ -83,10 +86,10 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
       if (buttons) { stop(root.firstElementChild as HTMLElement); if (held) (root.firstElementChild as HTMLElement).focus({ preventScroll: true }); }
     }
     const nodes = [...root.children] as HTMLElement[];
-    if (!blocks) { ORDER.filter(k => each[k] > 0).forEach((k, i) => { paint(nodes[i], k); nodes[i].dataset.count = String(each[k]); nodes[i].style.flexGrow = String(each[k]); }); return; }
-    if (!list) { let i = 0; for (const k of ORDER) for (let c = 0; c < each[k]; c++) paint(nodes[i++], k); return; }
+    if (!blocks) { BAR_ORDER.filter(k => each[k] > 0).forEach((k, i) => { paint(nodes[i], k); nodes[i].dataset.count = String(each[k]); nodes[i].style.flexGrow = String(each[k]); }); return; }
+    if (!list) { let i = 0; for (const k of BAR_ORDER) for (let c = 0; c < each[k]; c++) paint(nodes[i++], k); return; }
     let i = 0;
-    for (const k of ORDER) for (const task of list) if (task.status === k) {
+    for (const k of BAR_ORDER) for (const task of list) if (task.status === k) {
       const node = nodes[i++]; if (!node) return;
       const name = `${task.title}: ${statusLabel(task.status, locale)}`;
       paint(node, k); put(node, 'title', name);

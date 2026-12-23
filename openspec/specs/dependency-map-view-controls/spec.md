@@ -7,7 +7,7 @@ Open the dependency map at a readable view of the plan's current work and keep i
 
 ### Requirement: Opening view fits the plan only when readable
 
-Once per reading, the map SHALL open on the whole plan if it fits at 80% or more (85% for compact and 100% for full cards on a coarse pointer), else on current work at a readable zoom: 85% for full cards and 100% for compact cards and coarse pointers. Fit SHALL show the whole plan and MAY enlarge a small one to 140% at most. Opening MUST NOT select, move focus or repeat on polls.
+Once per reading, the map SHALL open on the whole plan if it fits at 80% or more (85% for compact and 100% for full cards on a coarse pointer), else on current work at a readable zoom: 85% for full cards and 100% for compact cards and coarse pointers, or up to 15% smaller where that keeps cards from touching the frame's edges, but never under the zoom at which a whole plan opens. Fit SHALL show the whole plan and MAY enlarge a small one to 140% at most. Opening MUST NOT select, move focus or repeat on polls.
 
 #### Scenario: Plan fits readably
 - **WHEN** the whole plan fits the frame at a readable zoom
@@ -16,6 +16,7 @@ Once per reading, the map SHALL open on the whole plan if it fits at 80% or more
 #### Scenario: Plan too large to fit readably
 - **WHEN** the whole plan would need a smaller zoom
 - **THEN** the map opens at the readable zoom on in-progress and Needs you cards with their direct neighbours, or on the first such card in stored order when that group does not fit
+- **AND** where a small move of the view allows it, no card ends at or within a few pixels of an edge
 - **AND** cards cut by the frame edge remain partly visible; no caption is shown, and the Fit control's accessible name and tooltip state the number of tasks Fit shows, in English, Russian and Simplified Chinese
 
 #### Scenario: No current work

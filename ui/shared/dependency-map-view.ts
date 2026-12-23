@@ -18,6 +18,8 @@ export interface DependencyMapView {
   render: (host: HTMLElement, input: DependencyMapViewInput) => void;
   /** One paint of a map with supplied states into a (possibly new) host; `update` and `mount` repaint whichever was given last. */
   renderSupplied: (host: HTMLElement, input: SuppliedMapInput) => void;
+  /** Shows the controller's selection on the painted supplied map, without a paint. False: none is painted. */
+  reselect: () => boolean;
   /** Rebind after root replacement (paints with the last input). */
   mount: (host: HTMLElement) => void;
   update: (input: DependencyMapViewInput) => void;
@@ -64,7 +66,7 @@ function ensureMapStyle(doc: Document) {
 export function createDependencyMapView(): DependencyMapView {
   let host: HTMLElement | null = null, input: DependencyMapViewInput | null = null;
   // A map with supplied states (`renderSupplied`) paints through the same view; only one of the two inputs is held at a time.
-  let supplied: SuppliedMapInput | null = null;
+  let supplied: SuppliedMapInput | null = null, select: (() => void) | null = null;
   const canvas = createMapCanvas({
     binding: () => input?.interaction ?? supplied?.interaction ?? null,
     language: () => (input ?? supplied)?.language ?? 'en',
@@ -73,16 +75,17 @@ export function createDependencyMapView(): DependencyMapView {
   });
   const plan = createPlanPaint(canvas);
   function paint() {
-    plan.release();
+    plan.release(); select = null;
     canvas.beginPaint(input || supplied ? host : null);
     if (!host) return;
-    if (supplied) paintSupplied(canvas, host, supplied);
+    if (supplied) select = paintSupplied(canvas, host, supplied);
     else if (input) plan.paint(host, input);
   }
 
   return {
     render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; supplied = null; paint(); },
     renderSupplied(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = null; supplied = nextInput; paint(); },
+    reselect() { select?.(); return !!select; },
     mount(next) { ensureMapStyle(next.ownerDocument); host = next; paint(); },
     update(next) { input = next; supplied = null; paint(); },
     command: canvas.command,
@@ -100,7 +103,7 @@ export function createDependencyMapView(): DependencyMapView {
     },
     dispose() {
       plan.release(); canvas.dispose();
-      host = null; input = null; supplied = null;
+      host = null; input = null; supplied = select = null;
     },
   };
 }

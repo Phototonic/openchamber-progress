@@ -210,8 +210,11 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   }
   const report = files.find(name => GSD_VERIFICATION_FILE.test(name)), said = report === undefined ? null : await r.text(`${path}/${report}`);
   const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
+  // Plans past the limit still count: one without a summary was not carried out, and what the summary of another says is not known.
+  const left = plans.slice(taken.length), unknown = left.filter(name => summaries.has(GSD_PLAN_FILE.exec(name)![1]!.toLowerCase())).length;
+  const counts = { ...content.counts, total: content.counts.total + left.length, unknown: content.counts.unknown + unknown };
   return {
-    content: { ...content, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
+    content: { ...content, counts, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
     documents: listed, cut,
   };
 }

@@ -1,5 +1,5 @@
-// Map for an OpenSpec change: the cards, arrows, words and unlock line from the pinned command replies (proposal only,
-// custom schema with long names, a skipped artifact), the unknown states, and that every card's text fits its card at
+// Map for an OpenSpec change: the cards of its documents and task groups, arrows, words and the line of what comes next from the
+// pinned command replies (proposal only, custom schema with long names, a skipped artifact), the unknown states, and that every card's text fits its card at
 // rail and phone widths in English, Russian and Simplified Chinese. Plan maps keep their own tools and two-line titles.
 // The rendered part needs CHROMIUM_PATH (a headless Chromium); without it that part is skipped, the rest always runs.
 // Synthetic names only.
@@ -11,12 +11,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { ChangeCardIds, changeMap, changeMapCards, mapViewStrings, prerequisiteLine, unknownText, unlockLine } from '../../ui/shared/openspec-map-view.ts';
-import { projectArtifacts } from '../../ui/shared/openspec.ts';
+import { changeParts, projectArtifacts } from '../../ui/shared/openspec.ts';
+import { artifactName } from '../../ui/shared/openspec-pages.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { GRAPH_LIMITS } from '../../shared/plan-graph.ts';
-import type { Artifact, ArtifactStatus, ChangeIdentity, ChangeReading, Completeness, TaskCounts } from '../../shared/openspec.ts';
+import type { Artifact, TaskRow, ArtifactStatus, ChangeIdentity, ChangeReading, Completeness, TaskCounts } from '../../shared/openspec.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
 import { STATUS_MAP_RUNTIME } from './dependency-map-final-qa.ts';
 import { internalCopy } from './interface-copy.ts';
@@ -33,11 +34,16 @@ const pin = (path: string): Pin => JSON.parse(read(`tests/fixtures/openspec/pins
 const art = (id: string, requires: string[], status: ArtifactStatus, missing: string[] = []): Artifact => ({ id, requires, status, missing });
 const tracked = (checked: number, total: number): TaskCounts => ({ tracking: 'tracked', checked, total, exact: true });
 const notWritten: TaskCounts = { tracking: 'not-written', checked: 0, total: null, exact: true };
+/** A task file with as many tasks as are counted, three below each heading, ticked from the top. */
+const GROUP_NAMES = ['1. Export core', '2. Export dialog', '3. Documentation', '4. Release'];
+const rowsFor = (counts: TaskCounts): TaskRow[] => counts.tracking !== 'tracked' || counts.total === null ? [] : Array.from({ length: counts.total }, (_, n) => ({
+  number: n + 1, text: `Task ${n + 1}`, textTruncated: false, checked: n < counts.checked, file: 'tasks.md', line: n + 3, heading: GROUP_NAMES[Math.floor(n / 3)]!,
+}));
 /** A reading as the service builds it from a status reply: the apply step still misses what is neither written nor skipped. */
 function reading(name: string, artifacts: Artifact[] | null, applyRequires: string[], taskCounts: TaskCounts, extra: Partial<ChangeReading> = {}): ChangeReading {
   const settled = new Set((artifacts ?? []).filter(a => a.status === 'done' || a.status === 'skipped').map(a => a.id));
   return {
-    identity: identity(name), artifacts, applyRequires, applyMissing: applyRequires.filter(id => !settled.has(id)), taskCounts, gaps: [], ...extra,
+    identity: identity(name), artifacts, applyRequires, applyMissing: applyRequires.filter(id => !settled.has(id)), taskCounts, tasks: rowsFor(taskCounts), taskFiles: [{ file: 'tasks.md', state: taskCounts.tracking === 'tracked' ? 'read' : 'not-written' }], documents: [], gaps: [], ...extra,
   } as unknown as ChangeReading;
 }
 const fromPin = (path: string, name: string, tasks: TaskCounts) => {
@@ -63,12 +69,12 @@ const wideSchema = () => reading('wide-schema', [
 ], [...PARTS, 'bundle'], notWritten);
 
 const known = (r: ChangeReading) => { const p = projectArtifacts(r, complete); assert.ok(p.known); return p; };
-const cardsOf = (r: ChangeReading, language: InterfaceLanguage = 'en') => changeMapCards(known(r), language).cards;
+const cardsOf = (r: ChangeReading, language: InterfaceLanguage = 'en') => changeMapCards(known(r), changeParts(r), language).cards;
 const byTitle = (r: ChangeReading, title: string, language: InterfaceLanguage = 'en') => cardsOf(r, language).find(c => c.title === title)!;
 
 // --- words ---------------------------------------------------------------------------------------------------------
 
-test('the approved card, apply and unlock words are used as approved in all three languages', () => {
+test('the approved card and unlock words are used as approved in all three languages', () => {
   const approved: Partial<Record<keyof typeof mapViewStrings, [string, string, string]>> = {
     cardWritten: ['Written', 'Написано', '已写好'],
     cardReady: ['Can be written now', 'Можно писать', '现在可以编写'],
@@ -78,14 +84,10 @@ test('the approved card, apply and unlock words are used as approved in all thre
     cardAfterMany: ['After {n} artifacts', 'После {n} артефактов', '前置：{n} 个工件'],
     cardAfterOneCount: ['After 1 artifact', 'После 1 артефакта', '前置：1 个工件'],
     applyTitle: ['Apply tasks', 'Выполнение задач', '执行任务'],
-    applyCount: ['{d}/{t} tasks done', 'выполнено задач: {d}/{t}', '已完成任务 {d}/{t}'],
     unlockBoth: ['Can be written now: {ready}. Writing both unlocks {next}.', 'Сейчас можно писать: {ready}. Когда будут оба, откроется {next}.', '现在可以编写：{ready}。两者写好后即可编写 {next}。'],
     unlockOne: ['Can be written now: {ready}. Writing it unlocks {next}.', 'Сейчас можно писать: {ready}. После него откроется {next}.', '现在可以编写：{ready}。写好后即可编写 {next}。'],
-    unlockApply: ['Every artifact is written. Tasks can be worked on.', 'Все артефакты написаны. Можно выполнять задачи.', '所有工件均已写好，可以开始执行任务。'],
     artifactsUnknown: ['The artifacts are not known: this change uses a schema that could not be read.', 'Артефакты неизвестны: не удалось прочитать схему этого изменения.', '工件未知：无法读取此变更使用的架构。'],
     mapTooLarge: ['This change is too large to draw on the Map. List shows its tasks.', 'Изменение слишком велико для карты. Его задачи показаны в списке.', '此变更过大，无法在地图上绘制。可在列表中查看其任务。'],
-    noTasksYet: ['no tasks yet', 'задач пока нет', '暂无任务'],
-    noTaskTracking: ['no task list', 'без списка задач', '无任务列表'],
     tasksNotKnown: ['tasks not known', 'задачи неизвестны', '任务未知'],
   };
   for (const [key, [en, ru, zh]] of Object.entries(approved)) assert.deepEqual(mapViewStrings[key as keyof typeof mapViewStrings], { en, ru, 'zh-CN': zh }, key);
@@ -96,7 +98,7 @@ test('every word the Map shows is plain: no internal terms, in any language', ()
   for (const r of [proposalOnly(), customSchema(), skippedSpecs(), oneMissing()]) for (const language of LANGUAGES) {
     const map = changeMap(r, complete, language, 'rail');
     assert.ok(map.known);
-    texts.push(map.unlock ?? '', ...Object.values(map.model.copy), ...map.model.cards.flatMap(c => [c.title, c.word, c.name, c.after?.named ?? '', c.after?.counted ?? '']));
+    texts.push(unlockLine(map.projection, language) ?? '', ...Object.values(map.model.copy), ...map.model.cards.flatMap(c => [c.title, c.word, c.keyWord, c.name, c.after?.named ?? '', c.after?.counted ?? '']));
   }
   for (const text of texts) {
     assert.deepEqual(internalCopy(text), [], text);
@@ -108,41 +110,47 @@ test('every word the Map shows is plain: no internal terms, in any language', ()
 
 test('proposal only: specs and design can be written, tasks waits on both, and the line says writing both unlocks tasks', () => {
   const r = proposalOnly(), cards = cardsOf(r);
-  assert.deepEqual(cards.map(c => [c.id, c.kind, c.title, c.mark, c.word]), [
-    ['artifact-0', 'artifact', 'proposal', 'done', 'Written'], ['artifact-1', 'artifact', 'specs', 'ready', 'Can be written now'],
-    ['artifact-2', 'artifact', 'design', 'ready', 'Can be written now'], ['artifact-3', 'artifact', 'tasks', 'waiting', 'Waiting'],
-    ['apply', 'apply', 'Apply tasks', 'waiting', 'Waiting'],
-  ]);
-  const tasks = cards[3]!, apply = cards[4]!;
+  assert.deepEqual(cards.map(c => [c.id, c.kind, c.title, c.mark, c.word, c.outside ?? false]), [
+    ['card-0', 'artifact', 'Proposal', 'done', 'Written', false], ['card-1', 'artifact', 'Specs', 'ready', 'Can be written now', true],
+    ['card-2', 'artifact', 'Design', 'ready', 'Can be written now', true], ['card-3', 'artifact', 'Tasks', 'waiting', 'Waiting', true],
+  ], 'an unwritten document looks unwritten, and no group stands for tasks nobody wrote');
+  const tasks = cards[3]!;
   // Two prerequisites still missing: a count on the card, both arrows, both names in its accessible name.
   assert.deepEqual(tasks.after, { named: null, counted: 'After 2 artifacts' });
-  assert.deepEqual(tasks.requires, ['artifact-1', 'artifact-2']);
-  assert.equal(tasks.name, 'tasks. Waiting. After: specs, design.');
-  assert.deepEqual(apply.requires, ['artifact-3']);
-  assert.deepEqual(apply.after, { named: 'After: tasks', counted: 'After 1 artifact' });
-  assert.equal(unlockLine(known(r), 'en'), 'Can be written now: specs, design. Writing both unlocks tasks.');
-  assert.equal(unlockLine(known(r), 'ru'), 'Сейчас можно писать: specs, design. Когда будут оба, откроется tasks.');
-  assert.equal(unlockLine(known(r), 'zh-CN'), '现在可以编写：specs、design。两者写好后即可编写 tasks。');
+  assert.deepEqual(tasks.requires, ['card-1', 'card-2']);
+  assert.equal(tasks.name, 'Tasks. Waiting. After: Specs, Design.');
+  assert.equal(unlockLine(known(r), 'en'), 'Can be written now: Specs, Design. Writing both unlocks Tasks.');
+  assert.equal(unlockLine(known(r), 'ru'), 'Сейчас можно писать: Спецификации, Дизайн. Когда будут оба, откроется Задачи.');
+  assert.equal(unlockLine(known(r), 'zh-CN'), '现在可以编写：规范、设计。两者写好后即可编写 任务。');
   assert.equal(cardsOf(r, 'ru')[3]!.after!.counted, 'После 2 артефактов');
-  assert.equal(cardsOf(r, 'zh-CN')[3]!.name, 'tasks。等待中。前置：specs、design。');
+  assert.equal(cardsOf(r, 'zh-CN')[3]!.name, '任务。等待中。前置：规范、设计。');
 });
 
-test('custom schema: long names keep their full wording in the accessible name, the chain draws one arrow per prerequisite, and the apply step counts tasks', () => {
+test('custom schema: long names keep their full wording in the accessible name, and the task groups come after what the schema asks for before them', () => {
   const r = customSchema(), cards = cardsOf(r);
-  assert.deepEqual(cards.map(c => c.mark), ['done', 'done', 'done', 'ready', 'working']);
-  assert.deepEqual(cards.map(c => c.requires), [[], ['artifact-0'], ['artifact-1'], ['artifact-2'], ['artifact-2']]);
-  assert.ok(cards.slice(0, 4).every(c => c.after === null), 'nothing waits');
+  assert.deepEqual(cards.map(c => [c.kind, c.mark]), [['artifact', 'done'], ['artifact', 'done'], ['artifact', 'done'], ['artifact', 'ready'], ['part', 'pending'], ['part', 'pending']]);
+  assert.deepEqual(cards.map(c => c.requires), [[], ['card-0'], ['card-1'], ['card-2'], ['card-2'], ['card-2']], 'one group is never said to come after the other');
+  assert.ok(cards.every(c => c.after === null), 'nothing waits');
   assert.equal(cards[1]!.name, `${LONG}. Written.`);
-  assert.equal(cards[4]!.word, '2/5 tasks done');
-  assert.equal(byTitle(r, 'Выполнение задач', 'ru').word, 'выполнено задач: 2/5');
+  assert.deepEqual([cards[4]!.number, cards[4]!.title, cards[4]!.word, cards[4]!.ticks], [1, 'Export core', '1 left', { done: 2, total: 3 }]);
+  assert.equal(cards[4]!.name, '1. Export core. 2 of 3 done.');
+  assert.doesNotMatch(cards.slice(4).map(c => `${c.word} ${c.name}`).join(' '), /ready|started|progress/i, 'a file says nothing of work that runs');
+  assert.equal(byTitle(r, 'Export core', 'ru').word, 'осталось: 1');
   assert.equal(unlockLine(known(r), 'en'), 'Can be written now: release-notes-draft.');
   const map = changeMap(r, complete, 'en', 'rail');
   assert.ok(map.known);
-  assert.equal(map.model.copy.fit, 'Fit all 4 artifacts');
-  assert.deepEqual(map.model.current, ['artifact-3', 'apply']);
-  const ru = changeMap(r, complete, 'ru', 'rail');
-  assert.ok(ru.known);
-  assert.equal(ru.model.copy.fit, 'Вместить всё: 4 артефакта');
+  assert.deepEqual(map.model.current, ['card-3', 'card-4', 'card-5']);
+  assert.match(map.model.copy.arrows, /not a prerequisite/);
+});
+
+test('a group of tasks waits while what the schema asks for is missing; done is done; tasks not all known are one card without a count', () => {
+  const documents = [art('proposal', [], 'done'), art('design', ['proposal'], 'ready')];
+  const waiting = cardsOf(reading('early', documents, ['design'], tracked(3, 5))).filter(c => c.kind === 'part');
+  assert.deepEqual(waiting.map(c => [c.mark, c.word, c.after?.named ?? null]), [['done', 'Done', null], ['waiting', 'Waiting', 'After: Design']]);
+  assert.deepEqual(waiting.map(c => c.settled), [true, false]);
+  const lower: TaskCounts = { tracking: 'tracked', checked: 2, total: null, exact: false }, loose = cardsOf(reading('cut', documents, ['proposal'], lower)).filter(c => c.kind === 'part');
+  assert.deepEqual(loose.map(c => [c.title, c.word, c.mark, c.ticks]), [['Apply tasks', '2+ tasks done', 'unknown', undefined]]);
+  assert.equal(cardsOf(reading('none', documents, ['proposal'], { tracking: 'none', checked: 0, total: null, exact: true })).length, 2, 'no list of tasks, no card for one');
 });
 
 test('a wide schema is drawn: an artifact may need more prerequisites than a plan task, and every one is an arrow; plans keep their limit', () => {
@@ -150,13 +158,10 @@ test('a wide schema is drawn: an artifact may need more prerequisites than a pla
   assert.ok(map.known);
   const bundle = map.model.cards.find(c => c.title === 'bundle')!;
   assert.equal(bundle.requires.length, WIDE);
-  const apply = map.model.cards.find(c => c.kind === 'apply')!;
-  assert.equal(apply.requires.length, WIDE + 1, 'the apply step may need more too');
   const items = map.model.cards.map(c => ({ id: c.id, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: c.requires }));
   const metrics = { width: 220, height: 100, columnGap: 70, rowGap: 25 };
   const layout = new DependencyMapLayout().compute(items, metrics, 600, suppliedGraphItems);
   assert.equal(layout.edges.filter(([, to]) => to === bundle.id).length, WIDE, 'one arrow per prerequisite');
-  assert.equal(layout.edges.filter(([, to]) => to === apply.id).length, WIDE + 1, 'one arrow per apply prerequisite');
   assert.equal(layout.positions.size, map.model.cards.length);
   assert.throws(() => new DependencyMapLayout().compute(items, metrics, 600), 'a plan graph keeps its per-task limit');
   // Still refused: a prerequisite that is not a card, a repeated card, and a cycle.
@@ -166,22 +171,21 @@ test('a wide schema is drawn: an artifact may need more prerequisites than a pla
   assert.throws(() => new DependencyMapLayout().compute([one(['b']), { ...one(['a']), id: 'b' }], metrics, 600, suppliedGraphItems));
 });
 
-test('skipped artifact: says skipped, its arrow stays (quiet and dashed), nothing waits on it, and the line says tasks can be worked on', () => {
+test('skipped artifact: says skipped, its arrow stays (quiet and dashed), and nothing waits on it', () => {
   const r = skippedSpecs(), cards = cardsOf(r);
-  const specs = cards.find(c => c.title === 'specs')!, tasks = cards.find(c => c.title === 'tasks')!;
+  const specs = cards.find(c => c.title === 'Specs')!, tasks = cards.find(c => c.title === 'Tasks')!;
   assert.deepEqual([specs.mark, specs.word, specs.settled, specs.skipped], ['skipped', 'Skipped', true, true]);
   assert.equal(tasks.mark, 'done');
   assert.ok(tasks.requires.includes(specs.id), 'the arrow from a skipped prerequisite is still drawn');
-  assert.equal(unlockLine(known(r), 'en'), 'Every artifact is written. Tasks can be worked on.');
-  // Once every task is checked there is nothing left to work on: no line.
-  assert.equal(unlockLine(known(fromPin('skipped-specs/status-change-trim-notes.json', 'trim-notes', tracked(4, 4))), 'en'), null);
+  assert.equal(specs.outside, undefined, 'and it is not drawn as one that is missing');
+  assert.equal(unlockLine(known(r), 'en'), null, 'nothing is left to write');
   // A task list fully checked does not hide an artifact that can still be written.
   assert.equal(unlockLine(known(fromPin('custom-schema/status-change-add-export.json', 'add-export', tracked(5, 5))), 'en'), 'Can be written now: release-notes-draft.');
   // Waiting on design alone: the skipped one is neither counted nor named.
   const waiting = reading('trim-notes', [art('proposal', [], 'done'), art('specs', ['proposal'], 'skipped'), art('design', ['proposal'], 'ready'), art('tasks', ['specs', 'design'], 'blocked', ['specs', 'design'])], ['tasks'], notWritten);
-  const card = byTitle(waiting, 'tasks');
-  assert.deepEqual(card.after, { named: 'After: design', counted: 'After 1 artifact' });
-  assert.equal(card.name, 'tasks. Waiting. After: design.');
+  const card = byTitle(waiting, 'Tasks');
+  assert.deepEqual(card.after, { named: 'After: Design', counted: 'After 1 artifact' });
+  assert.equal(card.name, 'Tasks. Waiting. After: Design.');
   assert.equal(card.requires.length, 2, 'arrows come from every prerequisite');
 });
 
@@ -194,19 +198,24 @@ const reshaped = {
 
 test('card ids follow the artifact across readings: kept while it stays, never given to another artifact, never its name', () => {
   const ids = new ChangeCardIds('scope');
-  const idsOf = (r: ChangeReading) => Object.fromEntries(changeMapCards(known(r), 'en', ids).cards.map(c => [c.title, c.id]));
-  assert.deepEqual(idsOf(reshaped.three()), { proposal: 'artifact-0', design: 'artifact-1', tasks: 'artifact-2', 'Apply tasks': 'apply' });
-  assert.deepEqual(idsOf(reshaped.withoutProposal()), { design: 'artifact-1', tasks: 'artifact-2', 'Apply tasks': 'apply' }, 'a removed artifact leaves the others their ids');
-  assert.deepEqual(idsOf(reshaped.withoutDesign()), { proposal: 'artifact-3', tasks: 'artifact-2', 'Apply tasks': 'apply' }, 'ids are never reused');
-  const arrows = changeMapCards(known(reshaped.withoutDesign()), 'en', ids).cards.find(c => c.title === 'tasks')!.requires;
-  assert.deepEqual(arrows, ['artifact-3'], 'arrows use the same ids');
+  const idsOf = (r: ChangeReading) => Object.fromEntries(changeMapCards(known(r), changeParts(r), 'en', ids).cards.map(c => [c.title, c.id]));
+  assert.deepEqual(idsOf(reshaped.three()), { Proposal: 'card-0', Design: 'card-1', Tasks: 'card-2' });
+  assert.deepEqual(idsOf(reshaped.withoutProposal()), { Design: 'card-1', Tasks: 'card-2' }, 'a removed artifact leaves the others their ids');
+  assert.deepEqual(idsOf(reshaped.withoutDesign()), { Proposal: 'card-3', Tasks: 'card-2' }, 'ids are never reused');
+  const arrows = changeMapCards(known(reshaped.withoutDesign()), null, 'en', ids).cards.find(c => c.title === 'Tasks')!.requires;
+  assert.deepEqual(arrows, ['card-3'], 'arrows use the same ids');
   // Without a change's ids, a reading numbers its cards afresh.
-  assert.deepEqual(cardsOf(reshaped.withoutProposal()).map(c => c.id), ['artifact-0', 'artifact-1', 'apply']);
+  assert.deepEqual(cardsOf(reshaped.withoutProposal()).map(c => c.id), ['card-0', 'card-1']);
+  // A group keeps its card while its heading stays, whatever is ticked in it or added before it.
+  const groups = new ChangeCardIds('scope'), of = (tasks: TaskRow[]) => { const r = reading('groups', [], [], { tracking: 'tracked', checked: tasks.filter(t => t.checked).length, total: tasks.length, exact: true }, { tasks }); return Object.fromEntries(changeMapCards(known(r), changeParts(r), 'en', groups).cards.map(c => [c.title, c.id])); };
+  const at = (heading: string, line: number, checked = false): TaskRow => ({ number: line, text: `Task ${line}`, textTruncated: false, checked, file: 'tasks.md', line, heading });
+  assert.deepEqual(of([at('Core', 3), at('Dialog', 6)]), { Core: 'card-0', Dialog: 'card-1' });
+  assert.deepEqual(of([at('Plan', 3), at('Core', 6, true), at('Dialog', 9)]), { Plan: 'card-2', Core: 'card-0', Dialog: 'card-1' });
 });
 
 test('the prerequisite line: one missing is named when whole, otherwise a count with the right plural', () => {
   assert.equal(prerequisiteLine([], 'en'), null);
-  assert.deepEqual(prerequisiteLine(['design'], 'en'), { named: 'After: design', counted: 'After 1 artifact' });
+  assert.deepEqual(prerequisiteLine(['design'], 'en'), { named: 'After: Design', counted: 'After 1 artifact' });
   assert.deepEqual(prerequisiteLine(['a', 'b'], 'en'), { named: null, counted: 'After 2 artifacts' });
   assert.equal(prerequisiteLine(Array.from({ length: 21 }, (_, n) => `a${n}`), 'ru')!.counted, 'После 21 артефакта');
   assert.equal(prerequisiteLine(Array.from({ length: 11 }, (_, n) => `a${n}`), 'ru')!.counted, 'После 11 артефактов');
@@ -262,7 +271,6 @@ import { mapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/
 import { createMapFrame } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-frame.ts', import.meta.url)))};
 import { createDependencyMapView } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-view.ts', import.meta.url)))};
 import { DependencyMapLayout } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/dependency-map-layout.ts', import.meta.url)))};
-import { MAP_VIEW_CSS } from ${JSON.stringify(fileURLToPath(new URL('../../ui/shared/openspec-map-view.ts', import.meta.url)))};
 // The production path: a surface's plan map frame registers the change map renderer.
 createMapFrame('rail', () => {});
 const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
@@ -274,11 +282,13 @@ function measure(root) {
     return {
       id: card.dataset.task, card: card.dataset.card ?? null, label: card.getAttribute('aria-label'), title: title.textContent,
       titleLines: Math.round(title.clientHeight / line), overflow: bottom - (card.clientHeight - parseFloat(style.paddingBottom)),
-      wordFits: word.scrollWidth <= word.clientWidth, after: after ? after.textContent : null, afterFits: after ? after.scrollWidth <= after.clientWidth : true,
+      wordFits: !word || word.scrollWidth <= word.clientWidth, after: after ? after.textContent : null, afterFits: after ? after.scrollWidth <= after.clientWidth : true,
       box: [card.offsetLeft, card.offsetTop, card.offsetWidth, card.offsetHeight],
     };
   });
 }
+/** What the shell holds as selected, by change. */
+const chosen = new Map();
 globalThis.qa = {
   async change(spec) {
     document.documentElement.lang = spec.locale;
@@ -287,17 +297,20 @@ globalThis.qa = {
     root.style.width = spec.width + 'px';
     const scopeKey = spec.scopeKey ?? JSON.stringify([spec.locale, spec.width, spec.reading.identity.name]);
     const read = spec.loading ? { state: 'loading' } : { state: 'ready', value: { reading: spec.reading, completeness: { complete: true, reasons: [] } }, at: 0 };
-    const slot = { locale: spec.locale, placement: spec.placement, calls: { refresh() {}, announce() {} }, change: { scopeKey, identity: spec.reading.identity, change: read } };
+    const slot = { locale: spec.locale, placement: spec.placement, calls: { refresh() {}, announce() {} }, change: {
+      scopeKey, identity: spec.reading.identity, change: read, selected: chosen.get(scopeKey) ?? null, documents: { select() {} },
+      select(key, quiet) { chosen.set(scopeKey, key); if (!quiet) void globalThis.qa.change(spec); },
+    } };
     mapView.sync({ scopeKey });
     root.replaceChildren(mapView.renderMap(slot));
     await frames(); await frames();
     const map = root.querySelector('[data-testid="map-region"]');
     return {
-      cards: measure(root), unlock: root.querySelector('[data-testid="openspec-map-unlock"]')?.textContent ?? null,
+      cards: measure(root), next: [...root.querySelectorAll('.ap-map-strip [data-testid="tool-next"]')].map(at => at.getAttribute('aria-label')),
       edges: [...root.querySelectorAll('path.ap-map-edge')].map(p => [p.dataset.from, p.dataset.to, p.dataset.tone, p.dataset.skipped ?? null]),
       follow: !!root.querySelector('[data-testid="map-follow-working"]'),
       fit: (b => b && [b.getAttribute('aria-label'), b.title])(root.querySelector('[data-testid="map-fit-all"]')),
-      region: map?.getAttribute('aria-label') ?? null, viewport: map?.querySelector('[data-testid="map-viewport"]')?.clientWidth ?? 0,
+      compact: map?.dataset.compact === '', region: map?.getAttribute('aria-label') ?? null, viewport: map?.querySelector('[data-testid="map-viewport"]')?.clientWidth ?? 0,
     };
   },
   async plan(title) {
@@ -316,7 +329,7 @@ globalThis.qa = {
   },
   // The shell's lifecycle hooks: another view shown, the reading retired, the change read again.
   hide: () => { mapView.sync(null); document.getElementById('root').replaceChildren(); },
-  retire: () => mapView.retire('close'),
+  retire: () => { mapView.retire('close'); chosen.clear(); },
   refreshed: () => mapView.refreshed(),
   // The canvas is resized: the map repaints in place and focus stays on the same card or tool.
   async resize(width) {
@@ -333,11 +346,11 @@ globalThis.qa = {
   announced: () => document.querySelector('[data-testid="map-announcer"]')?.textContent ?? '',
 };
 const style = document.createElement('style');
-style.textContent = 'body{margin:0;font:13px/1.4 system-ui,sans-serif;--oc-border:#ccc;--oc-bg:#fff;--oc-fg:#111;--oc-muted:#555}' + MAP_VIEW_CSS;
+style.textContent = 'body{margin:0;font:13px/1.4 system-ui,sans-serif;--oc-border:#ccc;--oc-bg:#fff;--oc-fg:#111;--oc-muted:#555}';
 document.head.append(style);
 `;
 
-test('rendered: every card fits its text at rail 390 and 320 and phone 375 in three languages, with the arrows, tools and focus a change map has', { skip: chromium ? false : 'CHROMIUM_PATH is not set' }, async () => {
+test('rendered: every card fits its text at rail 900, 390 and 320 and phone 375 in three languages, with the arrows, tools and focus a change map has', { skip: chromium ? false : 'CHROMIUM_PATH is not set' }, async () => {
   const { launchChromium } = await import('./phone-cdp.ts');
   const base = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
   mkdirSync(base, { recursive: true });
@@ -365,8 +378,9 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await cdp.send('Page.navigate', { url: pathToFileURL(page).href });
     await loaded;
 
-    type Result = { cards: { id: string; card: string | null; label: string; title: string; titleLines: number; overflow: number; wordFits: boolean; after: string | null; afterFits: boolean; box: number[] }[]; unlock: string | null; edges: [string, string, string, string | null][]; follow: boolean; fit: [string, string] | null; region: string | null; viewport: number };
-    const frames = [{ width: 390, placement: 'rail', coarse: false }, { width: 320, placement: 'rail', coarse: false }, { width: 375, placement: 'board-narrow', coarse: true }] as const;
+    type Result = { cards: { id: string; card: string | null; label: string; title: string; titleLines: number; overflow: number; wordFits: boolean; after: string | null; afterFits: boolean; box: number[] }[]; next: string[]; edges: [string, string, string, string | null][]; follow: boolean; fit: [string, string] | null; region: string | null; compact: boolean; viewport: number };
+    const frames = [{ width: 900, placement: 'rail', coarse: false }, { width: 390, placement: 'rail', coarse: false }, { width: 320, placement: 'rail', coarse: false }, { width: 375, placement: 'board-narrow', coarse: true }] as const;
+    let compact = 0;
     const scenarios = { proposalOnly, customSchema, skippedSpecs, oneMissing, wideSchema };
     for (const frame of frames) for (const locale of LANGUAGES) for (const [name, make] of Object.entries(scenarios)) {
       await viewport(frame.width, frame.coarse);
@@ -375,14 +389,14 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
       const expected = changeMap(r, complete, locale, frame.placement);
       assert.ok(expected.known);
       assert.equal(got.cards.length, expected.model.cards.length, where);
-      assert.equal(got.unlock, expected.unlock, where);
+      assert.equal(got.next.length, 1, `${where}: what comes next stands under the map`);
       assert.equal(got.follow, false, `${where}: no Follow work`);
-      assert.deepEqual(got.fit, [expected.model.copy.fit, expected.model.copy.fit], `${where}: Fit says artifacts`);
+      assert.deepEqual(got.fit, [expected.model.copy.fit, expected.model.copy.fit], `${where}: Fit is named`);
       assert.equal(got.region, expected.model.copy.region, where);
-      // One arrow per prerequisite; quiet once it is written or skipped; dashed for a skipped one.
+      // One arrow per prerequisite; quiet once it is written, dashed for a skipped one.
       const arrows = expected.model.cards.flatMap(c => c.requires.map(from => {
         const p = expected.model.cards.find(x => x.id === from)!;
-        return [from, c.id, p.settled ? 'quiet' : 'open', p.skipped ? 'true' : null];
+        return [from, c.id, p.settled && !p.skipped ? 'quiet' : 'open', p.skipped ? 'true' : null];
       }));
       assert.deepEqual([...got.edges].sort(), [...arrows].sort(), `${where}: arrows`);
       for (const card of got.cards) {
@@ -390,22 +404,27 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
         const at = `${where} ${card.id}`;
         assert.equal(card.label, model.name, `${at}: full text in the accessible name`);
         assert.ok(card.overflow <= 1, `${at}: content ends ${card.overflow}px past the card's content box`);
-        assert.ok(card.wordFits, `${at}: status words fit`);
+        // Under a title of two lines a compact card has one line for the state: the name and the details have all of it.
+        assert.ok(card.wordFits || got.compact && model.wraps && card.titleLines === 2, `${at}: status words fit`);
         assert.ok(card.afterFits, `${at}: prerequisite line fits (${card.after})`);
-        assert.ok(card.titleLines <= (model.after ? 2 : 3), `${at}: ${card.titleLines} title lines`);
-        assert.ok(model.after ? [model.after.named, model.after.counted].includes(card.after) : card.after === null, `${at}: named or counted (${card.after})`);
+        assert.ok(card.titleLines <= 2, `${at}: ${card.titleLines} title lines`);
+        assert.ok(model.after && !got.compact ? [model.after.named, model.after.counted].includes(card.after) : card.after === null, `${at}: named or counted (${card.after})`);
       }
       for (const [n, a] of got.cards.entries()) for (const b of got.cards.slice(n + 1)) {
         const apart = a.box[0]! + a.box[2]! <= b.box[0]! || b.box[0]! + b.box[2]! <= a.box[0]! || a.box[1]! + a.box[3]! <= b.box[1]! || b.box[1]! + b.box[3]! <= a.box[1]!;
         assert.ok(apart, `${where}: ${a.id} and ${b.id} overlap`);
       }
-      if (name === 'proposalOnly') assert.equal(got.cards.find(c => c.id === 'artifact-3')!.after, expected.model.cards[3]!.after!.counted, `${where}: two missing is a count`);
+      // A compact card leaves the line to its name and details, which say it in full.
+      if (got.compact) { compact++; continue; }
+      if (name === 'proposalOnly') assert.equal(got.cards.find(c => c.id === 'card-3')!.after, expected.model.cards[3]!.after!.counted, `${where}: two missing is a count`);
       if (name === 'oneMissing') {
-        const short = got.cards.find(c => c.title === 'tasks')!, long = got.cards.find(c => c.title === 'release-notes')!;
+        const short = got.cards.find(c => c.title === artifactName('tasks', locale))!, long = got.cards.find(c => c.title === 'release-notes')!;
         assert.equal(short.after, prerequisiteLine(['design'], locale)!.named, `${where}: a short name is named`);
         assert.equal(long.after, prerequisiteLine([LONG], locale)!.counted, `${where}: a long name that does not fit is counted`);
       }
     }
+
+    assert.ok(compact > 0 && compact < frames.length * LANGUAGES.length * Object.keys(scenarios).length, 'both sizes of card were seen');
 
     // A plan card keeps two title lines, whatever its title.
     const plan = await evaluate<Result['cards']>(`qa.plan(${JSON.stringify('A plan task whose title is long enough to need many lines on any card of this width at all')})`);
@@ -416,15 +435,15 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await viewport(390, false);
     const r = proposalOnly();
     await evaluate(`qa.change(${JSON.stringify({ reading: r, locale: 'en', width: 390, placement: 'rail', coarse: false })})`);
-    const [x, y] = await evaluate<[number, number]>(`qa.point('artifact-1')`);
+    const [x, y] = await evaluate<[number, number]>(`qa.point('card-1')`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
-    assert.equal(await evaluate('qa.selected()'), 'artifact-1');
-    assert.equal(await evaluate('qa.focus()'), 'artifact-1', 'click keeps focus on the card');
+    assert.equal(await evaluate('qa.selected()'), 'card-1');
+    assert.equal(await evaluate('qa.focus()'), 'card-1', 'click keeps focus on the card');
     for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
     const moved = await evaluate<string>('qa.focus()');
-    assert.notEqual(moved, 'artifact-1');
+    assert.notEqual(moved, 'card-1');
     assert.equal(await evaluate('qa.selected()'), moved, 'arrow move selects and focuses the same card');
     assert.match(await evaluate<string>('qa.announced()'), /^$|Waiting|Can be written now|Written/u);
     for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -436,14 +455,14 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     const here = { reading: r, locale: 'en', width: 390, placement: 'rail', coarse: false, scopeKey: 'worktree-a' };
     const there = { ...here, scopeKey: 'worktree-b' };
     await evaluate(`qa.change(${JSON.stringify(here)})`);
-    const [cx, cy] = await evaluate<[number, number]>(`qa.point('artifact-2')`);
+    const [cx, cy] = await evaluate<[number, number]>(`qa.point('card-2')`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
-    assert.equal(await evaluate('qa.selected()'), 'artifact-2');
+    assert.equal(await evaluate('qa.selected()'), 'card-2');
     // Another view shown and back: the map left and returns as it was.
     await evaluate('qa.hide()');
     await evaluate(`qa.change(${JSON.stringify(here)})`);
-    assert.equal(await evaluate('qa.selected()'), 'artifact-2', 'leaving the Map keeps its selection');
+    assert.equal(await evaluate('qa.selected()'), 'card-2', 'leaving the Map keeps its selection');
     await evaluate(`qa.change(${JSON.stringify(there)})`);
     assert.equal(await evaluate('qa.selected()'), null, 'another worktree does not share the selection');
     // A retired reading forgets everything.
@@ -451,7 +470,7 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
-    assert.equal(await evaluate('qa.selected()'), 'artifact-2');
+    assert.equal(await evaluate('qa.selected()'), 'card-2');
     await evaluate('qa.retire()');
     await evaluate(`qa.change(${JSON.stringify(here)})`);
     assert.equal(await evaluate('qa.selected()'), null, 'a retired reading starts afresh');
@@ -459,36 +478,36 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx, y: cy, button: 'left', clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx, y: cy, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
-    assert.equal(await evaluate('qa.focus()'), 'artifact-2');
+    assert.equal(await evaluate('qa.focus()'), 'card-2');
     await evaluate('qa.refreshed()');
     await evaluate(`qa.change(${JSON.stringify({ ...here, loading: true })})`);
-    assert.notEqual(await evaluate('qa.focus()'), 'artifact-2', 'the loading paint has no cards');
+    assert.notEqual(await evaluate('qa.focus()'), 'card-2', 'the loading paint has no cards');
     await evaluate(`qa.change(${JSON.stringify(here)})`);
-    assert.equal(await evaluate('qa.focus()'), 'artifact-2', 'focus returns to the card after Refresh');
-    assert.equal(await evaluate('qa.selected()'), 'artifact-2', 'and the selection is kept');
+    assert.equal(await evaluate('qa.focus()'), 'card-2', 'focus returns to the card after Refresh');
+    assert.equal(await evaluate('qa.selected()'), 'card-2', 'and the selection is kept');
     // A resized canvas repaints the map in place: focus stays on the card, then on a tool.
-    assert.deepEqual(await evaluate('qa.resize(340)'), { replaced: true, focus: 'artifact-2' }, 'a resize keeps focus on the card');
+    assert.deepEqual(await evaluate('qa.resize(340)'), { replaced: true, focus: 'card-2' }, 'a resize keeps focus on the card');
     await evaluate(`document.querySelector('[data-testid="map-fit-all"]').focus()`);
     assert.deepEqual(await evaluate('qa.resize(390)'), { replaced: true, focus: 'map-fit-all' }, 'a resize keeps focus on the tool');
 
     // A Refresh that reshapes the artifacts keeps the selection and focus on the same artifact. One that removes the
-    // selected artifact retires its selection: the controller moves it to the next card in the earlier order, as on a
-    // plan's map, and never to whichever artifact now stands where the removed one stood.
+    // selected artifact retires its selection, and never moves it to whichever artifact now stands in its place.
     const reshape = (r: ChangeReading) => evaluate(`qa.change(${JSON.stringify({ reading: r, locale: 'en', width: 390, placement: 'rail', coarse: false, scopeKey: 'reshaped' })})`);
     await reshape(reshaped.three());
-    const design = await evaluate<string>(`qa.idOf('design')`);
+    const design = await evaluate<string>(`qa.idOf('Design')`);
     const [dx, dy] = await evaluate<[number, number]>(`qa.point(${JSON.stringify(design)})`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: dx, y: dy, button: 'left', clickCount: 1 });
     await evaluate('new Promise(r => setTimeout(r, 80))');
-    assert.equal(await evaluate(`qa.title(qa.selected())`), 'design');
+    assert.equal(await evaluate(`qa.title(qa.selected())`), 'Design');
     await evaluate('qa.refreshed()');
     await reshape(reshaped.withoutProposal());
-    assert.equal(await evaluate(`qa.title(qa.selected())`), 'design', 'design is still selected once proposal is gone');
-    assert.equal(await evaluate(`qa.title(qa.focus())`), 'design', 'and still focused');
+    assert.equal(await evaluate(`qa.title(qa.selected())`), 'Design', 'design is still selected once proposal is gone');
+    assert.equal(await evaluate(`qa.title(qa.focus())`), 'Design', 'and still focused');
     await evaluate('qa.refreshed()');
     await reshape(reshaped.withoutDesign());
-    assert.equal(await evaluate(`qa.idOf('design')`), null);
-    assert.equal(await evaluate(`qa.title(qa.selected())`), 'tasks', 'removing the selected artifact retires its selection to the next card, not to proposal in its old place');
+    assert.equal(await evaluate(`qa.idOf('Design')`), null);
+    assert.equal(await evaluate('qa.selected()'), null, 'a document that is gone takes its selection with it, as in every other project plan');
+    assert.equal(await evaluate(`qa.title(qa.focus())`), 'Tasks', 'focus goes to the next card, not to the one in its old place');
     assert.deepEqual(cdp.errors, []);
   } finally {
     await browser.stop();

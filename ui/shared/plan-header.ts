@@ -11,6 +11,7 @@ import { placeOf } from './scope.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { age, button, el, testid, type Env } from './components.ts';
+import { projectPlansStrings } from './project-plans-copy.ts';
 import { displayCount, say } from './view-copy.ts';
 
 /** Blue in-progress status text; `data-text` feeds its decorative pulse overlay (style.ts). */
@@ -238,27 +239,27 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
 /**
  * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
  * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own
- * name, or null where the plan follows none and the second button opens the list. `shown` is null while something else is open.
+ * name, or null where the plan follows none and the second button opens Project plans. `shown` is null while something else is open.
  */
-export function readingSwitch(o: { shown: 'plan' | 'openspec' | null; change: string | null; busy?: boolean; plan(): void; openspec(): void }, language: InterfaceLanguage) {
+export function readingSwitch(o: { shown: 'plan' | 'other' | null; change: string | null; busy?: boolean; plan(): void; other(): void }, language: InterfaceLanguage) {
   const t = READING_SWITCH[language];
   const box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), 'reading-switch');
-  box.setAttribute('role', 'group'); box.setAttribute('aria-label', t.label);
-  for (const [id, text, run] of [['plan', t.plan, o.plan], ['openspec', 'OpenSpec', o.openspec]] as const) {
-    const b = button(box, `reading-switch-${id}`, text, run, o.shown === id ? 'outline' : 'ghost').querySelector('button')!;
-    b.setAttribute('aria-pressed', String(o.shown === id));
-    if (id !== 'openspec') continue;
-    const name = o.change === null ? t.changes : t.change.replace('{name}', () => o.change!);
-    b.title = name; b.setAttribute('aria-label', name);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', o.change === null ? t.both : t.label);
+  for (const [id, shown, text, run] of [['plan', 'plan', t.plan, o.plan], [o.change === null ? 'tool-plans' : 'openspec', 'other', o.change === null ? t.plans : 'OpenSpec', o.other]] as const) {
+    const b = button(box, `reading-switch-${id}`, text, run, o.shown === shown ? 'outline' : 'ghost').querySelector('button')!;
+    b.setAttribute('aria-pressed', String(o.shown === shown));
+    if (shown !== 'other') continue;
+    if (o.change !== null) { const name = t.change.replace('{name}', () => o.change!); b.title = name; b.setAttribute('aria-label', name); }
     if (o.busy) b.setAttribute('aria-busy', 'true');
   }
   return box;
 }
 const READING_SWITCH = {
-  en: { label: 'Show the plan or OpenSpec', plan: 'Plan', change: 'OpenSpec change: {name}', changes: 'OpenSpec changes' },
-  ru: { label: 'Показать план или OpenSpec', plan: 'План', change: 'Изменение OpenSpec: {name}', changes: 'OpenSpec: изменения' },
-  'zh-CN': { label: '显示计划或 OpenSpec', plan: '计划', change: 'OpenSpec 变更：{name}', changes: 'OpenSpec 变更' },
-} satisfies Record<InterfaceLanguage, Record<'label' | 'plan' | 'change' | 'changes', string>>;
+  en: { label: 'Show the plan or OpenSpec', plan: 'Plan', change: 'OpenSpec change: {name}', both: 'Show the plan or the project’s plans', plans: projectPlansStrings.entry.en },
+  ru: { label: 'Показать план или OpenSpec', plan: 'План', change: 'Изменение OpenSpec: {name}', both: 'Показать план или планы проекта', plans: projectPlansStrings.entry.ru },
+  'zh-CN': { label: '显示计划或 OpenSpec', plan: '计划', change: 'OpenSpec 变更：{name}', both: '显示计划或项目计划', plans: projectPlansStrings.entry['zh-CN'] },
+} satisfies Record<InterfaceLanguage, Record<'label' | 'plan' | 'change' | 'both' | 'plans', string>>;
 
 /**
  * The plan chooser: the SDK select, its trigger showing the shown plan's title (the selected

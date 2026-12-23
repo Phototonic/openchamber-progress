@@ -1,8 +1,8 @@
 // Draws cards whose words and states were supplied, with their arrows, on the shared canvas: an OpenSpec change's artifacts
-// (openspec-map-view.ts) and a Beads epic's issues (beads-map-view.ts). Nothing here works out a state.
+// (openspec-map-view.ts), a Beads epic's issues (beads-map-view.ts) and the items of a plan kept in files (project-plans-file-view.ts). Nothing here works out a state.
 import { el, testid } from './components.ts';
 import { underCanvas, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
-import { COPY, SHORT_TEXT, type Mark } from './dependency-map-copy.ts';
+import { COPY, type Mark } from './dependency-map-copy.ts';
 import { arrowLayer, arrowPaths, icon, KEY_ORDER, mapKey, mark, PAD, SVG } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -17,6 +17,8 @@ export interface SuppliedMapCard {
   title: string;
   mark: Mark | 'unknown';
   word: string;
+  /** What the map's key calls this state: the owner's word, true of every card that has it. */
+  keyWord: string;
   /**
    * The line under the state: `named` is shown only when it fits, else `counted`; without `named` the line is `counted`, shortened
    * by the card. A `spare` line gives its place to a state that needs it. Null for a card without one.
@@ -64,7 +66,7 @@ export interface SuppliedSelection {
 export interface SuppliedMapModel {
   /** One map: the interaction state (pan, zoom, selection) is kept while this stays the same. */
   key: string;
-  kind: 'change' | 'beads';
+  kind: 'change' | 'beads' | 'files';
   language: InterfaceLanguage;
   frame: 'board' | 'rail';
   cards: SuppliedMapCard[];
@@ -101,6 +103,8 @@ export interface SuppliedMapInput {
   language: InterfaceLanguage;
   frame: 'board' | 'rail';
   coarse: boolean;
+  /** The canvas alone, to be measured: the cards come with the paint that follows in the same turn. */
+  outline?: boolean;
   /** The canvas once the owner attached it: the frame measures it. */
   onCanvas: (viewport: HTMLElement) => void;
 }
@@ -108,8 +112,9 @@ export interface SuppliedMapInput {
 /**
  * The same canvas, toolbar, keys, gestures, help and live region as a plan's map. Cards carry the owner's words as they
  * are; arrows run from every prerequisite, quiet once it is settled and dashed when it was skipped.
+ * Returns what shows another selection on this paint: the cards and arrows stay, and only their emphasis and the details change.
  */
-export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: SuppliedMapInput) {
+export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: SuppliedMapInput): () => void {
   const { uid, useRegion, sizeCanvas, mapToolbar, bindCanvas, mapWorld, bindCard, helpDisclosure, placePaint, whenAttached, restoreCanvas } = canvas;
   const v = input, b = v.interaction, model = v.model, layout = v.layout, copy = model.copy;
   const language = v.language, c = COPY[language];
@@ -117,15 +122,13 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const byId = new Map(model.cards.map(card => [card.id, card]));
   const edges = model.cards.flatMap(card => layout.positions.has(card.id)
     ? card.requires.filter(from => layout.positions.has(from)).map(from => [from, card.id] as const) : []);
-  // Selection emphasis: everything the selected card waits on, directly or through others, and everything waiting on it.
-  const selected = st.selected && byId.has(st.selected) ? st.selected : null;
+  const into = new Map<string, string[]>(), outOf = new Map<string, string[]>();
+  for (const [from, to] of edges) for (const [map, key, id] of [[into, to, from], [outOf, from, to]] as const) { const list = map.get(key); if (list) list.push(id); else map.set(key, [id]); }
   const reach = (start: string, next: (id: string) => readonly string[]) => {
     const seen = new Set<string>(), queue = [...next(start)];
-    for (let id = queue.shift(); id !== undefined; id = queue.shift()) if (!seen.has(id)) { seen.add(id); queue.push(...next(id)); }
+    for (const id of queue) if (!seen.has(id)) { seen.add(id); queue.push(...next(id)); }
     return seen;
   };
-  const upstream = selected ? reach(selected, id => edges.filter(([, to]) => to === id).map(([from]) => from)) : new Set<string>();
-  const downstream = selected ? reach(selected, id => edges.filter(([from]) => from === id).map(([, to]) => to)) : new Set<string>();
 
   const region = testid(el('article', 'ap-map'), 'map-region');
   useRegion(region);
@@ -134,7 +137,6 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   if (st.identity) region.dataset.mapIdentity = st.identity;
   Object.assign(region.dataset, { frame: v.frame, kind: model.kind, tasks: String(layout.order.length), edges: String(edges.length), interactive: '' });
   if (v.coarse) region.dataset.pointer = 'coarse';
-  if (selected) region.dataset.highlight = 'true';
   if (layout.compact) region.dataset.compact = '';
 
   const body = el('div', 'ap-map-body'), stage = el('div', 'ap-map-stage');
@@ -142,17 +144,18 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   viewport.setAttribute('role', 'region');
   viewport.setAttribute('aria-label', copy.map);
   const helpId = `${uid}-help`;
-  sizeCanvas(viewport, layout, v.frame, v.coarse);
+  // Project plans have no footer bar on the rail, so no place is kept for one.
+  sizeCanvas(viewport, layout, v.frame, v.coarse, false);
   viewport.dataset.interactive = '';
   viewport.setAttribute('aria-describedby', helpId);
   if (st.dragging !== null) viewport.dataset.dragging = '';
 
   const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
   const toolbar = mapToolbar({ fit: copy.fit, help });
-  // The words of each state shown, taken from its first card: the owner's own.
-  const words = new Map<Mark | 'unknown', string>();
-  for (const card of model.cards) if (!words.has(card.mark)) words.set(card.mark, card.mark === 'unknown' ? card.word : SHORT_TEXT[language][card.mark]);
-  toolbar.querySelector('.ap-map-key')!.replaceWith(mapKey(KEY_ORDER.flatMap(kind => words.has(kind) ? [[kind, words.get(kind)!] as const] : [])));
+  // The states shown, in the owner's words. One mark can stand for two of them.
+  const words = new Map<Mark | 'unknown', Set<string>>();
+  for (const card of model.cards) { const said = words.get(card.mark); if (said) said.add(card.keyWord); else words.set(card.mark, new Set([card.keyWord])); }
+  toolbar.querySelector('.ap-map-key')!.replaceWith(mapKey(KEY_ORDER.flatMap(kind => [...words.get(kind) ?? []].map(word => [kind, word] as const))));
   stage.append(toolbar);
   bindCanvas(viewport, null);
 
@@ -160,12 +163,9 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
   const world = mapWorld(width, height);
   const svg = arrowLayer(width, height, uid);
-  const arrowPath = arrowPaths(layout, edges);
-  const onPath: SVGPathElement[] = [];
-  const chainOf = (from: string, to: string) => !selected ? null
-    : (to === selected || upstream.has(to)) && upstream.has(from) ? 'upstream' as const
-    : (from === selected || downstream.has(from)) && downstream.has(to) ? 'downstream' as const : null;
-  for (const [from, to] of edges) {
+  const drawnEdges = v.outline ? [] : edges, arrowPath = arrowPaths(layout, drawnEdges);
+  const paths: SVGPathElement[] = [], nodes = new Map<string, HTMLButtonElement>();
+  for (const [from, to] of drawnEdges) {
     const prerequisite = byId.get(from)!;
     const tone = prerequisite.settled && !prerequisite.skipped ? 'quiet' : 'open';
     const path = document.createElementNS(SVG, 'path');
@@ -176,16 +176,12 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     if (style) path.dataset.arrowStyle = style;
     path.setAttribute('data-from', from); path.setAttribute('data-to', to);
     path.setAttribute('d', arrowPath(from, to));
-    const way = chainOf(from, to);
-    if (way) path.dataset.path = way;
-    path.setAttribute('marker-end', `url(#${uid}-arrow-${way ? 'path' : tone})`);
-    if (way) onPath.push(path); else svg.append(path);
+    paths.push(path);
   }
-  svg.append(...onPath);
+  svg.append(...paths);
   world.append(svg);
 
-  const roving = st.roving && layout.positions.has(st.roving) ? st.roving : layout.order[0] ?? null;
-  for (const id of layout.order) {
+  for (const id of v.outline ? [] : layout.order) {
     const card = byId.get(id), slot = layout.positions.get(id);
     if (!card || !slot) continue;
     const node = testid(el('button', 'ap-map-card'), `map-card-${id}`);
@@ -193,10 +189,6 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     Object.assign(node.dataset, { task: id, x: String(slot.x), y: String(slot.y), mark: card.mark, card: card.kind });
     if (card.outside) node.dataset.outside = '';
     if (card.wraps) node.dataset.wraps = '';
-    if (selected === id) node.setAttribute('aria-current', 'true');
-    const rel = selected ? upstream.has(id) ? 'upstream' : downstream.has(id) ? 'downstream' : null : null;
-    if (rel) node.dataset.related = rel;
-    node.tabIndex = id === roving ? 0 : -1;
     Object.assign(node.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
     const title = el('span', 'ap-map-card-title', card.title), foot = el('span', 'ap-map-card-status');
     title.title = card.title;
@@ -205,7 +197,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     // Ticks say how far an ordinary card is; a state that needs attention keeps its word.
     if (!ticked || !['done', 'working', 'pending', 'ready'].includes(card.mark)) foot.append(el('span', 'ap-map-card-word', card.word));
     if (ticked) foot.append(ticks(ticked));
-    node.append(mark(card.mark, ticked ? ticked.done / ticked.total : undefined), title, foot);
+    node.append(cardMark(card), title, foot);
     if (card.after && !layout.compact) {
       // The named prerequisite only when it fits this line (measured once attached); otherwise the count.
       node.dataset.after = '';
@@ -218,16 +210,44 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     // The name carries the full title, the status and every prerequisite still missing; the visible line may shorten them.
     node.setAttribute('aria-label', card.name);
     bindCard(node, id, card.name, () => { b.dispatch({ type: 'select', id }); });
-    world.append(node);
+    nodes.set(id, node); world.append(node);
   }
   const layer = el('div', 'ap-map-layer');
   layer.append(world); viewport.append(layer);
   stage.append(viewport);
   body.append(stage);
   if (model.legend) body.append(legend(model.legend));
-  const chosen = selected ? model.selection : undefined;
-  const under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, byId.get(selected!)!, v, uid) : model.selection && !model.strip ? hint(c.select) : null);
-  if (under) body.append(under);
+  let under: HTMLElement | null = null;
+  // Selection emphasis: everything the selected card waits on, directly or through others, and everything waiting on it.
+  const emphasise = () => {
+    const now = b.state(), selected = now.selected && byId.has(now.selected) ? now.selected : null;
+    const upstream = selected ? reach(selected, id => into.get(id) ?? []) : new Set<string>();
+    const downstream = selected ? reach(selected, id => outOf.get(id) ?? []) : new Set<string>();
+    const put = (node: Element, name: string, value: string | null) => { if (value === null) node.removeAttribute(name); else if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
+    put(region, 'data-highlight', selected && 'true');
+    const onPath: SVGPathElement[] = [];
+    for (const path of paths) {
+      const { from, to, tone } = path.dataset as Record<string, string>;
+      const way = !selected ? null
+        : (to === selected || upstream.has(to!)) && upstream.has(from!) ? 'upstream'
+        : (from === selected || downstream.has(from!)) && downstream.has(to!) ? 'downstream' : null;
+      put(path, 'data-path', way);
+      put(path, 'marker-end', `url(#${uid}-arrow-${way ? 'path' : tone})`);
+      if (way) onPath.push(path);
+    }
+    svg.append(...onPath); // drawn over the others
+    const roving = now.roving && layout.positions.has(now.roving) ? now.roving : layout.order[0] ?? null;
+    for (const [id, node] of nodes) {
+      put(node, 'aria-current', selected === id ? 'true' : null);
+      put(node, 'data-related', upstream.has(id) ? 'upstream' : downstream.has(id) ? 'downstream' : null);
+      node.tabIndex = id === roving ? 0 : -1;
+    }
+    const chosen = selected ? model.selection : undefined;
+    under?.remove();
+    under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, byId.get(selected!)!, v, uid) : model.selection && !model.strip ? hint(c.select) : null);
+    if (under) body.append(under);
+  };
+  emphasise();
   region.append(body);
 
   helpBody.append(el('p', 'ap-map-keys', c.keys));
@@ -235,13 +255,14 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   helpBody.append(testid(el('p', '', copy.arrows), 'map-arrow-key'));
   const description = el('p', 'ap-sr', copy.description); description.id = helpId; region.append(description);
 
-  const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values());
+  const placed = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values());
   whenAttached(viewport, () => {
     fitPrerequisites(world);
     fitReasons(world);
-    restoreCanvas(viewport, b, before);
+    restoreCanvas(viewport, b, placed);
     v.onCanvas(viewport);
   });
+  return () => { emphasise(); restoreCanvas(viewport, b, null); v.onCanvas(viewport); };
 }
 
 /** The row under the canvas before anything is selected, when the owner has no strip for it. */
@@ -270,10 +291,13 @@ function inspector(selection: SuppliedSelection, id: string, card: SuppliedMapCa
   close.setAttribute('aria-label', selection.close);
   close.title = selection.close;
   close.onclick = () => { v.interaction.dispatch({ type: 'clear' }); };
-  head.append(mark(card.mark), title, close);
+  head.append(cardMark(card), title, close);
   box.append(head, body);
   return box;
 }
+
+/** A card's mark, with the ticked part of its steps drawn round it: the same on the card and at the head of its details. */
+const cardMark = (card: SuppliedMapCard) => mark(card.mark, card.ticks?.total ? card.ticks.done / card.ticks.total : undefined);
 
 /** Steps ticked: a square for each up to eight, a bar beyond, and the count. The card's name says it in words. */
 function ticks({ done, total }: { done: number; total: number }) {

@@ -215,6 +215,15 @@ test('the plans that are listed first are those whose files changed last, not wh
   }
 });
 
+test('a GSD phase with more plans than are read still counts all of them, so it is not taken for done', async () => {
+  const most = PROJECT_PLAN_LIMITS.filesPerPlan / 2, id = (n: number) => `01-${String(n + 1).padStart(3, '0')}`, files: Record<string, string> = {};
+  // The two past the limit: one was not carried out, one has a summary that is not read.
+  for (let n = 0; n < most + 2; n++) { files[`.planning/phases/01-a/${id(n)}-PLAN.md`] = `# Plan ${n + 1}`; if (n !== most) files[`.planning/phases/01-a/${id(n)}-SUMMARY.md`] = 'done'; }
+  const dir = folder(files), listed = (await list(dir)).plans[0]!, phase = (await read(dir, listed.id))!;
+  for (const plan of [listed, phase]) assert.deepEqual([plan.counts, plan.complete], [{ total: most + 2, done: most, stopped: 0, unknown: 1 }, false]);
+  assert.equal(phase.items.length, most);
+});
+
 test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {
   const outside = folder({ 'tasks.md': '- [x] T001 secret\n', 'done.md': '---\nstatus: complete\n---\n', 'progress.md': '# secret\n' });
   const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/spec.md': '# Spec', '.planning/phases/01-a/01-01-PLAN.md': '<objective>\nBuild\n</objective>', '.slim/deepwork/tidy/notes.md': '# Notes' });

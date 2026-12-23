@@ -36,6 +36,8 @@ export interface DraftButton {
   id: string; label: string;
   /** Exactly what the host is given. */
   text: string;
+  /** The one main action of its view. */
+  main?: boolean;
   /** The id of a line that says more about this button. */
   describedBy?: string;
 }
@@ -68,13 +70,13 @@ export class DraftRow {
   /** `prefix` starts the test ids. */
   constructor(prefix: string) { this.prefix = prefix; }
 
-  /** The row for `key` (what the drafts are about) into `box`, followed by its result. A result of another key is dropped. */
-  render(box: HTMLElement, key: string, locale: InterfaceLanguage, calls: DraftCalls, actions: readonly DraftButton[]): void {
+  /** The row for `key` (what the drafts are about) into `box`, followed by its result, or with the result in `under`. A result of another key is dropped. */
+  render(box: HTMLElement, key: string, locale: InterfaceLanguage, calls: DraftCalls, actions: readonly DraftButton[], under: HTMLElement = box): void {
     const hint = el('span', 'ap-sr', say('draftHint', locale));
     hint.id = draftElementId('hint');
     const row = testid(el('div', 'ap-row ap-draft-row'), `${this.prefix}-row`), buttons: HTMLButtonElement[] = [];
     for (const action of actions) {
-      const b = button(row, action.id, action.label, () => this.activate(calls, key, locale, action.text), 'outline').querySelector('button');
+      const b = button(row, action.id, action.label, () => this.activate(calls, key, locale, action.text), action.main ? 'default' : 'outline').querySelector('button');
       if (!b) continue;
       b.setAttribute('aria-describedby', [hint.id, action.describedBy].filter(Boolean).join(' '));
       b.title = say('draftHint', locale);
@@ -83,7 +85,8 @@ export class DraftRow {
     const result = testid(el('div', 'ap-draft-result'), `${this.prefix}-result`), held = this.heldFor(key);
     this.paintResult(result, held, locale);
     box.classList.add('ap-drafts');
-    box.append(row, hint, result);
+    box.append(row, hint);
+    under.append(result);
     this.mounted = { key, locale, box, result, buttons };
     if (held?.outcome === 'pending') setBusy(this.mounted, true);
   }
