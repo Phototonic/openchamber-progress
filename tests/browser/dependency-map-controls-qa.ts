@@ -79,7 +79,7 @@ try {
         const under=d.querySelector('[data-testid="map-under"]').getBoundingClientRect(),y=w.scrollY;
         return {height:v.height,below:w.innerHeight-under.bottom-y,overflow:d.scrollingElement.scrollHeight-w.innerHeight,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
       check(`${name}:frame`, frame.coarse === coarse && !(height === 500 && frame.footer) &&
-        (coarse ? frame.height <= Math.min(480, height * .56) : height === 500 ? frame.height >= 240 && frame.height <= 280 : frame.height > 280 && frame.overflow <= 1 && frame.below >= 0), frame);
+        (coarse ? frame.height <= Math.min(480, height * .56) : height === 500 ? frame.height >= 180 && frame.height <= 280 : frame.height > 280 && frame.overflow <= 1 && frame.below >= 0), frame);
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
       const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);

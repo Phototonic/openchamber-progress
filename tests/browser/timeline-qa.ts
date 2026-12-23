@@ -63,6 +63,8 @@ try {
   };
   const timeline = () => wait(`!!at('timeline-plan')`);
   await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  // On a busy machine the address answers before the page has run its scripts.
+  await evaluate(`(async()=>{while(document.readyState!=='complete')await new Promise(r=>setTimeout(r,20))})()`);
   await evaluate(`const meta=document.createElement('meta');meta.name='viewport';meta.content='width=device-width, initial-scale=1';document.head.append(meta);qa.context('M');true`);
 
   // Board: the timeline first, then the updates; the strip of the map and History share one bounded read.
