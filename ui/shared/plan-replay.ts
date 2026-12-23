@@ -120,7 +120,7 @@ export class PlanReplay {
   /** Ends the replay without touching what is painted: the view is gone or about to go. */
   leave() {
     this.halt(); this.drawn?.input.camera.home(0); this.ended = this.telling = false; this.surface?.removeAttribute('data-past'); this.surface = null; this.homed = null;
-    this.at = null; this.drawn = null; this.shown = null; this.scope = null; this.selected = null;
+    this.at = null; this.drawn = null; this.shown = null; this.scope = null; this.selected = null; this.resized?.disconnect();
   }
   /** The frame is hidden: back to now, in place. */
   retire() { this.halt(); this.ended = this.telling = false; if (this.at) { this.at = null; this.apply(true); } }
@@ -357,9 +357,24 @@ export class PlanReplay {
     const box = d.scroller.getBoundingClientRect(), at = lane.getBoundingClientRect();
     if (at.top < box.top) d.scroller.scrollTop -= box.top - at.top; else if (at.bottom > box.bottom) d.scroller.scrollTop += at.bottom - box.bottom;
   }
+  /** Where the lanes scroll, whole ones fill the room: they are a little higher than they would be, and none is cut at the edge. */
+  private wholeLanes(d: Drawn) {
+    const box = d.scroller, lane = d.lanes.values().next().value; if (!lane) return;
+    box.style.removeProperty('--ap-lane-fit');
+    const room = box.getBoundingClientRect().height, height = lane.getBoundingClientRect().height;
+    if (room > 0 && height > 0 && box.scrollHeight > box.clientHeight + 1) box.style.setProperty('--ap-lane-fit', `${room / Math.max(1, Math.floor(room / height + .01))}px`);
+  }
+  /** The room for the lanes changes without a paint when the frame does. */
+  private readonly resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    const d = this.drawn; if (!d?.root.isConnected) return;
+    const { scrollTop, clientHeight, scrollHeight } = d.scroller, end = scrollTop + clientHeight >= scrollHeight - 2;
+    this.wholeLanes(d);
+    if (end) d.scroller.scrollTop = d.scroller.scrollHeight;
+  }) : null;
   /** The scale, the handle and the axis end where the bars do, also beside a scroll bar. */
   private fit() {
     const d = this.drawn; if (!d?.root.isConnected) return;
+    this.wholeLanes(d); this.resized?.disconnect(); this.resized?.observe(d.scroller);
     d.body.style.setProperty('--ap-bar', `${Math.max(0, d.scroller.offsetWidth - d.scroller.clientWidth)}px`);
     const moment = this.moment();
     this.mark(d, !!moment);
@@ -486,7 +501,7 @@ export const STRIP_CSS = `
 .ap-strip-now[hidden]{display:none}
 .ap-strip-now:hover{background:var(--oc-hover)}
 .ap-strip :is(button,.ap-strip-range):focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
-.ap-strip-body{--ap-lab:0px;--ap-bar:0px;--ap-at:1;--ap-strip-bg:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));--ap-tl-known:var(--ap-strip-bg);--ap-tl-hatch:repeating-linear-gradient(135deg,color-mix(in srgb,var(--oc-fg) 18%,var(--oc-bg)) 0 1px,var(--ap-strip-bg) 1px 5px);--ap-tl-stripe:repeating-linear-gradient(115deg,var(--oc-warning) 0 5px,color-mix(in srgb,var(--oc-warning) 45%,var(--oc-bg)) 5px 9px);position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.ap-strip-body{--ap-lab:0px;--ap-lane:18px;--ap-bar:0px;--ap-at:1;--ap-strip-bg:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));--ap-tl-known:var(--ap-strip-bg);--ap-tl-hatch:repeating-linear-gradient(135deg,color-mix(in srgb,var(--oc-fg) 18%,var(--oc-bg)) 0 1px,var(--ap-strip-bg) 1px 5px);--ap-tl-stripe:repeating-linear-gradient(115deg,var(--oc-warning) 0 5px,color-mix(in srgb,var(--oc-warning) 45%,var(--oc-bg)) 5px 9px);position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 /* The handle's rail runs over the lanes' time scale: half a handle wider on both sides, so its middle is the moment. */
 .ap-strip-range{--ap-thumb:14px;flex:none;appearance:none;-webkit-appearance:none;box-sizing:border-box;height:16px;margin:0 0 2px calc(var(--ap-lab) - var(--ap-thumb)/2);width:calc(100% - var(--ap-lab) - var(--ap-bar) + var(--ap-thumb));background:linear-gradient(color-mix(in srgb,var(--oc-fg) 22%,transparent) 0 0) center/calc(100% - var(--ap-thumb)) 2px no-repeat;border-radius:8px;cursor:ew-resize;touch-action:none}
 .ap-strip-range::-webkit-slider-runnable-track{height:16px;background:none}
@@ -497,8 +512,8 @@ export const STRIP_CSS = `
 .ap .ap-strip-range:focus-visible{outline:none}
 .ap-strip-range:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--oc-bg),0 0 0 4px var(--oc-focus)}
 .ap-strip-range:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--oc-bg),0 0 0 4px var(--oc-focus)}
-.ap-strip-lanes{flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column}
-.ap-strip-lane{flex:none;box-sizing:border-box;display:flex;align-items:center;width:100%;height:18px;margin:0;padding:0;border:0;border-radius:4px;background:none;font:inherit;font-size:11.5px;color:var(--oc-muted);text-align:start}
+.ap-strip-lanes{flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y mandatory;scrollbar-width:thin;display:flex;flex-direction:column}
+.ap-strip-lane{flex:none;box-sizing:border-box;display:flex;align-items:center;width:100%;height:var(--ap-lane-fit,var(--ap-lane));margin:0;padding:0;border:0;border-radius:4px;scroll-snap-align:start;background:none;font:inherit;font-size:11.5px;color:var(--oc-muted);text-align:start}
 button.ap-strip-lane{cursor:pointer}
 button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--oc-hover);color:var(--oc-fg)}
 .ap .ap-strip-lane:focus-visible{outline-offset:-2px}
@@ -508,7 +523,7 @@ button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--
 .ap-strip-track>[data-k="working"]{background:var(--oc-info)}
 .ap-strip-lane[data-state="done"] [data-k="working"],.ap-strip-track>[data-k="done"]{background:var(--oc-success)}
 .ap-strip-track>[data-k="blocked"]{background:var(--ap-tl-stripe)}
-.ap-strip-more{flex:none;align-self:flex-start;font:inherit;font-size:11.5px;color:var(--oc-muted);background:none;border:0;padding:4px 0;cursor:pointer}
+.ap-strip-more{box-sizing:border-box;height:var(--ap-lane-fit,var(--ap-lane));scroll-snap-align:start;flex:none;align-self:flex-start;font:inherit;font-size:11.5px;color:var(--oc-muted);background:none;border:0;padding:0;cursor:pointer}
 .ap-strip-more:hover{color:var(--oc-fg)}
 /* What comes after the moment stays visible behind a veil that ends exactly at the line. */
 .ap-strip-veil,.ap-strip-line{display:none;position:absolute;pointer-events:none;top:18px;bottom:18px;left:calc(var(--ap-lab) + (100% - var(--ap-lab) - var(--ap-bar))*var(--ap-at))}
@@ -529,8 +544,8 @@ button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--
   .ap-strip-now{grid-column:3}
 }
 @container ap-strip (max-width:300px){.ap-strip-mid{display:none}}
-@container ap-strip (min-width:520px){.ap-strip-body{--ap-lab:clamp(130px,26%,210px)}.ap-strip-name{display:block}.ap-strip-lane{height:22px}}
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-strip{--ap-coarse:1}html:not([data-device-pointer="fine"]) .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}html:not([data-device-pointer="fine"]) .ap-strip-lane{height:28px}html:not([data-device-pointer="fine"]) .ap-strip-now{min-height:30px}html:not([data-device-pointer="fine"]) .ap-strip-play,html:not([data-device-pointer="fine"]) .ap-strip-now{position:relative}html:not([data-device-pointer="fine"]) :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px -4px}}
+@container ap-strip (min-width:520px){.ap-strip-body{--ap-lab:clamp(130px,26%,210px);--ap-lane:22px}.ap-strip-name{display:block}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-strip{--ap-coarse:1}html:not([data-device-pointer="fine"]) .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}html:not([data-device-pointer="fine"]) .ap-strip-body{--ap-lane:28px}html:not([data-device-pointer="fine"]) .ap-strip-now{min-height:30px}html:not([data-device-pointer="fine"]) .ap-strip-play,html:not([data-device-pointer="fine"]) .ap-strip-now{position:relative}html:not([data-device-pointer="fine"]) :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px -4px}}
 @media(prefers-reduced-motion:reduce){.ap-strip *{transition:none!important}}
 @media(forced-colors:active){
   .ap-strip-body{--ap-tl-known:Canvas;--ap-tl-hatch:repeating-linear-gradient(135deg,CanvasText 0 1px,Canvas 1px 6px);--ap-tl-stripe:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}

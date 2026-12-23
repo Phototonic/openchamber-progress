@@ -69,7 +69,7 @@ A row is a button that shows [the map as that report had it](#replay), at its fi
 
 ### Replay
 
-Under the plan's map, `plan-replay.ts` draws the timeline as a strip: one lane per task, in order of first stretch, on the timeline's own scale. A lane selects its task on the map and scrolls into view when its task is selected.
+Under the plan's map, `plan-replay.ts` draws the timeline as a strip: one lane per task, in order of first stretch, on the timeline's own scale. Only whole lanes are shown: where they scroll, they are a little higher, so that they fill the room. A lane selects its task on the map and scrolls into view when its task is selected.
 
 - **Winding back.** A labelled slider over the lanes shows the plan as the last report at or before that point had it: map, count, bar and lanes follow together. The strip says which moment is shown and its place in the order, and dims what came later. **Back to now**, for a closed plan **Back to the end**, returns, as does the slider's right end.
 - **Play** (`replay-pace.ts`) from now winds back to the first report in under a second and goes on from there; from an earlier moment it goes on from the handle. Every report that changed something visible gets at least half a second, the last one a full second before the plan is back at now. Reports that changed nothing are passed while the handle moves. The whole takes about 6 to 20 seconds by the number of changes. Where there are more than that gives each its half second, the changes that lie closest together are shown as one, none is left out, and the words name one task and count the others. The handle moves evenly from change to change and never back, so it is always at a true place on the scale. At the end the button says **Play again**. Only reported states are drawn, each from its report on; nothing is filled in between them. A task the plan did not have yet is faded.
@@ -82,7 +82,7 @@ Under the plan's map, `plan-replay.ts` draws the timeline as a strip: one lane p
 - **Reduced motion.** Nothing plays by itself: the button becomes **Next update** and goes one change on.
 - **New reports** do not move the reader: they stay at the report they wound back to while the scale grows. Another plan, view or panel, and a hidden frame, end the replay and its timers. It is never stored.
 - It waits until the state of every task is known: the timeline leaves out tasks that never changed, and their state comes from complete detail at the same revision.
-- **No strip**, and the room for the map, when there is nothing to draw: an older service, fewer than two readable reports, no task in progress or blocked, or a failed first read. The failure and its **Try again** are in History.
+- **No strip**, and the room for the map, when there is nothing to draw: an older service, fewer than two readable reports, no task in progress or blocked, or a failed first read. The failure and its **Try again** are in History. A [low row](map.md#opening-view-and-canvas) then says what is under way and what can start.
 
 
 ## Change digests
