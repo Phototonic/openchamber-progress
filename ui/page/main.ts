@@ -1041,7 +1041,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   const runRequest = planRunRequest(vc, plan);
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
   const runs = planRuns(vc, plan, census);
-  if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
+  if (surface(detail, vc, plan)) { if (shell.ownsPlanActions(vc)) detail.append(cleanupBlock(vc, plan)); return; }
   const { workflows } = vc;
   planPane(detail, vc, plan, {
     view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),

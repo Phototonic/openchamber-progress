@@ -10,6 +10,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 - **Plan | OpenSpec** ends the state line when the plan [follows an OpenSpec change](openspec.md#from-a-plan).
 - **From plan: …** is the last item (see [below](#from-plan)).
 - The header keeps its height while detail loads; a failed read releases the reserved line.
+- **Under a panel with its own subject** (OpenSpec changes, Beads issues, Setup, Troubleshooting; on the rail and the board) only the title, muted, the chooser, More and **Plan | OpenSpec** are left. State word, count, bar, chips, meta line, turn note and a closed plan's Archive and Delete are absent: two scores of different things would stand over each other, and two actions named Archive. The panel's name is the main heading. An open delete confirmation stays. Leaving the panel brings all of it back. Sessions is about the plan, so there the header stays whole.
 
 ## From plan
 

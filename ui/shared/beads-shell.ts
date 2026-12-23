@@ -90,10 +90,6 @@ export interface BeadsViewModule {
 
 export const BEADS_CSS = `
 .ap-beads{display:flex;flex-direction:column;gap:12px;min-width:0}
-/* Back and the heading share a line: an epic's own heading follows. */
-.ap-surface-panel[data-beads]{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:6px}
-.ap-surface-panel[data-beads]>.ap-beads{grid-column:1/-1;margin-top:4px}
-.ap-surface-panel[data-beads]>.ap-h{margin:0}
 .ap-board.ap-beads-board>.ap-plan-list.ap-beads-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 .ap-board.ap-beads-board .ap-beads-empty{min-height:8rem}
 .ap-beads .ap-surface-view-switch{width:100%}

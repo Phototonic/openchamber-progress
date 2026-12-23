@@ -1060,6 +1060,28 @@ test('a plan that follows a change opens that change, and the panel comes only o
   assert.equal(sought.still(), false);
 });
 
+test('under Setup, Troubleshooting, OpenSpec changes and Beads issues only the plan\'s title, its menu and the switch are left', () => {
+  const f = railFixture(), plan = (root: any) => ['state-word', 'counts', 'plan-progress', 'plan-status-line'].filter(id => root.hook(id));
+  same(plan(f.paint().root), ['state-word', 'counts', 'plan-progress', 'plan-status-line']);
+  for (const kind of ['setup', 'troubleshooting', 'openspec']) {
+    f.paint().menu.onSelect(kind);
+    const { root } = f.paint();
+    assert.equal(f.shell.activePanel, kind);
+    same(plan(root), [], `${kind}: one reading at a time`);
+    assert.equal(root.hook('surface-header')!.querySelector('.ap-meta'), null);
+    same(['plan', 'openspec'].map(id => segment(root, id).getAttribute('aria-pressed')), kind === 'openspec' ? ['false', 'true'] : ['false', 'false'], `${kind}: the switch does not call the plan shown`);
+    segment(root, 'plan').click();
+    assert.equal(f.shell.activePanel, null, `${kind}: Plan leads back`);
+    same(plan(f.paint().root).length, 4, 'the plan says its state again');
+  }
+  f.paint().menu.onSelect('sessions');
+  same(plan(f.paint().root).length, 4, 'Sessions is the plan\'s own');
+  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: null } }), true);
+  f.paint().menu.onSelect('openspec');
+  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: null } }), false, 'no Archive of the plan under a change');
+  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: { key: 'x' } } }), true, 'an open question stays');
+});
+
 test('the board offers the switch only for a plan that follows a change, and Hide takes it away everywhere', () => {
   const board = railFixture({ board: true });
   assert.equal(switchOf(board.paint().root), null);

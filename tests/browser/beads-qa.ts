@@ -112,11 +112,13 @@ async function flow() {
     for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(80); }
     assert.equal((await page.requests()).length, sent, `${page.phase}: no polling`);
 
-    // Leaving, and the other reading.
+    // Leaving, and the other reading. Until then the plan's state and progress do not stand over the epic's.
     await page.openEpic(EPIC);
+    for (const id of ['state-word', 'plan-progress']) assert.equal(await page.present(hook(id)), false, `${page.phase}: ${id} does not stand over the epic`);
     const back = at.placement === 'rail' ? 'surface-panel-back' : 'beads-back';
     await page.click(`${hook(back)} button`, `!d.querySelector('[data-testid^="beads-"]')`);
     assert.equal((await page.focused()).id, trigger, `${page.phase}: Back returns to the menu`);
+    if (at.placement === 'rail') assert.equal(await page.present(hook('state-word')), true, `${page.phase}: the plan says its state again`);
     done('epics, List, Refresh, replaced data, no polling');
   }
 
