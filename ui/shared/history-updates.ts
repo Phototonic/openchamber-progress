@@ -31,7 +31,7 @@ const COPY: Record<InterfaceLanguage, typeof EN> = {
     closed: 'План закрыт: {state}', reopened: 'План открыт снова', start: 'План начат', all: 'Все обновления и подробности',
   },
   'zh-CN': {
-    title: '变更内容', show: '在地图上显示当时的状态', more: n => `再显示 ${n} 条较早的`, none: '这些报告中没有任务变更。',
+    title: '变更内容', show: '在依赖图上显示当时的状态', more: n => `再显示 ${n} 条较早的`, none: '这些报告中没有任务变更。',
     started: ['计划开始，共 {n} 个任务', '', '计划开始，共 {n} 个任务'], added: ['新增 {n} 个任务', '', '新增 {n} 个任务'],
     removed: ['移除 {n} 个任务', '', '移除 {n} 个任务'], others: ['另有 {n} 个', '', '另有 {n} 个'],
     closed: '计划已关闭：{state}', reopened: '计划已重新打开', start: '计划开始', all: '全部更新和详情',

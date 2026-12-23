@@ -11,7 +11,7 @@ import { loadingBlock } from './notices.ts';
 import { surfaceViewSwitch } from './plan-header.ts';
 import { TOOL_NAMES } from './planning-tools.ts';
 import { icon, statusMark } from './primitives.ts';
-import { colon, listOf, psay, readFailureText, sentences } from './project-plans-copy.ts';
+import { colon, listOf, nameList, psay, readFailureText, sentences } from './project-plans-copy.ts';
 import { itemDraft, planDraft, type PlanDraft } from './project-plans-draft.ts';
 import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
 import { cleanName, documentName, fullName, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
@@ -69,7 +69,7 @@ function about(slot: FilePlanSlot, plan: FilePlan): HTMLElement {
     [psay('factDependsOn', locale), r.dependsOn && cleanName(r.dependsOn, 1024)],
     [psay('factVerification', locale), verified],
     [psay('factWork', locale, { tool }), recorded || null],
-    [psay('factSessions', locale, { tool }), r.sessions.length ? listOf(r.sessions.map(id => cleanName(id)), locale) : null],
+    [psay('factSessions', locale, { tool }), r.sessions.length ? nameList(r.sessions.map(id => cleanName(id)), locale) : null],
     [psay('factOpenspec', locale), change === null ? null : go ? linkButton('tool-plan-openspec-open', change, go) : change],
   ]);
 }
@@ -121,7 +121,7 @@ function itemDetails(item: ProjectPlanItem, slot: FilePlanSlot, jump: (key: stri
   ];
   box.append(...parts.filter((part): part is HTMLElement => part !== null));
   if (item.waitText !== null) box.append(testid(el('p', '', psay('waitsAsWritten', locale, { text: cleanName(item.waitText) })), 'tool-item-wait-text'));
-  if (item.unresolved.length) box.append(testid(el('p', '', psay('unresolved', locale, { list: listOf(item.unresolved.map(id => cleanName(id)), locale) })), 'tool-item-unresolved'));
+  if (item.unresolved.length) box.append(testid(el('p', '', psay('unresolved', locale, { list: nameList(item.unresolved.map(id => cleanName(id)), locale) })), 'tool-item-unresolved'));
   if (item.steps.length || item.stepsTotal > 0) {
     const part = testid(el('div', 'ap-tp-links'), 'tool-item-steps');
     part.append(el('h4', 'ap-tp-links-h', item.stepsTotal ? `${psay('sectionSteps', locale)} · ${stepsTracked(item) ? `${item.stepsDone}/` : ''}${item.stepsTotal}` : psay('sectionSteps', locale)),

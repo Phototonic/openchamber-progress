@@ -58,9 +58,9 @@ export const MARK_TEXT: Record<InterfaceLanguage, Record<Mark, string>> = { en: 
 } };
 /** The words with room on a card. The accessible name and the details say the whole ones above. */
 export const SHORT_TEXT: Record<InterfaceLanguage, Record<Mark, string> & { needsYou: string; waits: (n: string) => string }> = {
-  en: { ...MARK_TEXT.en, waiting: 'Waiting', 'waiting-skipped': 'Skipped before it', needsYou: 'Needs you', waits: n => `Waits for ${n}` },
+  en: { ...MARK_TEXT.en, waiting: 'Waiting', 'waiting-skipped': 'Waits on skipped', needsYou: 'Needs you', waits: n => `Waits for ${n}` },
   ru: { ...MARK_TEXT.ru, blocked: 'Блокировка', waiting: 'Ждёт', 'waiting-skipped': 'Ждёт пропущенную', needsYou: 'Ждёт вас', waits: n => `Ждёт: ${n}` },
-  'zh-CN': { ...MARK_TEXT['zh-CN'], waiting: '等待中', 'waiting-skipped': '前置已跳过', needsYou: '需要你', waits: n => `等 ${n} 项` },
+  'zh-CN': { ...MARK_TEXT['zh-CN'], waiting: '等待中', 'waiting-skipped': '前置已跳过', needsYou: '需要你', waits: n => `等待 ${n} 项` },
 };
 export const EN = {
   under: 'under 1%', viewList: 'View as list', retry: 'Try again', heading: 'Dependency map',

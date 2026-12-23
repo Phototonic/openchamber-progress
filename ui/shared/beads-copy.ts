@@ -22,7 +22,7 @@ export const beadsStrings = {
   // An opened epic
   rootGone: t('This epic is no longer in Beads. It was removed or its id was changed.', 'Этого эпика больше нет в Beads: его удалили или сменили его идентификатор.', 'Beads 中已没有此史诗：它已被删除，或其 ID 已更改。'),
   replaced: t('The Beads data of this project was replaced, so the list was read again.', 'Данные Beads этого проекта заменены, поэтому список прочитан заново.', '此项目的 Beads 数据已被替换，因此已重新读取列表。'),
-  selectedGone: t('The issue you had open is no longer in this epic.', 'Открытой вами задачи больше нет в этом эпике.', '您打开的事项已不在此史诗中。'),
+  selectedGone: t('The issue you had open is no longer in this epic.', 'Открытой вами задачи больше нет в этом эпике.', '你打开的事项已不在此史诗中。'),
   // Sections of List
   groupReady: t('Ready', 'Готово к работе', '可以开始'),
   groupProgress: t('In progress', 'В работе', '进行中'),
@@ -250,7 +250,7 @@ const TEXT = {
   notCreated: t('Beads is not set up in this copy of the project yet. Set it up with bd, then refresh.', 'В этой копии проекта Beads ещё не настроен. Настройте его командой bd и обновите.', '此项目副本尚未设置 Beads。请用 bd 完成设置后刷新。'),
   unusable: t('This project’s Beads data could not be read.', 'Не удалось прочитать данные Beads этого проекта.', '无法读取此项目的 Beads 数据。'),
   copy: t('Beads could not be prepared for reading. Check free disk space, then refresh.', 'Не удалось подготовить данные Beads к чтению. Проверьте свободное место на диске и обновите.', '无法准备读取 Beads。请检查可用磁盘空间后刷新。'),
-  migrate: t('This project’s Beads data was made by another bd version. Bring it up to date with your own bd, then refresh.', 'Данные Beads этого проекта созданы другой версией bd. Обновите их своим bd и прочитайте снова.', '此项目的 Beads 数据由其他版本的 bd 创建。请先用您的 bd 更新数据，然后刷新。'),
+  migrate: t('This project’s Beads data was made by another bd version. Bring it up to date with your own bd, then refresh.', 'Данные Beads этого проекта созданы другой версией bd. Обновите их своим bd и прочитайте снова.', '此项目的 Beads 数据由其他版本的 bd 创建。请先用你的 bd 更新数据，然后刷新。'),
   answer: t('bd did not give a usable answer. Refresh to try again.', 'bd не дал пригодного ответа. Обновите, чтобы повторить.', 'bd 未给出可用的结果。请刷新重试。'),
   slow: t('Reading Beads took too long. Refresh to try again.', 'Чтение Beads заняло слишком много времени. Обновите, чтобы повторить.', '读取 Beads 用时过长。请刷新重试。'),
   tooManyIssues: t('This project has more than {n} Beads issues, too many to show here.', 'В этом проекте больше {n} задач Beads: слишком много, чтобы показать их здесь.', '此项目的 Beads 事项超过 {n} 个，无法在此显示。'),

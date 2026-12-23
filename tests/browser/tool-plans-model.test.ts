@@ -10,7 +10,7 @@ import { loadUi } from './ui-modules.ts';
 const LANGUAGES = ['en', 'ru', 'zh-CN'] as const;
 const { internalsOf } = loadUi('ui/shared/project-plans-shell.ts');
 const model = internalsOf('ui/shared/project-plans-model.ts'), drafts = internalsOf('ui/shared/project-plans-draft.ts');
-const { projectPlansStrings, psay } = internalsOf('ui/shared/project-plans-copy.ts'), { filePlanMap } = internalsOf('ui/shared/project-plans-file-view.ts');
+const { nameList, projectPlansStrings, psay } = internalsOf('ui/shared/project-plans-copy.ts'), { filePlanMap } = internalsOf('ui/shared/project-plans-file-view.ts');
 const { TOOL_NAMES, TOOLS_BY_NAME } = internalsOf('ui/shared/planning-tools.ts');
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const planOf = (title: string) => samplePlans().find(plan => plan.title === title)!;
@@ -68,6 +68,10 @@ test('an item waits only for named prerequisites that are not done, and nothing 
   assert.equal(line([A(), item('T3', 'Third', { wave: 2, group: null, parallel: true, story: 'US1', unresolved: ['T9'], waitText: 'the first one' })], 1), null);
   const many = Array.from({ length: 7 }, (_, n) => item(`N${n}`, `Item ${n}`));
   assert.equal(line([...many, item('Z', 'Last', { waits: many.map(at => at.key) })], 7), 'Waits for N0, N1, N2, N3 and 3 more');
+  // Chinese has a mark of its own between names; clauses keep the comma.
+  const both = model.filePlan(filePlanOf('speckit', FOLDER, 'P', [A(), B(), item('T3', 'Third', { waits: ['T1', 'T2'] })]));
+  assert.equal(model.waitsLine(both.reading.items[2], both, 'zh-CN'), psay('waitsFor', 'zh-CN', { list: 'T1、T2' }));
+  assert.equal(nameList(['a', 'b'], 'ru'), 'a, b');
 });
 
 test('steps without a checkbox are counted, and steps left out of a large reply still count', () => {

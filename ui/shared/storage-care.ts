@@ -116,7 +116,7 @@ const ZH: Copy = {
   needed: size => `需要约 ${size} 的可用空间，系统临时文件夹也是如此。`,
   unknown: '无法确定结果。数据库要么保持原样，要么已完成压缩；历史记录均已保留。',
   backups: '清理备份',
-  backupsNote: '在首次归档或删除计划之前创建，其中可能仍包含您已删除的计划。',
+  backupsNote: '在首次归档或删除计划之前创建，其中可能仍包含你已删除的计划。',
   backup: (date, size) => `${date}，${size}`,
   remove: '移除',
   removeNamed: backup => `移除备份：${backup}`,

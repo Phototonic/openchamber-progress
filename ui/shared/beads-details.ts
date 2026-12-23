@@ -5,7 +5,7 @@ import { builtInStatus, markOfNode, nameOf, type BeadsNode, type BeadsTree } fro
 import { bsay, dateText, pathText, stateWord, throughText, unknownText, waitText, type BeadsKey } from './beads-copy.ts';
 import { el, testid } from './components.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { listOf } from './project-plans-copy.ts';
+import { nameList } from './project-plans-copy.ts';
 import { factList, linkSection, type LinkLine } from './project-plans-parts.ts';
 
 interface Line { id: string | null; text: string; notes: (string | null)[] }
@@ -66,7 +66,7 @@ export function issueDetails(node: BeadsNode, tree: BeadsTree, locale: Interface
     fact('factDeferred', issue.deferUntil && !waits.some(wait => wait.kind === 'deferred') ? dateText(issue.deferUntil, locale) : null);
     fact('factPriority', `P${issue.priority}`);
     fact('factType', issue.type.text);
-    fact('factLabels', issue.labels.length ? listOf([...issue.labels.map(label => label.text), ...(more ? [bsay('andMore', locale, { n: more })] : [])], locale) : null);
+    fact('factLabels', issue.labels.length ? nameList([...issue.labels.map(label => label.text), ...(more ? [bsay('andMore', locale, { n: more })] : [])], locale) : null);
   }
   fact('factId', beadsIdLabel(node.id).text);
   box.append(factList(facts));
