@@ -16,7 +16,7 @@ export function timelineFixture(now = Date.now()) {
     mock.timers.enable({ apis: ['Date'], now: now - minutes * MINUTE });
     try { store.apply({ plan, rev, oid: `report-${rev}`, ...request } as Parameters<typeof store.apply>[0], by, undefined, linked); rev++; } finally { mock.timers.reset(); }
   };
-  const change = (minutes: number, ...changes: { id: string; status: string; blocker?: { reason: string } }[]) => report(minutes, { op: 'change', changes });
+  const change = (minutes: number, ...changes: { id: string; status: string; blocker?: { reason?: string; category?: string } }[]) => report(minutes, { op: 'change', changes });
   /** A run of `session`, from `start` to `end` minutes before now; `end` null leaves it without an end. */
   let runs = 0;
   const run = (session: Actor, start: number, end: number | null, description: string, state: 'succeeded' | 'failed' = 'succeeded') => {

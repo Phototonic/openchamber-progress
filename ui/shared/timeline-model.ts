@@ -43,7 +43,7 @@ export function parseTimelinePage(body: string, r: TimelineRequest): TimelinePag
     ids.add(task.id);
     let last = r.from + 1;
     for (const span of task.spans) {
-      check(Array.isArray(span) && (span.length === 4 || span.length === 5 && typeof span[4] === 'string'));
+      check(Array.isArray(span) && (span.length === 4 || span.length === 5 && typeof span[4] === 'string' || span.length === 6 && textOrNull(span[4], Infinity) && span[5] === true && span[2] === 'blocked'));
       check(int(span[0], oldest) && int(span[1], span[0]) && span[1] < last && STATUSES.includes(span[2]) && (span[3] === null || identifier(span[3])));
       last = span[0];
     }
@@ -290,6 +290,17 @@ export interface TimelineMoments {
   reports: readonly { revision: number; at: number; lifecycle: TimelineReport['lifecycle']; user: boolean }[];
   /** The states one report gave. A task it did not hold is absent. */
   states(index: number): ReadonlyMap<string, Status>;
+  /** What else that report proves about one task. */
+  task(index: number, id: string): MomentTask;
+}
+/** Everything is null or false where the reports do not say it. */
+export interface MomentTask {
+  /** It was blocked on the person. */
+  asks: boolean;
+  /** The session it was assigned to. */
+  session: string | null;
+  /** In progress since, or, once done, how long the attempt took with its waits: the rules of the present times (service/task-timing.ts, service/reported-durations.ts). */
+  ms: number | null;
 }
 
 /**
@@ -299,8 +310,16 @@ export interface TimelineMoments {
 export function timelineMoments(d: TimelineData, steady: ReadonlyMap<string, Status>): TimelineMoments {
   const reports = [...d.reports].reverse().map(r => ({ revision: r.revision, at: Date.parse(r.reportedAt), lifecycle: r.lifecycle, user: r.user === true }));
   let last: { index: number; map: ReadonlyMap<string, Status> } | null = null;
+  const spanAt = (id: string, index: number) => { const revision = reports[index]?.revision; return d.tasks.get(id)?.spans.find(s => s[0] <= revision && revision <= s[1]) ?? null; };
+  const times = new Map<string, (number | null)[]>();
   return {
     reports,
+    task(index, id) {
+      const span = spanAt(id, index);
+      let ms = times.get(id);
+      if (!ms) times.set(id, ms = provenTimes(reports, i => spanAt(id, i)?.[2]));
+      return { asks: span?.[5] === true, session: span?.[3] ?? null, ms: ms[index] ?? null };
+    },
     states(index) {
       if (last?.index === index) return last.map;
       const revision = reports[index]?.revision, map = new Map(steady);
@@ -314,8 +333,24 @@ export function timelineMoments(d: TimelineData, steady: ReadonlyMap<string, Sta
   };
 }
 
+/** One task's time in each report, or null where the reports up to it do not prove one: a missing revision may hold an earlier start. */
+function provenTimes(reports: TimelineMoments['reports'], statusOf: (index: number) => Status | undefined): (number | null)[] {
+  /** `known`: every report of this attempt was read. `start`: its first one in progress. `since`: the unbroken stretch in progress. */
+  let known = false, start: number | null = null, since: number | null = null, took: number | null = null, before: Status | undefined;
+  return reports.map((r, i) => {
+    const status = statusOf(i), active = r.lifecycle === 'active', follows = i > 0 && reports[i - 1].revision === r.revision - 1;
+    if (!follows) { known = r.revision === 1; start = since = null; before = undefined; }
+    if (status === 'working') { if (before !== 'working') since = known || follows ? r.at : null; start ??= r.at; } else since = null;
+    if (status === 'done' && before !== 'done') took = known && start !== null && r.at > start ? r.at - start : null;
+    // What ends an attempt also begins the next one's known history.
+    if (!active || status === undefined || status === 'done' || status === 'skipped') { known = true; start = null; }
+    before = active || status === 'done' ? status : undefined;
+    return status === 'done' ? took : active && since !== null ? r.at - since : null;
+  });
+}
+
 /** One task's change in one report. `before` null: the plan did not hold the task before. */
-export interface TimelineChange { id: string; status: Status; before: Status | null }
+export interface TimelineChange { id: string; status: Status; before: Status | null; /** Blocked on the person. */ asks: boolean }
 /** What one report changed, for the updates of History. A report that changed nothing here has no entry. */
 export interface TimelineUpdate {
   revision: number; at: number; changes: TimelineChange[]; added: number; removed: number;
@@ -339,7 +374,7 @@ export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
         const previous = before.get(id) ?? null;
         if (previous === status) continue;
         if (previous === null && !initial) update.added++;
-        if (previous !== null || status !== 'pending') update.changes.push({ id, status, before: previous });
+        if (previous !== null || status !== 'pending') update.changes.push({ id, status, before: previous, asks: status === 'blocked' && m.task(i, id).asks });
       }
       for (const id of before.keys()) if (!now.has(id)) update.removed++;
       update.changes.sort((a, b) => RANK[a.status] - RANK[b.status]);

@@ -116,7 +116,9 @@ test('a reply is refused whole when it is not the one asked for or is out of ord
     { oldest: 2 }, { next: 3 }, { next: 1 }, { reports: [...page.reports].reverse() }, { reports: [{ ...page.reports[0], reportedAt: 'soon' }] },
     { tasks: [page.tasks[0], page.tasks[0]] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'paused', null]] }] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 2, 'done', null], [2, 3, 'done', null]] }] },
     { runs: { revision: 1, partial: false, rows: [{ ...run('r', null, 0, 1), state: 'sleeping' }] } },
+    ...[[1, 3, 'working', null, null, true], [1, 3, 'blocked', null, null], [1, 3, 'blocked', null, null, false], [1, 3, 'blocked', null, 'Which one?', true, 1]].map(span => ({ tasks: [{ id: 'a', title: 'A', spans: [span] }] })),
   ]) assert.throws(() => parseTimelinePage(JSON.stringify({ ...page, ...bad }), r), { name: 'ContractError' }, JSON.stringify(bad));
+  for (const reason of [null, 'Which one?']) { const asks = { ...page, tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'blocked', null, reason, true]] }] }; assert.deepEqual(parseTimelinePage(JSON.stringify(asks), r), asks); }
 });
 
 test('a task a reply left out keeps the state both replies agree on when they are joined', () => {
@@ -147,7 +149,7 @@ test('updates name what each report changed, and claim nothing about reports the
   const all = timelineUpdates(timelineMoments(data([0, 10, 20, 30], spans, { closed: [4] }), new Map()));
   assert.deepEqual(all.map(u => u.revision), [4, 3, 2, 1], 'newest first');
   assert.equal(all[0].closed, 'finished'); assert.deepEqual(all[0].changes, []);
-  assert.deepEqual(all[1].changes, [{ id: 'a', status: 'done', before: 'working' }, { id: 'b', status: 'blocked', before: null }]);
+  assert.deepEqual(all[1].changes, [{ id: 'a', status: 'done', before: 'working', asks: false }, { id: 'b', status: 'blocked', before: null, asks: false }]);
   assert.deepEqual([all[1].added, all[1].removed], [1, 1]);
   assert.equal(all[3].started, 2); assert.deepEqual(all[3].changes, [], 'a task that starts pending is no change');
   // The same plan read from revision 2 on: how revision 2 came to be is not known.
@@ -162,4 +164,17 @@ test('a row says when its task became done only while nothing later changed that
   const done = (id: string) => { const row = v.rows.find(r => r.id === id); return row && row.done !== null ? (row.done - START) / MIN : null; };
   assert.equal(done('a'), 10); assert.equal(done('again'), null);
   assert.equal(done('always'), null, 'done in every report shown: when is not known');
+});
+
+test('a moment says for whom a task waited and its time only where the reports prove them', () => {
+  const minutes = (d: TimelineData, id = 'a') => { const m = timelineMoments(d, new Map()); return m.reports.map((_, i) => { const { ms } = m.task(i, id); return ms === null ? null : ms / MIN; }); };
+  const story: Tasks = { a: [[6, 6, 'done', 's2'], [5, 5, 'working', 's2'], [4, 4, 'blocked', 's1', null, true], [2, 3, 'working', 's1'], [1, 1, 'pending', null]] };
+  const d = data([0, 10, 15, 20, 30, 42], story), m = timelineMoments(d, new Map());
+  assert.deepEqual(m.reports.map((_, i) => [m.task(i, 'a').asks, m.task(i, 'a').session]), [[false, null], [false, 's1'], [false, 's1'], [true, 's1'], [false, 's2'], [false, 's2']]);
+  assert.deepEqual(minutes(d), [null, 0, 5, null, 0, 32], 'in progress without a break; done with its waits, like the present times');
+  // Read from revision 3 on: since when it was in progress, and how long it all took, is not known.
+  assert.deepEqual(minutes(data([null, null, 15, 20, 30, 42], { a: story.a.slice(0, 3).concat([[3, 3, 'working', 's1']]) }, { oldest: 3 })), [null, null, 0, null]);
+  assert.deepEqual(minutes(data([0, 10, null, 30, 40], { a: [[5, 5, 'done', null], [4, 4, 'working', null], [1, 2, 'working', null]] })), [0, 10, null, null], 'a revision that is missing may hold an earlier start');
+  assert.deepEqual(minutes(data([0, 10, 20, 30], { a: [[4, 4, 'done', null], [3, 3, 'working', null], [2, 2, 'done', null], [1, 1, 'working', null]] })), [0, 10, 0, 10], 'a second attempt has its own time');
+  assert.deepEqual(minutes(data([null, 10, 20], { a: [[2, 3, 'done', null]] }, { oldest: 2 })), [null, null]);
 });

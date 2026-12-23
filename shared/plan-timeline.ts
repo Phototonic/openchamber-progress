@@ -20,8 +20,11 @@ export interface TimelineRequest {
 }
 /** One readable revision. `user`: the reader cancelled the plan, which is not an agent's report. */
 export interface TimelineReport { revision: number; reportedAt: string; lifecycle: Lifecycle; user?: true }
-/** `[oldest, newest, status, assignee, reason?]`: consecutive readable revisions with the same facts. */
-export type TimelineSpan = [oldest: number, newest: number, status: Status, assignee: string | null, reason?: string];
+/**
+ * `[oldest, newest, status, assignee, reason?, needsYou?]`: consecutive readable revisions with the same facts. `needsYou` is true
+ * where these reports blocked the task on a decision or review of the person (`isNeedsYou`); `reason` is then null if none was given.
+ */
+export type TimelineSpan = [oldest: number, newest: number, status: Status, assignee: string | null, reason?: string | null, needsYou?: true];
 /** Spans newest first. `title` is the newest one read, shortened to `TIMELINE_LIMITS.title` characters. */
 export interface TimelineTask { id: string; title: string; spans: TimelineSpan[] }
 export interface TimelineRun {
