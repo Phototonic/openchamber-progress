@@ -112,8 +112,9 @@ const RANGE = 50;
 function prerequisites(source: string, id: RegExp): { refs: string[]; text: string | null } {
   const whole = tidy(source), text = whole.replace(/\([^()]*\)/g, ' ');
   if (NOTHING.test(text.trim())) return { refs: [], text: null };
-  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-])`, id.flags.includes('i') ? 'gi' : 'g');
-  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-])`, pattern.flags), (all, from: string, to: string) => {
+  // The whole of an id counts: U1.3 is not U1.
+  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
+  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-]|\\.\\w)`, pattern.flags), (all, from: string, to: string) => {
     const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
     if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
     const first = Number(a[2]), last = Number(b[2]);
@@ -260,6 +261,8 @@ const stateOf = (box: Checkbox): ProjectItemState => box.mark;
 export function readOmoPlan(text: string): PlanContent {
   // Its own checklist does not leave comments out, so neither does this one.
   const lines = linesOf(text, true);
+  /** Tasks whose own lines say what they wait for, also when that is nothing. */
+  const stated = new Set<RawItem>();
   const collect = (structured: boolean): RawItem[] => {
     const items: RawItem[] = [];
     let section: 'todo' | 'final' | null = null, group: string | null = null, current: RawItem | null = null, open: ProjectPlanDetail | null = null, margin: { depth: number; list: boolean } | null = null;
@@ -293,7 +296,7 @@ export function readOmoPlan(text: string): PlanContent {
         const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
         if (wave) current.wave = Number(wave[1]);
         if (/^can/i.test(order?.[1] ?? '') && /\byes\b/i.test(body)) current.parallel = true;
-        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; }
+        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
         continue;
       }
       const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z][^:*|`]{1,80}?)\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
@@ -309,13 +312,13 @@ export function readOmoPlan(text: string): PlanContent {
   };
   const sections = lines.some(line => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
   const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
-  // The dependency table fills in for tasks whose own lines name nothing.
+  // The dependency table fills in for tasks whose own lines do not say.
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
       const label = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i').exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && items.find(at => at.label?.toLowerCase() === label);
-      if (!item || item.refs.length || item.waitText !== null) continue;
+      if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
       const named = prerequisites(row[needs] ?? '', OMO_ID);
       item.refs = named.refs; item.waitText = named.text;
     }
@@ -400,7 +403,7 @@ export function readSlimPlan(text: string): PlanContent {
   // Ids of one form (U1, U2, …) are one pattern, however many there are.
   const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(literal);
   // Also the ids of the same form that the table does not have, so that a wrong one is said and not lost.
-  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${literal(at)}\\d+`);
+  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
   return finish(rows.map(({ row, label, rest }) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'

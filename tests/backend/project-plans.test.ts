@@ -214,3 +214,20 @@ test('the plans that are listed first are those whose files changed last, not wh
     assert.ok(!reply.plans.some(at => at.id.path === all[1]![0]), 'the oldest of the others is left out');
   }
 });
+
+test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {
+  const outside = folder({ 'tasks.md': '- [x] T001 secret\n', 'done.md': '---\nstatus: complete\n---\n', 'progress.md': '# secret\n' });
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/spec.md': '# Spec', '.planning/phases/01-a/01-01-PLAN.md': '<objective>\nBuild\n</objective>', '.slim/deepwork/tidy/notes.md': '# Notes' });
+  symlinkSync(path.join(outside, 'tasks.md'), path.join(dir, 'specs/001-a/tasks.md'));
+  symlinkSync(outside, path.join(dir, 'specs/001-a/checklists'));
+  symlinkSync(path.join(outside, 'done.md'), path.join(dir, '.planning/phases/01-a/01-01-SUMMARY.md'));
+  symlinkSync(path.join(outside, 'progress.md'), path.join(dir, '.slim/deepwork/tidy/progress.md'));
+  const reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.tool, plan.complete, plan.counts.done]), [['speckit', false, 0], ['slim', false, 0], ['gsd', false, 0]]);
+  assert.ok(!JSON.stringify(reply).includes('secret'));
+  const feature = await read(dir, { tool: 'speckit', path: 'specs/001-a' }), phase = await read(dir, { tool: 'gsd', path: '.planning/phases/01-a' });
+  assert.deepEqual([feature!.items, feature!.complete, feature!.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted()], [[], false, ['file-linked specs/001-a/checklists', 'file-linked specs/001-a/tasks.md']]);
+  assert.deepEqual([phase!.items[0]!.state, phase!.complete, phase!.gaps[0]], ['unknown', false, { reason: 'file-linked', file: '.planning/phases/01-a/01-01-SUMMARY.md' }]);
+  const tasks = feature!.documents.find(at => at.path === 'specs/001-a/tasks.md')!;
+  assert.deepEqual(await document(dir, { tool: 'speckit', path: 'specs/001-a' }, tasks.id), { page: null, reason: 'file-linked' });
+});

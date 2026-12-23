@@ -32,7 +32,8 @@ const REQUEST_FILES = 1500, REQUEST_BYTES = 48 * 1024 * 1024;
 const EMPTY: PlanContent = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
 const documentId = (path: string): string => `d${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
-const isMarkdown = (entry: FolderEntry): boolean => entry.kind === 'file' && /^[^.].*\.md$/i.test(entry.name);
+/** A link counts too: it is never followed, but reading it says why, where leaving it out would hide it. */
+const isMarkdown = (entry: FolderEntry): boolean => (entry.kind === 'file' || entry.kind === 'link') && /^[^.].*\.md$/i.test(entry.name);
 
 /** What one request reads. It stops at the request's limits and its deadline, and says so once. */
 class Reading {
@@ -179,7 +180,9 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   if (place.tool === 'speckit') {
     if (!['spec.md', 'plan.md', 'tasks.md'].some(name => files.includes(name))) return null;
     if (full) for (const inner of ['checklists', 'contracts']) {
-      if (entries.some(entry => entry.name === inner && entry.kind === 'directory')) for (const entry of (await r.folder(`${path}/${inner}`) ?? []).filter(isMarkdown)) listed.push(`${path}/${inner}/${entry.name}`);
+      const kind = entries.find(entry => entry.name === inner)?.kind;
+      if (kind === 'link') r.gap('file-linked', `${path}/${inner}`);
+      if (kind === 'directory') for (const entry of (await r.folder(`${path}/${inner}`) ?? []).filter(isMarkdown)) listed.push(`${path}/${inner}/${entry.name}`);
     }
     const before = r.gaps.length, text = files.includes('tasks.md') ? await r.text(`${path}/tasks.md`) : null, order = ['spec.md', 'plan.md', 'tasks.md'].map(name => `${path}/${name}`);
     return {
@@ -188,10 +191,10 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     };
   }
   if (place.tool === 'slim') {
-    const text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
-    if (text === null) return null;
+    const before = r.gaps.length, text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
+    if (text === null && r.gaps.length === before) return null;
     const heads = (await around.slimRouters()).filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
-    return { content: readSlimProgress(text), beside: { work: active?.state ?? null, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: listed };
+    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work: active?.state ?? null, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: listed };
   }
 
   const folder = nameOf(path);
@@ -206,10 +209,10 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     read.push({ id, text: await r.text(`${path}/${name}`), summary: summary === undefined ? null : { text: await r.text(`${path}/${summary}`) } });
   }
   const report = files.find(name => GSD_VERIFICATION_FILE.test(name)), said = report === undefined ? null : await r.text(`${path}/${report}`);
-  const content = readGsdPhase(read, phase);
+  const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
   return {
     content: { ...content, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
-    documents: listed, cut: taken.length < plans.length || r.gaps.length > before,
+    documents: listed, cut,
   };
 }
 
