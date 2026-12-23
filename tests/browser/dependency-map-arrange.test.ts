@@ -15,6 +15,7 @@ const frame = (width: number, height: number): ArrangeFor => ({ room: { width, h
 const TALL = frame(940, 745), WIDE = frame(1300, 480), NARROW = frame(364, 420);
 /** Ten tasks in five steps, with one arrow that passes a step. */
 const plan = () => [task('A'), task('Z'), task('B', ['A']), task('C', ['B']), task('I', ['Z', 'B']), task('L', ['B']), task('T', ['C', 'I']), task('M', ['C', 'L']), task('H', ['I']), task('R', ['T', 'M', 'H', 'A'])];
+const listed = (seed: readonly { status?: ItemView['status'] }[]) => seed.map(item => ({ ...item, status: item.status ?? 'pending' })) as ItemView[];
 const edgeless = (n: number) => Array.from({ length: n }, (_, k) => task(`T${k}`));
 
 /** No card on another, all inside the plan's box, and no long arrow's lane behind a card. */
@@ -76,6 +77,12 @@ test('a map that no longer shows the whole plan readably takes the direction tha
   assert.deepEqual([after.direction, after.compact], ['across', true]);
 });
 
+test('a drawn map too large to be seen whole stays when a strip comes under it', () => {
+  const kept = new MapArrangement(), logical = base(listed(generateLargePlan())), before = kept.arrange(logical, frame(634, 422));
+  assert.equal(kept.arrange(logical, frame(634, 270)), before);
+  assert.equal(kept.arrange(logical, frame(364, 270)).compact, true, 'a narrow frame still gets compact cards');
+});
+
 test('an unmeasured frame is only a guess: the first real size decides', () => {
   const kept = new MapArrangement(), logical = base(plan());
   kept.arrange(logical, { ...TALL, room: null });
@@ -124,7 +131,7 @@ test('an arrow starts and ends on the sides that face each other', () => {
 
 test('large plans stay sound and quick', () => {
   for (const seed of [arrowMid(), generateLargePlan()]) for (const room of [TALL, NARROW]) {
-    const logical = base(seed.map(item => ({ ...item, status: item.status ?? 'pending' })) as ItemView[]), from = performance.now();
+    const logical = base(listed(seed)), from = performance.now();
     const layout = new MapArrangement().arrange(logical, room);
     assert.ok(performance.now() - from < 400, `${layout.order.length} cards in ${performance.now() - from} ms`);
     assert.equal(layout.positions.size, layout.order.length);
