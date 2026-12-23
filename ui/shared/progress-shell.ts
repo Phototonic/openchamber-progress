@@ -320,6 +320,8 @@ export class ProgressShell {
         add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
         add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
       }
+      const next = rail ? vc.continueSession?.(plan) : null;
+      if (next) add('continue-session', t.continueSession, next.run, { disabled: next.busy, description: t.continueAbout });
       const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
       if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
       const count = participants(plan, ready).length;
