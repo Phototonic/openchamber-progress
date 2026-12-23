@@ -124,6 +124,14 @@ test('proposal only: specs and design can be written, tasks waits on both, and t
   assert.equal(cardsOf(r, 'zh-CN')[3]!.name, '任务。等待中。前置：规范、设计。');
 });
 
+test('an archived change has nothing left to write: a document without a file is only not written', () => {
+  const r = proposalOnly(), archived = { ...r, identity: { ...r.identity, archive: '2026-01-02-add-export' } } as ChangeReading;
+  const map = changeMap(archived, complete, 'en', 'rail');
+  assert.ok(map.known);
+  assert.deepEqual(map.model.cards.map(c => [c.title, c.mark, c.word]), [['Proposal', 'done', 'Written'], ['Specs', 'pending', 'Not written'], ['Design', 'pending', 'Not written'], ['Tasks', 'pending', 'Not written']]);
+  assert.equal(map.model.cards[3]!.name, 'Tasks. Not written.');
+});
+
 test('custom schema: long names keep their full wording in the accessible name, and the task groups come after what the schema asks for before them', () => {
   const r = customSchema(), cards = cardsOf(r);
   assert.deepEqual(cards.map(c => [c.kind, c.mark]), [['artifact', 'done'], ['artifact', 'done'], ['artifact', 'done'], ['artifact', 'ready'], ['part', 'pending'], ['part', 'pending']]);

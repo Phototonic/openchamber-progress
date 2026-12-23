@@ -190,6 +190,25 @@ try {
     await shot(`map-${width}x${height}`);
   }
 
+  // Beside a chat with a mouse: most lanes are in view, and a chosen task's details take the strip's place there, without a scroll.
+  await open('panel', 592, 852); await ready(); await pause(200);
+  assert.ok(await guest<number>(`const l=d.querySelector('.ap-strip-lanes');return Math.round(l.clientHeight/l.firstElementChild.offsetHeight)`) >= 5, 'five lanes');
+  assert.deepEqual(await guest(`const v=at('map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom}).map(n=>n.dataset.task)`), [], 'and the plan opens whole');
+  await shot('map-592');
+  // The lanes a moment brought into view stay there when the frame paints anew, whatever is left beside whole lanes.
+  const first = () => guest<string[]>(`const l=d.querySelector('.ap-strip-lanes'),b=l.getBoundingClientRect();return [...l.querySelectorAll('[data-testid^="strip-lane-"]')].filter(n=>{const r=n.getBoundingClientRect();return r.top>=b.top-1&&r.bottom<=b.bottom+1}).map(n=>n.dataset.testid)`);
+  for (const height of [700, 808, 814]) {
+    await evaluate(`frame('panel').style.height='${height}px';true`); await pause(200);
+    for (const at of [1000, 300]) { await wind(at); await pause(80); }
+    const lanes = await first();
+    await guest(`d.querySelector('.ap-strip-lanes').__was=true;return true`);
+    for (const locale of ['ru', 'en']) { await evaluate(`qa.ready('panel',{locale:'${locale}'});true`); await wait(`!d.querySelector('.ap-strip-lanes').__was`); await pause(200); assert.deepEqual(await first(), lanes, `${height}: the same lanes after a repaint`); }
+  }
+  await guest(`at('replay-now').click();return true`); await evaluate(`frame('panel').style.height='852px';true`); await pause(500);
+  await guest(`const n=d.querySelector('.ap-map-card[data-task="queue"]');n.focus();n.click();return true`); await wait(`at('map-inspector')?.dataset.selected==='queue'`); await pause(200);
+  const shown = await guest<number[]>(`const r=at('map-inspector').getBoundingClientRect();return [r.top,r.bottom,at('rail-footer')?.getBoundingClientRect().top??w.innerHeight,at('plan-strip').getClientRects().length,at('map-viewport').getBoundingClientRect().bottom,d.scrollingElement.scrollTop].map(Math.round)`);
+  assert.ok(shown[3] === 0 && shown[0] - shown[4] < 20 && shown[2] - shown[0] >= 120 && shown[5] === 0, `the details stand under the map: ${shown}`); await shot('selected-592');
+
   // Every size, theme and language: nothing sideways, nothing cut, no internal words.
   for (const [name, on, width, height, theme, locale, mobile] of [
     ['rail-light', 'panel', 1040, 1240, 'light', 'en', false], ['narrow-dark', 'panel', 430, 860, 'dark', 'en', false], ['phone-dark', 'panel', 390, 780, 'dark', 'en', true],

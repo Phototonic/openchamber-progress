@@ -5,7 +5,7 @@
 /** Container width from which the details sit beside the strip, and selecting never moves anything. */
 export const MAP_WIDE = 760;
 /** Height of the row under the canvas: fixed in a wide frame, the most in a narrow one. A short frame gives the map its share. */
-const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)', MAP_ASK = 'clamp(190px,29dvh,380px)';
+const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,25dvh,320px)', MAP_ASK = 'clamp(190px,29dvh,380px)';
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). A card's and an arrow's colours, borders and strength cross over
    when its state or the selection changes, so a plan played back over time reads calmly; panning, zooming, layout and
@@ -54,7 +54,7 @@ export const MAP_CSS = `
 @container ap-map (max-width:${MAP_WIDE-1}px){
   .ap-map .ap-map-under[data-details]>.ap-map-strip{display:none}
   /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
-  .ap-map:not([data-pointer="coarse"]) .ap-map-under:not([data-details])>.ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
+  .ap-map:not([data-pointer="coarse"]) .ap-map-under:not([data-details])>.ap-map-strip:has(>.ap-strip){display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
   .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
   /* A supplied card's details have the height that the canvas leaves to the strip, so they end inside the frame and scroll there. */
   .ap-map[data-kind]:not([data-pointer="coarse"]) .ap-map-under>.ap-map-inspector{max-height:var(--ap-map-kept,${MAP_UNDER_NARROW})}
@@ -336,7 +336,7 @@ export const MAP_CSS = `
 .ap-map-rel{display:flex;align-items:flex-start;gap:5px 8px;min-width:0}
 .ap-map-rel-h{flex:none;margin:0;font-size:12px;font-weight:500;line-height:26px;color:var(--oc-muted)}
 /* Its words begin where the lines above begin: the button's own padding is taken back. */
-.ap-map-preview-start{align-self:flex-start;margin:0 0 0 -10px}
+.ap-map-preview-start{align-self:flex-start;margin:0 0 0 -9px}
 @container ap-map (max-width:319px){.ap-map-rel{flex-wrap:wrap}}
 .ap-map-rel-list{display:flex;flex-wrap:wrap;gap:5px;min-width:0;margin:0;padding:0;list-style:none}
 .ap-map-rel-list>li{display:flex;min-width:0;max-width:100%}

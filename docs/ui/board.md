@@ -14,6 +14,7 @@
 - In Current plans each project's Finished and Cancelled plans fold into **Finished · N**, closed at first. N counts loaded plans, not the library. The list header counts active plans only, so failed ones are left out. Failed plans stay outside the fold. Selecting a folded plan opens its fold once; closing the fold never deselects, archives or filters. A new scope or search starts with folds closed. Archived plans has no folds.
 - **Continuity.** A background paint keeps the same connected list. Recency, counts, age and live text update inside it, and arrow keys follow the new order. Only membership, selection, title, group, language or badge changes rebuild a listbox. The selected option itself is never moved. A new account, store, binding, filter, mode or search replaces the reading at once.
 - A listbox takes its active option only from a selected plan in that exact list. Enter without an active option does nothing. When a focused plan moves into a closed Finished fold, focus moves once to the fold's button with one explanation.
+- **A plan that waits for the person** has the needs-you mark, **Waiting for you**, before what else goes on in it, its blocked tasks have their colour in the bar, and its badge has the same one. All of this comes from the Needs you reading; while there is none, the row shows what the list knows.
 - **Needs you badges** count visible, count-authoritative inbox rows. Zero has none. The plus means that this plan's items may not all be read, never that older plans are unloaded.
 
 ## Layout and menus

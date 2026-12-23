@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement, laneOf, type ArrangeFor } from '../../ui/shared/dependency-map-arrange.ts';
+import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import { arrowPaths, CARD_METRICS, PAD } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout, neighbour, type MapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
@@ -15,6 +16,7 @@ const frame = (width: number, height: number): ArrangeFor => ({ room: { width, h
 const TALL = frame(940, 745), WIDE = frame(1300, 480), NARROW = frame(364, 420);
 /** Ten tasks in five steps, with one arrow that passes a step. */
 const plan = () => [task('A'), task('Z'), task('B', ['A']), task('C', ['B']), task('I', ['Z', 'B']), task('L', ['B']), task('T', ['C', 'I']), task('M', ['C', 'L']), task('H', ['I']), task('R', ['T', 'M', 'H', 'A'])];
+const listed = (seed: readonly { status?: ItemView['status'] }[]) => seed.map(item => ({ ...item, status: item.status ?? 'pending' })) as ItemView[];
 const edgeless = (n: number) => Array.from({ length: n }, (_, k) => task(`T${k}`));
 
 /** No card on another, all inside the plan's box, and no long arrow's lane behind a card. */
@@ -54,6 +56,15 @@ test('a narrow frame gets compact cards instead of shrunken full ones', () => {
   assert.equal(new MapArrangement().arrange(base([task('A'), task('B', ['A'])]), frame(364, 420)).metrics.width, FULL_CARD.width, 'two cards still fit whole');
 });
 
+test('the margin around the map does not decide which canvas is narrow', () => {
+  const narrow = (width: number, coarse = false) => { const o = mapRoom({ width, height: 604, room: 604 }, coarse); return o.room!.width < o.narrow; };
+  assert.deepEqual([560, 598, 623, 624, 639, 640, 760].map(width => narrow(width)), [true, true, true, false, false, false, false]);
+  assert.deepEqual([591, 592, 640].map(width => narrow(width, true)), [true, false, false], 'by touch');
+  // A board of 1000 px: 28 tasks, two of them linked, keep the small cards that show most of them.
+  const items = Array.from({ length: 28 }, (_, n) => task(`T${n}`, n === 1 ? ['T0'] : []));
+  assert.equal(new MapArrangement().arrange(base(items), mapRoom({ width: 598, height: 523, room: 523 }, false)).compact, true);
+});
+
 test('nothing but the plan and a clear change of the frame moves a card', () => {
   const kept = new MapArrangement(), logical = base(plan()), first = kept.arrange(logical, TALL);
   for (const [w, h] of [[940, 745], [900, 745], [940, 640], [1100, 800], [800, 640]]) assert.equal(kept.arrange(logical, frame(w!, h!)), first, `${w}x${h}`);
@@ -66,6 +77,20 @@ test('nothing but the plan and a clear change of the frame moves a card', () => 
   // A status is not an input: the logical layout stays the same object.
   const cache = new DependencyMapLayout(), before = base(plan(), cache);
   assert.equal(base(plan().map(item => ({ ...item, status: 'done' })), cache), before);
+});
+
+test('a map that no longer shows the whole plan readably takes the direction that does', () => {
+  const kept = new MapArrangement(), logical = base(plan()), before = kept.arrange(logical, frame(556, 460));
+  assert.deepEqual([before.direction, before.compact], ['down', true]);
+  // A strip came under it: down is 78% now and across 88%, which is less than the usual 25% better.
+  const after = kept.arrange(logical, frame(556, 328));
+  assert.deepEqual([after.direction, after.compact], ['across', true]);
+});
+
+test('a drawn map too large to be seen whole stays when a strip comes under it', () => {
+  const kept = new MapArrangement(), logical = base(listed(generateLargePlan())), before = kept.arrange(logical, frame(634, 422));
+  assert.equal(kept.arrange(logical, frame(634, 270)), before);
+  assert.equal(kept.arrange(logical, frame(364, 270)).compact, true, 'a narrow frame still gets compact cards');
 });
 
 test('an unmeasured frame is only a guess: the first real size decides', () => {
@@ -116,7 +141,7 @@ test('an arrow starts and ends on the sides that face each other', () => {
 
 test('large plans stay sound and quick', () => {
   for (const seed of [arrowMid(), generateLargePlan()]) for (const room of [TALL, NARROW]) {
-    const logical = base(seed.map(item => ({ ...item, status: item.status ?? 'pending' })) as ItemView[]), from = performance.now();
+    const logical = base(listed(seed)), from = performance.now();
     const layout = new MapArrangement().arrange(logical, room);
     assert.ok(performance.now() - from < 400, `${layout.order.length} cards in ${performance.now() - from} ms`);
     assert.equal(layout.positions.size, layout.order.length);

@@ -83,6 +83,10 @@ export interface SuppliedMapModel {
 export interface SuppliedMapRenderer {
   /** Draws the map, or returns null when the graph cannot be laid out (a circle, or a card it does not know). */
   draw(model: SuppliedMapModel): HTMLElement | null;
+  /** Selects a card of the map on screen from outside its canvas and moves focus to it. False when there is no such map or card. */
+  open(id: string): boolean;
+  /** Closes the selected card's details; focus goes to its card. False when none are open. */
+  close(): boolean;
   /** The map is no longer shown: it leaves, keeping its pan, zoom and selection. */
   hide(): void;
   /** The reading ended or was retired: everything held is forgotten. */

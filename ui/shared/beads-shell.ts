@@ -17,7 +17,7 @@ import type { RetireReason } from './openspec.ts';
 import { surfaceViewSwitch, withViews } from './plan-header.ts';
 import type { PlanningTool } from './planning-tools.ts';
 import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
-import type { PlanFrame } from './project-plans-parts.ts';
+import { escapeCloses, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
 import { readBeadsGraph, readBeadsRoots, type BeadsRead, type ServiceHost } from './source.ts';
@@ -64,6 +64,8 @@ export interface BeadsViewModule {
   sync?(epic: EpicReading | null): void;
   refreshed?(): void;
   retire?(): void;
+  /** Closes the details open on its map. False when none are. */
+  close?(): boolean;
 }
 
 export interface BeadsHooks {
@@ -348,6 +350,7 @@ export class BeadsReading implements ToolReading {
       const views = surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) });
       box.append(...withViews(views, (epic.view === 'map' ? mapView : listView).render({ ...slot, viewSwitch: views })));
     }
+    escapeCloses(box, () => epic.view === 'map' && mapView.close?.());
     return box;
   }
   beforePaint(): void {

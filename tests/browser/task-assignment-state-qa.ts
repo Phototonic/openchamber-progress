@@ -41,8 +41,8 @@ await checkReadingSurfaces(() => {}, async ({ frame, run, guest, wait, click, ho
   await click(hook('item-toggle-C') + ' > summary');
   await wait(node(line) + "?.textContent==='Latestread · a.ts'");
   assert.equal(await guest(node(hook('item-B')) + ".querySelector('[data-latest-session]')"), null, 'an idle session has no line');
-  // The 30-second age ticker may write its own time labels meanwhile.
-  await guest("w.__seen=[],w.__watch=new w.MutationObserver(all=>w.__seen.push(...all.filter(m=>!(m.target.closest?m.target:m.target.parentElement)?.closest('time')).map(m=>[m.type,m.target.className||m.target.tagName]))),w.__watch.observe(d.body,{subtree:true,childList:true,characterData:true,attributes:true}),w.__row=" + node(hook('item-C') + ' summary') + ",w.__row.focus(),true");
+  // The 30-second age ticker may write its own time labels meanwhile, and which facts begin a line is measured a frame after a paint.
+  await guest("w.__seen=[],w.__watch=new w.MutationObserver(all=>w.__seen.push(...all.filter(m=>m.attributeName!=='data-line-start'&&!(m.target.closest?m.target:m.target.parentElement)?.closest('time')).map(m=>[m.type,m.target.className||m.target.tagName]))),w.__watch.observe(d.body,{subtree:true,childList:true,characterData:true,attributes:true}),w.__row=" + node(hook('item-C') + ' summary') + ",w.__row.focus(),true");
   const before = await guest("({top:d.scrollingElement.scrollTop,height:w.__row.offsetHeight})");
   await updateLive(calling('edit', long));
   await wait(node(line) + "?.textContent===" + javascriptLiteral('Latestedit · ' + long));

@@ -21,7 +21,7 @@ import type { PlanningTool } from './planning-tools.ts';
 import type { PlanRow, ToolSection } from './project-plans-list.ts';
 import type { SheetFolds, SheetMode } from './project-plans-pages.ts';
 import type { MiniTask } from './project-plans-visuals.ts';
-import type { PlanFrame } from './project-plans-parts.ts';
+import { escapeCloses, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { listedFolder, type Placement, type ScopeProblem, type WorkspaceEntry } from './project-plans-scope.ts';
 import { changeKey, listKey, mergeChangePage, ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
@@ -238,6 +238,8 @@ export interface BoardViewModule extends ViewLifecycle {
 }
 export interface MapViewModule extends ViewLifecycle {
   renderMap(slot: MapSlot): HTMLElement;
+  /** Closes the details open on the map. False when none are. */
+  close(): boolean;
   /** What the small map of a change draws, or null when its artifacts are not known. */
   drawing(reply: ChangeReply): MiniTask[] | null;
 }
@@ -360,6 +362,8 @@ export class OpenSpecReading implements ToolReading {
   private disposed = false;
   /** The change being read for its card, until it answered: the service reads one thing of a root at a time, so every other read waits for it. */
   private cardRead: Promise<unknown> | null = null;
+  /** The list read on its way, and the folder or repository it reads. */
+  private listRead: { root: string; key: string; done: Promise<void> } | null = null;
   /** What was read for the cards of this list. Asked once each, whatever came of it. */
   private readonly drawings = new Map<string, readonly MiniTask[] | null>();
   private readonly drawingAsked = new Set<string>();
@@ -622,8 +626,20 @@ export class OpenSpecReading implements ToolReading {
 
   // -- reads ------------------------------------------------------------------------------------
 
-  /** Send a read of the reader's, after the one for a card that is still on its way: beside it the service would refuse this one as busy. */
-  private send<T>(read: () => Promise<T>): Promise<T> { return this.cardRead ? this.cardRead.then(read) : read(); }
+  /**
+   * Send a read of the reader's, after the one for a card or a list that is still on its way: beside it the service would refuse
+   * this one as busy. The same list asked for again needs no wait: the service answers both from one read.
+   */
+  private send<T>(read: () => Promise<T>, list?: string): Promise<T> {
+    const root = JSON.stringify([this.directory, this.store]), held = this.listRead;
+    const waits = [this.cardRead, held && held.root === root && held.key !== list ? held.done : null].filter(at => at !== null);
+    const sent = waits.length ? Promise.all(waits).then(read) : read();
+    if (list !== undefined) {
+      const mine = { root, key: list, done: sent.then(() => {}, () => {}).then(() => { if (this.listRead === mine) this.listRead = null; }) };
+      this.listRead = mine;
+    }
+    return sent;
+  }
   /** The small maps belong to the list they were read for. */
   private dropCards(): void { this.gate.begin(CARD); this.drawings.clear(); this.drawingAsked.clear(); }
   readCard(_tool: PlanningTool, key: string): boolean {
@@ -668,7 +684,7 @@ export class OpenSpecReading implements ToolReading {
     if (cursor === undefined) this.setPage(archived, { state: 'loading' });
     else if (held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: 'loading' } });
     const request = { directory, ...(store !== null ? { store } : {}), ...(archived ? { archived: true } : {}), ...(cursor !== undefined ? { cursor } : {}) };
-    void this.send(() => readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request)).then(result => {
+    void this.send(() => readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request), JSON.stringify(request)).then(result => {
       if (!this.accept(ticket) || !this.list) return;
       if (!result.ok) {
         if (cursor !== undefined && held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: { failed: result.failure } } });
@@ -921,6 +937,7 @@ export class OpenSpecReading implements ToolReading {
       ...withViews(views, change.view === 'map' ? mapView.renderMap({ ...slot, viewSwitch: views })
         : change.view === 'list' ? readingViews.renderList(slot)
         : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot)));
+    escapeCloses(box, () => change.view === 'map' && mapView.close());
     return box;
   }
   beforePaint(): void {

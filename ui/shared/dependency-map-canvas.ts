@@ -30,11 +30,15 @@ export const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 
 const MAP_CONTROL = 'button,a,select,input,textarea,summary';
 /** What a narrow frame keeps free under the canvas for the selected card's details: a fifth of a tall frame, and this unless it is short. */
 const MAP_UNDER_NARROW = 190, STRIP_BAR = 96;
-/** The height of the row of a timeline that is still to come (as the stylesheet has it), and the least it leaves to the map. */
+/** The most height a strip has in a narrow frame, as the stylesheet has it. */
+const stripMost = (frame: number) => Math.round(Math.max(150, Math.min(320, frame * .25)));
+/** The height of the row of a timeline that is still to come, and the least it leaves to the map. In a narrow frame a first timeline has few lanes and is lower than the most. */
 const timelineRow = (wide: boolean, frame: number) => Math.round(wide ? Math.max(150, Math.min(226, frame * .28)) : Math.max(150, Math.min(320, frame * .19)));
 const LEAST_ROOM = 180, ROW_GAP = 12;
 /** So much is kept under a supplied map in a narrow frame, also where its strip is lower: a selected card's details stand there. */
 const LEAST_DETAILS = 150;
+/** Up to this width such a strip has its parts one under another, and is higher than any room that could be kept: the map keeps its size, and the page scrolls to the rest. */
+const STACKED = 480;
 /** At most this much of what follows the map on the page is shown with it; the rest is a scroll away. */
 const MAP_TRAILING = 72;
 /**
@@ -83,7 +87,7 @@ export function mapFitLimit(layout: MapLayout, coarse = false) {
 
 /** Margin Fit and the whole-plan opening leave around the cards. */
 export function mapFrameInset(width: number, coarse = false) {
-  return !coarse && width >= 560 ? 32 : 16;
+  return !coarse && width >= 640 ? 32 : 16;
 }
 
 /** The smallest zoom at which a map with supplied states opens whole, in full and in compact cards. */
@@ -104,7 +108,9 @@ export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
 export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
-  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560, ...(supplied && !coarse ? { compact: 0, across: 1.3 } : {}) };
+  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < (supplied ? 624 : 560) ? .95 : .85,
+    // A canvas under 624 px (592 by touch) is narrow, whichever margin it has.
+    narrow: coarse ? 560 : 624 - inset, ...(supplied && !coarse ? { compact: 0, across: 1.3 } : {}) };
 }
 
 /**
@@ -167,14 +173,13 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const row = under?.getBoundingClientRect().height ?? 0;
     const gap = under ? under.getBoundingClientRect().top - box.bottom : 0, details = !!under && 'details' in under.dataset;
     const strip = !!under && !('quiet' in under.dataset) && !!under.querySelector(':scope>.ap-map-strip'), wide = region.clientWidth >= MAP_WIDE;
-    // Stacked cards under a supplied map may be higher than a timeline would be: the map keeps its size, and the page scrolls to the rest.
     const low = 'kind' in region.dataset && region.dataset.pointer !== 'coarse';
     const answering = !wide && details && !!under!.querySelector('.ap-map-ask') && region.dataset.pointer !== 'coarse';
     let kept = 0, asked = 0;
     if (strip) {
-      if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(Math.max(row, LEAST_DETAILS), timelineRow(false, innerHeight)) : row; }
+      if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(Math.max(row, LEAST_DETAILS), region.clientWidth > STACKED ? stripMost(innerHeight) : timelineRow(false, innerHeight)) : row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
-      kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
+      kept = wide ? underStrip || row : underNarrow || stripMost(innerHeight);
       if (low && !wide) region.style.setProperty('--ap-map-kept', `${kept}px`);
       // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.
       if (answering) { asked = Math.max(0, row - kept); kept += asked; }
@@ -200,7 +205,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       pad += at.parentElement === surface && surface.dataset.surface === 'panel' && footerBar ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
     }
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
-    const top = Math.round(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0)), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
+    // Rounded up, or a fraction of a pixel would give the page a scroll bar.
+    const top = Math.ceil(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0) - .01), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
     if (around?.top !== top || around.below !== below || around.bar !== bar) around = { top, below, bar };
     useAround(node);
   }

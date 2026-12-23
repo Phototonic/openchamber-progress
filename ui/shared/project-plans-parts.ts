@@ -2,7 +2,7 @@
 // task that opens in place, its links and facts, and a document's text. Each tool's own view brings the words; none of them imports another's.
 import { mountSpinner } from '@openchamber/sdk/ui';
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
-import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
+import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown, withoutMarkup } from './document-markdown.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark, type MarkStatus } from './primitives.ts';
@@ -188,6 +188,12 @@ export function linkSection(id: string, title: string, lines: readonly LinkLine[
   part.append(list);
   return part;
 }
+/** Escape inside an open plan closes the selected card's details first, wherever focus is. Only then does it lead out of the plan. */
+export function escapeCloses(box: HTMLElement, close: () => boolean | undefined): void {
+  box.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('[role="menu"],[role="listbox"],.ap-info[data-open]') && close()) event.preventDefault();
+  });
+}
 export function factList(facts: readonly (readonly [string, string | HTMLElement | null])[]): HTMLElement {
   const list = el('dl', 'ap-tp-facts');
   for (const [name, value] of facts) {
@@ -203,10 +209,10 @@ export function factList(facts: readonly (readonly [string, string | HTMLElement
 // Documents
 // ---------------------------------------------------------------------------------------------
 
-/** A document's text as inert Markdown, or as it is. `key` names one document as read at one time: Find and the scroll position keep to it. */
+/** A document's text as inert Markdown without what is written for programs, or as it is. `key` names one document as read at one time: Find and the scroll position keep to it. */
 export function documentText(wrap: HTMLElement, o: { path: string; text: string; key: string; openUrl(url: string): void }, locale: InterfaceLanguage): void {
   wrap.dataset.findKey = o.key;
-  const tokens = isMarkdownDocument(o.path) ? parseDocumentMarkdown(o.text) : null;
+  const tokens = isMarkdownDocument(o.path) ? parseDocumentMarkdown(withoutMarkup(o.text)) : null;
   const body = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre', 'ap-tp-plain'), 'document-text');
   body.tabIndex = 0;
   body.dataset.scrollKey = `plan-doc-${o.key}`;
@@ -289,6 +295,7 @@ button.ap-tp-link:focus-visible{outline:2px solid var(--oc-focus);outline-offset
 .ap-tp-map>p{margin:0}
 .ap-tp-selected{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ap-tp-selected>p{margin:0}
+.ap-tp-selected .ap-link{align-self:flex-start;text-align:start}
 .ap-tp-state{display:flex;align-items:center;gap:8px;font-size:12.5px}
 .ap-tp-failed{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .ap-tp-failed>p{margin:0}

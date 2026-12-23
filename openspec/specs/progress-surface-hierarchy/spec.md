@@ -110,6 +110,10 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 - **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces; for Setup or Troubleshooting, More on the rail and Settings on the board
 - **AND** opening Setup reads status only and leaving it retires its presentation without authorizing another step
 
+#### Scenario: Escape in an open project plan
+- **WHEN** the details of a card are open on the map of a plan in Project plans and the reader presses Escape anywhere in that plan
+- **THEN** the details close and the plan stays; the next Escape leads out as from any panel
+
 #### Scenario: Menu keyboard use
 - **WHEN** the reader uses a menu, including its nested Settings or Language list
 - **THEN** only one popup is open; arrow keys and type-ahead work, a nested list offers a way back to its parent, Escape closes the menu and returns focus to its trigger, checked entries expose their state, and rows have at least 44 CSS pixels of height on coarse pointers
@@ -397,6 +401,11 @@ Destinations longer than 2,048 characters or containing a username or password M
 ### Requirement: Library controls belong to the board
 
 The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos and Today. Above them a visible two-way switch, Plan | Project plans, SHALL lead to Project plans and back while Project plans is offered. No second search or bank of controls SHALL appear above the rows.
+
+#### Scenario: A plan that waits for the person
+- **WHEN** the Needs you reading holds a blocked task of a listed plan that waits for the person
+- **THEN** the plan's row has the needs-you mark, named Waiting for you, also while other work goes on in it, and its blocked tasks and its count have the needs-you colour
+- **AND** without that reading the row shows only what the plan list itself knows
 
 #### Scenario: Browse and narrow a multi-project library
 - **WHEN** the reader opens Filters and changes Hide quiet plans, or expands a project's Finished group

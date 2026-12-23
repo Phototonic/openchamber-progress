@@ -79,6 +79,7 @@ export class DraftRow {
     for (const action of actions) {
       const b = button(row, action.id, action.label, () => this.activate(calls, key, locale, action.text), action.main ? 'default' : 'outline').querySelector('button');
       if (!b) continue;
+      b.dataset.size = 'sm';
       b.setAttribute('aria-describedby', [hint.id, action.describedBy].filter(Boolean).join(' '));
       b.title = say('draftHint', locale);
       buttons.push(b);

@@ -81,7 +81,7 @@ function strip(slot: EpicSlot): HTMLElement | null {
       return {
         key: node.key, heading: bsay(GROUP_KEY[groupOf(node)], locale), tone: needsPerson(node) ? 'person' as const : null, mark: statusMark(markOfNode(node), { decorative: true }), title: name, full: name, lines: [], more: 0,
         note: needsPerson(node) ? bsay('personNote', locale) : (groupOf(node) === 'in-progress' && assignee ? bsay('assignee', locale, { name: assignee }) : releasesText(node, tree, locale)) ?? (path ? bsay('inParent', locale, { name: path }) : null),
-        draft: drafts[i] ?? null, open: () => calls.select(node.id),
+        draft: drafts[i] ?? null, open: () => { if (!renderer?.open(node.key)) calls.select(node.id); },
       };
     }),
   }, locale);
@@ -91,6 +91,7 @@ export const mapView: BeadsViewModule = {
   sync(epic) { if (!epic?.tree) { renderer?.hide(); issueDrafts.hideNext(); } },
   refreshed() { renderer?.refreshed(); },
   retire() { renderer?.forget(); },
+  close: () => renderer?.close() ?? false,
   render(slot: EpicSlot) {
     const { locale, epic, calls } = slot, tree = epic.tree!, box = testid(el('section', 'ap-tp-map'), 'beads-map');
     const say = (text: string) => box.append(testid(el('p', 'ap-note', text), 'beads-map-note'));

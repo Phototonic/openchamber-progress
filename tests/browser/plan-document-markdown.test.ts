@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isMarkdownDocument, parseDocumentMarkdown, webDocumentUrl } from '../../ui/shared/document-markdown.ts';
+import { isMarkdownDocument, parseDocumentMarkdown, webDocumentUrl, withoutMarkup } from '../../ui/shared/document-markdown.ts';
 import { buildIndex, domOffsets, findOffsets, foldText, type Segment, type TextIndex } from '../../ui/shared/document-find.ts';
 
 test('only the final Markdown suffix selects formatted document reading', () => {
@@ -113,4 +113,15 @@ test('an unchanged document is parsed once across repaints, and only a few texts
   for (const n of [1, 2, 3]) parseDocumentMarkdown(`# Other ${n}`);
   assert.notEqual(parseDocumentMarkdown('# Same'), first);
   assert.deepEqual(parseDocumentMarkdown('# Same')?.map(t => t.type), first?.map(t => t.type));
+});
+
+test('the words of a planning file go without its header block and the tags around its parts', () => {
+  const file = ['---', 'wave: 1', 'depends_on: []', '---', '<objective>', 'Scaffold the app', '</objective>', '', '<task type="auto">', '  <name>Task 1: Start</name>', '  <action>Use `<name>` here', 'and give <count> items</action>', '</task>', '', 'Run `add <file>`', 'and <file>', '```html', '<objective>', '```', ''].join('\n');
+  assert.equal(withoutMarkup(file), ['', 'Scaffold the app', '', '', '', '\nTask 1: Start\n', '\nUse `<name>` here', 'and give <count> items\n', '', '', 'Run `add <file>`', 'and <file>', '```html', '<objective>', '```', ''].join('\n'));
+  assert.equal(withoutMarkup('<tasks>\n<task><name>Write the form</name></task>\n<task><name>Check it</name></task>\n</tasks>'), '\n\nWrite the form\n\n\nCheck it\n\n');
+  // A rule at the top is not a header block, and a file without either is untouched.
+  for (const same of ['---\nWords\n---\nMore', '# Title\n\n- a < b\n- <T> and <br>\n', '---\nname: open']) assert.equal(withoutMarkup(same), same);
+  assert.equal(withoutMarkup('---\r\nstatus: complete\r\n---\r\n# Done\r\n'), '# Done\r\n');
+  const long = '---\n' + 'a: b\n'.repeat(50_000), before = performance.now();
+  assert.equal(withoutMarkup(long), long); assert.ok(performance.now() - before < 1000);
 });

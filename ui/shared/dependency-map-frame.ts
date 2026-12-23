@@ -89,7 +89,7 @@ export interface MapFrame<U> {
 /** A frame of its own, made on first use. */
 function lazyMap(hostId: string): SuppliedMapRenderer {
   let frame: SuppliedMapRenderer | null = null;
-  return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
+  return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), open: id => frame?.open(id) ?? false, close: () => frame?.close() ?? false, hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
 }
 const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas'), filePlanMap = lazyMap('file-plan-map-canvas');
 

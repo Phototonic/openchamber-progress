@@ -693,6 +693,9 @@ try {
       await open(id); await wait('!!n', 'reading fixture opened');
       const view = (mode: string) => `[data-testid="plan-view-${mode}"] button`;
       await click(view('map')); await wait(`!!${has('[data-testid="map-world"]')}&&${has('[data-testid="map-region"]')}?.dataset.state==='ready'`, 'Map reading ready');
+      // The canvas gets the room of the timeline that this plan turns out not to have, and the map may be fitted to it.
+      await wait(`!d.querySelector('[data-testid="plan-strip"][data-state="loading"]')`, 'the timeline has been read');
+      await guest(`return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>r(true))))`);
       const transform = () => guest<string>(`return ${has('[data-testid="map-world"]')}?.style.transform??''`);
       const initial = await transform();
       await click('[data-testid="map-zoom-in"]');

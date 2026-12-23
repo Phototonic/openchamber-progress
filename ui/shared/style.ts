@@ -50,7 +50,7 @@ button{font:inherit}
 .ap-health-status[data-tone=attention] .ap-health-mark{color:var(--oc-warning-text,var(--oc-fg))}
 .ap-health-status[data-tone=neutral] .ap-health-mark{color:var(--oc-muted)}
 .ap-health-details{border-top:1px solid var(--oc-border);padding-top:8px}
-.ap-health-details summary{cursor:pointer;font-size:12px;min-height:28px;display:list-item;list-style:revert}
+.ap-health-details summary{font-size:12px;min-height:28px}
 .ap-health-details[open]>:not(summary){margin-top:8px}
 .ap-health-explanations dt{font-weight:600;margin-top:10px}
 .ap-health-explanations dd{font-size:12px;color:var(--oc-muted);margin-top:3px}
@@ -136,9 +136,10 @@ button{font:inherit}
 summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-doc-markdown:focus-visible,.ap-doc-markdown a:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-tasks-h:focus{outline:none}
-/* Owning headings: programmatic focus targets of a hand-off (never Tab stops), so focus shows on :focus */
+/* Owning headings: programmatic focus targets of a hand-off (never Tab stops). The plan's and the setup's titles show it always, the heading of a region not after a press of the mouse. */
 .ap-region-h{margin:0;padding:2px 4px;font-size:13px;font-weight:600;color:var(--oc-fg);border-radius:4px}
-.ap-region-h:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oc-focus)}
+.ap-region-h:focus{outline:none}
+.ap-region-h:focus-visible{box-shadow:inset 0 0 0 2px var(--oc-focus)}
 :is([data-testid="plan-title"],[data-testid="status-plan-title"],[data-testid="setup-status-heading"],[data-testid="setup-needed"],[data-testid="empty-state"],[data-testid="unscoped-state"]):focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-handoff-notice{margin:0}
 /* Apply both theme colors at once. The kit's button transition can leave light text
@@ -400,8 +401,8 @@ html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
 .ap-footer-sheet .ap-census-head>.ap-sub-summary{flex:1 1 auto}
 .ap-footer-sheet .ap-census-head>.ap-info{margin-left:auto}
-/* Announcers the frame keeps in the body must not add a pixel of scroll under a full-height rail */
-body:has(.ap-rail-footer)>.ap-sr{top:0}
+/* Announcers the frame keeps in the body must not add a pixel of scroll under a page that fills it */
+body>.ap-sr{top:0}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-footer-entry{min-height:44px}}
 html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
 /* Keyboard focus is scrolled clear of the bar, not behind it: the keyboard plus the measured bar
@@ -412,7 +413,7 @@ html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:
 html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:min(calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px),calc(100dvh - 48px))}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
 /* While the map shows an earlier time, what is only known about now stands back; it is still there to use. */
-.ap[data-past] :is(.ap-footer-entry:not([aria-expanded="true"]),.ap-inbox-toggle:not([aria-expanded="true"]),.ap-sub-line:not([open])>summary):not(:hover,:focus-visible){opacity:.7}
+.ap[data-past] :is(.ap-footer-entry:not([aria-expanded="true"]),.ap-inbox-toggle:not([aria-expanded="true"]),.ap-sub-line:not([open])>summary,.ap-turn-note):not(:hover,:focus-visible){opacity:.7}
 .ap :is(.ap-footer-entry,.ap-inbox-toggle,.ap-sub-line>summary){transition:opacity .2s}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
@@ -617,7 +618,10 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-cleanup-error{padding:10px 12px;border-left:2px solid var(--oc-warning);color:var(--oc-warning-text,var(--oc-warning));background:var(--oc-muted-surface);border-radius:4px}
 .ap-cleanup button:focus-visible,[data-testid="cleanup-modes"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-details{border-top:1px solid var(--oc-border);padding-top:8px;font-size:11.5px;color:var(--oc-muted)}
-.ap-details>summary{cursor:pointer;width:fit-content}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary{display:flex;align-items:center;gap:8px;width:fit-content;cursor:pointer;list-style:none}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary::-webkit-details-marker{display:none}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary::before{content:"";flex:none;width:5px;height:5px;margin-inline-start:2px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
+:is(.ap-details,.ap-setup-details,.ap-health-details)[open]>summary::before{transform:rotate(45deg)}
 .ap-completion-preview{min-inline-size:0;overflow-wrap:anywhere}
 .ap-preview-options{min-inline-size:0;margin:6px 0;padding:6px 10px;border:1px solid var(--oc-border);border-radius:6px}
 .ap-preview-options legend{color:var(--oc-muted);padding-inline:4px}
@@ -993,7 +997,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-filters-panel[hidden]{display:none}
 .ap-filters-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ap-filters-h{margin:0;padding:0 2px;font-size:13px;font-weight:600;border-radius:4px}
-.ap-filters-h:focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
+.ap-filters-h:focus{outline:none}.ap-filters-h:focus-visible{box-shadow:0 0 0 2px var(--oc-focus)}
 .ap-filters-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:10px 12px;min-width:0}
 .ap-filters-grid>[data-testid="filters"]{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:inherit}
 .ap-filters-panel .ap-filters>div{min-width:0;max-width:none}

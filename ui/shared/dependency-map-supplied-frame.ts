@@ -71,7 +71,9 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     const task = active?.dataset.task, named = active?.closest<HTMLElement>('[data-testid]'), id = named?.dataset.testid;
     if (selection) measured = null; // the row under the canvas is a new one
     if (!selection || !view.reselect()) view.renderSupplied(node, input);
-    if (active?.isConnected) return;
+    if (!active || document.activeElement === active) return;
+    // The owner's own nodes (its strip, its view switch) are the same ones, moved into this paint.
+    if (active.isConnected) { active.focus({ preventScroll: true }); return; }
     const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id && (named === active || active?.localName === 'button') ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]${named === active ? '' : ' button'}`) : null;
     again?.focus({ preventScroll: true });
   };
@@ -170,6 +172,8 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
       }
       return node;
     },
+    open: id => !!model?.selection && !!layout?.positions.has(id) && binding.dispatch({ type: 'relation', id }),
+    close: () => interaction.value.selected !== null && binding.dispatch({ type: 'clear' }),
     hide() {
       if (!host && !interaction.value.active) return;
       refocus = null;

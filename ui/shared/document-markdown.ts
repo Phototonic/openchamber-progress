@@ -41,6 +41,37 @@ markdown.inline.State = class extends markdown.inline.State {
 
 export const isMarkdownDocument = (path: string | undefined) => path?.slice(-3).toLowerCase() === '.md';
 
+/**
+ * The words of a planning tool's file, without what is written for programs: the YAML block it opens with, and the tags that
+ * stand around its parts. Only a tag that is opened and closed in the file counts, and only at the start of a line, or closing
+ * at its end: `<name>` in a sentence is somebody's words. Code blocks stay as they are.
+ */
+export function withoutMarkup(text: string): string {
+  const body = text.replace(/^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*(?:\r?\n|$)).*\r?\n)*?---[ \t]*(?:\r?\n|$)/, head => /^[\w-]+[ \t]*:/m.test(head) ? '' : head);
+  const lines = body.split('\n'), code: boolean[] = [], opened = new Set<string>(), closed = new Set<string>();
+  let fence = '';
+  for (const line of lines) {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    code.push(!!fence || !!mark);
+    if (mark && !fence) fence = mark[1]!;
+    else if (mark && mark[1]!.startsWith(fence) && !mark[2]!.trim()) fence = '';
+    if (!code.at(-1)) for (const [, end, name] of line.matchAll(/<(\/?)([a-z][\w-]*)(?: [^<>]*)?>/g)) (end ? closed : opened).add(name!);
+  }
+  const strip = (all: string, name: string) => opened.has(name) && closed.has(name) ? '' : all;
+  return lines.map((line, n) => {
+    if (code[n] || !line.includes('<')) return line;
+    const whole = line.trim();
+    let words = whole, last = '', first = '';
+    // Parts on one line stand in one another. What a tag begins or ends is a paragraph of its own.
+    do { last = words; words = words.replace(/<\/([a-z][\w-]*)>$/, strip).trimEnd(); } while (words !== last);
+    const ends = words !== whole;
+    first = words;
+    do { last = words; words = words.replace(/^<\/?([a-z][\w-]*)(?: [^<>]*)?>/, strip).trimStart(); } while (words !== last);
+    if (!ends && words === first) return line;
+    return words && (words !== first ? '\n' : '') + words + (ends ? '\n' : '');
+  }).join('\n');
+}
+
 /** Every repaint draws the open document again: keep the last few parsed texts. Rendering only reads the tokens. */
 const parsed = new RecentMemory<{ tokens: Token[] | null }>(3);
 

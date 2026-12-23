@@ -39,8 +39,14 @@ export function pageButton(page: PlanPage, how: { id: string; current: boolean; 
 
 /** Pages shown in the strip; the Document view has them all. */
 const STRIP_PAGES = 8;
-/** A page's width in the strip and the gap to the next, in CSS px. */
+/** The most a page is wide in the strip and the gap to the next, in CSS px. */
 const PAGE_WIDTH = 104, PAGE_GAP = 14;
+/** Pages that do not fit fade out at the edge for as long as there are more to scroll to. */
+function fadeMore(row: HTMLElement) {
+  const mark = () => { row.toggleAttribute('data-more', row.scrollLeft + row.clientWidth < row.scrollWidth - 2); };
+  row.addEventListener('scroll', mark, { passive: true });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(mark).observe(row);
+}
 /** What stands under the map: the plan's pages when it has several, and what comes next. Null when there is neither. */
 export function planStrip(o: { pages: readonly PlanPage[]; openPage(id: string): void; next: readonly NextCard[] }, locale: InterfaceLanguage): HTMLElement | null {
   const several = o.pages.length > 1, next = several ? o.next.slice(0, 1) : o.next.slice(0, 3);
@@ -62,6 +68,7 @@ export function planStrip(o: { pages: readonly PlanPage[]; openPage(id: string):
       all.addEventListener('click', () => o.openPage(o.pages[0]!.id));
       row.append(all);
     }
+    fadeMore(row);
     box.append(el('p', 'ap-tp-strip-h', title), row);
     inner.append(box);
   }
@@ -173,11 +180,12 @@ export const PLAN_PAGES_CSS = `
 .ap-tp-pages{display:flex;flex-direction:column;gap:10px;min-width:0}
 .ap-tp-strip-h{margin:0;font-size:12.5px;font-weight:600;color:var(--oc-fg)}
 .ap-tp-page-row{display:flex;align-items:flex-start;gap:14px;min-width:0;padding:3px 3px 8px;margin:-3px;overflow-x:auto}
+.ap-tp-page-row[data-more]{mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}
+/* The pages give way before any is cut off. */
+.ap-tool-plans .ap-tp-page-row>button.ap-tp-page{flex:0 1 ${PAGE_WIDTH}px;width:auto;min-width:64px}
 .ap-tp-page-row>.ap-link{flex:none;align-self:center}
 .ap-tp-next-bar,.ap-tp-sheet-count{display:flex;align-items:center;gap:12px;min-width:0}
 .ap-tool-plans .ap-map[data-kind="change"][data-compact] .ap-map-card-number{display:none}
-/* Stacked cards are as high as they are: the limit of a narrow frame is a timeline's. */
-.ap-tool-plans .ap-tp-map .ap-map .ap-map-under:not([data-details])>.ap-map-strip{max-height:none}
 /* Details with room to spare set their parts in two columns, so that less of them is below the edge. */
 .ap-tool-plans .ap-tp-map .ap-map-inspector{container:ap-details/inline-size}
 @container ap-details (min-width:480px){
@@ -188,6 +196,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans .ap-map-inspector-head+* :is(li,p,dl,ul:not([data-long])){break-inside:avoid}
 .ap-tool-plans .ap-map-inspector-head+* h4{break-after:avoid}
 }
+.ap-map-under .ap-tp-next{max-height:226px}
 /* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
    details take the place of what comes next, or of the cards after the first, and scroll inside it. */
 @container ap-map (min-width:760px){
@@ -195,16 +204,18 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans .ap-map-under>.ap-map-strip{grid-area:1/1/2/-1;height:auto;overflow:visible}
 .ap-tool-plans .ap-map-under>.ap-map-strip~.ap-map-inspector{grid-area:1/1/2/-1;justify-self:end;width:calc(100% - var(--ap-map-lead,0px) - 12px);min-width:340px;height:auto;contain:size}
 .ap-map-under .ap-tp-strip-in{min-height:140px}
-.ap-map-under .ap-tp-next{max-height:226px}
 .ap-map-under[data-details] .ap-tp-next:nth-of-type(n+2){visibility:hidden}
 }
 @container ap-strip (max-width:660px){
+.ap-tp-strip[data-pages="true"] .ap-tp-strip-in{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.ap-tool-plans .ap-tp-page-row{gap:10px}
+.ap .ap-tp-strip button.ap-tp-next-title{-webkit-line-clamp:3}
 .ap-tp-strip[data-pages="false"] .ap-tp-strip-in{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ap-tp-strip .ap-tp-next:nth-of-type(n+3){display:none}
 }
 @container ap-strip (max-width:480px){
 .ap-tp-strip[data-pages] .ap-tp-strip-in{grid-template-columns:minmax(0,1fr);height:auto}
-.ap-tool-plans .ap-tp-page-row button.ap-tp-page{width:72px;font-size:11.5px}
+.ap-tool-plans .ap-tp-page-row>button.ap-tp-page{flex-basis:72px;font-size:11.5px}
 }
 .ap-tool-plans .ap-tp-doc{container:ap-pages/inline-size;display:block}
 .ap-tp-doc-in{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start;min-width:0}
@@ -234,7 +245,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tp-paper{padding:0;border:0;background:none;min-height:0}
 .ap-tp-sheet{padding:18px 16px 20px;box-shadow:none}
 }
-@media(forced-colors:active){.ap-tp-page[aria-current] .ap-page{outline:2px solid Highlight;outline-offset:1px}.ap-tp-part[data-done]{border-color:CanvasText}.ap-tp-next{border-color:CanvasText}}
+@media(forced-colors:active){.ap-tp-page-row[data-more]{mask-image:none}.ap-tp-page[aria-current] .ap-page{outline:2px solid Highlight;outline-offset:1px}.ap-tp-part[data-done]{border-color:CanvasText}.ap-tp-next{border-color:CanvasText}}
 @media(pointer:coarse){${coarse(`html:not([${PHONE_LAYOUT_HOOKS.pointer}="fine"]) .ap-tool-plans`)}}
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"] .ap-tool-plans`)}
 `;
