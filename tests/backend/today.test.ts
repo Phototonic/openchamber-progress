@@ -119,7 +119,7 @@ test('a walk that is cut keeps what the day finished, with unknown times, and sa
   try {
     f.start(at('10:00', 10), 'P', 'Plan', tasks(3));
     f.change(at('05:00'), 'P', { T1: 'done' });
-    for (let n = 0; n < TODAY_LIMITS.snapshots + 5; n++) f.change(at(`06:${String(n % 60).padStart(2, '0')}`), 'P', { T3: n % 2 ? 'working' : 'blocked' });
+    for (let n = 0; n < TODAY_LIMITS.snapshots + 5; n++) f.change(at(`06:${String(Math.floor(n / 10)).padStart(2, '0')}`), 'P', { T3: n % 2 ? 'working' : 'blocked' });
     f.change(at('07:00'), 'P', { T2: 'done' });
     const w = f.read(...DAY);
     assert.deepEqual(rows(w), [['P', ['T2@12T07:00', 'T1@?'], null]]);
@@ -155,6 +155,48 @@ test('a clock that was set back hides no finished task, claims none for another 
     // Later reports are added to what is known of the plan's times.
     f.change(at('03:57'), 'P-back', { T3: 'done' }); f.change(at('09:00'), 'P-back', { T4: 'done' });
     assert.deepEqual(rows(f.read(...DAY))[0], ['P-back', ['T4@12T09:00', 'T1@12T04:01'], null]);
+  } finally { f.cleanup(); }
+});
+
+test('a cut walk over times that went back names only the finishes it can date', () => {
+  const f = todayFixture();
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(4));
+    f.change(at('04:01'), 'P', { T2: 'done' });
+    f.change(at('03:59'), 'P', { T1: 'done' });
+    for (let n = 0; n < TODAY_LIMITS.snapshots + 5; n++) f.change(at('06:00'), 'P', { T3: n % 2 ? 'working' : 'blocked' });
+    f.change(at('07:00'), 'P', { T4: 'done' });
+    const w = f.read(...DAY);
+    assert.deepEqual(rows(w), [['P', ['T4@12T07:00'], null]]);
+    assert.deepEqual([w.plans[0].finishedCount, w.plans[0].partial, w.coverage.reasons], [1, true, ['revision-bound']]);
+  } finally { f.cleanup(); }
+});
+
+test('only the closing that still holds is a day’s closing', () => {
+  const f = todayFixture();
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(1));
+    f.report(at('05:00', 11), 'P', { op: 'finish', outcome: 'cancelled' });
+    f.report(at('05:00'), 'P', { op: 'revise', title: 'P', reopen: true });
+    f.report(at('06:00'), 'P', { op: 'finish', outcome: 'failed' });
+    assert.deepEqual(rows(f.read(...BEFORE)), []);
+    assert.deepEqual(rows(f.read(...DAY)), [['P', [], '12T06:00']]);
+    f.clean('archive', 'P');
+    assert.deepEqual([rows(f.read(...BEFORE)).length, rows(f.read(...DAY)).length], [0, 1]);
+  } finally { f.cleanup(); }
+});
+
+test('one plan more than are looked at ends an unchanged reading', () => {
+  const f = todayFixture();
+  try {
+    f.start(at('08:00', 10), 'P', 'Plan', tasks(1));
+    const db = f.store.db, columns = db.prepare('PRAGMA table_info(plans)').all().map(c => String(c.name)).filter(c => c !== 'id').join(',');
+    const more = (from: number, to: number) => db.prepare(`WITH RECURSIVE n(i) AS (SELECT ? UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO plans(id,${columns}) SELECT printf('Q-%06d',i),${columns} FROM n, plans WHERE id='P'`).run(from, to);
+    more(2, TODAY_LIMITS.plans);
+    const full = f.read(...DAY);
+    assert.equal(today(f.store, f.request(...DAY, { known: full.stamp })).unchanged, true);
+    more(TODAY_LIMITS.plans + 1, TODAY_LIMITS.plans + 1);
+    assert.equal(today(f.store, f.request(...DAY, { known: full.stamp })).unchanged, undefined);
   } finally { f.cleanup(); }
 });
 

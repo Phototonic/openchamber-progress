@@ -196,8 +196,8 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   const base = read(before), edge = read(last);
   if (base === FULL || edge === FULL) return FULL;
   if (typeof edge === 'string') return { ...none, gap: edge };
-  // A closed plan takes no report but the one that reopens it, so its last revision is the one that closed it.
-  const closedAt = edge.lifecycle !== 'active' && head.lifecycle !== 'active' ? timeOf(last) : null;
+  // A closed plan takes no report but the one that reopens it, so the revision that closed it is its newest. An earlier closing was undone.
+  const closedAt = head.lifecycle !== 'active' && last === slot.revision ? timeOf(last) : null;
   const closed = closedAt === null ? null : { at: closedAt };
   if (typeof base === 'string') return { found: [], closed, gap: base };
   const found = new Map<string, Found>(), settled = new Set<string>();
@@ -218,7 +218,8 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
     }
     after = earlier.items;
   }
-  if (gap) for (const [task, now] of after) {
+  // Only where times go forward does everything between the two states belong to the day.
+  if (gap && order.forward) for (const [task, now] of after) {
     if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !settled.has(task)) found.set(task, { id: task, title: now.title, at: null });
   }
   return { found: [...found.values()], closed, gap };
@@ -274,7 +275,7 @@ export function today(store: Store, request: TodayRequest, clock = { now: () => 
     const more = slots.length > L.plans;
     if (more) slots.pop();
     const otherSources = !!db.prepare('SELECT 1 FROM plans WHERE source<>? LIMIT 1').get(source);
-    const stamp = hash([identity, otherSources, slots.map(s => [s.id, pinOf(s)])]);
+    const stamp = hash([identity, otherSources, more, slots.map(s => [s.id, pinOf(s)])]);
     const head = { protocolVersion: 2, schemaVersion: 2, planToday: PLAN_TODAY, storeId, sourceBinding: { sourceId: source, verified: true }, start, end, readAt: clock.now().toISOString(), stamp } as const;
     if (request.known === stamp) return { ...head, unchanged: true };
     // Only a plan with a task in progress or blocked has anything to say about now. The text is written by this store alone;
