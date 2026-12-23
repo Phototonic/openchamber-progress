@@ -2287,9 +2287,14 @@ Optional timing is reported blocked time, exact or lower-bound, never activity;
 missing timing is unknown/unavailable, not zero. Annotation text remains bounded
 to 512 code units per field and is never interpreted as markup.
 
-Each read transaction admits at most 64 raw plan-slot attempts (including an
+Each read transaction admits at most 256 open-plan slot attempts (including an
 exhaustion lookup), 1,000 items per plan, 8 MiB snapshot input, 50 rows and 256 KiB
-encoded output. Timing for displayed rows shares one budget of 128 snapshot
+encoded output. Closed plans (finished, cancelled, failed, archived or deleted) are
+passed over by the check the [resume lookup](#adopted-bounds--compatibility--progress-resume)
+uses. They take no slot, appear in no `work` counter, are not validated and are no gap,
+because nothing in them can wait for anyone. One window passes over at most 4,096 of
+them and 256 MiB of their stored text, then continues from its cursor. These limits are
+counts, not time, so two reads of the same data end at the same cursor. Timing for displayed rows shares one budget of 128 snapshot
 visits and 8 MiB history input across the entire window, not per task or plan.
 No timing scan is performed for a count-only window. The service has no full-table
 count, background job, cache or automatic continuation.

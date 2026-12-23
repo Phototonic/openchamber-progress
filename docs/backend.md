@@ -547,6 +547,9 @@ the first list or freshness page when asked, and list filters never narrow it.
   Needs you.
 - `Store.mainSessionKind` supplies that fact from one recorded lookup per plan. It asks no live host.
 - Count-only reads scan no history. Timing for shown rows shares one budget.
+- One window reads at most 256 open plans and 8 MiB of them. Closed plans use no place; at most 4,096
+  of them, or 256 MiB, are passed over per window. The limit is a count because a time limit would move
+  the cursor between two equal reads and restart the list.
 - See [the contract](contracts.md#needs-you-inbox-revision-1-additive-v2-read).
 
 ### Plan graph, relations and child plans
