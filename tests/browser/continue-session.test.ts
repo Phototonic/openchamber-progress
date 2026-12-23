@@ -99,6 +99,9 @@ test('the shared last step writes once into the named chat, or says that nothing
   assert.deepEqual(await run(() => 'S'), ['added', draft]);
   assert.deepEqual(await run(ms => ms > 300 ? 'S' : 'other'), ['added', draft]);
   assert.deepEqual(await run(() => 'other'), ['refused', []]);
+  // OpenChamber selects the text of a message box shortly after its chat opens: a draft added before that would be selected with it.
+  assert.deepEqual(await run(() => 'S', ms => ms < 200), ['refused', []], 'it waits a moment first');
+  assert.deepEqual(await run(ms => ms < 200 ? 'S' : 'other'), ['refused', []], 'and looks again after that');
   assert.deepEqual(await run(ms => ms > 300 ? 'S' : 'other', ms => ms < 200), ['refused', []]);
   assert.deepEqual(await run(() => 'S', undefined, async () => { throw Object.assign(new Error(), { code: 'HOST_TIMEOUT' }); }), ['uncertain', draft]);
 });

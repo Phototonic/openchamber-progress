@@ -10,6 +10,8 @@ import { SETUP_GUIDE_URL } from './setup.ts';
 /** The host starts a session from a linked item only. The link is removed again; it opens the setup guide if that fails. */
 const LINK = SETUP_GUIDE_URL;
 const VISIBLE_MS = 5000, STEP_MS = 50;
+/** OpenChamber focuses the message box of a chat it opens and, some 60 ms later, selects all of its text: the next key would replace it. Text added after that ends the selection. */
+const SETTLE_MS = 250;
 
 const WORDS = {
   en: { prefix: 'Continue:', failed: 'The new session could not be started.', unknown: 'OpenChamber did not confirm the new session. Check the session list before trying again.',
@@ -24,13 +26,14 @@ const WORDS = {
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 /**
- * Adds `text` to the message box of session `id`, once, as soon as the host names it as the visible session. When that takes
+ * Adds `text` to the message box of session `id`, once, a moment after the host names it as the visible session. When that takes
  * too long, or `current` ends, nothing is written and the draft counts as refused. Never retried. An answer from Needs you
  * goes the same way (needs-you-reply.ts).
  */
 export async function composeWhenVisible(deps: { host: Pick<HostClient, 'compose'>; visibleSession(): string | null }, id: string, text: string, current: () => boolean): Promise<DraftOutcome> {
   for (const end = performance.now() + VISIBLE_MS; current() && deps.visibleSession() !== id && performance.now() < end;)
     await new Promise(resolve => setTimeout(resolve, STEP_MS));
+  if (current() && deps.visibleSession() === id) await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
   // The person may already be in another chat: its draft is not ours to touch.
   if (!current() || deps.visibleSession() !== id) return 'refused';
   return composeDraft(draft => deps.host.compose({ text: draft, mode: 'append' }), text);
