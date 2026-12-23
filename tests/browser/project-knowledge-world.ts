@@ -114,7 +114,7 @@ export async function knowledgeWorld(name: string, studio?: BlockerItemInput[]) 
     }));
   }
   return {
-    artifacts, checks, screenshots, serviceCalls, evaluate, guest, hook, by, wait, settle, press, click, accessible, js,
+    fixture, artifacts, checks, screenshots, serviceCalls, evaluate, guest, hook, by, wait, settle, press, click, accessible, js,
     phase(value: string) { phase = value; },
     text: (selector: string) => guest<string | null>(`return ${by(selector)}?.textContent??null`),
     texts: (selector: string) => guest<string[]>(`return [...d.querySelectorAll(${js(selector)})].map(n=>n.textContent)`),

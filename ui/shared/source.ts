@@ -16,6 +16,7 @@ import {
   NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, delegationVersion, durationsQuery,
 } from './adapter.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../../shared/needs-you.ts';
+import { parseToday, TODAY_LIMITS, TODAY_ROUTE, type TodayRequest, type TodayUnchanged, type TodayWindow } from '../../shared/today.ts';
 import {
   openSpecEnabled, openSpecChangesBody, openSpecChangeBody, openSpecDocumentBody, openSpecEvidenceBody,
   parseOpenSpecChanges, parseOpenSpecChange, parseOpenSpecDocument, parseOpenSpecEvidence, type OpenSpecDocumentPage,
@@ -364,6 +365,16 @@ export async function readNeedsYou(host: ServiceHost, request: NeedsYouRequest, 
   } catch (error) {
     return { ok: false, failure: classify(error), status: error instanceof HttpError ? error.status : null };
   }
+}
+
+/** One window of a day (docs/contracts.md, Today). */
+export async function readToday(host: ServiceHost, r: TodayRequest): Promise<{ ok: true; reply: TodayWindow | TodayUnchanged } | { ok: false; failure: ReadFailure }> {
+  try {
+    const body = await call(host, TODAY_ROUTE, query({ storeId: r.storeId, binding: JSON.stringify(r.binding), source: r.source, start: r.start, end: r.end, ...(r.cursor ? { cursor: r.cursor } : {}), ...(r.known ? { known: r.known } : {}) }));
+    if (body.length > TODAY_LIMITS.responseBytes) throw new ContractError('The Today reply exceeds its limit.');
+    const value: unknown = JSON.parse(body);
+    try { return { ok: true, reply: parseToday(value, r) }; } catch { throw new ContractError('The Today reply is not valid.'); }
+  } catch (error) { return { ok: false, failure: classify(error) }; }
 }
 
 export async function cleanupCall(host: ServiceHost, action: CleanupAction, request: CleanupRequest): Promise<{ ok: true; cleanup: ReturnType<typeof parseCleanupReceipt> } | { ok: false; failure: ReadFailure }> {
