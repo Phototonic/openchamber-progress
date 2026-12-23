@@ -83,21 +83,7 @@ export const MAP_ZOOM = Object.freeze({ min: 0.0001, max: 2, threshold: 0.7, rea
  * text is too small to read at arm's length.
  */
 export const MAP_TOUCH = Object.freeze({ slop: 10, pinchMin: 0.1, readable: 1 });
-/**
- * The wide board's selection panel: over the canvas's right edge while a task is selected, once the
- * board's map is at least `minMap` px wide. `width` is capped at `share` of the canvas; `margin` is
- * its distance from the canvas edges. The rail never has one (its inspector stays stacked).
- */
-export const MAP_PANEL = Object.freeze({ minMap: 760, width: 340, share: 0.42, margin: 8 });
-/** The panel width for this frame and measured map/canvas width, or 0 for the stacked inspector. */
-export function mapPanelWidth(frame: 'board' | 'rail', mapWidth: number, canvasWidth: number): number {
-  return frame === 'board' && mapWidth >= MAP_PANEL.minMap && canvasWidth > 0 ? Math.round(Math.min(MAP_PANEL.width, canvasWidth * MAP_PANEL.share)) : 0;
-}
-export interface MapViewport {
-  width: number; height: number;
-  /** CSS px of the canvas's right edge covered by the selection panel while a task is selected (0/absent: none). */
-  cover?: number;
-}
+export interface MapViewport { width: number; height: number }
 export interface MapPoint { x: number; y: number }
 export interface MapInteractionInput {
   /** Use mapReadingKey(claim), including authority/scope/cleanup; never just a plan ID. */
@@ -155,7 +141,7 @@ export type MapInteractionEvent =
   | { type: 'relation'; id: string }
   | { type: 'key'; key: string; canvas: boolean; modified?: boolean; editable?: boolean }
   | { type: 'fit' | 'current' | 'follow' }
-  /** The selection panel's close control: the same clear-selection action as a background click. */
+  /** The details' close control: the same clear-selection action as a background click. */
   | { type: 'clear' }
   | { type: 'zoom'; factor: number; point?: MapPoint }
   | { type: 'pan'; x: number; y: number }
@@ -241,33 +227,32 @@ export function outOfReach(layout: MapLayout, shown: readonly string[], t: Reado
   }
   return left && right || above && below ? null : shift;
 }
-/** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
+/** CSS px over which cut-off content fades at an edge (matches the stylesheet). */
 export const MAP_FADE = 36;
 /** CSS px a focus ring or selection outline extends past a card: 2 px outline plus 2 px offset, scaled by zoom. */
 export const MAP_FADE_RING = 4;
+export interface MapExtent { left: number; top: number; right: number; bottom: number }
 /**
- * Which side edges of a `frame`-sized view fade. A side fades only while content continues past it
- * (`content` is the shown cards' left and right slot extents). The right side never fades while the board's
- * selection panel covers it (`covered`). A side clears while a card in `keep` (the focused and the selected
- * card) is visible in the frame (vertical overlap) and its box, padded by the ring it draws, reaches that side's
- * strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
+ * Which edges of a `frame`-sized view fade: only while content continues past that edge (`content` is the shown cards'
+ * extent). An edge clears while a card in `keep` (the focused and the selected card) is visible in the frame and its box,
+ * padded by the ring it draws, reaches that edge's strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
  */
-export function mapFade(t: Readonly<Transform>, content: { left: number; right: number }, frame: { width: number; height: number }, covered: boolean, keep: readonly { x: number; y: number }[], card: { width: number; height: number }): { left: boolean; right: boolean } {
+export function mapFade(t: Readonly<Transform>, content: MapExtent, frame: { width: number; height: number }, keep: readonly { x: number; y: number }[], card: { width: number; height: number }): Record<keyof MapExtent, boolean> {
   const { width, height } = frame, pad = MAP_FADE_RING * Math.max(1, t.zoom);
-  let left = t.x + content.left * t.zoom < -.5, right = !covered && t.x + content.right * t.zoom > width + .5;
+  const fade = {
+    left: t.x + content.left * t.zoom < -.5, right: t.x + content.right * t.zoom > width + .5,
+    top: t.y + content.top * t.zoom < -.5, bottom: t.y + content.bottom * t.zoom > height + .5,
+  };
   for (const slot of keep) {
-    const top = t.y + slot.y * t.zoom, bottom = top + card.height * t.zoom;
-    if (bottom + pad <= 0 || top - pad >= height) continue;
-    const cl = t.x + slot.x * t.zoom, cr = cl + card.width * t.zoom;
-    if (cr + pad > 0 && cl - pad < MAP_FADE) left = false;
-    if (cl - pad < width && cr + pad > width - MAP_FADE) right = false;
+    const top = t.y + slot.y * t.zoom - pad, bottom = top + card.height * t.zoom + 2 * pad;
+    const left = t.x + slot.x * t.zoom - pad, right = left + card.width * t.zoom + 2 * pad;
+    if (bottom <= 0 || top >= height || right <= 0 || left >= width) continue;
+    if (left < MAP_FADE) fade.left = false;
+    if (right > width - MAP_FADE) fade.right = false;
+    if (top < MAP_FADE) fade.top = false;
+    if (bottom > height - MAP_FADE) fade.bottom = false;
   }
-  return { left, right };
-}
-/** The part of the canvas left of the selection panel while `selected` is set (the whole canvas otherwise). */
-export function mapRoom(viewport: MapViewport, selected: string | null): MapViewport {
-  const cover = selected ? Math.max(0, viewport.cover ?? 0) : 0;
-  return cover ? { width: Math.max(1, viewport.width - cover), height: viewport.height } : { width: viewport.width, height: viewport.height };
+  return fade;
 }
 
 /** One instance per frame, outside the replaced root. Reconcile never announces ordinary polls. */
@@ -357,10 +342,10 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, roving: fallbackFor(roving) };
       removedRoving = true;
     }
-    const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || (previous.viewport.cover ?? 0) !== (next.viewport.cover ?? 0));
+    const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height);
     if (changed) {
       const id = this.state.selected, slot = id ? next.layout.positions.get(id) : undefined;
-      if (slot) this.viewport(anchorSelection(oldSlot, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, id)));
+      if (slot) this.viewport(anchorSelection(oldSlot, slot, this.state.transform, next.layout.metrics, next.viewport));
       // Without selection the world point at the viewport centre stays put, including resize.
       else if (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height) this.viewport({ ...this.state.transform, x: this.state.transform.x + (next.viewport.width - previous.viewport.width) / 2, y: this.state.transform.y + (next.viewport.height - previous.viewport.height) / 2 });
     }
@@ -371,13 +356,13 @@ export class DependencyMapInteraction {
       // move focus once, without implying selection.
       const fallback = fallbackFor(focusedOther), slot = fallback ? next.layout.positions.get(fallback) : undefined;
       if (fallback) this.state = { ...this.state, roving: fallback };
-      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, this.state.selected)));
+      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport));
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
     if (removedRoving && this.ownsFocus && this.state.active && this.focusedTask === roving) {
       const fallback = this.state.roving, slot = fallback ? next.layout.positions.get(fallback) : undefined;
-      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, this.state.selected)));
+      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport));
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
@@ -395,7 +380,7 @@ export class DependencyMapInteraction {
     const working = input.working.filter(id => visible.has(id));
     const target = this.followed && working.includes(this.followed) ? this.followed : working[0] ?? null;
     if (target && input.viewport.width > 0 && input.viewport.height > 0) {
-      const room = mapRoom(input.viewport, this.state.selected);
+      const room = input.viewport;
       this.viewport(fitProjection(input.layout, [target], room, 16, Math.max(this.state.transform.zoom, input.readable ?? MAP_ZOOM.readable)));
     }
     this.followed = target;
@@ -421,7 +406,7 @@ export class DependencyMapInteraction {
    */
   private reachable(next: Transform): Transform {
     const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return next;
-    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = mapRoom(i.viewport, this.state.selected);
+    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = i.viewport;
     const lost = outOfReach(i.layout, shown, next, room);
     if (!lost) return next;
     const old = this.state.transform, before = outOfReach(i.layout, shown, old, room), far = Math.hypot(lost.x, lost.y);
@@ -454,7 +439,7 @@ export class DependencyMapInteraction {
     if (!this.visible.includes(id)) return;
     const changed = this.state.selected !== id;
     this.state = { ...this.state, selected: id, roving: id };
-    this.viewport(anchorSelection(undefined, i.layout.positions.get(id)!, this.state.transform, i.layout.metrics, mapRoom(i.viewport, id)));
+    this.viewport(anchorSelection(undefined, i.layout.positions.get(id)!, this.state.transform, i.layout.metrics, i.viewport));
     if (changed) {
       this.sink({ type: 'selection', id });
       const task = i.items.find(n => n.id === id)!;
@@ -476,7 +461,7 @@ export class DependencyMapInteraction {
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
   private current(): boolean {
     const i = this.input; if (!i) return false;
-    const room = mapRoom(i.viewport, this.state.selected);
+    const room = i.viewport;
     const visible = new Set(this.visible);
     const ordered = (ids: readonly string[]) => i.layout.order.filter(id => ids.includes(id) && visible.has(id));
     const working = i.guidance === false ? [] : ordered(i.working);
@@ -533,9 +518,9 @@ export class DependencyMapInteraction {
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
-      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
+      case 'fit': this.viewport(fitProjection(i.layout, this.visible, i.viewport, i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
-      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
+      case 'zoom': { const room = i.viewport; this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;
       case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport(this.reachable({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y })); break;
       case 'pointer-down': {

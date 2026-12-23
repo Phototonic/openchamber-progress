@@ -1,7 +1,7 @@
 // Draws cards whose words and states were supplied, with their arrows, on the shared canvas: an OpenSpec change's artifacts
 // (openspec-map-view.ts), a Beads epic's issues (beads-map-view.ts) and the items of a plan kept in files (project-plans-file-view.ts). Nothing here works out a state.
 import { el, testid } from './components.ts';
-import type { MapCanvas, MapInteractionBinding } from './dependency-map-canvas.ts';
+import { underCanvas, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY, type Mark } from './dependency-map-copy.ts';
 import { arrowLayer, arrowPaths, icon, mark, PAD, SVG } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
@@ -33,6 +33,10 @@ export interface SuppliedMapCard {
   skipped: boolean;
   /** Not part of what the map shows: a dashed card. Its words say so as well. */
   outside?: boolean;
+  /** Steps ticked inside this card: small squares, or a short bar when there are many, and the count. */
+  ticks?: { done: number; total: number };
+  /** Its place in a file that has an order but no prerequisites. */
+  number?: number;
 }
 export interface SuppliedMapCopy {
   /** The canvas's name. */
@@ -74,6 +78,8 @@ export interface SuppliedMapModel {
   /** Cards without an arrow fill rows below the linked ones instead of the first column. */
   packUnlinked?: boolean;
   selection?: SuppliedSelection;
+  /** Drawn under the canvas, with the selected card's details beside it (or in its place, in a narrow frame). */
+  strip?: HTMLElement | null;
 }
 /** The map a surface draws, and what it holds between paints (pan, zoom, selection, focus). */
 export interface SuppliedMapRenderer {
@@ -95,8 +101,6 @@ export interface SuppliedMapInput {
   language: InterfaceLanguage;
   frame: 'board' | 'rail';
   coarse: boolean;
-  /** Width of the details over the canvas (0: below it). */
-  panel: number;
   /** The canvas once the owner attached it: the frame measures it. */
   onCanvas: (viewport: HTMLElement) => void;
 }
@@ -144,7 +148,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
 
   const toolbar = mapToolbar({ fit: copy.fit });
   stage.append(toolbar);
-  bindCanvas(viewport, v.panel, null);
+  bindCanvas(viewport, null);
 
   const m = layout.metrics;
   const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
@@ -190,7 +194,10 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     Object.assign(node.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
     const statusRow = el('span', 'ap-map-card-status');
     statusRow.append(mark(card.mark), el('span', 'ap-map-card-word', card.word));
-    node.append(el('span', 'ap-map-card-title', card.title), statusRow);
+    const title = el('span', 'ap-map-card-title', card.title);
+    if (card.number !== undefined) title.prepend(el('span', 'ap-map-card-number', `${card.number}. `));
+    node.append(title, statusRow);
+    if (card.ticks?.total) node.append(ticks(card.ticks));
     if (card.after) {
       // The named prerequisite only when it fits this line (measured once attached); otherwise the count.
       node.dataset.after = '';
@@ -207,12 +214,12 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   }
   const layer = el('div', 'ap-map-layer');
   layer.append(world); viewport.append(layer);
-  const frame = model.selection ? el('div', 'ap-map-canvas') : null;
-  if (frame) { frame.append(viewport); stage.append(frame); } else stage.append(viewport);
+  stage.append(viewport);
   body.append(stage);
   if (model.legend) body.append(legend(model.legend));
   const chosen = selected ? model.selection : undefined;
-  if (chosen) (v.panel ? frame! : body).append(inspector(chosen, selected!, v, uid));
+  const under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, v, uid) : null);
+  if (under) body.append(under);
   region.append(body);
 
   const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
@@ -222,7 +229,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   toolbar.append(help);
   const description = el('p', 'ap-sr', copy.description); description.id = helpId; region.append(description);
 
-  const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values(), !!(v.panel && chosen));
+  const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values());
   whenAttached(viewport, () => {
     fitPrerequisites(world);
     fitReasons(world);
@@ -231,7 +238,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   });
 }
 
-/** The selected card's details, in the plan inspector's frame: over the canvas on a wide board, below it elsewhere. */
+/** The selected card's details, in the plan inspector's frame. */
 function inspector(selection: SuppliedSelection, id: string, v: SuppliedMapInput, uid: string) {
   const box = testid(el('section', 'ap-map-inspector'), 'map-inspector');
   box.setAttribute('aria-labelledby', `${uid}-inspector`);
@@ -239,7 +246,6 @@ function inspector(selection: SuppliedSelection, id: string, v: SuppliedMapInput
   // A focusable, labelled region, so long content scrolls by keyboard; never modal.
   box.tabIndex = 0;
   box.dataset.scrollKey = `map-inspector|${v.model.key}|${id}`;
-  if (v.panel) { box.dataset.placement = 'over'; box.style.width = `${v.panel}px`; }
   const head = el('div', 'ap-map-inspector-head');
   const title = el('h3', 'ap-h', selection.title); title.id = `${uid}-inspector`;
   const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
@@ -251,6 +257,16 @@ function inspector(selection: SuppliedSelection, id: string, v: SuppliedMapInput
   head.append(title, close);
   box.append(head, selection.body(id, next => { v.interaction.dispatch({ type: 'relation', id: next }); }));
   return box;
+}
+
+/** Steps ticked: a square for each up to eight, a bar beyond, and the count. The card's name says it in words. */
+function ticks({ done, total }: { done: number; total: number }) {
+  const row = el('span', 'ap-map-ticks');
+  row.setAttribute('aria-hidden', 'true');
+  if (total <= 8) for (let n = 0; n < total; n++) row.append(el('i', n < done ? 'ap-on' : ''));
+  else { const bar = el('i', 'ap-map-ticks-bar'); bar.style.setProperty('--ap-part', String(Math.min(1, done / total))); row.append(bar); }
+  row.append(el('span', 'ap-map-ticks-count', `${done}/${total}`));
+  return row;
 }
 
 /** What the arrow styles of this map mean, each beside a sample of its line. */

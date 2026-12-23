@@ -5,7 +5,7 @@ import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { COPY, zoomText } from './dependency-map-copy.ts';
 import { arrowMotionFallback, mapTool, PAD } from './dependency-map-drawing.ts';
-import { MAP_PANEL, MAP_TOUCH, MAP_ZOOM, mapFade, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
+import { MAP_TOUCH, MAP_ZOOM, mapFade, type MapExtent, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import { createMapSpeech, restoreCardSpeech, type MapSpeechSource } from './dependency-map-speech.ts';
 
@@ -68,6 +68,15 @@ export function mapFrameInset(frame: 'board' | 'rail', coarse = false) {
   return frame === 'rail' && !coarse ? 32 : 16;
 }
 
+/** The row under the canvas: the owner's strip and the selected card's details. Null when there is neither. */
+export function underCanvas(strip: HTMLElement | null | undefined, details: HTMLElement | null): HTMLElement | null {
+  if (!strip && !details) return null;
+  const under = testid(el('div', 'ap-map-under'), 'map-under');
+  if (strip) { const box = el('div', 'ap-map-strip'); box.append(strip); under.append(box); }
+  if (details) { under.append(details); if (!details.hidden) under.dataset.details = ''; }
+  return under;
+}
+
 let instances = 0;
 
 /** One frame's canvas. `source` answers for the input the view holds now. */
@@ -124,20 +133,19 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   }
 
   /**
-   * Slot extents of the shown cards, the layout they come from, whether the board's selection panel covers the
-   * right edge, and the viewport size measured at paint (a resize repaints through the controller's canvas
+   * Slot extents of the shown cards, the layout they come from, and the viewport size measured at paint (a resize repaints through the controller's canvas
    * measurement, which measures again).
    */
-  let fade: { left: number; right: number; layout: MapLayout; covered: boolean; width: number; height: number } | null = null;
+  let fade: { content: MapExtent; layout: MapLayout; width: number; height: number } | null = null;
   /** One layout read per paint (never per frame): the viewport size the fade is computed against. */
   function measureFade() {
     const v = viewportNode;
     if (fade && v?.isConnected) { fade.width = v.clientWidth; fade.height = v.clientHeight; }
   }
   /**
-   * Edge fade: per side, only while content continues past that edge of the frame. A side stays clear while
-   * the focused or selected card is visible and reaches that side's strip, so a focus ring or selection outline
-   * is never dimmed, and the right side stays clear while the board's selection panel covers that edge. Forced
+   * Edge fade: per edge, only while content continues past it. An edge stays clear while
+   * the focused or selected card is visible and reaches that edge's strip, so a focus ring or selection outline
+   * is never dimmed. Forced
    * colours are handled in CSS. Per frame (pan, zoom, Fit) this reads only the transform, the state and the
    * focused element; the size and the content extents are cached at paint, so it forces no style or layout.
    */
@@ -147,8 +155,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const st = b.state();
     const active = v.ownerDocument.activeElement, focused = active && v.contains(active) ? active.closest('.ap-map-card')?.getAttribute('data-task') : null;
     const keep = [focused, st.selected].flatMap(id => { const slot = id ? f.layout.positions.get(id) : undefined; return slot ? [slot] : []; });
-    const { left, right } = mapFade(st.transform, f, f, f.covered, keep, f.layout.metrics);
-    v.toggleAttribute('data-fade-left', left); v.toggleAttribute('data-fade-right', right);
+    const fades = mapFade(st.transform, f.content, f, keep, f.layout.metrics);
+    for (const side of ['left', 'right', 'top', 'bottom'] as const) v.toggleAttribute(`data-fade-${side}`, fades[side]);
   }
   function applyViewport() {
     const b = binding(); if (!b || !worldNode) return;
@@ -305,10 +313,9 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   const zoomSentence = (zoom: number) => { const language = lang(); return `${COPY[language].zoom(zoomText(zoom, language))}${language === 'zh-CN' ? '。' : '.'}`; };
   /**
    * The interactive canvas's own listeners: scoped keys, Tab reveal, the edge fade, pointer/touch gestures and wheel
-   * panning. `panel`: the board's selection panel width over the right edge (0: none). `escape`: a mode that Escape
-   * leaves first (the completion preview); it returns whether it did.
+   * panning. `escape`: a mode that Escape leaves first (the completion preview); it returns whether it did.
    */
-  function bindCanvas(viewport: HTMLElement, panel: number, escape: (() => boolean) | null) {
+  function bindCanvas(viewport: HTMLElement, escape: (() => boolean) | null) {
     // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
     viewport.addEventListener('keydown', e => {
       const target = e.target as HTMLElement, bb = binding();
@@ -327,9 +334,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       if (!bb || restoring || suppressFocusReveal || !card.classList.contains('ap-map-card')) return;
       const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
       const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
-      // While the selection panel is open it covers the canvas's right edge: stay clear of it.
-      const right = box.right - (panel && bb.state().selected ? panel + MAP_PANEL.margin : 0);
-      const dx = shift(r.left, r.right, box.left, right), dy = shift(r.top, r.bottom, box.top, box.bottom);
+      const dx = shift(r.left, r.right, box.left, box.right), dy = shift(r.top, r.bottom, box.top, box.bottom);
       if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
       revealInPage(card);
     });
@@ -460,10 +465,9 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     return { help, summary, body };
   }
   /**
-   * Puts a drawn paint into its host. `shown`: the slots of the shown cards; `covered`: the selection panel is over the
-   * right edge. Returns where the same reading's canvas sat on screen before, for `restoreCanvas`.
+   * Puts a drawn paint into its host. `shown`: the slots of the shown cards. Returns where the same reading's canvas sat on screen before, for `restoreCanvas`.
    */
-  function placePaint(into: HTMLElement, region: HTMLElement, viewport: HTMLElement, world: HTMLElement | null, key: string, layout: MapLayout | null, shown: Iterable<{ x: number } | undefined>, covered: boolean) {
+  function placePaint(into: HTMLElement, region: HTMLElement, viewport: HTMLElement, world: HTMLElement | null, key: string, layout: MapLayout | null, shown: Iterable<{ x: number; y: number } | undefined>) {
     const b = binding();
     // Screen continuity: where the same plan's canvas sat before this repaint (old root still attached).
     const before = b && painted.key === key && painted.viewport?.isConnected ? painted.viewport.getBoundingClientRect().top : null;
@@ -471,9 +475,12 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     painted = { key, viewport };
     into.replaceChildren(region);
     if (layout && b) {
-      let left = Infinity, right = -Infinity;
-      for (const slot of shown) if (slot) { left = Math.min(left, slot.x); right = Math.max(right, slot.x + layout.metrics.width); }
-      fade = Number.isFinite(left) ? { left, right, layout, covered, width: 0, height: 0 } : null;
+      const content = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }, { width: w, height: h } = layout.metrics;
+      for (const slot of shown) if (slot) {
+        content.left = Math.min(content.left, slot.x); content.right = Math.max(content.right, slot.x + w);
+        content.top = Math.min(content.top, slot.y); content.bottom = Math.max(content.bottom, slot.y + h);
+      }
+      fade = Number.isFinite(content.left) ? { content, layout, width: 0, height: 0 } : null;
     } else fade = null;
     measureFade(); updateFade();
     return before;

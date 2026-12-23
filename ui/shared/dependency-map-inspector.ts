@@ -6,8 +6,8 @@ import { blockerPart, readinessNote } from './dependency-map-copy.ts';
 import { icon, mark, markOf, type Status } from './dependency-map-drawing.ts';
 import type { PlanMapReading } from './dependency-map-reading.ts';
 
-/** `panel`: the selection panel's width over the canvas (0: stacked). `focusNext`: a read-only map's card to focus after the next paint. */
-export function planInspector(canvas: MapCanvas, read: PlanMapReading, panel: number, focusNext: (id: string) => void) {
+/** `focusNext`: a read-only map's card to focus after the next paint. */
+export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext: (id: string) => void) {
   const {
     v, layout, language, c, marks, plan, byId, tasks, stateWord, facts, childProgress, guidance, ancestors, inGroup,
     match, visible, edges, previewAvailable, assumed, previewCopy, setAssumed, externalPrereqs, externalDependents,
@@ -26,24 +26,18 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, panel: nu
     // Stale rail details omit cues such as the "Ready after this" lines on dependents.
     inspector.toggleAttribute('data-scroll-transient', v.frame === 'rail' && !v.current);
   }
-  if (panel) {
-    inspector.dataset.placement = 'over';
-    inspector.style.width = `${panel}px`;
-    // Shown only with a selection: no empty panel.
-    if (!selected) inspector.hidden = true;
-    else {
-      // A focusable, labelled region so long content scrolls by keyboard; never modal.
-      const head = el('div', 'ap-map-inspector-head');
-      const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
-      close.type = 'button';
-      close.append(icon('close'));
-      close.setAttribute('aria-label', c.closeDetails);
-      close.title = c.closeDetails;
-      // The same clear-selection action as a background click: “Selection cleared.”, focus to the card.
-      close.onclick = () => { binding()?.dispatch({ type: 'clear' }); };
-      head.append(ih, close);
-      inspector.append(head);
-    }
+  if (selected && b) {
+    // A focusable, labelled region so long content scrolls by keyboard; never modal.
+    const head = el('div', 'ap-map-inspector-head');
+    const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
+    close.type = 'button';
+    close.append(icon('close'));
+    close.setAttribute('aria-label', c.closeDetails);
+    close.title = c.closeDetails;
+    // The same clear-selection action as a background click: “Selection cleared.”, focus to the card.
+    close.onclick = () => { binding()?.dispatch({ type: 'clear' }); };
+    head.append(ih, close);
+    inspector.append(head);
   }
   if (!inspector.firstChild) inspector.append(ih);
   if (!selected) {

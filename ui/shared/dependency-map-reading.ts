@@ -12,7 +12,21 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { EMPTY_LIVE, sessionLabel, type SessionLabel } from './live.ts';
 import { itemNeedsYou, statusMatch, type ItemView, type StatusFilter } from './model.ts';
 
+/**
+ * The plan as it was reported at an earlier time. Cards and arrows take these statuses in place: the layout, pan, zoom and
+ * selection stay. `undefined`: the task was not in the plan yet.
+ */
+export interface MapMoment {
+  statusOf(id: string): ItemView['status'] | undefined;
+  /** The time, in the reader's language. */
+  label: string;
+}
+
 export interface DependencyMapViewInput extends MapSnapshot {
+  /** Shown under the canvas, beside the selected task's details. */
+  strip?: HTMLElement | null;
+  /** Null or absent: the plan as it is now. */
+  moment?: MapMoment | null;
   reading?: ReadingView;
   assignmentLine?: (id: string) => string | null;
   /** The selected task's proven running session: its latest tool call, or null. Only the details show it, never a card. */
@@ -51,12 +65,6 @@ export interface DependencyMapViewInput extends MapSnapshot {
   onCanvasWidth?: (width: number) => void;
   /** S3 interaction. Absent: the read-only S2 presentation (native scroll, every card a Tab stop). */
   interaction?: MapInteractionBinding;
-  /**
-   * Board only, with interaction: the selection panel's width in CSS px (`mapPanelWidth`) once the map
-   * is wide enough for it. The inspector then sits over the canvas's right edge while a task is
-   * selected and is absent otherwise; the canvas never resizes for it. 0/absent: stacked inspector.
-   */
-  panel?: number;
   /**
    * Affirmative permission for working-arrow motion from the frame owner (`mapMotionPermitted`):
    * Map shown in a visible frame, an eligible current picture, and the reported-work gate
