@@ -111,13 +111,13 @@ export const MAP_CSS = `
 @property --ap-fade-bottom{syntax:"<length>";inherits:false;initial-value:0px}
 .ap-map-layer{--ap-fade-start:0px;--ap-fade-end:0px;--ap-fade-top:0px;--ap-fade-bottom:0px}
 .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:36px}
-.ap-map[data-kind] .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:16px}
+.ap-map[data-kind] .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:10px}
 .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:36px}
-.ap-map[data-kind] .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:16px}
+.ap-map[data-kind] .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:10px}
 .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:36px}
-.ap-map[data-kind] .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:16px}
+.ap-map[data-kind] .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:10px}
 .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:36px}
-.ap-map[data-kind] .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:16px}
+.ap-map[data-kind] .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:10px}
 .ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
 @media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}

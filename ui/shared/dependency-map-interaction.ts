@@ -276,7 +276,10 @@ export function wholeCardsFrame(layout: MapLayout, shown: readonly string[], tar
         if (left + width <= 0 || top + height <= 0 || left >= room.width || top >= room.height) continue;
         const seen = (Math.min(left + width, room.width) - Math.max(left, 0)) / width * (Math.min(top + height, room.height) - Math.max(top, 0)) / height;
         // A sliver at an edge is little beside a card cut in half.
-        if (seen < .999) cut += Math.min(seen, 1 - seen); else { whole++; if (wanted.has(slot)) near++; }
+        // A whole card whose border lies in the edge fade looks a little cut as well.
+        if (Math.min(left, top, room.width - left - width, room.height - top - height) < inset / 2 - .5) cut += .03;
+        if (seen < .999) { cut += Math.min(seen, 1 - seen); continue; }
+        whole++; if (wanted.has(slot)) near++;
       }
       const score = [-Math.round(cut * 10), near, whole];
       const at = best ? score.findIndex((n, i) => n !== best![i]) : 0;
