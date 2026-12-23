@@ -490,7 +490,7 @@ startView<Ui>({
     if (toolPlans) { toolPlansBoard(root, vc, toolPlans); footer(root, vc, null); return; }
     if (showingToday(vc)) { root.append(todayBoard(vc)); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
-    if (insights) { root.append(insightsPage(vc, (...parts) => libraryHead(vc, ...parts), p => openHistory(vc, p), () => { backToList(vc); vc.setUi({ insightsPage: null }); })); footer(root, vc, null); return; }
+    if (insights) { root.append(insightsPage(vc, title => libraryHead(vc, title), p => openHistory(vc, p), () => { backToList(vc); vc.setUi({ insightsPage: null }); })); footer(root, vc, null); return; }
     if (empty && !knowledge) {
       const head = libraryHead(vc); if (head) root.append(head);
       root.append(cleanupNotice(vc));

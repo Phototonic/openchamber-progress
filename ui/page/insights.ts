@@ -24,7 +24,7 @@ export const insightLabels = {
 };
 
 /** `lead`: the library's header row around the heading and the way back, if it has one. `open`: shows a plan's History. `leave`: goes back to the plans. */
-export function insightsPage(vc: ViewContext<Ui>, lead: (...parts: HTMLElement[]) => HTMLElement | null, open: (plan: PlanView) => void, leave: () => void) {
+export function insightsPage(vc: ViewContext<Ui>, lead: (title: HTMLElement) => HTMLElement | null, open: (plan: PlanView) => void, leave: () => void) {
   const words = insightLabels[vc.env.locale], read = vc.read!;
   const plans = derivedBoard(vc).plans.filter(p => p.lifecycle !== 'active');
   const offset = Math.min(vc.ui.insightsPage ?? 0, Math.max(0, Math.floor((plans.length - 1) / 6) * 6));
@@ -47,10 +47,10 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (...parts: HTMLElement[]
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
   const heading = testid(el('h2', '', words.title), 'insights-heading');
   heading.tabIndex = -1;
-  const back = el('div');
-  button(back, 'insights-back', TODAY_COPY[vc.env.locale].back, leave, 'ghost');
-  const head = lead(heading, back);
-  section.append(...(head ? [head] : [heading, back]));
+  const title = el('div', 'ap-row ap-insights-head');
+  title.append(heading);
+  button(title, 'insights-back', TODAY_COPY[vc.env.locale].back, leave, 'ghost');
+  section.append(lead(title) ?? title);
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
   else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));

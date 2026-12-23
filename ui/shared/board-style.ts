@@ -4,7 +4,8 @@ export const BOARD_CSS = `
 .ap-plan-list-head{align-items:center;gap:4px 8px}
 .ap-plan-list-head>.ap-more{margin-inline-start:auto;flex:none}
 .ap-plan-list-head>.ap-reading-switch{order:0;margin-inline-start:0}
-.ap-plan-list-head>.ap-reading-switch~:is(.ap-region-h,.ap-board-picker){flex:1 1 100%}
+.ap-plan-list-head>.ap-reading-switch~:is(.ap-region-h,.ap-board-picker,.ap-insights-head){flex:1 1 100%}
+.ap-insights-head{justify-content:space-between;gap:8px;min-width:0}
 .ap-plan-list-head>.ap-selection-bar{order:3;flex:1 1 100%}
 .ap-plan-list-head .ap-region-h{flex:0 1 auto;min-width:0}
 .ap-filters-quiet{display:flex;align-items:center;min-width:0}
