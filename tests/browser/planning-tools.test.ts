@@ -76,6 +76,18 @@ test('a service that reads plan files is asked about all seven tools, an older o
   assert.equal(f.state.asked.length, 2, 'a Refresh looks again whatever the age of the answers');
 });
 
+test('a tool that one more folder begins to use is told, although another folder already used it', async () => {
+  const f = fixture({ uses: { [ONE]: ['beads'] } });
+  await f.ready();
+  assert.equal(f.tools.uses('beads', TWO), false);
+  let before = f.state.changed;
+  f.tools.recheck(); await settle();
+  assert.equal(f.state.changed, before, 'a look that finds nothing new repaints nothing');
+  f.state.uses = { [ONE]: ['beads'], [TWO]: ['beads'] }; before = f.state.changed;
+  f.tools.recheck(); await settle();
+  assert.deepEqual([f.tools.uses('beads', TWO), f.state.changed], [true, before + 1]);
+});
+
 test('a service that cannot say, or a look that fails, hides nothing; what was seen stays', async () => {
   const old = fixture({ health: {} });
   await old.ready();

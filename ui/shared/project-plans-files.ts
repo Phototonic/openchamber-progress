@@ -204,8 +204,8 @@ export class FilePlansReading implements ToolReading {
       const { plan } = this;
       if (!plan) return;
       this.readPlan(plan, asked);
-      // A document on screen is read again; any other when it is chosen again.
-      for (const id of [...plan.documents.keys()]) if (id === plan.document && plan.view === 'document') this.readDocument(plan, id); else plan.documents.delete(id);
+      // A document on screen is read again; any other when it is chosen again, and a reply still on its way for it is late now.
+      for (const id of [...plan.documents.keys()]) if (id === plan.document && plan.view === 'document') this.readDocument(plan, id); else { this.scope.gate.begin(documentKey(plan, id)); plan.documents.delete(id); }
       filePlanView.refreshed();
     });
   }

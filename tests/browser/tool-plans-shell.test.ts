@@ -324,6 +324,26 @@ test('a plan of files opens in Map when it names prerequisites, else in List wit
   assert.equal(f.row('Share an album'), undefined);
 });
 
+test('a document reply from before a Refresh is late: choosing the document again reads it again', async () => {
+  const f = fixture({ surface: 'page' });
+  await f.open(); await f.pick('Share an album');
+  const view = (name: string) => { f.root.hook(`plan-view-${name}`)!.querySelector('button')!.click(); f.paint(); };
+  const reads = () => f.paths().filter(path => path === PROJECT_PLAN_ROUTES.document).length;
+  f.state.hold = true;
+  view('document'); await f.settle();
+  assert.equal(reads(), 1);
+  const old = f.state.held.splice(0);
+  assert.deepEqual(old.map(at => at.path), [PROJECT_PLAN_ROUTES.document]);
+  view('list');
+  f.state.hold = false;
+  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
+  assert.equal(old[0]!.live(), false, 'the Refresh retired it');
+  old[0]!.release(); await f.settle(); f.paint();
+  view('document'); await f.settle(); f.paint();
+  assert.equal(reads(), 2);
+  assert.ok(f.root.hook('document-text') ?? f.root.hook('tool-document-body'));
+});
+
 test('nothing is read by a paint, nor for a frame that only observes', async () => {
   const f = fixture();
   for (let i = 0; i < 3; i++) f.paint();

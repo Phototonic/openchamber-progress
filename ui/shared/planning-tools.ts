@@ -68,6 +68,8 @@ export class PlanningTools {
   /** Moves on when what is being asked no longer matters. */
   private turn = 0;
   private painted = '';
+  /** Moves on when a look finds that a folder began or stopped using a tool: the plans shown for that folder depend on it. */
+  private found = 0;
   private disposed = false;
 
   constructor(hooks: PlanningToolsHooks) {
@@ -116,7 +118,7 @@ export class PlanningTools {
   hidden(): void { for (const tool of PLANNING_TOOLS) this.choices[tool].hidden(); }
   dispose(): void { this.disposed = true; this.turn++; for (const tool of PLANNING_TOOLS) this.choices[tool].dispose(); }
 
-  /** Take the frame's context as it is now, look at folders that need it, and say so when a menu would read differently. */
+  /** Take the frame's context as it is now, look at folders that need it, and say so when a menu or the plans of a folder would read differently. */
   observe(): void {
     if (this.disposed) return;
     const { account, folders } = this.hooks.context();
@@ -131,7 +133,7 @@ export class PlanningTools {
   private key(tool: PlanningTool, folder: string): string { return `${tool}:${directoryKey(folder)}`; }
   private forget(): void { this.turn++; this.asking = false; this.seen.clear(); this.failedAt = null; }
   private tell(): void {
-    const now = JSON.stringify(PLANNING_TOOLS.map(tool => [this.offered(tool), this.choices[tool].choice()]));
+    const now = JSON.stringify([this.found, PLANNING_TOOLS.map(tool => [this.offered(tool), this.choices[tool].choice()])]);
     if (now === this.painted) return;
     this.painted = now;
     this.hooks.changed();
@@ -153,6 +155,7 @@ export class PlanningTools {
       if (turn !== this.turn || this.disposed) return;
       this.asking = false;
       this.failedAt = answer ? null : this.now();
+      if (answer && [...answer].some(([key, now]) => { const was = this.seen.get(key); return was?.used !== now.used || was.looked !== now.looked; })) this.found++;
       // Another session's folder keeps its answer, so that going back to it does not hide its rows for a moment.
       if (answer) this.seen = this.seen.size > SEEN_KEPT ? answer : new Map([...this.seen, ...answer]);
       this.observe();

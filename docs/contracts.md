@@ -1880,7 +1880,7 @@ asked for by an id from the plan's own listing, which is made again for each pag
   reply. A path a tool wrote down counts only when it lies in this folder.
 - **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
   the rest; entries that may not be plans, as in `docs/plans`, make a gap instead;
-  1,000 items of a plan, whose counts are still of all; 1,500 files and 48 MiB for one
+  1,000 items of a plan and 60 plan files of a GSD phase, whose counts are still of all; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
   then steps, then items. Whatever was left out makes `complete` false or stands in
   `gaps`.
