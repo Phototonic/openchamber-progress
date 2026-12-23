@@ -728,7 +728,8 @@ export class DependencyMapInteraction {
         // Navigate from the card that actually holds focus (pointer focus need not move roving or select).
         const focused = this.focusedTask && this.visible.includes(this.focusedTask) ? this.focusedTask : null;
         const from = focused ?? this.state.roving;
-        if (e.key === 'Escape') this.clearSelection(false);
+        // With nothing selected Escape is not the map's: it may lead out of the plan.
+        if (e.key === 'Escape') { if (!this.state.selected) return false; this.clearSelection(false); }
         else if (direction) { const id = from && neighbour(i.layout, from, new Set(this.visible), direction); if (id) this.select(id, true); }
         else if (e.key === '[' || e.key === ']') { const id = from && relations(i.layout, from, e.key === '[' ? 'upstream' : 'downstream')[0]; if (id) this.select(id, true, true); }
         else if (e.key.toLowerCase() === 'f') this.dispatch({ type: 'fit' });

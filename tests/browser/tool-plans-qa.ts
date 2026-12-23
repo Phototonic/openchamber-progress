@@ -79,6 +79,7 @@ async function beside() {
       return [...(pages&&pages.scrollWidth>pages.clientWidth+1?['pages scroll']:[]),...[...strip.querySelectorAll('.ap-tp-page,.ap-tp-next')].filter(n=>n.getBoundingClientRect().bottom>end||n.matches('.ap-tp-next')&&n.scrollHeight>n.clientHeight+1).map(n=>n.className)]`);
     assert.deepEqual(out, [], `${about}: the row under the map is whole`);
     if (await page.guest(`return d.querySelectorAll('.ap-map-card').length<=8`)) assert.deepEqual(await page.guest(`const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom}).map(n=>n.innerText)`), [], `${about}: a small plan opens whole`);
+    assert.ok(await page.guest(`return d.documentElement.scrollHeight<=w.innerHeight`), `${about}: the page has no scroll bar of its own`);
     // What comes next opens on the map, with focus on its card. Escape closes the details from anywhere in the plan, then leaves.
     const open = `!!d.querySelector('.ap-map-inspector:not([hidden])')`;
     await page.click(hook('tool-next-open'), open);
@@ -93,6 +94,10 @@ async function beside() {
     }
     await toList();
   }
+  // With nothing open on the map the key leads out, also from a card.
+  await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card');
+  await page.guest(`d.querySelector('.ap-map-card').focus();return 1`); await page.press('Escape');
+  await page.wait(`!d.querySelector('[data-testid="tool-plan"]')`, `${page.phase}: Escape leaves the plan`);
   done('one row of tools, whole pages, details in view, Escape');
 }
 async function flow() {
@@ -491,7 +496,7 @@ async function pictures() {
   for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
     say(`pictures ${name}`);
-    everything();
+    everything(); state.health.planTaskSearch = 1;
     /** From the top of the page: pressing a row may have scrolled it. */
     const take = async (what: string) => { await page.guest(`w.scrollTo(0,0);d.querySelectorAll('.ap-plan-list,.ap-detail').forEach(n=>{n.scrollTop=0});return 1`); await sleep(150); await page.shot(`${name}-${what}`); };
     await page.fresh({ ...at, dark }); await page.openEntry(); await take('list');

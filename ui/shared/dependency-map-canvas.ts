@@ -177,7 +177,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       pad += at.parentElement === surface && surface.dataset.surface === 'panel' && footerBar ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
     }
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
-    const top = Math.round(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0)), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
+    // Rounded up, or a fraction of a pixel would give the page a scroll bar.
+    const top = Math.ceil(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0) - .01), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
     if (around?.top !== top || around.below !== below || around.bar !== bar) around = { top, below, bar };
     useAround(node);
   }

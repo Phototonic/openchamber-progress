@@ -241,7 +241,7 @@ test('background click and Escape clear once; drags and interrupted pointers ret
   assert.equal(c.value.selected, null);
   assert.deepEqual(commands.filter(x => x.type === 'announce').map(x => x.text), ['Selection cleared.']);
   assert.ok(commands.some(x => x.type === 'focus' && x.id === 'B' && x.reveal === false));
-  commands.length = 0; down(2); end(2); c.dispatch({ type: 'key', key: 'Escape', canvas: true });
+  commands.length = 0; down(2); end(2); assert.equal(c.dispatch({ type: 'key', key: 'Escape', canvas: true }), false, 'nothing to clear: the key is for what stands around the map');
   assert.equal(commands.filter(x => x.type === 'announce').length, 0);
   c.dispatch({ type: 'select', id: 'B' }); commands.length = 0;
   down(3); c.dispatch({ type: 'pointer-move', pointerId: 3, point: { x: 20, y: 10 } }); c.dispatch({ type: 'pointer-move', pointerId: 3, point: { x: 10, y: 10 } }); end(3);
