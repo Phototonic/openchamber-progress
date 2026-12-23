@@ -1,6 +1,7 @@
-// "Continue in new session" on the rail: a new chat in the plan's folder with the plan's handoff as an unsent draft.
+// "Continue in new session" and "Use steps in new session" on the rail: a new chat in the plan's folder with the plan's handoff, or
+// the steps of a closed plan, as an unsent draft.
 // The host's `compose` always writes into the chat on screen, so the text is only handed over once the host itself
-// names the new session as the visible one (docs/ui/summaries-sessions.md, Continue in new session).
+// names the new session as the visible one (docs/ui/summaries-sessions.md, Continue in new session, Steps again).
 import type { HostClient } from '@openchamber/sdk';
 import type { InterfaceLanguage } from './i18n.ts';
 import { SETUP_GUIDE_URL } from './setup.ts';
@@ -11,11 +12,14 @@ const VISIBLE_MS = 5000, STEP_MS = 50;
 
 const WORDS = {
   en: { prefix: 'Continue:', failed: 'The new session could not be started.', unknown: 'OpenChamber did not confirm the new session. Check the session list before trying again.',
-    notAdded: 'New session started without the handoff. Open the previous session’s menu and choose Insert handoff.' },
+    notAdded: 'New session started without the handoff. Open the previous session’s menu and choose Insert handoff.',
+    stepsPrefix: 'Again:', stepsNotAdded: 'New session started without the steps. Open the earlier plan and choose Copy steps in its More menu.' },
   ru: { prefix: 'Продолжение:', failed: 'Не удалось начать новую сессию.', unknown: 'OpenChamber не подтвердил новую сессию. Проверьте список сессий, прежде чем повторить.',
-    notAdded: 'Новая сессия начата без сводки. Откройте меню предыдущей сессии и выберите Insert handoff.' },
+    notAdded: 'Новая сессия начата без сводки. Откройте меню предыдущей сессии и выберите Insert handoff.',
+    stepsPrefix: 'Снова:', stepsNotAdded: 'Новая сессия начата без шагов. Откройте прошлый план и выберите «Копировать шаги» в меню «Ещё».' },
   'zh-CN': { prefix: '继续：', failed: '无法开始新会话。', unknown: 'OpenChamber 未确认新会话。重试前请先检查会话列表。',
-    notAdded: '新会话已开始，但未添加交接内容。请打开上一个会话的菜单并选择 Insert handoff。' },
+    notAdded: '新会话已开始，但未添加交接内容。请打开上一个会话的菜单并选择 Insert handoff。',
+    stepsPrefix: '再次：', stepsNotAdded: '新会话已开始，但未添加步骤。请打开旧计划，并在“更多”菜单中选择“复制步骤”。' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 
 export interface ContinueDeps {
@@ -35,16 +39,17 @@ export function createContinueSession(deps: ContinueDeps) {
     get busy() { return busy; },
     dispose() { disposed = true; },
     /** `text` is fixed at the press, null when the plan has no fitting text; nothing is read again, sent or retried. */
-    async start(title: string, text: string | null): Promise<void> {
+    async start(title: string, text: string | null, kind: 'handoff' | 'steps' = 'handoff'): Promise<void> {
       if (busy || disposed) return;
       const words = WORDS[deps.language()], account = deps.account();
+      const prefix = kind === 'steps' ? words.stepsPrefix : words.prefix, notAdded = kind === 'steps' ? words.stepsNotAdded : words.notAdded;
       if (text === null) { tell(words.failed); return; }
       busy = true; deps.changed();
       const current = () => !disposed && deps.account() === account;
       try {
         let id: string | null;
         try {
-          id = (await deps.host.startSession({ providerId: 'agent-progress', id: words.prefix, title, url: LINK, navigation: 'open' })).sessionId;
+          id = (await deps.host.startSession({ providerId: 'agent-progress', id: prefix, title, url: LINK, navigation: 'open' })).sessionId;
         } catch (error) {
           const code = (error as { code?: unknown } | null)?.code;
           tell(typeof code === 'string' && code !== 'HOST_TIMEOUT' ? words.failed : words.unknown);
@@ -54,8 +59,8 @@ export function createContinueSession(deps: ContinueDeps) {
         for (const end = performance.now() + VISIBLE_MS; current() && deps.visibleSession() !== id && performance.now() < end;)
           await new Promise(resolve => setTimeout(resolve, STEP_MS));
         // The person may already be in another chat: its draft is not ours to touch.
-        if (!current() || deps.visibleSession() !== id) tell(words.notAdded);
-        else await deps.host.compose({ text, mode: 'append' }).catch(() => tell(words.notAdded));
+        if (!current() || deps.visibleSession() !== id) tell(notAdded);
+        else await deps.host.compose({ text, mode: 'append' }).catch(() => tell(notAdded));
         if (current()) await deps.host.sessionUnlink({ url: LINK, sessionId: id }).catch(() => {});
       } finally { busy = false; if (!disposed) deps.changed(); }
     },

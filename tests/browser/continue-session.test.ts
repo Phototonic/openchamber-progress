@@ -77,3 +77,11 @@ test('without a text that fits nothing is started', async () => {
   await f.continuing.start('Release notes', null);
   assert.deepEqual(f.names(), ['toast']);
 });
+
+test('the steps of a closed plan go the same way, under their own name and with their own way out', async () => {
+  const f = fixture({ compose: async () => { throw new Error('refused'); } });
+  await f.continuing.start('Release notes', 'STEPS', 'steps');
+  assert.deepEqual(f.names(), ['start', 'compose', 'toast', 'unlink']);
+  assert.equal(f.calls[0][1].id, 'Again:'); assert.equal(f.calls[1][2].text, 'STEPS');
+  assert.match(f.calls[2][2], /without the steps.*Copy steps/);
+});

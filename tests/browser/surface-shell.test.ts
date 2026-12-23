@@ -414,6 +414,22 @@ test('rail More offers Continue in new session after Handoff note, and the board
   f.vc.continueSession = () => ({ disabled: false, run() {} }); boardPaint(f, f.plan);
   assert.equal(ids(moreOf(f)).includes('continue-session'), false);
 });
+test('a closed plan offers its steps instead of its handoff to a new session, and without a step neither', () => {
+  const f = fixture(), pressed: string[] = [];
+  const closed = { ...f.plan, lifecycle: 'completed' } as typeof f.plan;
+  f.vc.summary = () => summaryOf([]);
+  f.vc.continueSession = (plan: any) => ({ disabled: false, run: () => { pressed.push(plan.id); } });
+  railPaint(f, closed);
+  assert.deepEqual(ids(moreOf(f)).slice(0, 5), ['summary-progress', 'summary-handoff', 'summary-steps', 'steps-session', 'sessions']);
+  assert.match(moreOf(f).items[3].description, /Nothing is sent/);
+  moreOf(f).onSelect('steps-session'); assert.deepEqual(pressed, [closed.id]);
+  boardPaint(f, closed);
+  assert.equal(ids(moreOf(f)).includes('summary-steps'), true); assert.equal(ids(moreOf(f)).includes('steps-session'), false);
+  railPaint(f, f.plan);
+  assert.equal(ids(moreOf(f)).includes('summary-steps'), false); assert.equal(ids(moreOf(f)).includes('continue-session'), true);
+  railPaint(f, { ...closed, counts: { ...closed.counts!, total: 0, done: 0, remaining: 0, skipped: 0 } });
+  assert.equal(ids(moreOf(f)).some((id: string) => id === 'summary-steps' || id === 'steps-session'), false);
+});
 test('Sessions carries its participant count as a trailing value, not in its label', () => {
   const f = fixture();
   const value = { key: f.plan.key, revision: f.plan.revision, items: P1_ITEMS, contributions: [], links: [{ sessionId: 'ses_other_a', itemIds: ['x'] }, { sessionId: 'ses_other_b', itemIds: ['y'] }] };

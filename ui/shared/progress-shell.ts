@@ -222,7 +222,7 @@ export class ProgressShell {
       },
     }, resolveLanguage('auto', vc.env.locale));
   }
-  /** Copy update or Handoff note: the controller loads it; the dialog draws it for this reading. */
+  /** Copy update, Handoff note or Copy steps: the controller loads it; the dialog draws it for this reading. */
   private openSummary<U>(vc: ViewContext<U>, plan: PlanView, summary: SummaryView, mode: SummaryMode, key: string) {
     if (this.key !== key) return;
     // The view of this paint may be stale (a background poll moved the reading on): try the fresh one
@@ -249,7 +249,7 @@ export class ProgressShell {
     // silently, because the owner returns focus under its own rules.
     const owner: OverlayOwner = { ...overlay, close: (id, returnFocus) => { summary.retire(); return overlay.close(id, returnFocus); } };
     return dialogPanel(owner, {
-      id: SUMMARY_DIALOG, title: state.mode === 'progress' ? t.progressTitle : t.handoffNote, closeLabel: say('Close', vc.env.locale),
+      id: SUMMARY_DIALOG, title: { progress: t.progressTitle, handoff: t.handoffNote, steps: t.stepsTitle }[state.mode], closeLabel: say('Close', vc.env.locale),
       body: summaryBody(summary, state, vc.env.locale),
       testIds: { root: 'summary-preview', heading: 'summary-heading', close: 'summary-close', body: 'summary-body' },
       className: 'ap-summary',
@@ -320,12 +320,16 @@ export class ProgressShell {
     const separate = () => { if (items.length && !('separator' in items[items.length - 1]!)) items.push({ separator: true }); };
     const summary = planRows ? vc.summary(plan) : null;
     if (planRows) {
+      const closed = plan.lifecycle !== 'active', hasSteps = !plan.counts || plan.counts.total + plan.counts.skipped > 0;
       if (summary) {
         add('summary-progress', t.copyUpdate, () => this.openSummary(vc, plan, summary, 'progress', key));
         add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
+        // A closed plan can be the start of another one: its steps, without its progress.
+        if (closed && hasSteps) add('summary-steps', t.copySteps, () => this.openSummary(vc, plan, summary, 'steps', key));
       }
-      const next = rail ? vc.continueSession?.(plan) : null;
-      if (next) add('continue-session', t.continueSession, next.run, { disabled: next.disabled, description: t.continueAbout });
+      const next = rail && (!closed || hasSteps) ? vc.continueSession?.(plan) : null;
+      if (next && closed) add('steps-session', t.stepsAgain, next.run, { disabled: next.disabled, description: t.stepsAbout });
+      else if (next) add('continue-session', t.continueSession, next.run, { disabled: next.disabled, description: t.continueAbout });
       const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
       if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
       const count = participants(plan, ready).length;
