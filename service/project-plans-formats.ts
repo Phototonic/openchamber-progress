@@ -5,10 +5,14 @@
 // One rule holds for all of them: a prerequisite counts only where the file names it by its id. An order, a phase, a wave or a
 // mark such as [P] never becomes one, and wording that is more than ids is passed on as wording.
 //
+// The text may be 256 KiB of anything, and it is read on the service's own thread, where no deadline can interrupt it. So the
+// work must grow with its length alone: no pattern may start again inside a run it has just failed on (`\s+` before `.*$`, or
+// `[-.]+$`), and no row may be compared with every other row or column.
+//
 // Provenance: which checkboxes of an Oh My OpenAgent plan count follows that project's own checklist rules; it was written
 // independently and no upstream text is copied.
 import { createHash } from 'node:crypto';
-import { ARCHIVE_DATE_PREFIX, capText, isOpenSpecName } from '../shared/openspec.ts';
+import { ARCHIVE_DATE_PREFIX, capText, isOpenSpecName, trimTail } from '../shared/openspec.ts';
 import {
   PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T,
   type ProjectItemEvidence, type ProjectItemKind, type ProjectItemState, type ProjectPlanCounts, type ProjectPlanDetail, type ProjectPlanItem, type ProjectPlanStep, type ProjectVerification, type ProjectWorkState,
@@ -47,22 +51,27 @@ function headingText(text: string): string {
   while (end > 0 && text[end - 1] === '#') end--;
   return end === 0 ? '' : end < text.length && /[ \t]/.test(text[end - 1]!) ? text.slice(0, end).trimEnd() : text;
 }
+/** A separator inside a line would end the match of every pattern below. */
+const oneLine = (line: string): string => line.replace(/[\r\u2028\u2029]/g, ' ');
 interface Line { text: string; /** Marks of a heading, or 0. */ level: number; heading: string }
 /** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
 function linesOf(text: string, comments = false): Line[] {
   const found: Line[] = [];
   let fence: { mark: string; run: number } | null = null, inside = false;
   for (const original of text.split(/\r?\n/)) {
-    // A separator inside a line would end the match of every pattern below.
-    let line = original.replace(/[\r\u2028\u2029]/g, ' ');
+    let line = oneLine(original);
     const run = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) { if (run && run[1]![0] === fence.mark && run[1]!.length >= fence.run && run[2]!.trim() === '') fence = null; continue; }
     if (!comments) {
-      if (inside) { const end = line.indexOf('-->'); if (end < 0) continue; line = line.slice(end + 3); inside = false; }
-      for (let start = line.indexOf('<!--'); start >= 0; start = line.indexOf('<!--')) {
+      let at = 0, kept = '';
+      if (inside) { const end = line.indexOf('-->'); if (end < 0) continue; at = end + 3; inside = false; }
+      for (let start = line.indexOf('<!--', at); start >= 0; start = line.indexOf('<!--', at)) {
+        kept += line.slice(at, start);
         const end = line.indexOf('-->', start + 4);
-        if (end < 0) { line = line.slice(0, start); inside = true; } else line = line.slice(0, start) + line.slice(end + 3);
+        if (end < 0) { at = line.length; inside = true; break; }
+        at = end + 3;
       }
+      line = kept + line.slice(at);
     }
     if (run && !(run[1]![0] === '`' && run[2]!.includes('`'))) { fence = { mark: run[1]![0]!, run: run[1]!.length }; continue; }
     const level = /^ {0,3}(#{1,6})[ \t]/.exec(line)?.[1]!.length ?? 0;
@@ -91,7 +100,7 @@ const step = (box: Checkbox): ProjectPlanStep => ({ text: clean(box.text, T.step
 function openspecOf(text: string): string | null {
   const names = new Set<string>();
   for (const [, archive, entry] of text.matchAll(/\bopenspec\/changes\/(archive\/)?([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
-    const name = (archive ? entry!.replace(ARCHIVE_DATE_PREFIX, '') : entry!).replace(/[.-]+$/, '');
+    const name = trimTail(archive ? entry!.replace(ARCHIVE_DATE_PREFIX, '') : entry!, '.-');
     if (name !== 'archive' && isOpenSpecName(name)) names.add(name);
   }
   return names.size === 1 ? [...names][0]! : null;
@@ -103,8 +112,8 @@ function openspecOf(text: string): string | null {
 
 const NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|blockers)|n\/a|na|[-–—]+|\[\]|no|can start immediately)?[.\s]*$/i;
 const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
-/** Numbers a range such as T010-T014 may stand for. */
-const RANGE = 50;
+/** Numbers a range such as T010-T014 may stand for, and all the ranges of one text together. */
+const RANGE = 50, RANGES = L.itemsPerPlan;
 /**
  * The ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
  * the text is more than a list: its wording is kept beside whatever ids it names.
@@ -114,11 +123,13 @@ function prerequisites(source: string, id: RegExp): { refs: string[]; text: stri
   if (NOTHING.test(text.trim())) return { refs: [], text: null };
   // The whole of an id counts: U1.3 is not U1.
   const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
+  let written = 0;
   const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-]|\\.\\w)`, pattern.flags), (all, from: string, to: string) => {
     const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
     if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
     const first = Number(a[2]), last = Number(b[2]);
-    if (last <= first || last - first > RANGE) return all;
+    if (last <= first || last - first > RANGE || written > RANGES) return all;
+    written += last - first + 1;
     return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')).join(', ');
   });
   const rest = spread.replace(pattern, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
@@ -142,10 +153,11 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
   const byLabel = new Map<string, string | null>();
   found.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n] ?? null); } });
   const items = kept.map((item, n): ProjectPlanItem => {
-    const waits: string[] = [], unresolved: string[] = [];
+    const waits = new Set<string>(), unresolved = new Set<string>();
     for (const ref of item.refs) {
       const key = byLabel.get(ref.toLowerCase());
-      if (key && key !== keys[n]) { if (!waits.includes(key)) waits.push(key); } else unresolved.push(clean(ref, T.label));
+      // One more than the limit is enough to know that some are left out.
+      if (key && key !== keys[n]) waits.add(key); else if (unresolved.size <= L.waitsPerItem) unresolved.add(clean(ref, T.label));
     }
     const name = item.group === null ? '' : clean(item.group, T.group);
     let group: number | null = null;
@@ -154,11 +166,11 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
       if (group === null && groups.length < L.groupsPerPlan) { group = groups.push(name) - 1; places.set(name, group); }
       if (group === null) complete = false;
     }
-    if (item.steps.length > L.stepsPerItem || item.details.length > L.detailsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
+    if (item.steps.length > L.stepsPerItem || item.details.length > L.detailsPerItem || waits.size > L.waitsPerItem || unresolved.size > L.waitsPerItem) complete = false;
     return {
       key: keys[n]!, label: item.label === null ? null : clean(item.label, T.label), title: clean(item.title, T.title), kind: item.kind, group, state: item.state, evidence: item.evidence,
       steps: item.steps.slice(0, L.stepsPerItem), stepsTotal: item.steps.length, stepsDone: item.steps.filter(at => at.done).length,
-      parallel: item.parallel, story: item.story, wave: item.wave, waits: waits.slice(0, L.waitsPerItem), unresolved: [...new Set(unresolved)].slice(0, L.waitsPerItem), waitText: item.waitText,
+      parallel: item.parallel, story: item.story, wave: item.wave, waits: [...waits].slice(0, L.waitsPerItem), unresolved: [...unresolved].slice(0, L.waitsPerItem), waitText: item.waitText,
       details: item.details.slice(0, L.detailsPerItem),
     };
   });
@@ -197,9 +209,9 @@ export function readSpecKitTasks(text: string): PlanContent {
       if (/^p$/i.test(mark[1]!)) item.parallel = true; else item.story = mark[1]!.toUpperCase();
       rest = rest.slice(mark[0].length);
     }
-    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^()]*)\)/i.exec(rest) ?? /(?:^|[\s,;:—–-])depends?\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
+    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|[\s,;:—–-])depends?\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
     if (clause) {
-      const named = prerequisites(clause[1]!, SPECKIT_ID);
+      const named = prerequisites(clause[1] ?? '', SPECKIT_ID);
       item.refs = named.refs; item.waitText = named.text;
       // A clause of ids alone is shown as links; other wording stays in the title too.
       if (named.text === null) {
@@ -256,6 +268,7 @@ export function readSuperpowersPlan(text: string): PlanContent {
 // ---------------------------------------------------------------------------------------------
 
 const OMO_ID = /(?:T?[1-9]\d*(?:\.[1-9]\d*[a-z]?)?|[FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)/i;
+const OMO_ROW = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i');
 const OMO_LABEL = { todo: /^([1-9]\d*|T[1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i, final: /^([FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i } as const;
 const stateOf = (box: Checkbox): ProjectItemState => box.mark;
 export function readOmoPlan(text: string): PlanContent {
@@ -314,11 +327,13 @@ export function readOmoPlan(text: string): PlanContent {
   const sections = lines.some(line => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
   const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
   // The dependency table fills in for tasks whose own lines do not say.
+  const byLabel = new Map<string, RawItem>();
+  for (const item of items) { const label = item.label?.toLowerCase(); if (label !== undefined && !byLabel.has(label)) byLabel.set(label, item); }
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
-      const label = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i').exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && items.find(at => at.label?.toLowerCase() === label);
+      const label = OMO_ROW.exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && byLabel.get(label);
       if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
       const named = prerequisites(row[needs] ?? '', OMO_ID);
       item.refs = named.refs; item.waitText = named.text;
@@ -400,22 +415,29 @@ export function readSlimPlan(text: string): PlanContent {
     const numbered = split && (/\d/.test(split[1]!) || split[2] === '');
     return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
   });
-  const labels = rows.map(at => at.label).sort((a, b) => b.length - a.length);
+  // The names become alternatives of one pattern, so there are only as many as the plan has items.
+  const labels = [...new Set(rows.slice(0, L.itemsPerPlan).map(at => at.label))].sort((a, b) => b.length - a.length), known = new Set(rows.map(at => at.label.toLowerCase()));
   // Ids of one form (U1, U1.2, 3, …) are one pattern, however many there are. It also finds the ids of that form
   // that the table does not have, so that a wrong one is said and not lost.
   const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
   const escaped = labels.filter(at => !FORM.test(at)).map(literal);
   const forms = [...new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
-  return finish(rows.map(({ row, label, rest }) => {
+  return finish(rows.map(({ row, label, rest }, at) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
       : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? 'done' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
       : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
-    const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status'), named = prerequisites(row[needs] ?? '', id);
+    const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status');
+    // A row past the limit is only counted.
+    if (at >= L.itemsPerPlan) return item;
+    const named = prerequisites(row[needs] ?? '', id);
     // In a sentence, a bare number that is no id of the table is only a number.
-    item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || labels.some(at => at.toLowerCase() === ref.toLowerCase()));
+    item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
     item.waitText = named.text; item.group = table.group;
-    item.details = table.head.flatMap((name, n) => n === 0 || n === needs || (n === titled && !rest) || tidy(row[n] ?? '') === '' ? [] : [{ name: clean(name, T.detailName), text: clean(row[n]!, T.detail) }]);
+    // The cells a row has, not the columns of its table; one detail more than the limit shows that some are left out.
+    for (let n = 1; n < Math.min(row.length, table.head.length) && item.details.length <= L.detailsPerItem; n++) {
+      if (n !== needs && !(n === titled && !rest) && tidy(row[n]!) !== '') item.details.push({ name: clean(table.head[n]!, T.detailName), text: clean(row[n]!, T.detail) });
+    }
     return item;
   }), about);
 }
@@ -437,9 +459,9 @@ export function readSlimProgress(text: string): PlanContent {
 export function frontmatter(text: string): Map<string, string | string[]> {
   const keys = new Map<string, string | string[]>(), lines = text.split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return keys;
-  const bare = (value: string): string => { const quoted = /^(["'])(.*?)\1/.exec(value); return quoted ? quoted[2]! : value.replace(/\s+#.*$/, '').trim(); };
+  const bare = (value: string): string => { const quoted = /^(["'])(.*?)\1/.exec(value); if (quoted) return quoted[2]!; const comment = value.search(/\s#/); return (comment < 0 ? value : value.slice(0, comment)).trim(); };
   let open: string[] | null = null;
-  for (const line of lines.slice(1)) {
+  for (const line of lines.slice(1).map(oneLine)) {
     if (line.trim() === '---') return keys;
     const entry = /^\s*-\s+(.*)$/.exec(line);
     if (entry) { open?.push(bare(entry[1]!)); continue; }
@@ -499,15 +521,14 @@ export function readGsdVerification(text: string): ProjectVerification {
 
 /** A plan file; `summary` is null when it was not written. A file that could not be read has no text. */
 export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null } | null }
+const SHORT_REF = /^(\d+)([a-z]?)$/i;
 export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
   const names = new Set<string>();
   /** `02` in a plan of phase 03 is that phase's plan 03-02. */
-  const inPhase = (ref: string, id: string): string => {
-    const number = /^(\d+)([a-z]?)$/i.exec(ref), own = id.slice(0, id.lastIndexOf('-') + 1);
-    if (!number) return ref;
-    const same = files.find(at => { const other = /^(\d+)([a-z]?)$/i.exec(at.id.slice(own.length)); return at.id.startsWith(own) && other && Number(other[1]) === Number(number[1]) && other[2]!.toLowerCase() === number[2]!.toLowerCase(); });
-    return same?.id ?? own + ref;
-  };
+  const phaseOf = (id: string): string => id.slice(0, id.lastIndexOf('-') + 1);
+  const place = (own: string, number: RegExpExecArray): string => `${own}${Number(number[1])}${number[2]!.toLowerCase()}`, places = new Map<string, string>();
+  for (const { id } of files) { const own = phaseOf(id), number = SHORT_REF.exec(id.slice(own.length)); if (number && !places.has(place(own, number))) places.set(place(own, number), id); }
+  const inPhase = (ref: string, id: string): string => { const number = SHORT_REF.exec(ref), own = phaseOf(id); return number ? places.get(place(own, number)) ?? own + ref : ref; };
   const items = files.map(({ id, text, summary }) => {
     const keys = frontmatter(text ?? ''), objective = /<objective>\s*([^<]*)/i.exec(text ?? '')?.[1]?.split(/\r?\n\s*\r?\n/)[0];
     const halted = summary !== null && word(frontmatter(summary.text ?? ''), 'status').toLowerCase() === 'halted';
