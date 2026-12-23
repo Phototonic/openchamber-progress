@@ -48,7 +48,7 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
     await settle();
   };
   await resize(2160, 900);
-  const tabs = ['map', 'list', 'document', 'history', 'map'];
+  const tabs = ['map', 'list', 'history', 'map'];
   const edgesByTab = [];
   const margins = [];
   for (const tab of tabs) {

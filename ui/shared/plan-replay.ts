@@ -381,7 +381,7 @@ button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--
 }
 @container ap-strip (max-width:300px){.ap-strip-mid{display:none}}
 @container ap-strip (min-width:520px){.ap-strip-body{--ap-lab:clamp(130px,26%,210px)}.ap-strip-name{display:block}.ap-strip-lane{height:22px}}
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-strip{--ap-coarse:1}html:not([data-device-pointer="fine"]) .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}html:not([data-device-pointer="fine"]) .ap-strip-play,html:not([data-device-pointer="fine"]) .ap-strip-now{position:relative}html:not([data-device-pointer="fine"]) :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px -4px}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-strip{--ap-coarse:1}html:not([data-device-pointer="fine"]) .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}html:not([data-device-pointer="fine"]) .ap-strip-lane{height:28px}html:not([data-device-pointer="fine"]) .ap-strip-now{min-height:30px}html:not([data-device-pointer="fine"]) .ap-strip-play,html:not([data-device-pointer="fine"]) .ap-strip-now{position:relative}html:not([data-device-pointer="fine"]) :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px -4px}}
 @media(prefers-reduced-motion:reduce){.ap-strip *{transition:none!important}}
 @media(forced-colors:active){
   .ap-strip-body{--ap-tl-known:Canvas;--ap-tl-hatch:repeating-linear-gradient(135deg,CanvasText 0 1px,Canvas 1px 6px);--ap-tl-stripe:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}

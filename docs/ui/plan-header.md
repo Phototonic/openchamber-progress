@@ -19,6 +19,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 - **One block per task**, sorted by state: done, in progress, blocked, the rest, and skipped last, outlined and never counted as done. When blocks would be too narrow to tell apart, one part per state takes their place, in proportion. The width decides, not the number of tasks.
 - **Buttons.** With complete task rows, blocks wide enough to press choose their task: on Map it is selected, elsewhere it is revealed in List. The bar is one Tab stop; the arrow keys, Home and End move inside it. A press just above or below a block counts as that block. With counts only, narrow blocks, or in the plan list and Work Status, the bar is a drawing.
 - **Words.** The bar's name says every count, whatever is drawn, and each button names its task and state. List holds the same tasks as text. Forced colours keep the states apart by fill and outline.
+- On a rail up to 480 px high and at least 600 px wide (a phone on its side) the bar stands beside the state word, so that the map keeps the height.
 - Blocks in progress shimmer only under the [reported-work gate](tasks.md#reported-in-progress-motion).
 - While the map shows [an earlier moment](document-history.md#replay), the count and bar show that moment too, without motion.
 

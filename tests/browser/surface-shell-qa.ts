@@ -12,6 +12,7 @@ import { managedCopy } from '../../ui/shared/managed-copy.ts';
 import { setupStatusTail } from '../../ui/shared/setup.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { S } from './fixtures.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 import { startPhoneShell } from './phone-layout-shell.ts';
 import { startDigestShell } from './change-digests-shell.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
@@ -826,9 +827,10 @@ try {
   await evaluate(`qa.holds.push({frame:'page',path:'/v1/plan',plan:'P-digest',tag:'layout-detail'})`);
   await click('page', '[data-testid="plan-row-P-digest"]');
   await wait('page', `qa.held.some(h=>h.tag==='layout-detail') && !!d.querySelector(${js(historyButton)})`);
-  await click('page', '[data-testid="plan-view-document"] button');
-  await wait('page', `d.activeElement?.dataset.testid==='document-heading'`);
-  await key('Escape'); await key('Tab'); await key('Enter');
+  await click('page', '[data-testid="plan-view-list"] button');
+  await wait('page', `d.activeElement?.closest('[data-testid]')?.dataset.testid==='plan-view-list'`);
+  await key('Tab'); await key('Enter');
+  await wait('page', FULL_HISTORY);
   await wait('page', `!!d.querySelector(${js(refresh)})&&d.querySelector(${js(historyButton)}).getAttribute('aria-pressed')==='true'`);
   const point = () => guest<{ top: number; x: number; y: number }>('page', `const n=d.querySelector(${js(refresh)}),r=n.getBoundingClientRect();return {top:r.top,x:r.x+r.width/2,y:r.y+r.height/2}`);
   const before = await point();
@@ -848,12 +850,12 @@ try {
   await wait('panel', `!!d.querySelector('[data-testid="plan-selector"] button')`);
   await click('panel', '[data-testid="plan-selector"] button');
   await click('panel', '[role="option"][id$="/P-digest"]');
-  await click('panel', '[data-testid="plan-view-document"] button');
-  await wait('panel', `d.activeElement?.dataset.testid==='document-heading'`);
+  await click('panel', '[data-testid="plan-view-list"] button');
+  await wait('panel', `d.activeElement?.closest('[data-testid]')?.dataset.testid==='plan-view-list'`);
   // The rail's separate return summary legitimately lists device seen points on its own cadence (docs/ui/document-history.md, Since you last looked);
-  // only what the History visit itself reads is judged, so mark the logs before leaving Document.
+  // only what the History visit itself reads is judged, so mark the logs before leaving List.
   const railMark = await evaluate<{ requests: number; storage: number }>(`({requests:qa.requests.length,storage:qa.storageLog.length})`);
-  await key('Escape'); await key('Tab'); await key('Enter');
+  await key('Tab'); await key('Enter'); await wait('panel', FULL_HISTORY);
   await wait('panel', `!!d.querySelector('[data-testid="history-P-digest"] [data-testid^="revision-"]')`);
   const railHistory = await evaluate<{ requestedHistory: boolean; digestRequests: unknown[]; panelStorage: unknown[]; checkpointWrites: unknown[] }>(`(()=>{const rq=qa.requests.slice(${railMark.requests}),st=qa.storageLog.slice(${railMark.storage});return {requestedHistory:rq.some(q=>q.frame==='panel'&&q.path==='/v1/history'&&q.query.plan==='P-digest'),digestRequests:rq.filter(q=>q.frame==='panel'&&q.path==='/v1/change-digest').map(q=>({path:q.path,query:q.query})),panelStorage:st.filter(q=>q.frame==='panel'&&(q.op==='keys'||q.key?.startsWith('rv1.'))).map(q=>({op:q.op,key:q.key,scope:q.scope})),checkpointWrites:qa.storageLog.filter(q=>q.op==='set'&&q.key?.startsWith('rv1.')).map(q=>({frame:q.frame,key:q.key,scope:q.scope}))}})()`);
   check('rail-history-selected-revisions-no-digest-or-checkpoint', railHistory.requestedHistory && railHistory.digestRequests.length === 0 && railHistory.panelStorage.length === 0 && railHistory.checkpointWrites.length === 0, railHistory);

@@ -551,9 +551,9 @@ try {
     return {top:c.top,bottom:c.bottom,height:c.height,footerTop:b.top,footerBottom:b.bottom,footerHeight:b.height,
       activeWidth:active.width,activeInside:active.top>=c.top&&active.bottom<=c.bottom&&active.left>=c.left&&active.right<=c.right,
       panAt,tools:tools.map(({x,y,width,height})=>({x,y,width,height})),
-      oneRow:tools.length===10&&tools.every((r,i)=>r.width>=44&&r.height>=44&&Math.abs((r.top+r.bottom-tools[0].top-tools[0].bottom)/2)<1
+      oneRow:tools.length===9&&tools.every((r,i)=>r.width>=44&&r.height>=44&&Math.abs((r.top+r.bottom-tools[0].top-tools[0].bottom)/2)<1
         &&r.left>=c.left&&r.right<=c.right&&(!i||r.left>=tools[i-1].right-0.5)),
-      switchAboveTools:tools[0].bottom<=tools[4].top,scroll:w.scrollY}`);
+      switchAboveTools:tools[0].bottom<=tools[3].top,scroll:w.scrollY}`);
   await c.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await resizeRail(844, 390); await withDevice('panel', landscapeDevice); await railTop();

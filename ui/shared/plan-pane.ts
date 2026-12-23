@@ -18,6 +18,7 @@ import { revisionHistory } from './revision-history-reading.ts';
 import { taskHistoryReading } from './task-history-reading.ts';
 import { recordedLabel } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
+import { timelineMoments } from './timeline-model.ts';
 import { planTimeline } from './timeline-reading.ts';
 import { timelineBlock } from './timeline-view.ts';
 
@@ -105,7 +106,8 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
       const { data, loading, failure, rows, retry, more } = timeline;
       into.append(timelineBlock({ data, loading, failure, rows, retry, more, detail, locale: env.locale, label: recordedLabel(plan, env) }));
       const moments = shell.replay.moments(timeline, detail);
-      if (moments) into.append(updatesBlock(moments, { detail, tasks: data!.tasks, locale: env.locale, reading: vc.reading, show: pane.switchable ? (task, revision) => onMap(task, { scope: timeline.scope, revision }) : null }));
+      // Drawn before the tasks are known, so that nothing below moves when they arrive.
+      if (data) into.append(updatesBlock(moments ?? timelineMoments(data, new Map()), { whole: !!moments, detail, tasks: data.tasks, locale: env.locale, reading: vc.reading, show: moments && pane.switchable ? (task, revision) => onMap(task, { scope: timeline.scope, revision }) : null }));
       moreHistory(into, vc.reading, env.locale, shell.unseenHistory || !data && !!failure || !!navigation.visiting, rest);
     } else rest(into);
     if (article) host.append(article);

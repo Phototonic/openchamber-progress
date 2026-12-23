@@ -52,31 +52,31 @@ try {
   const key = async (name: 'Enter' | 'Tab') => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: name === 'Enter' ? 13 : 9, ...(type === 'keyDown' && name === 'Enter' ? { text: '\r' } : {}) }); };
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); };
   const fits = async () => assert.equal(await guest('return d.documentElement.scrollWidth>d.documentElement.clientWidth+1'), false, 'no sideways scroll');
-  /** Opens History of the story in one frame; Updates is always what it opens on. */
+  /** Opens History of the story in one frame. */
   const open = async (on: typeof surface, width: number, locale = 'en', mobile = false) => {
     surface = on;
     await c.send('Emulation.setDeviceMetricsOverride', { width: Math.max(width + 24, 344), height: 1000, deviceScaleFactor: 1, mobile });
     const url = await evaluate<string>(`qa.ctx.locale=${js(locale)};qa.show('${on}',${width});qa.reload('${on}');frame('${on}').src`);
     await wait(`w.location.href===${js(url)}&&d.documentElement.lang===${js(locale)}&&!!at('plan-view-history')`);
     await click('plan-view-history');
-    await wait(`!!d.querySelector('.ap-history-row')`);
+    await wait(oldService ? `!!d.querySelector('.ap-history-row')` : `!!at('history-timeline-view')&&at('history-timeline-view').dataset.state!=='loading'`);
   };
-  const timeline = async () => { await click('history-timeline'); await wait(`!!at('timeline-plan')`); };
+  const timeline = () => wait(`!!at('timeline-plan')`);
   await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
   await evaluate(`const meta=document.createElement('meta');meta.name='viewport';meta.content='width=device-width, initial-scale=1';document.head.append(meta);qa.context('M');true`);
 
-  // Board: Updates first, the Timeline on request, one bounded read.
-  await open('page', 1200);
-  assert.equal(await guest(`return at('history-updates').querySelector('button').getAttribute('aria-pressed')`), 'true');
-  assert.equal(asked.length, 0, 'nothing is read before the Timeline is chosen');
-  await timeline();
-  assert.equal(await guest(`return !!d.querySelector('.ap-history-row')`), false, 'the Timeline replaces Updates');
-  assert.equal(asked.length, 1);
-  const rows = await guest<{ id: string; text: string; bars: string[]; runs: string[] }[]>(`return [...d.querySelectorAll('[data-testid^="timeline-task-"]')].map(r=>({id:r.dataset.testid.slice(14),text:r.querySelector('.ap-tl-meta').textContent,bars:[...r.querySelectorAll('.ap-tl-bar')].map(b=>b.dataset.k),runs:[...r.querySelectorAll('.ap-tl-run')].map(b=>b.dataset.state)}))`);
+  // Board: the timeline first, then the updates; the strip of the map and History share one bounded read.
+  await open('page', 1200); await timeline();
+  assert.equal(await guest(`return !!(at('history-timeline-view').compareDocumentPosition(at('history-updates'))&4)`), true);
+  assert.equal(await guest(`return !!d.querySelector('.ap-history-row')`), false, 'the full record is one step away');
+  const shared = asked.length;
+  await click('plan-view-map'); await wait(`!!at('replay-play')`); await click('plan-view-history'); await timeline();
+  assert.equal(asked.length, shared, 'the strip and History share one reading');
+  const rows = await guest<{ id: string; text: string; bars: string[]; runs: string[] }[]>(`return [...d.querySelectorAll('[data-testid^="timeline-task-"]')].map(r=>({id:r.dataset.testid.slice(14),text:r.querySelector('.ap-tl-line .ap-sr').textContent.replace(/^: /,'').replace(/Done .*?[AP]M/,'Done TIME'),bars:[...r.querySelectorAll('.ap-tl-bar')].map(b=>b.dataset.k),runs:[...r.querySelectorAll('.ap-tl-run')].map(b=>b.dataset.state)}))`);
   assert.deepEqual(rows, [
-    { id: 'contract', text: 'In progress 45 min', bars: ['working'], runs: [] },
-    { id: 'service', text: 'In progress 1 h · 1 sub-agent run', bars: ['working'], runs: ['succeeded'] },
-    { id: 'screen', text: 'In progress 1 h 33 min · Blocked 7 h 57 min · 1 sub-agent run', bars: ['working', 'blocked', 'working'], runs: ['failed'] },
+    { id: 'contract', text: 'In progress 45 min · Done TIME', bars: ['working'], runs: [] },
+    { id: 'service', text: 'In progress 1 h · Done TIME · 1 sub-agent run', bars: ['working', 'done'], runs: ['succeeded'] },
+    { id: 'screen', text: 'In progress 1 h 33 min · Blocked 7 h 57 min · Done TIME · 1 sub-agent run', bars: ['working', 'blocked', 'working'], runs: ['failed'] },
     { id: 'review', text: 'In progress <1 min · Blocked 1 h 16 min', bars: ['blocked', 'working'], runs: [] },
   ]);
   assert.match(await guest(`return at('timeline-legend').textContent`), /No reports 7 h 45 min/);
@@ -114,10 +114,10 @@ try {
 
   // A hidden frame drops its read and starts no other, whatever repaints it; showing it again reads once more.
   await evaluate(`qa.holds.push({tag:'slow',kind:'service',surface:'page',path:'/v1/plan-timeline'});true`);
-  await click('history-updates'); await wait(`!!d.querySelector('.ap-history-row')`);
+  await click('plan-view-list'); await wait(`!!at('item-toggle-review')`);
   f.change(.2, { id: 'docs', status: 'blocked', blocker: { reason: 'Needs a screenshot' } });
   await refresh();
-  await click('history-timeline');
+  await click('plan-view-history');
   await evaluate(`(async()=>{for(let i=0;i<200&&!qa.held.length;i++)await new Promise(r=>setTimeout(r,20));qa.visible('page',false);qa.release('slow');await new Promise(r=>setTimeout(r,200))})()`);
   const hiddenAt = asked.length;
   for (const width of [1190, 1200]) await evaluate(`qa.show('page',${width});qa.ready('page');new Promise(r=>setTimeout(()=>r(true),150))`);
@@ -128,11 +128,12 @@ try {
   await evaluate(`new Promise(r=>setTimeout(()=>r(true),200))`);
   assert.equal(asked.length, hiddenAt + 1);
 
-  // A task's report history belongs to Updates.
+  // A task's report history opens the full record.
   await click('plan-view-list'); await wait(`!!at('item-toggle-review')`);
   await guest(`const t=at('item-toggle-review');if(!t.open)t.querySelector('summary').click();return true`);
+  await click('task-report-review');
   await wait(`!!at('task-history-review')`); await click('task-history-review');
-  await wait(`!!at('task-report-panel')&&!at('history-timeline-view')`);
+  await wait(`!!at('task-report-panel')&&at('history-more-toggle').getAttribute('aria-expanded')==='true'`);
 
   // Rail, phone, dark, other languages and forced colours.
   for (const [on, width, locale, mobile] of [['panel', 320, 'en', false], ['panel', 320, 'ru', false], ['page', 390, 'zh-CN', true], ['page', 390, 'ru', true]] as const) {
@@ -141,12 +142,12 @@ try {
     await fits();
     assert.deepEqual(internalCopy(await guest(`return at('history-timeline-view').textContent`)), []);
     assert.equal(await guest(`return [...d.querySelectorAll('.ap-tl *')].filter(n=>n.scrollWidth>n.clientWidth+1&&w.getComputedStyle(n).overflow==='visible'&&n.clientWidth>0&&w.getComputedStyle(n).display!=='inline').length`), 0, 'nothing is cut off');
-    await guest(`at('history-choice').scrollIntoView();return true`);
+    await guest(`at('history-timeline-view').scrollIntoView();return true`);
     await shot(`timeline-${on}-${width}-${locale}`);
   }
   await open('panel', 320); await timeline(); await evaluate('qa.dark();true'); await click('timeline-plan');
   await wait(`d.documentElement.dataset.ocTheme==='dark'&&at('timeline-plan').querySelectorAll('.ap-tl-fact').length>0`);
-  await guest(`at('history-choice').scrollIntoView();return true`); await shot('timeline-panel-320-dark');
+  await guest(`at('history-timeline-view').scrollIntoView();return true`); await shot('timeline-panel-320-dark');
   await open('page', 1200); await timeline(); await shot('timeline-board-dark');
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   await shot('timeline-board-forced');
@@ -155,13 +156,13 @@ try {
   // An older service has no Timeline to offer.
   oldService = true;
   await open('page', 1200);
-  assert.equal(await guest(`return !!at('history-choice')||!!at('history-timeline-view')`), false);
+  assert.equal(await guest(`return !!at('history-more')||!!at('history-timeline-view')`), false);
   oldService = false;
 
   // Reports that can no longer be read leave a sentence, not an empty drawing.
   f.store.db.exec('PRAGMA foreign_keys=OFF');
   f.store.db.prepare('DELETE FROM runs_rows').run();
-  const empty = async () => { await open('page', 1200); await click('history-timeline'); await wait(`!!at('timeline-empty')`); return guest<string>(`return at('timeline-empty').textContent+'|'+!!d.querySelector('.ap-tl-track')`); };
+  const empty = async () => { await open('page', 1200); await wait(`!!at('timeline-empty')`); return guest<string>(`return at('timeline-empty').textContent+'|'+!!d.querySelector('.ap-tl-track')`); };
   f.store.db.prepare('DELETE FROM revisions WHERE plan=? AND revision<?').run(f.plan, f.revision());
   assert.equal(await empty(), 'Only one report of this plan can still be read, so there is nothing to draw.|false'); await shot('timeline-one-report');
   assert.deepEqual(c.errors, []);

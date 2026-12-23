@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PREREQ_LONG, PREREQ_TITLE, SOURCE, startDigestShell } from './change-digests-shell.ts';
+import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -148,7 +149,7 @@ try {
     }
   };
   const pointFor = async (f: string, selector: string) => {
-    const point = await evaluate<[number, number] | null>(`(async()=>{const fr=frame('${f}'),d=fr.contentDocument,s=${javascriptLiteral(selector)};d.querySelector(s)?.scrollIntoView({block:'nearest'});fr.scrollIntoView({block:'nearest'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const n=d.querySelector(s);if(!n)return null;const a=n.getBoundingClientRect(),o=fr.getBoundingClientRect(),x=a.x+Math.min(16,a.width/2),y=a.y+a.height/2;return n.contains(d.elementFromPoint(x,y))?[o.x+x,o.y+y]:null})()`);
+    const point = await evaluate<[number, number] | null>(`(async()=>{const fr=frame('${f}'),d=fr.contentDocument,s=${javascriptLiteral(selector)};d.querySelector(s)?.scrollIntoView({block:'nearest'});fr.scrollIntoView({block:'nearest'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const n=d.querySelector(s);if(!n)return null;const at=()=>fr.getBoundingClientRect().y+n.getBoundingClientRect().y;if(at()<40||at()>innerHeight-40){scrollBy(0,at()-innerHeight/2);await new Promise(r=>requestAnimationFrame(r))}const a=n.getBoundingClientRect(),o=fr.getBoundingClientRect(),x=a.x+Math.min(16,a.width/2),y=a.y+a.height/2;return n.contains(d.elementFromPoint(x,y))?[o.x+x,o.y+y]:null})()`);
     if (!point) throw new Error(`missing or covered ${selector} in ${f}`);
     return point;
   };
@@ -164,7 +165,7 @@ try {
   const H = (plan: string, id: string) => `${D(plan)} [data-testid="${id}"]`;
   const row = (plan: string) => `[data-testid="plan-row-${plan}"][data-source="${SOURCE}"]`;
   const historyHeading = `${history} [data-testid="plan-title"]`;
-  const cleanup = (f: string, action: string) => click(f, `[data-testid="${action}"] button`);
+  const cleanup = async (f: string, action: string) => { await click(f, MORE); await wait(f, rowReady(action), `${action} offered in More`); await click(f, moreRow(action)); };
   const view = async (f: string, kind: 'history' | 'progress') => {
     const back = '[data-testid="surface-panel-back"] button';
     if (await guest(f, `return !!d.querySelector('${back}')`)) {
@@ -177,6 +178,7 @@ try {
     } else {
       await click(f, '[data-testid="plan-view-history"] button');
       await wait(f, `!!d.querySelector('${history}')`);
+      await wait(f, FULL_HISTORY, 'the full record of History');
     }
   };
   const digestState = (f: string, plan: string) => guest<{ state?: string; review?: string; reason?: string; to?: string; after?: string } | null>(f, `const n=d.querySelector('${D(plan)}');return n?{...n.dataset}:null`);
@@ -651,8 +653,12 @@ try {
     await evaluate(`qa.holds.push({tag:'race',frame:'page',path:'/v1/plan',plan:'P-removal',has:'reportedDurations',before:true});true`);
     fx.removeSurvivor();
     await wait('page', `!!d.querySelector('${H('P-removal', 'digest-newer')}')`, 'list observed the removal revision', 8000);
+    // The timeline above draws the removal as well; the digest stands still from then on.
+    await wait('page', `/task removed/.test(d.querySelector('[data-testid="history-updates"]')?.textContent??'')`, 'the removal among the updates');
     await click('page', H('P-removal', 'digest-view-R2'));
     await wait('page', `qa.held.some(h=>h.tag==='race')`, 'current detail read held');
+    // That read can be held before the click is painted.
+    await wait('page', `/Opening the current task/.test(d.querySelector('${H('P-removal', 'digest-status')}')?.textContent??'')`, 'progress line', 3000).catch(() => null);
     const waiting = await guest<{ tab: string | null; status: string }>('page', `return {tab:d.querySelector('${history}')?'history':null,status:d.querySelector('${H('P-removal', 'digest-status')}')?.textContent??''}`);
     race('S3:link-waits-for-complete-current-detail', waiting.tab === 'history' && /Opening the current task “Rotate signing key”/.test(waiting.status), ['While current detail loads, History stays with a polite progress line'], waiting);
     await evaluate(`qa.release('race')`);

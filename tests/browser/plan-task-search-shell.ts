@@ -428,11 +428,14 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     },
     /** Explicit synthetic document report for the capture-comparison QA; no source file read. */
     recordDocument: (plan:string,text:string,source='/fixture/plan.md',state:'captured'|'denied'='captured') => {
-      f.store.apply({op:'bind',plan,rev:f.store.get(f.alpha.id,plan)!.revision,oid:`capture-qa-${++oid}`,source,confirm:false},f.actor,{state,path:source,canonicalPath:source,text,hash:digest(text),checkedAt:new Date().toISOString()});
+      const current=f.store.get(f.alpha.id,plan)!;
+      f.store.apply({op:'bind',plan,rev:current.revision,oid:`capture-qa-${++oid}`,source,confirm:false},{...f.actor,sessionId:current.sessionId},{state,path:source,canonicalPath:source,text,hash:digest(text),checkedAt:new Date().toISOString()});
       return f.store.get(f.alpha.id,plan)!.document.captureId!;
     },
     /** Keyboard-focus mode: a synthetic report by the `KF` session (production write path). */
-    reportKeyboard: (plan: string, request: Record<string, unknown>) => { f.apply(plan, request, { ...f.actor, sessionId: KEYBOARD_SESSION }); },
+    reportKeyboard: (plan: string, request: Record<string, unknown>) => {
+      f.store.apply({ plan, rev: f.store.get(f.alpha.id, plan)!.revision, oid: `keyboard-qa-${++oid}`, ...request }, { ...f.actor, sessionId: KEYBOARD_SESSION }, recordedCapture(plan));
+    },
     /** Map preview: another client's ordinary report, to exercise retained-picture refreshes. */
     reportMap: (plan: string, request: Record<string, unknown>) => { if (!map) throw Error('Map fixture required'); f.apply(plan, request); },
     exists: (plan: string) => !!f.store.get(f.alpha.id, plan),

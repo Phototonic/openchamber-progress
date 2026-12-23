@@ -27,23 +27,28 @@ await checkReadingSurfaces(() => {}, async ({ frame, run, guest, wait, click, ho
 
   // The latest tool call: text written in place, kept out of the focused control's name, and never on a map card.
   const calling = (name: string, target: string | null) => sessions.map(s => s.id === 'map-linked' ? { ...s, tool: { name, target } } : s);
-  const line = hook('item-C') + ' summary .ap-latest-line', long = 'packages/interface/src/components/layout/navigation/SidebarSessionList.tsx';
+  const line = hook('task-facts-C') + ' [data-latest-session]', long = 'packages/interface/src/components/layout/navigation/SidebarSessionList.tsx';
   await updateLive(calling('read', 'a.ts'));
   await click(hook('map-card-C')); await wait(node(hook('map-inspector') + ' .ap-latest-line') + "?.textContent==='Assigned to reviewer · RunningLatest: read · a.ts'");
   assert.equal(await guest("[...d.querySelectorAll('.ap-map-card')].some(c=>/Latest/.test(c.textContent+c.getAttribute('aria-label')))"), false);
   await click(hook('plan-view-list') + ' button');
-  await wait(node(line) + "?.textContent==='Latest: read · a.ts'");
-  assert.equal(await guest(node(hook('item-B')) + ".querySelector('.ap-latest-line')"), null, 'an idle session has no line');
+  await wait('!!' + node(hook('item-toggle-C')));
+  // A closed row stays one line; its opened facts say the call.
+  assert.equal(await guest("d.querySelectorAll('.ap-tasks [data-latest-session]').length"), 0, 'no closed row shows a call');
+  if (!await guest(node(hook('item-toggle-B')) + '.open')) await click(hook('item-toggle-B') + ' > summary');
+  await click(hook('item-toggle-C') + ' > summary');
+  await wait(node(line) + "?.textContent==='Latestread · a.ts'");
+  assert.equal(await guest(node(hook('item-B')) + ".querySelector('[data-latest-session]')"), null, 'an idle session has no line');
   // The 30-second age ticker may write its own time labels meanwhile.
   await guest("w.__seen=[],w.__watch=new w.MutationObserver(all=>w.__seen.push(...all.filter(m=>!(m.target.closest?m.target:m.target.parentElement)?.closest('time')).map(m=>[m.type,m.target.className||m.target.tagName]))),w.__watch.observe(d.body,{subtree:true,childList:true,characterData:true,attributes:true}),w.__row=" + node(hook('item-C') + ' summary') + ",w.__row.focus(),true");
   const before = await guest("({top:d.scrollingElement.scrollTop,height:w.__row.offsetHeight})");
   await updateLive(calling('edit', long));
-  await wait(node(line) + "?.textContent===" + javascriptLiteral('Latest: edit · ' + long));
+  await wait(node(line) + "?.textContent===" + javascriptLiteral('Latestedit · ' + long));
   const seen: [string, string][] = await guest('w.__seen');
   assert.ok(seen.length > 0 && seen.every(([, target]) => target.startsWith('ap-latest')), 'only the line changes: ' + JSON.stringify(seen));
   assert.deepEqual(await guest("({top:d.scrollingElement.scrollTop,height:w.__row.offsetHeight})"), before);
   assert.equal(await guest("w.__row===" + node(hook('item-C') + ' summary') + "&&d.activeElement===w.__row"), true, 'the same focused row');
-  assert.equal(await guest(node(line) + ".querySelector('.ap-latest').getAttribute('aria-hidden')+' '+" + node(line) + ".querySelector('.ap-latest').title"), 'true ' + long);
+  assert.equal(await guest(node(line) + ".querySelector('.ap-latest').title"), long);
   assert.equal(await guest("d.querySelectorAll('[data-latest-session] [aria-live],[aria-live] [data-latest-session]').length"), 0);
   // Another session's call reaches no line, so nothing at all is written.
   await guest('w.__seen.length=0,true');
@@ -51,10 +56,7 @@ await checkReadingSurfaces(() => {}, async ({ frame, run, guest, wait, click, ho
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.deepEqual(await guest('w.__seen'), []);
   await guest('w.__watch.disconnect(),true');
-  await click(hook('item-toggle-C') + ' > summary');
-  await wait(node(hook('task-facts-C')) + "?.textContent.includes('Latestedit')");
-  await click(hook('item-toggle-C') + ' > summary');
   await updateLive(calling('edit', long), 'loading'); await wait('!' + node(line));
-  await updateLive(sessions); await wait(label('item-C', 'Assigned to reviewer'));
+  await updateLive(sessions); await wait('!!' + node(line));
   assert.equal(await guest(node(line) + '.hidden'), true, 'no call, no line');
 });

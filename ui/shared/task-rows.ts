@@ -186,10 +186,11 @@ function reportedTime(item: ItemView, detail: PlanDetail, env: Env): number | nu
   const wait = blockedWait(detail, item);
   return wait.kind === 'unknown' || wait.kind === 'unavailable' ? null : elapsedAt(wait.anchor, env.mono);
 }
-/** What a full bar stands for: the longest time worked, so that a long wait does not flatten every other row. */
+/** What a full bar stands for: the longest time worked, so that a long wait does not flatten every other row. Below a minute there is nothing to compare. */
 export function longestTime(detail: PlanDetail, env: Env): number {
   const of = (blocked: boolean) => detail.items.reduce((most, i) => (i.status === 'blocked') === blocked ? Math.max(most, reportedTime(i, detail, env) ?? 0) : most, 0);
-  return of(false) || of(true);
+  const most = of(false) || of(true);
+  return most < 60_000 ? 0 : most;
 }
 
 /** The row's drawing of its time; the words beside it say the same. */
@@ -206,10 +207,18 @@ function rowMeta(p: Paint, row: ProgressRow) {
   /** The mark names the state for assistive technology, so the word is for the eye. */
   const word = (text: string, className = 'ap-muted') => { const w = el('span', className, text); w.setAttribute('aria-hidden', 'true'); return w; };
   if (item.status === 'working') meta.append(elapsedLabel(p.plan, item, p.detail, p.env) ?? word(say(STATE_WORD.working, locale)));
-  else if (item.status === 'blocked') meta.append(p.proj.guidance && reportedTime(item, p.detail, p.env) !== null ? blockedWaitLabel(item, p.detail, p.env, false) : word(say(STATE_WORD.blocked, locale)));
+  else if (item.status === 'blocked') {
+    const wait = p.proj.guidance && reportedTime(item, p.detail, p.env) !== null ? blockedWaitLabel(item, p.detail, p.env, false) : word(say(STATE_WORD.blocked, locale));
+    // When it began, and what the time counts, is said in the opened facts.
+    wait.removeAttribute('title'); wait.dataset.untitled = '';
+    meta.append(wait);
+  }
   else if (item.status === 'done') {
     const span = doneSpanLabel(item, p.detail, locale);
-    if (span && span.dataset.kind === 'unknown') span.replaceChildren(word(say(STATE_WORD.done, locale), ''), el('span', 'ap-sr', span.textContent ?? ''));
+    if (span && span.dataset.kind === 'unknown') {
+      span.replaceChildren(word(say(STATE_WORD.done, locale), ''), el('span', 'ap-sr', say('time unknown', locale)));
+      span.removeAttribute('title');
+    }
     meta.append(span ?? word(say(STATE_WORD.done, locale)));
   }
   else if (row.state === 'ready') meta.append(word(say('Ready', locale), 'ap-trow-ready'));

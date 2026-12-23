@@ -28,6 +28,7 @@ import { mapItems } from '../fixtures/dependency-map.ts';
 import { productionMapQa } from './dependency-map-final-qa.ts';
 import { designRefactorQa } from './design-refactor-qa.ts';
 import { configureFreshSetup } from './fresh-setup-fixture.ts';
+import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -1366,7 +1367,8 @@ try {
         kcheck('K1', 'panel', 'mode:space-activates-focus-kept', await focusedOn('panel', listFilter) && await guest<boolean>('panel', `return ['D','S','T'].every(id=>d.querySelector('[data-testid="item-'+id+'"]').hidden)`));
         await key('Enter');
         await wait('panel', `d.querySelector('${listFilter}')?.getAttribute('aria-pressed')==='false'`, 'Show all again by Enter');
-        // The target starts in the folded Done section; its prerequisite button must reveal it.
+        // The target stands in Done, which the reader folds; its prerequisite button must reveal it.
+        if (await guest<boolean>('panel', `return d.querySelector('${doneDisclosure}').open`)) { await tabTo('panel', `${doneDisclosure} > summary`); await key('Enter'); }
         await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done folded before reveal');
         await keyboardReveal('panel');
         const jumped = await focusState();
@@ -1379,6 +1381,9 @@ try {
         await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done fold closed');
         kcheck('K1', 'panel', 'group-disclosure:enter-toggles-keeps-focus', await focusedOn('panel', `${doneDisclosure} > summary`));
         await focusShot('rail-focus-light-summary', 'panel');
+        // A plan without a document offers no page for one.
+        kcheck('K1', 'panel', 'document-button:absent-without-a-document', !await guest<boolean>('panel', `return !!d.querySelector('${viewButton('document')}')`));
+        fx.recordDocument('K-focus', '# Focus controls\n\n- [ ] One step\n');
         await keyboardView('panel', 'document');
         await wait('panel', `d.querySelector('[data-testid="document-view"]')`, 'document reader open');
         kcheck('K1', 'panel', 'document-button:enter-opens', await focusedOn('panel', '[data-testid="document-heading"]'));
@@ -1607,11 +1612,10 @@ try {
         await show(['panel'], 360); await fresh('panel');
         await openPicker('panel', 'plan-selector', 'Disposable finished plan A');
         await progressUi.list('panel');
-        const deletion = '[data-testid="cleanup-delete"] button';
-        await wait('panel', `d.querySelector('${deletion}')?.disabled===false`, 'cleanup delete available');
+        const chooseRow = async (id: string) => { await tabTo('panel', MORE); await key('Enter'); await wait('panel', rowReady(id), `${id} offered in More`); await key('End'); if (id !== 'cleanup-delete') await key('ArrowUp'); await wait('panel', `d.activeElement?.matches('${moreRow(id)}')`, `${id} reached by keyboard`); };
         const writes = () => reqs(WRITES);
         const w0 = (await writes()).length;
-        await tabTo('panel', deletion);
+        await chooseRow('cleanup-delete');
         kcheck('K6', 'panel', 'delete:reach-sends-nothing', (await writes()).length === w0);
         await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'inline confirmation');
@@ -1619,12 +1623,12 @@ try {
         await focusShot('rail-focus-light-cleanup-confirm', 'panel', 120, 120);
         await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Enter');
-        kcheck('K6', 'panel', 'confirm:enter-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0, undefined, await focusState());
-        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
+        kcheck('K6', 'panel', 'confirm:enter-cancels-to-opener', await focusedOn('panel', MORE) && (await writes()).length === w0, undefined, await focusState());
+        await chooseRow('cleanup-delete'); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
         await key('Escape');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Escape');
-        kcheck('K6', 'panel', 'confirm:escape-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0);
-        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
+        kcheck('K6', 'panel', 'confirm:escape-cancels-to-opener', await focusedOn('panel', MORE) && (await writes()).length === w0);
+        await chooseRow('cleanup-delete'); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
         await tabTo('panel', '[data-testid="cleanup-confirm-delete"]', 30, false);
         kcheck('K6', 'panel', 'confirm:destructive-reachable-not-sent', (await writes()).length === w0);
         await key('Enter');
@@ -1638,11 +1642,9 @@ try {
         // Archive with a labelled 503, then success.
         await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        const archive = '[data-testid="cleanup-archive"] button';
-        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available');
         const pickedB = await railPlan();
         await evaluate(`qa.fail.push({path:'/v1/plan/archive',status:503,code:'busy',once:true});true`);
-        await tabTo('panel', archive); await key('Enter');
+        await chooseRow('cleanup-archive'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-error"]')`, 'cleanup error');
         const se = await focusState();
         inventory['rail-after-archive-error'] = { focus: se, planBefore: pickedB, planAfter: await railPlan(), error: await guest<string>('panel', `return d.querySelector('[data-testid="cleanup-error"]')?.closest('[data-testid]')?.dataset.testid??''`) };
@@ -1651,8 +1653,7 @@ try {
         await focusShot('rail-focus-light-cleanup-error', 'panel', 120, 120);
         if (await railPlan() !== pickedB) await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available again');
-        await tabTo('panel', archive); await key('Enter');
+        await chooseRow('cleanup-archive'); await key('Enter');
         await wait('panel', `qa.requests.filter(r=>r.path==='/v1/plan/archive').length>=2`, 'archive sent');
         await wait('panel', `!d.querySelector('[data-testid="plan-K-finished-archive"]')&&d.querySelector('[data-testid="cleanup-notice"]')`, 'archived', 20_000);
         const sa = await focusState();
@@ -1739,6 +1740,9 @@ try {
       // ---------------------------------------------------------------- K2 board (1100 px)
       await scenario('K2-board', ['K2', 'K11'], async () => {
         await show(['page'], 1100); await theme('light'); await fresh('page');
+        // The selected plan gets a document, so that all four views are offered.
+        fx.recordDocument(await guest<string>('page', `return d.querySelector('article[data-testid^="plan-"]').dataset.testid.slice(5)`), '# Example plan\n\n- [ ] One step\n');
+        await wait('page', `d.querySelector('${viewButton('document')}')`, 'Document offered once the plan has one', 20_000);
         const w = await walkChecks('K2', 'page', 'board-1100-light');
         const ids = w.list.map((x: any) => x.testid);
         for (const hook of ['search-query', 'board-filters-trigger', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history']) kcheck('K2', 'page', `reachable:${hook}`, ids.includes(hook), undefined, ids);
@@ -1767,6 +1771,8 @@ try {
         await wait('page', `(()=>{const chosen=${javascriptLiteral(chosen)},plan=chosen.hook.slice('plan-row-'.length),[source,id]=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7);return [...d.querySelectorAll('[role="option"][aria-selected="true"]')].some(n=>n.dataset.testid===chosen.hook&&n.dataset.source===chosen.source)&&(source===chosen.source&&id===plan||[...d.querySelectorAll('[data-testid="plan-detail"] article[data-source]')].some(n=>n.dataset.testid==='plan-'+plan&&n.dataset.source===chosen.source))})()`, 'selected plan rendered');
         kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen.hook}; listbox keeps focus`], await focusState());
         // Native view buttons are separate Tab stops; entering Document hands focus to its reader.
+        fx.recordDocument(chosen.hook.slice('plan-row-'.length), '# Example plan\n\n- [ ] One step\n');
+        await wait('page', `d.querySelector('${viewButton('document')}')`, 'Document offered for the chosen plan', 20_000);
         await keyboardView('page', 'list');
         await tabTo('page', viewButton('map'));
         await focusShot('page-focus-light-views', 'page', 30, 60);
@@ -1923,6 +1929,7 @@ try {
       await scenario('K5-board', ['K5', 'K6'], async () => {
         await show(['page'], 1100); await fresh('page');
         await keyboardView('page', 'history');
+        await wait('page', FULL_HISTORY, 'the full record of History');
         await wait('page', `d.querySelector('[data-testid="change-digest"]')&&d.querySelector('[data-testid="change-digest"]').dataset.state!=='loading'`, 'digest settled', 20_000).catch(() => null);
         const hw = await walk('board-1100-light-history');
         const hids = hw.list.map((x: any) => x.testid);
@@ -2083,8 +2090,8 @@ try {
         await click('page', '[data-testid="plan-row-K-finished-archive"]');
         await progressUi.list('page');
         setups.push('K6-board-restore: pointer selection of the archived disposable plan');
-        await wait('page', `d.querySelector('[data-testid="cleanup-restore"] button')?.disabled===false`, 'restore available');
-        await tabTo('page', '[data-testid="cleanup-restore"] button');
+        await tabTo('page', MORE); await key('Enter'); await wait('page', rowReady('cleanup-restore'), 'restore offered in More'); await key('End'); await key('ArrowUp');
+        await wait('page', `d.activeElement?.matches('${moreRow('cleanup-restore')}')`, 'restore reached by keyboard');
         await focusShot('page-focus-light-restore', 'page', 60, 60);
         await key('Enter');
         await wait('page', `qa.requests.some(r=>r.path==='/v1/plan/restore')`, 'restore sent');
@@ -2733,9 +2740,10 @@ try {
 
   // ======================================================= 1. Keyboard entry, mixed hits, canonical reveal
   const searchPlanAction = async (id: 'cleanup-archive' | 'cleanup-restore') => {
-    const selector = `[data-testid="plan-detail"] [data-testid="${id}"] button`;
-    await wait('page', `d.querySelector('${selector}')?.disabled===false`, `${id} available`);
-    await click('page', selector);
+    await wait('page', `!!d.querySelector('[data-testid="plan-detail"] ${MORE}')`, 'plan More');
+    await click('page', `[data-testid="plan-detail"] ${MORE}`);
+    await wait('page', rowReady(id), `${id} available`);
+    await click('page', moreRow(id));
   };
   const searchMode = async (mode: 'archived' | 'visible') => {
     await boardUi.openFilters();
@@ -2986,7 +2994,6 @@ try {
     await searchFor('ship export');
     await click('page', H('P-0005-ship'));
     await progressUi.list('page', { id: 'P-0005-ship', source: 'source-alpha' });
-    await wait('page', `d.querySelector('[data-testid="cleanup-archive"] button')?.disabled===false`, 'archive action available');
     await evaluate(`qa.holds.push({tag:'r5',path:'/v1/search'});true`);
     await click('page', '[data-testid="search-more"] button'); await sleep(150);
     await searchPlanAction('cleanup-archive');

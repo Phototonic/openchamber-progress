@@ -121,6 +121,7 @@ export function refreshLabels(root: ParentNode, locale: string, now = Date.now()
   for (const t of root.querySelectorAll<HTMLTimeElement>('time[data-elapsed]')) {
     const text = elapsedLabelText(t.dataset.kind, Number(t.dataset.elapsed) + Math.max(0, mono - Number(t.dataset.received)), locale);
     if (t.textContent !== text) t.textContent = text;
+    if (t.dataset.untitled !== undefined) continue;
     const at = absoluteTime(t.dateTime, locale);
     t.title = say(t.dataset.blockedTime !== undefined
       ? t.dataset.kind === 'exact' ? 'Reported blocked at {at}. Counts reported status, not activity.' : 'Already reported blocked at {at}; the start is earlier and unknown.'

@@ -7,6 +7,7 @@ import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
 import { selectionCopy, tidyCopy } from '../../ui/shared/cleanup.ts';
+import { MORE } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -66,6 +67,14 @@ try {
     await c.send('Input.dispatchKeyEvent', { type: 'keyDown', ...data, ...(key === ' ' ? { text: ' ' } : key === 'Enter' ? { text: '\r' } : {}) });
     await c.send('Input.dispatchKeyEvent', { type: 'keyUp', ...data });
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
+  /** The cleanup rows that the selected plan's More offers and that can be chosen, with the menu closed again. */
+  const offered = async () => {
+    await wait(`!!d.querySelector('${MORE}')`); await guest(`d.querySelector('${MORE}').click();return true`);
+    await wait(`!!d.querySelector('[role="menu"]:not([hidden])')`);
+    const rows = await guest<string[]>(`return [...d.querySelectorAll('[role^="menuitem"][data-testid^="cleanup-"]:not(:disabled)')].map(n=>n.dataset.testid)`);
+    await key('Escape'); await wait(`!d.querySelector('[role="menu"]:not([hidden])')`);
+    return rows;
   };
   const count = () => guest<string>(`return d.querySelector('[data-testid="selection-count"]')?.textContent`);
   const selected = () => guest<number>(`return d.querySelectorAll('button[data-testid^="plan-row-"][aria-pressed="true"]').length`);
@@ -172,7 +181,7 @@ try {
   await wait(`!d.querySelector('[data-testid="tidy-confirm"]')`);
   await click('selection-mode');
   await wait(`!d.querySelector('[data-testid="selection-bar"]')`);
-  check('visible-active-no-per-plan-cleanup', await guest(`return !d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`));
+  check('visible-active-no-per-plan-cleanup', (await offered()).length === 0);
   await enterSelect();
   await guest(`w.focus();d.querySelector('button[data-testid="plan-row-P-active"]').focus();w.__announcements=0;const n=d.querySelector('[data-testid="selection-count"]');new w.MutationObserver(()=>w.__announcements++).observe(n,{childList:true,subtree:true,characterData:true});return true`);
   await key(' ');
@@ -255,7 +264,7 @@ try {
   await changeView(true);
   await wait(`!!d.querySelector('[data-testid="plans-trigger"]')`);
   check('view-change-clears-selection', await guest(`return !d.querySelector('[data-testid="selection-count"]')`));
-  check('archived-active-per-plan-actions', await guest(`return !!d.querySelector('[data-testid="cleanup-restore"] button:not(:disabled)') && !!d.querySelector('[data-testid="cleanup-delete"] button:not(:disabled)')`));
+  check('archived-active-per-plan-actions', JSON.stringify(await offered()) === '["cleanup-restore","cleanup-delete"]');
   await enterSelect(); await click('plan-row-P-active'); await click('selection-restore'); await click('tidy-confirm-archive');
   await wait(`d.querySelector('[data-testid="tidy-result"]')?.textContent.includes('restored')`);
   check('selection-restore-never-acknowledges', (await posts()).filter(q => q.path.endsWith('/restore')).every(q => !('active' in q.body)));

@@ -8,6 +8,7 @@ import type { Actor } from '../../shared/progress.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
@@ -126,7 +127,7 @@ try {
       qa.show(${js(surface)},${width});
       return true;})()`);
     await exists(`${hook('plan-view-history')} button`);
-    await click(`${hook('plan-view-history')} button`);
+    await click(`${hook('plan-view-history')} button`); await wait(FULL_HISTORY);
     await wait(`${by(toggle)}?.getAttribute('aria-expanded')==='false'`);
   }
   async function open() { await focus(toggle); await pressSpace(); await exists(row(rev)); }
@@ -211,7 +212,7 @@ try {
       await click(`${hook('plan-view-list')} button`);
       await exists(hook('item-review'));
       assert.equal(await guest(`return ${by(toggle)}`), null, 'List has no Activity');
-      await click(`${hook('plan-view-history')} button`);
+      await click(`${hook('plan-view-history')} button`); await wait(FULL_HISTORY);
       const history = hook('revision-257');
       await exists(history);
       assert.match(await text(history), /Cancelled by user/);
@@ -237,7 +238,7 @@ try {
         phrases[task] = await guest<string[]>(`return [...d.querySelectorAll(${js(taskReport)})].map(n=>n.textContent)`);
         assert.ok(phrases[task].length && phrases[task].every(phrase => phrase.includes(', relayed for ') === (mode === 'parent-relay')), `${task}: ${JSON.stringify(phrases[task])}`);
       }
-      await click(`${hook('plan-view-history')} button`);
+      await click(`${hook('plan-view-history')} button`); await wait(FULL_HISTORY);
       await open();
       await pageIs(263, 244);
       // Activity and the task rail share the same session labels; Activity words them as the short phrase after the role.

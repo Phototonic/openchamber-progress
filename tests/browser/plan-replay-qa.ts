@@ -58,6 +58,7 @@ try {
     surface = on;
     const { locale = 'en', mobile = false } = o;
     await c.send('Emulation.setDeviceMetricsOverride', { width: Math.max(width + 24, 344), height: height + 40, deviceScaleFactor: 1, mobile });
+    await c.send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 5 });
     const url = await evaluate<string>(`qa.ctx.locale=${js(locale)};qa.show('${on}',${width});frame('${on}').style.height='${height}px';qa.reload('${on}');frame('${on}').src`);
     await wait(`w.location.href===${js(url)}&&d.documentElement.lang===${js(locale)}&&!!at('plan-view-history')`);
   };
@@ -146,11 +147,18 @@ try {
   for (const [name, on, width, height, theme, locale, mobile] of [
     ['rail-light', 'panel', 1040, 1240, 'light', 'en', false], ['narrow-dark', 'panel', 430, 860, 'dark', 'en', false], ['phone-dark', 'panel', 390, 780, 'dark', 'en', true],
     ['phone-ru', 'panel', 390, 780, 'light', 'ru', true], ['narrow-zh', 'panel', 430, 860, 'dark', 'zh-CN', false], ['board-dark', 'page', 1440, 900, 'dark', 'en', false], ['board-ru', 'page', 1440, 900, 'light', 'ru', false],
+    // A 1280 × 1024 window at 400 %.
+    ['zoomed', 'panel', 320, 256, 'light', 'en', false],
   ] as const) {
     await open(on, width, height, { locale, mobile }); await evaluate(`qa.${theme}();true`); await ready(); await wind(560); await pause(250);
     await fits(); assert.deepEqual(internalCopy(await guest(`return at('plan-strip').textContent`)), []);
     await shot(`map-${name}`);
-    for (const view of ['list', 'history']) { await click(`plan-view-${view}`); await wait(view === 'list' ? `!!at('item-toggle-queue')` : `!!at('history-updates')`); await pause(200); await fits(); await shot(`${view}-${name}`); }
+    const short = (list: string, least = 44) => guest<string[]>(`return [...d.querySelectorAll('${list}')].filter(n=>{const more=w.getComputedStyle(n,'::after');return n.getClientRects().length&&n.getBoundingClientRect().height+(more.position==='absolute'?-2*parseFloat(more.top):0)<${least}-.5}).map(n=>(n.dataset.testid||n.className)+' '+Math.round(n.getBoundingClientRect().height))`);
+    if (mobile) assert.deepEqual(await short('[data-testid="replay-play"],[data-testid="replay-range"],[data-testid="replay-now"]'), [], 'the replay can be touched');
+    // A lane is a second way to its card, so it may be lower.
+    if (mobile) assert.deepEqual(await short('[data-testid^="strip-lane-"]', 28), [], 'a lane can be touched');
+    for (const view of ['list', 'history']) { await click(`plan-view-${view}`); await wait(view === 'list' ? `!!at('item-toggle-queue')` : `!!at('history-updates')`); await pause(200); await fits(); await shot(`${view}-${name}`);
+      if (mobile) assert.deepEqual(await short('[data-testid^="item-toggle-"]>summary,.ap-update-body,.ap-tl-line'), [], 'every row can be touched'); }
   }
 
   // An older service: no strip, no error, and History as it was.

@@ -63,9 +63,9 @@ Where the service has the [timeline read](../contracts.md#plan-timeline), Histor
 
 ### Updates
 
-**What changed** lists the reports that changed a task, newest first, 20 at a time: the state's mark, the task, the new state and the clock time, with a line for each day when there are several. A row names three tasks and counts the others. Added and removed tasks and a closed or reopened plan are said too. Reports that changed no task's state have no row here; they are among the revisions.
+**What changed** lists the reports that changed a task, newest first, 20 at a time: the state's mark, the task, the new state and the clock time, with a line for each day when there are several. A row names three tasks and counts the others; the plan's first report says only how many tasks it had. Added and removed tasks and a closed or reopened plan are said too. Reports that changed no task's state have no row here; they are among the revisions.
 
-A row is a button that shows [the map as that report had it](#replay), at its first task. Where the plan has no map, rows are text.
+A row is a button that shows [the map as that report had it](#replay), at its first task. Where the plan has no map, or while its task list still loads, rows are text; they are drawn at once, so that nothing below them moves.
 
 ### Replay
 
@@ -88,7 +88,7 @@ The board's History shows what changed between the revision a person **marked re
 - Before saving, one bounded live read checks store, binding, plan, cleanup state and lifecycle. A newer revision does not move the target. A higher review point from another window is never rewound. Nothing retries automatically. A partial digest can be marked, and says that earlier changes will not be recovered.
 - **Review points** are device records: `rv1.<sha256 of account, store, binding, source, plan>.<revision>` with `{v, id, revision}` only, no titles or digest text. The account value is a partition, not a security boundary; a missing one is an explicit `null`. Only lower revisions of the same context are compacted. The button's description says that the point belongs to this browser profile and account and changes nothing in the plan.
 - Unsupported, denied, full, malformed or disagreeing storage is **checkpoint unavailable**. It is never a first visit, and it disables Mark reviewed. A failed write keeps the previous point. A point newer than the plan's latest revision is unavailable, never a reversed comparison.
-- **Pinned visit.** One digest is read on entry. Unchanged polls do nothing. A newer revision offers **Refresh digest** and never replaces text under the reader. Returning to the frame rereads only the review point; a newer one from another window is named and offers Refresh.
+- **Pinned visit.** One digest is read when the full record opens, which it does by itself while the dot shows a new revision. Unchanged polls do nothing. A newer revision offers **Refresh digest** and never replaces text under the reader. Returning to the frame rereads only the review point; a newer one from another window is named and offers Refresh.
 - Leaving, another selection, a changed account, store or binding, hiding and disposal retire replies and controls. Archive and restore start a new visit with the same review point. Reopening or finishing needs a Refresh first. A confirmed delete or a 404 removes the markers, best effort; a plan missing from a list does not.
 - The board's dot on History shows only for a valid saved point older than the listed revision. It uses the saved point and sends no digest read.
 - Baseline unavailable, target unavailable, partial, empty and failed are distinct. Unknown history is never zero, and limit numbers stay in Advanced details.

@@ -35,6 +35,8 @@ function watch(node: Element, draw: () => void) {
   observer ??= new ResizeObserver(entries => { for (const { target } of entries) if (target.isConnected) draws.get(target)?.(); else if (!target.clientWidth) observer!.unobserve(target); });
   draws.set(node, draw); observer.observe(node);
 }
+/** A bar drawn again with the same facts changes nothing. */
+const put = (node: Element, name: string, value: string) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };
 const coarse = () => document.documentElement?.dataset?.devicePointer !== 'fine'
   && (document.documentElement?.dataset?.devicePointer === 'coarse' || !!globalThis.matchMedia?.('(pointer: coarse)').matches);
 
@@ -50,8 +52,8 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
     const total = Math.max(0, counts.total), left = Math.max(0, total - counts.done - counts.working - counts.blocked);
     return { done: counts.done, working: counts.working, blocked: counts.blocked, pending: left, skipped: Math.max(0, counts.skipped ?? 0) } as Record<ItemStatus, number>;
   };
-  const paint = (node: HTMLElement, status: ItemStatus) => { node.dataset.k = status; node.dataset.status = status; };
-  const mark = () => { for (const node of root.children as Iterable<HTMLElement>) if (node.dataset.task !== undefined) node.setAttribute('aria-pressed', String(node.dataset.task === chosen)); };
+  const paint = (node: HTMLElement, status: ItemStatus) => { put(node, 'data-k', status); put(node, 'data-status', status); };
+  const mark = () => { for (const node of root.children as Iterable<HTMLElement>) if (node.dataset.task !== undefined) put(node, 'aria-pressed', String(node.dataset.task === chosen)); };
   /** One Tab stop: the arrows move inside. */
   const stop = (node: HTMLElement | null | undefined) => { if (!node) return; for (const other of root.children as Iterable<HTMLElement>) other.tabIndex = other === node ? 0 : -1; };
 
@@ -79,9 +81,10 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
     let i = 0;
     for (const k of ORDER) for (const task of list) if (task.status === k) {
       const node = nodes[i++]; if (!node) return;
-      paint(node, k); node.title = `${task.title}: ${statusLabel(task.status, locale)}`;
+      const name = `${task.title}: ${statusLabel(task.status, locale)}`;
+      paint(node, k); put(node, 'title', name);
       if (!buttons) continue;
-      node.dataset.task = task.id; node.dataset.testid = `progress-block-${task.id}`; node.setAttribute('aria-label', node.title);
+      put(node, 'data-task', task.id); put(node, 'data-testid', `progress-block-${task.id}`); put(node, 'aria-label', name);
     }
     mark();
   }
@@ -101,7 +104,7 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
   return {
     root,
     set(next, label, rows = null) {
-      counts = next; tasks = rows; root.setAttribute('aria-label', label);
+      counts = next; tasks = rows; put(root, 'aria-label', label);
       if (!(next.total > 0)) { root.replaceChildren(); mode = ''; return false; }
       draw(); return true;
     },

@@ -121,7 +121,7 @@ try {
     return {width:d.body.clientWidth,scrollWidth:d.documentElement.scrollWidth,scrollX,header,switchButtons}`);
   const fits = (n: { x: number; right: number; width: number; height: number }) => n.x>=0&&n.right<=zoomed.width&&n.width>=44&&n.height>=44;
   check('400%-coarse:no-document-overflow', zoomed.scrollX===0&&zoomed.scrollWidth<=zoomed.width, zoomed);
-  check('400%-coarse:header-and-switch-targets', zoomed.header.length===2&&zoomed.switchButtons.length===4&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
+  check('400%-coarse:header-and-switch-targets', zoomed.header.length===2&&zoomed.switchButtons.length===3&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
   await guest(`d.querySelector('.ap-rail-chooser').scrollIntoView({block:'start'});return true`); await settle();
   await shot('400%-coarse-rail');
 

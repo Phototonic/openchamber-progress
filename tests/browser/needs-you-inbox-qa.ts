@@ -365,13 +365,13 @@ async function verifyBusyRetryContrast(progress: string) {
 }
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
-const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
+const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.parentElement.querySelector(':scope>.ap-progress [data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
   return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
     fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
     bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
-    // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the count on the same line.
-    wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&Math.abs((ink.top+ink.bottom)/2-(cb.top+cb.bottom)/2)<8,
-    inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=32,
+    // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the big count, on the line below it.
+    wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&cb.top>=ink.bottom-1&&cb.top-ink.bottom<48,
+    inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=40,
     text:h.textContent,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
 const statusFacts = () => guest('status', `const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]');return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,beside:!!n&&n.parentElement===c?.parentElement,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null}`);
 const pick = async (f: string, trigger: string, id: string) => {
@@ -383,10 +383,12 @@ const axOrder = async (f: string, name: string, label: string) => {
   const tree = await c.send('Page.getFrameTree');
   const frameId = tree.frameTree.childFrames.find((n: any) => n.frame.url.includes(`/ui/${f}/`)).frame.id;
   const ax = await c.send('Accessibility.getFullAXTree', { frameId });
-  const nodes = ax.nodes.filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
+  // The tree arrives level by level; it is read depth first.
+  const byId = new Map<string, any>(ax.nodes.map((n: any) => [n.nodeId, n])), walk = (n: any): any[] => n ? [n, ...(n.childIds ?? []).flatMap((id: string) => walk(byId.get(id)))] : [];
+  const nodes = walk(ax.nodes[0]).filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
   const at = nodes.findIndex((n: any) => n.name === label), title = nodes.findIndex((n: any) => n.role === 'heading' && n.name === 'Ship the export');
-  // The title heading comes before the header; the word is followed straight by the count.
-  check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + 4).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, title), at + 4));
+  // The title heading comes before the header; the word, the plan's place on the board, then the count.
+  check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + (f === 'page' ? 7 : 4)).map((n: any) => n.name).join('').includes('1/2'), nodes.slice(Math.max(0, title), at + 7));
 };
 async function stateWords() {
   rulePhase = false; wordPhase = true;

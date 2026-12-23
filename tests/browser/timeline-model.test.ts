@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TimelinePage, TimelineRequest, TimelineRun, TimelineSpan } from '../../shared/plan-timeline.ts';
-import { joinTimeline, parseTimelinePage, SILENCE_MS, timelineView, trimTimeline, TIMELINE_WINDOW, type TimelineData } from '../../ui/shared/timeline-model.ts';
+import { joinTimeline, parseTimelinePage, SILENCE_MS, timelineMoments, timelineUpdates, timelineView, trimTimeline, TIMELINE_WINDOW, type TimelineData } from '../../ui/shared/timeline-model.ts';
 
 const START = Date.parse('2026-03-02T08:00:00.000Z'), MIN = 60_000;
 const iso = (minutes: number) => new Date(START + minutes * MIN).toISOString();
@@ -117,4 +117,49 @@ test('a reply is refused whole when it is not the one asked for or is out of ord
     { tasks: [page.tasks[0], page.tasks[0]] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'paused', null]] }] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 2, 'done', null], [2, 3, 'done', null]] }] },
     { runs: { revision: 1, partial: false, rows: [{ ...run('r', null, 0, 1), state: 'sleeping' }] } },
   ]) assert.throws(() => parseTimelinePage(JSON.stringify({ ...page, ...bad }), r), { name: 'ContractError' }, JSON.stringify(bad));
+});
+
+test('a task a reply left out keeps the state both replies agree on when they are joined', () => {
+  const reports = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ revision: to - i, reportedAt: iso(to - i), lifecycle: 'active' as const }));
+  const page = (from: number, to: number, tasks: Tasks): TimelineData => ({ revision: to, oldest: from, reports: reports(from, to), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), runs: null });
+  // Revision 4 is in both. "settled" was done by then and is left out of the newer reply; "late" was still pending in the older one.
+  const joined = joinTimeline(
+    page(4, 6, { late: [[6, 6, 'working', null], [4, 5, 'pending', null]] }),
+    page(1, 4, { settled: [[3, 4, 'done', null], [1, 2, 'working', null]] }));
+  const m = timelineMoments(joined, new Map());
+  assert.deepEqual(m.reports.map(r => r.revision), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(m.reports.map((_, i) => m.states(i).get('settled')), ['working', 'working', 'done', 'done', 'done', 'done']);
+  assert.deepEqual(m.reports.map((_, i) => m.states(i).get('late')), ['pending', 'pending', 'pending', 'pending', 'pending', 'working']);
+});
+
+test('a moment holds exactly the tasks and states its report gave', () => {
+  const d = data([0, 10, null, 30], { a: [[4, 4, 'done', null], [1, 2, 'working', null]], gone: [[1, 1, 'pending', null]] }, { closed: [4] });
+  const m = timelineMoments(d, new Map([['kept', 'skipped']]));
+  assert.deepEqual(m.reports.map(r => [r.revision, r.lifecycle]), [[1, 'active'], [2, 'active'], [4, 'finished']], 'a revision that could not be read is no moment');
+  assert.deepEqual([...m.states(0)].sort(), [['a', 'working'], ['gone', 'pending'], ['kept', 'skipped']]);
+  assert.deepEqual([...m.states(1)].sort(), [['a', 'working'], ['kept', 'skipped']], 'a task the report did not hold is absent, not pending');
+  assert.deepEqual([...m.states(2)].sort(), [['a', 'done'], ['kept', 'skipped']]);
+  assert.deepEqual([...m.states(9)], [['kept', 'skipped']]);
+});
+
+test('updates name what each report changed, and claim nothing about reports they do not reach', () => {
+  const spans: Tasks = { a: [[3, 4, 'done', null], [2, 2, 'working', null], [1, 1, 'pending', null]], b: [[3, 4, 'blocked', null]], gone: [[1, 2, 'pending', null]] };
+  const all = timelineUpdates(timelineMoments(data([0, 10, 20, 30], spans, { closed: [4] }), new Map()));
+  assert.deepEqual(all.map(u => u.revision), [4, 3, 2, 1], 'newest first');
+  assert.equal(all[0].closed, 'finished'); assert.deepEqual(all[0].changes, []);
+  assert.deepEqual(all[1].changes, [{ id: 'a', status: 'done', before: 'working' }, { id: 'b', status: 'blocked', before: null }]);
+  assert.deepEqual([all[1].added, all[1].removed], [1, 1]);
+  assert.equal(all[3].started, 2); assert.deepEqual(all[3].changes, [], 'a task that starts pending is no change');
+  // The same plan read from revision 2 on: how revision 2 came to be is not known.
+  const part = timelineUpdates(timelineMoments(data([null, 10, 20, 30], spans, { oldest: 2 }), new Map()));
+  assert.deepEqual(part.map(u => u.revision), [3]); assert.equal(part[0].started, null);
+  const reopened = timelineUpdates(timelineMoments(data([0, 10, 20], { a: [[1, 3, 'pending', null]] }, { closed: [2] }), new Map()));
+  assert.deepEqual(reopened.map(u => [u.revision, u.closed, u.reopened]), [[3, null, true], [2, 'finished', false], [1, null, false]]);
+});
+
+test('a row says when its task became done only while nothing later changed that', () => {
+  const v = timelineView(data([0, 10, 20], { a: [[2, 3, 'done', null], [1, 1, 'working', null]], again: [[3, 3, 'working', null], [2, 2, 'done', null], [1, 1, 'pending', null]], always: [[1, 3, 'done', null]] }))!;
+  const done = (id: string) => { const row = v.rows.find(r => r.id === id); return row && row.done !== null ? (row.done - START) / MIN : null; };
+  assert.equal(done('a'), 10); assert.equal(done('again'), null);
+  assert.equal(done('always'), null, 'done in every report shown: when is not known');
 });

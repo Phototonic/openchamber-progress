@@ -13,6 +13,7 @@ import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
@@ -287,8 +288,9 @@ try {
     await repaint();
     await wait(`${by(toggle)}?.open===true`, 'open row stays open across a repaint');
     // The opened task: a short reporter line, no assignee line without a recorded or linked session.
-    await exists(hook('task-facts-docs'));
-    const facts = await guest<any>(`const dl=${by(hook('task-facts-docs'))};
+    await exists(hook('task-report-docs'));
+    await click(`${hook('task-report-docs')} > summary`, 'center', `${by(hook('task-report-docs'))}.open===true`);
+    const facts = await guest<any>(`const dl=${by(hook('item-toggle-docs'))};
       const pair=[...dl.querySelectorAll('div')].find(x=>x.querySelector('dt')?.textContent.startsWith(${js(t.by)}));
       return {by:pair?.querySelector('dd')?.textContent??null,assignee:!!${by(hook('task-assignee-docs'))},
         needs:dl.querySelector('.ap-ready-none')?.textContent??null,info:!!dl.querySelector('.ap-info-btn'),
@@ -304,7 +306,7 @@ try {
 
     // History: counts only where they change, totals as accessible text; Activity collapsed beneath it.
     const beforeActivity = await activityRequests();
-    await view('history');
+    await view('history'); await wait(FULL_HISTORY);
     await exists(hook('activity-toggle'));
     await exists(hook(`revision-${lastRevision}`));
     assert.equal(await activityRequests(), beforeActivity, `${phase}: opening History reads no activity`);

@@ -237,7 +237,7 @@ try {
     const lines=list=>{const out=[];for(const n of list){const b=box(n),last=out.at(-1);if(last&&b.t<last.bottom-1){last.items.push(n);last.bottom=Math.max(last.bottom,b.b)}else out.push({items:[n],bottom:b.b})}return out};
     const separators=[];
     for(const meta of head.querySelectorAll('.ap-meta')){const items=[...meta.children].filter(vis);for(const [i,line] of lines(items).entries()){const first=line.items[0],lastItem=line.items.at(-1);const start=mark(first,'::before'),end=mark(lastItem,'::after');if(start&&(i>0||items.indexOf(first)>0))separators.push({line:i,start,text:first.textContent.slice(0,40)});if(end)separators.push({line:i,end,text:lastItem.textContent.slice(0,40)})}}
-    const status=head.querySelector('[data-testid="plan-status-line"]'),word=head.querySelector('[data-testid="state-word"]'),counts=head.querySelector('[data-testid="plan-status-line"] [data-testid="counts"]');
+    const status=head.querySelector('[data-testid="plan-status-line"]'),word=head.querySelector('[data-testid="state-word"]'),progress=head.parentElement.querySelector(':scope>[data-testid="plan-progress"]'),counts=progress?.querySelector('[data-testid="counts"]'),blocks=progress?.querySelector('[data-testid="progress-bar"]');
     const group=head.querySelector('[data-testid="linked-work"]');
     const parts=[word,counts,...(group?[...group.querySelectorAll('.ap-work-link,.ap-work-links-more')].filter(vis):[])].filter(vis);
     const overlaps=[];for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++){const a=box(parts[i]),b=box(parts[j]);if(a.l<b.r-0.5&&b.l<a.r-0.5&&a.t<b.b-0.5&&b.t<a.b-0.5)overlaps.push([parts[i].textContent,parts[j].textContent])}
@@ -249,9 +249,10 @@ try {
       overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth+0.5,
       headOverflow:[...head.querySelectorAll('*')].some(n=>n.checkVisibility()&&n.getBoundingClientRect().right>d.documentElement.clientWidth+0.5),
       overflowers:d.documentElement.scrollWidth>d.documentElement.clientWidth+0.5?[...d.body.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>d.documentElement.clientWidth+0.5&&n.checkVisibility()).slice(0,6).map(n=>n.tagName+'.'+String(n.className).slice(0,60)+':'+(n.dataset.testid||'')+':'+Math.round(n.getBoundingClientRect().right)):[],
-      countLines:counts?Math.round(box(counts).h/parseFloat(w.getComputedStyle(counts).lineHeight||'16')):null,countText:counts?.textContent??null,
+      countLines:counts?(box(counts).h<=40?1:2):null,countText:counts?.textContent??null,
       countEllipsis:counts?counts.scrollWidth>counts.clientWidth+1:null,
-      oneLine:word&&counts?Math.abs((box(word).t+box(word).b)/2-(box(counts).t+box(counts).b)/2)<12:null,
+      // The big count leads the bar, on one line with it, under the state word.
+      oneLine:word&&counts&&blocks?Math.abs((box(blocks).t+box(blocks).b)/2-(box(counts).t+box(counts).b)/2)<8&&box(counts).r<=box(blocks).l&&box(counts).t>=box(word).b-1:null,
       // A wrapped pill keeps its centre aligned, so its height is measured against one line of its text.
       pill:word?(()=>{const s=w.getComputedStyle(word),lh=parseFloat(s.lineHeight)||parseFloat(s.fontSize)*1.35,inner=box(word).h-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth);return {height:box(word).h,lineHeight:lh,oneLine:inner<=lh*1.5,clipped:word.scrollWidth>word.clientWidth+1}})():null,
       chipsOnLine:group&&word?[...group.querySelectorAll('.ap-work-link,.ap-work-links-more')].filter(vis).every(n=>Math.abs((box(n).t+box(n).b)/2-(box(word).t+box(word).b)/2)<14):null,
@@ -262,7 +263,7 @@ try {
       title:title?{text:title.textContent,visible:vis(title)&&w.getComputedStyle(title).clipPath==='none',tab:title.tabIndex,inBar:!!title.closest('.ap-rail-bar'),clipped:title.scrollWidth>title.clientWidth+1,tooltip:title.title||null}:null,
       picker:picker?{label:picker.getAttribute('aria-label'),text:picker.textContent,tooltip:picker.title||null,clipped:[...picker.querySelectorAll('.oc-sdk-trigger-value')].some(v=>v.scrollWidth>v.clientWidth+1),visible:vis(picker),geometry:[picker.closest('[data-testid="plan-selector"]'),picker.parentElement,picker,picker.querySelector('.oc-sdk-trigger-value'),picker.closest('[data-testid="plan-selector"]').parentElement].map(n=>n?Math.round(n.getBoundingClientRect().width)+':'+w.getComputedStyle(n).flex+':'+n.className:null)}:null,
       facts:facts.map(n=>({text:n.textContent,visible:vis(n),inside:box(n).r<=hr.r+0.5&&box(n).l>=hr.l-0.5})),
-      legend:!!d.querySelector('[data-testid="progress-legend"]'),countsLine:!!d.querySelector('.ap-progress-line [data-testid="counts"]'),
+      legend:!!d.querySelector('[data-testid="progress-legend"]'),countsTwice:head.parentElement.querySelectorAll('[data-testid="surface-header"] [data-testid="counts"],[data-testid="plan-progress"] [data-testid="counts"]').length!==1,
       bar:d.querySelector('[data-testid="progress-bar"]')?.getAttribute('aria-label')??null,
       headHeight:hr.h,switchTop:(d.querySelector('[data-testid="plan-view"]')?.getBoundingClientRect().top??0)+w.scrollY,
       progressTop:(d.querySelector('[data-testid="plan-progress"]')?.getBoundingClientRect().top??0)+w.scrollY,
@@ -320,7 +321,7 @@ try {
     check(`board:${size}:no-separator-starts-or-ends-a-line`, facts.separators.length === 0, facts.separators);
     if (enforce) {
       check(`board:${size}:no-overflow`, !facts.overflow, facts);
-      check(`board:${size}:state-and-count-one-line`, facts.oneLine === true && facts.countLines === 1 && !facts.countEllipsis, facts);
+      check(`board:${size}:count-and-bar-one-line`, facts.oneLine === true && facts.countLines === 1 && !facts.countEllipsis, facts);
       check(`board:${size}:no-overlap`, facts.overlaps.length === 0, facts.overlaps);
       check(`board:${size}:stale-age-visible`, facts.facts.some((n: any) => /Updated/.test(n.text) && n.visible && n.inside), facts.facts);
     }
@@ -347,9 +348,9 @@ try {
         check(`${id}:no-overflow`, !facts.overflow, facts);
         check(`${id}:no-overlap`, facts.overlaps.length === 0, facts.overlaps);
         check(`${id}:fraction-whole`, facts.countLines === 1 && !facts.countEllipsis && /\d+\/\d+/.test(facts.countText ?? ''), facts);
-        check(`${id}:pill-and-count-one-line`, facts.oneLine === true, facts);
+        check(`${id}:count-and-bar-one-line`, facts.oneLine === true, facts);
         check(`${id}:pill-text-one-line`, facts.pill?.oneLine === true && !facts.pill.clipped, { word: facts.word, pill: facts.pill });
-        check(`${id}:no-legend-or-counts-line`, !facts.legend && !facts.countsLine, facts);
+        check(`${id}:no-legend-and-one-count`, !facts.legend && !facts.countsTwice, facts);
         check(`${id}:title-once-in-chooser`, !!facts.picker && facts.picker.label.includes(title) && /\d/.test(facts.picker.label) && facts.picker.text.includes(title.slice(0, 12)) && facts.picker.tooltip === title && facts.title && !facts.title.visible && facts.title.tab === -1 && facts.title.text === title, { picker: facts.picker, title: facts.title });
         if (plan === 'P-long') {
           check(`${id}:chips-on-the-state-line`, facts.chips + (facts.control ? 1 : 0) > 0 && facts.chipsOnLine === true && facts.labelVisible === false && /OpenChamber/.test(facts.groupName ?? ''), facts);
@@ -362,7 +363,7 @@ try {
         if (plan === 'P-done') check(`${id}:closed-span-visible`, facts.facts.some((n: any) => n.visible && n.inside), facts.facts);
       }
     }
-    // The board line (title, pill, count, More) at phone widths with this language's longest label.
+    // The board line (title, pill, More) and the count under it at phone widths with this language's longest label.
     for (const size of [375, 320]) {
       await viewport(size, 812, true);
       await show('page');
@@ -377,7 +378,7 @@ try {
       // The library row above (settings) overflows in Russian at 320 on dev already; it is outside the plan header.
       check(`${id}:header-no-overflow`, !facts.headOverflow, facts);
       check(`${id}:no-overlap`, facts.overlaps.length === 0, facts.overlaps);
-      check(`${id}:pill-and-count-one-line`, facts.oneLine === true && facts.countLines === 1 && !facts.countEllipsis, facts);
+      check(`${id}:count-and-bar-one-line`, facts.oneLine === true && facts.countLines === 1 && !facts.countEllipsis, facts);
       check(`${id}:pill-text-one-line`, facts.pill?.oneLine === true && !facts.pill.clipped, { word: facts.word, pill: facts.pill });
     }
   }
@@ -397,7 +398,7 @@ try {
     const list = await headerFacts('panel');
     check('rail:390:short-title-not-clipped', list.picker?.clipped === false, list.picker);
     check('rail:bar-summary-states-every-count', /in progress/.test(list.bar) && /blocked/.test(list.bar) && /not started/.test(list.bar) && /skipped/.test(list.bar) && /remaining/.test(list.bar), list.bar);
-    // Accessible reading order: label, then the count (the chips follow); the chooser keeps the position.
+    // Accessible reading order: label, the chips of its line, then the count; the chooser keeps the position.
     const ax = await (async () => {
       const tree = await c.send('Page.getFrameTree');
       const frameId = tree.frameTree.childFrames.find((x: any) => x.frame.url.includes('/ui/panel/')).frame.id;
@@ -405,7 +406,7 @@ try {
       return nodes.filter((n) => !n.ignored).map((n) => `${n.role?.value}:${n.name?.value ?? ''}`).filter((s) => !/^(generic|none|InlineTextBox|LineBreak):/.test(s));
     })();
     const word = ax.findIndex((s) => /^StaticText:(Waiting for you|In progress|Blocked)$/.test(s)), count = ax.findIndex((s, i) => i > word && /^StaticText:\d+$/.test(s)), chip = ax.findIndex((s) => /^button:Host-linked/.test(s));
-    check('rail:reading-order-label-count-chips', word >= 0 && count > word && (chip < 0 || chip > count), ax.slice(Math.max(0, word - 3), word + 8));
+    check('rail:reading-order-label-chips-count', word >= 0 && count > word && (chip < 0 || chip > word && chip < count), ax.slice(Math.max(0, word - 3), word + 8));
     check('rail:chooser-states-position', ax.some((s) => /^combobox:Plan \d+ of \d+: Refresh the studio website/.test(s) || /^button:Plan \d+ of \d+: Refresh the studio website/.test(s)), ax.filter((s) => /Plan \d/.test(s)));
     measures.axRail = ax.slice(0, 60);
 

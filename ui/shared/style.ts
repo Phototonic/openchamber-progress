@@ -607,8 +607,6 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-cleanup-confirm h3{font-size:13px}
 .ap-cleanup-title{font-weight:600;overflow-wrap:anywhere}
 .ap-cleanup-error{padding:10px 12px;border-left:2px solid var(--oc-warning);color:var(--oc-warning-text,var(--oc-warning));background:var(--oc-muted-surface);border-radius:4px}
-/* The visible Delete button only; in ⋯ the hook names the menu holder, whose destructive item the kit colours */
-[data-testid="cleanup-delete"]:not(.ap-actions-hold) button{color:var(--oc-error-text,var(--oc-fg))}
 .ap-cleanup button:focus-visible,[data-testid="cleanup-modes"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-details{border-top:1px solid var(--oc-border);padding-top:8px;font-size:11.5px;color:var(--oc-muted)}
 .ap-details>summary{cursor:pointer;width:fit-content}
@@ -806,7 +804,8 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
   .ap-tasks .ap-trow-bar:empty{display:none}
 }
 @container ap-items (max-width:220px){.ap-tasks .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) 20px}.ap-tasks .ap-trow-meta{grid-area:3/2/4/3;justify-self:start;text-align:start}}
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-tasks .ap-trow>summary.ap-trow-line{min-height:48px}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-tasks .ap-trow>summary.ap-trow-line{min-height:48px}html:not([data-device-pointer="fine"]) .ap-trow-report>summary{min-height:44px}}
+html[data-device-pointer="coarse"] .ap-trow-report>summary{min-height:44px}
 @media(forced-colors:active){.ap-tasks .ap-trow{border-color:CanvasText}.ap-tasks .ap-trow-bar{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas}.ap-tasks .ap-trow-bar>[data-k="done"]{background:CanvasText}.ap-tasks .ap-trow-bar>[data-k="working"]{background:Highlight}.ap-tasks .ap-trow-bar>[data-k="blocked"]{background:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}.ap-tasks .ap-trow-who{border:1px solid CanvasText}}
 .ap-trow-body{display:flex;flex-direction:column;gap:10px;padding:4px 14px 12px 42px;min-width:0}
 .ap-trow-body:empty{display:none}
@@ -1050,6 +1049,14 @@ ${PHONE_CSS}
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-document-heading,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
+/* A phone on its side: the map needs the height more than the head does. */
+@media (min-width:600px) and (max-height:480px){
+  .ap[data-surface="panel"]{gap:6px}
+  /* The bar stands beside the state, level with the last line of the head. */
+  .ap[data-surface="panel"]>.ap-plan-head:has(+.ap-progress-line){max-width:45%}
+  .ap[data-surface="panel"]>.ap-plan-head+.ap-progress-line{align-self:flex-end;box-sizing:border-box;width:calc(55% - 14px);height:22px;margin-top:-28px}
+  .ap[data-surface="panel"]>.ap-progress-line .ap-fraction strong{font-size:18px;line-height:20px}
+}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
 .ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}

@@ -246,6 +246,13 @@ test('View current task in History schedules a paint and reveals only after curr
   currentTask(page.root, vc);
   assert.deepEqual(revealed, [task.id]);
 });
+test('a plan without a document offers no Document page, and the page that is open keeps its button', () => {
+  const header = loadUi('ui/shared/plan-header.ts', { page: surfacePage() }).exports, views = (view: string, document: boolean) =>
+    Array.from(header.surfaceViewSwitch(view, () => {}, 'en', false, undefined, { document }).children, (n: FakeElement) => n.querySelector('button')!.textContent);
+  assert.deepEqual(views('map', false), ['Map', 'List', 'History']);
+  assert.deepEqual(views('document', false), ['Map', 'List', 'Document', 'History']);
+  assert.deepEqual(views('map', true), ['Map', 'List', 'Document', 'History']);
+});
 test('panel state is frame-local and resets on plan or authority changes', () => {
   const f = fixture(); f.paint(f.plan); f.menus.at(-1).onSelect('sessions');
   assert.equal(f.paint(f.plan).opened, true);

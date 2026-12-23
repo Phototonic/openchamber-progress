@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PLANS, startPreviewFixture, type Fault } from './preview-summaries-fixture.ts';
 import { boardInput } from './board-qa.ts';
+import { moreRow } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -115,16 +116,14 @@ try {
   const show = async (s: string, width: number) => { await evaluate(`qa.show('${s}',${width});true`); await wait(s, `w.innerWidth===${width}`, `${s} width ${width}`); };
   const theme = async (mode: 'light' | 'dark') => { await evaluate(`qa.theme('${mode}');true`); await frames(); };
   const context = (id: string | null) => evaluate(`qa.context(${javascriptLiteral(id)});true`);
-  // Copy update and Handoff note are rows of the plan's More menu; other plan actions keep their own control.
-  const action = (id: string) => id.startsWith('summary-') ? `[data-testid="more-${id}"]` : `[data-testid="${id}"] button`;
+  // Copy update, Handoff note, Archive and Restore are rows of the plan's More menu.
+  const action = moreRow;
   const moreTrigger = (s: string) => `${scope(s)}[data-testid="more-trigger"]`;
   const progressUi = {
     async action(s: string, id: string) {
-      if (id.startsWith('summary-')) {
-        await wait(s, `!!d.querySelector('${moreTrigger(s)}')?.getClientRects().length`, 'More');
-        await click(s, moreTrigger(s));
-        await wait(s, `!!d.querySelector('[data-testid="more-popup"]:not([hidden])')`, 'More opens');
-      }
+      await wait(s, `!!d.querySelector('${moreTrigger(s)}')?.getClientRects().length`, 'More');
+      await click(s, moreTrigger(s));
+      await wait(s, `!!d.querySelector('[data-testid="more-popup"]:not([hidden])')`, 'More opens');
       await wait(s, `!!d.querySelector('${action(id)}')?.getClientRects().length`, `Plan action: ${id}`);
       await click(s, action(id));
     },

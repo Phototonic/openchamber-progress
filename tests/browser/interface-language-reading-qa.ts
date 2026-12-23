@@ -8,6 +8,7 @@ import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts
 import { LANGUAGE_KEY } from './interface-language-fixture.ts';
 import { startReadingFixture } from './interface-language-reading-fixture.ts';
 import { S } from './fixtures.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const destination = arg('--artifacts');
@@ -105,6 +106,7 @@ try {
   const openView = async (id: 'document' | 'history' | 'progress' | 'map') => {
     await back();
     await click(`[data-testid="plan-view-${id === 'progress' ? 'list' : id}"] button`);
+    if (id === 'history') await wait(condition(FULL_HISTORY), 'the full record of History');
   };
   const openPlan = async (id: string) => { await back(); await click(`[data-testid="plan-row-${id}"]`); await wait(condition(`d.querySelector('[data-testid="plan-row-${id}"]')?.getAttribute('aria-selected')==='true'`), 'selected plan'); };
   await send('Runtime.enable'); await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });

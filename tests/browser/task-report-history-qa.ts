@@ -32,6 +32,7 @@ await checkReadingSurfaces(fx => {
   const toggle = hook('item-toggle-' + item);
   await wait(node(toggle));
   if (!await guest(node(toggle) + '.open')) await click(toggle + ' summary');
+  await click(hook('task-report-' + item) + ' > summary');
   const opener = node(hook('task-history-' + item) + ' button');
   await wait(opener);
   await guest(opener + '.focus()');

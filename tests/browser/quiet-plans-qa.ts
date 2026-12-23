@@ -8,6 +8,7 @@ import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option=(name:string)=>{ const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1]; };
 const artifacts=option('--artifacts');
@@ -201,7 +202,7 @@ try{
     await exists(fold);
     if(await guest(`return ${by(fold)}.getAttribute('aria-expanded')==='false'`))await click(fold);
     await click(`[data-testid="plan-row-${plan}"][data-lifecycle="cancelled"]`);
-    await exists(heading);await click(history);
+    await exists(heading);await click(history);await wait(FULL_HISTORY);
     const entry=`[data-testid="revision-${rev+2}"]`;
     await wait(`${by(entry)}?.textContent.includes(${js(userHistory)})`);
     await shot(`${prefix}-cancelled-history`);
