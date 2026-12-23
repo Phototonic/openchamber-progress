@@ -64,8 +64,15 @@ function orderOf(db: DatabaseSync, storeId: string, source: string, slot: Slot):
   const order: Order = old && old.generation === slot.generation && old.through <= slot.revision ? { ...old } : { through: 0, generation: slot.generation, latest: '', forward: true };
   const next = (at: unknown) => { if (!todayInstant(at)) return; if (at < order.latest) order.forward = false; else order.latest = at; };
   if (order.through < slot.revision) {
-    for (const row of db.prepare("SELECT json_extract(payload,'$.reportedAt') AS at FROM contributions WHERE source=? AND plan=? AND revision>? ORDER BY revision").iterate(source, slot.id, order.through)) next(row.at);
-    // A plan the person cancelled has no report for that revision.
+    // A revision by which the person cancelled the plan has no report, only its snapshot. Such gaps are few.
+    const recorded = db.prepare("SELECT json_extract(snapshot,'$.reportedAt') AS at FROM revisions WHERE source=? AND plan=? AND revision=?");
+    let expected = order.through + 1;
+    const until = (revision: number) => { for (; expected < revision; expected++) next(recorded.get(source, slot.id, expected)?.at); };
+    for (const row of db.prepare("SELECT revision, json_extract(payload,'$.reportedAt') AS at FROM contributions WHERE source=? AND plan=? AND revision>? ORDER BY revision").iterate(source, slot.id, order.through)) {
+      until(Number(row.revision));
+      next(row.at); expected++;
+    }
+    until(slot.revision);
     next(slot.at);
     order.through = slot.revision;
     known.set(slot.id, order);

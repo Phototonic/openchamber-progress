@@ -158,6 +158,18 @@ test('a clock that was set back hides no finished task, claims none for another 
   } finally { f.cleanup(); }
 });
 
+test('a clock that was set back only for a cancellation hides nothing either', () => {
+  const f = todayFixture();
+  try {
+    f.start(at('10:00', 11), 'P', 'Plan', tasks(2));
+    f.change(at('04:01'), 'P', { T1: 'done' });
+    f.cancel(at('03:59'), 'P');
+    f.report(at('04:02'), 'P', { op: 'revise', title: 'P', reopen: true });
+    f.change(at('04:03'), 'P', { T2: 'working' });
+    assert.deepEqual(rows(f.read(...DAY)), [['P', ['T1@12T04:01'], null]]);
+  } finally { f.cleanup(); }
+});
+
 test('a cut walk over times that went back names only the finishes it can date', () => {
   const f = todayFixture();
   try {
