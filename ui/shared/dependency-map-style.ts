@@ -5,7 +5,7 @@
 /** Container width from which the details sit beside the strip, and selecting never moves anything. */
 export const MAP_WIDE = 760;
 /** Height of the row under the canvas: fixed in a wide frame, the most in a narrow one. A short frame gives the map its share. */
-const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)';
+const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,25dvh,320px)';
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). A card's and an arrow's colours, borders and strength cross over
    when its state or the selection changes, so a plan played back over time reads calmly; panning, zooming, layout and
@@ -54,7 +54,7 @@ export const MAP_CSS = `
 @container ap-map (max-width:${MAP_WIDE-1}px){
   .ap-map-under[data-details]>.ap-map-strip{display:none}
   /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
-  .ap-map:not([data-pointer="coarse"]) .ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
+  .ap-map:not([data-pointer="coarse"]) .ap-map-under:not([data-details])>.ap-map-strip:has(>.ap-strip){display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
   .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
 }
 @container ap-map (min-width:${MAP_WIDE}px){

@@ -68,6 +68,14 @@ test('nothing but the plan and a clear change of the frame moves a card', () => 
   assert.equal(base(plan().map(item => ({ ...item, status: 'done' })), cache), before);
 });
 
+test('a map that no longer shows the whole plan readably takes the direction that does', () => {
+  const kept = new MapArrangement(), logical = base(plan()), before = kept.arrange(logical, frame(556, 460));
+  assert.deepEqual([before.direction, before.compact], ['down', true]);
+  // A strip came under it: down is 78% now and across 88%, which is less than the usual 25% better.
+  const after = kept.arrange(logical, frame(556, 328));
+  assert.deepEqual([after.direction, after.compact], ['across', true]);
+});
+
 test('an unmeasured frame is only a guess: the first real size decides', () => {
   const kept = new MapArrangement(), logical = base(plan());
   kept.arrange(logical, { ...TALL, room: null });

@@ -76,7 +76,7 @@ export function mapFitLimit(layout: MapLayout, coarse = false) {
 
 /** Margin Fit and the whole-plan opening leave around the cards. */
 export function mapFrameInset(width: number, coarse = false) {
-  return !coarse && width >= 560 ? 32 : 16;
+  return !coarse && width >= 640 ? 32 : 16;
 }
 
 /** What a laid-out map is framed with: how far Fit enlarges, and from which zoom its text is readable. */
@@ -157,7 +157,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     if (strip) {
       if (!details) { if (wide) underStrip = row; else underNarrow = row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
-      kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
+      kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .25);
     } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22));
     if (under) {
       // The strip down to its handle: its lanes begin there.

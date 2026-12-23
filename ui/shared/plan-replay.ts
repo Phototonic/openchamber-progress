@@ -385,10 +385,14 @@ export class PlanReplay {
   }
   /** Where the lanes scroll, whole ones fill the room: they are a little higher than they would be, and none is cut at the edge. */
   private wholeLanes(d: Drawn) {
-    const box = d.scroller, lane = d.lanes.values().next().value; if (!lane) return;
+    const box = d.scroller, lane = d.lanes.values().next().value;
+    // The scale, the handle and the axis end where the bars do, also beside a scroll bar that came with a lower frame.
+    const beside = () => d.body.style.setProperty('--ap-bar', `${Math.max(0, box.offsetWidth - box.clientWidth)}px`);
+    if (!lane) { beside(); return; }
     box.style.removeProperty('--ap-lane-fit');
     const room = box.getBoundingClientRect().height, height = lane.getBoundingClientRect().height;
     if (room > 0 && height > 0 && box.scrollHeight > box.clientHeight + 1) box.style.setProperty('--ap-lane-fit', `${room / Math.max(1, Math.floor(room / height + .01))}px`);
+    beside();
   }
   /** The room for the lanes changes without a paint when the frame does. */
   private readonly resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
@@ -397,11 +401,9 @@ export class PlanReplay {
     this.wholeLanes(d);
     if (end) d.scroller.scrollTop = d.scroller.scrollHeight;
   }) : null;
-  /** The scale, the handle and the axis end where the bars do, also beside a scroll bar. */
   private fit() {
     const d = this.drawn; if (!d?.root.isConnected) return;
     this.wholeLanes(d); this.resized?.disconnect(); this.resized?.observe(d.scroller);
-    d.body.style.setProperty('--ap-bar', `${Math.max(0, d.scroller.offsetWidth - d.scroller.clientWidth)}px`);
     const moment = this.moment();
     this.mark(d, !!moment);
     // First the newest lanes, and as long as they are in view also those that come; a reader's own place is kept.
@@ -541,7 +543,7 @@ export const STRIP_CSS = `
 .ap .ap-strip-range:focus-visible{outline:none}
 .ap-strip-range:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 2px var(--oc-bg),0 0 0 4px var(--oc-focus)}
 .ap-strip-range:focus-visible::-moz-range-thumb{box-shadow:0 0 0 2px var(--oc-bg),0 0 0 4px var(--oc-focus)}
-.ap-strip-lanes{flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y mandatory;scrollbar-width:thin;display:flex;flex-direction:column}
+.ap-strip-lanes{flex:0 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scroll-snap-type:y mandatory;display:flex;flex-direction:column}
 .ap-strip-lane{flex:none;box-sizing:border-box;display:flex;align-items:center;width:100%;height:var(--ap-lane-fit,var(--ap-lane));margin:0;padding:0;border:0;border-radius:4px;scroll-snap-align:start;background:none;font:inherit;font-size:11.5px;color:var(--oc-muted);text-align:start}
 button.ap-strip-lane{cursor:pointer}
 button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--oc-hover);color:var(--oc-fg)}

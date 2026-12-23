@@ -36,6 +36,8 @@ interface Kept { base: MapLayout; layout: MapLayout; choice: Choice; room: { wid
 
 /** Another direction or card size must be this much larger on screen before a map that is already drawn changes. */
 const SWITCH = 1.25;
+/** From this scale the whole plan is shown at once. An arrangement that no longer reaches it gives way to one that does. */
+const WHOLE = .8;
 /** A frame has clearly changed shape when a side is this much longer or shorter than the one the map was arranged for. */
 const RESHAPED = 1.2;
 /** Beyond this many lane places long arrows go around the plan instead, which keeps the work linear. */
@@ -201,12 +203,12 @@ function choose(ranked: Ranked | null, loose: number, room: { width: number; hei
     // Across is how a plan reads by default: down has to be larger, not equal.
     const [first, second] = options.filter(option => option.choice.compact === compact), better = second && second.scale > first!.scale * 1.04 ? second : first!;
     const held = current?.compact === compact ? [first!, second].find(option => option?.choice.direction === current.direction) : undefined;
-    return held && better.scale < held.scale * SWITCH ? held : better;
+    return held && better.scale < held.scale * SWITCH && (held.scale >= WHOLE || better.scale < WHOLE) ? held : better;
   };
   const full = biggest(false), compact = biggest(true);
   // Full cards while their text stays readable; compact ones in a narrow frame, or where they let the whole plan be read at once.
   const limit = o.full * (current ? current.compact ? 1.1 : .9 : 1);
-  return (full.scale < limit && (room.width < o.narrow || compact.scale >= .8) ? compact : full).choice;
+  return (full.scale < limit && (room.width < o.narrow || compact.scale >= WHOLE) ? compact : full).choice;
 }
 
 /** A plan without prerequisites: rows in list order, with the number of columns that shows it largest. */
