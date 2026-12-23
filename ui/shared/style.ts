@@ -997,7 +997,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-filters-panel[hidden]{display:none}
 .ap-filters-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ap-filters-h{margin:0;padding:0 2px;font-size:13px;font-weight:600;border-radius:4px}
-.ap-filters-h:focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
+.ap-filters-h:focus{outline:none}.ap-filters-h:focus-visible{box-shadow:0 0 0 2px var(--oc-focus)}
 .ap-filters-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:10px 12px;min-width:0}
 .ap-filters-grid>[data-testid="filters"]{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:inherit}
 .ap-filters-panel .ap-filters>div{min-width:0;max-width:none}
