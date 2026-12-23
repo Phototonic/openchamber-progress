@@ -975,8 +975,13 @@ text is returned. Validation bounds remain **1000** items and **64** links per p
 SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
 before a slot is spent or text is returned, so retained history cannot use up the
 slots. Closed plans are not validated: damage in one does not reject the lookup.
-A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
-stays open, takes a slot and is still rejected as corrupt.
+A plan counts as closed without a full parse only when its first 2,048 characters
+are the Store's own fields for exactly that row (ID, source, revision and a closed
+lifecycle) and its last 2,048 bytes hold the document reference, the Store's last
+field, through to a complete end. A row that was cut short therefore never passes
+this way. Every other row up to 8 MiB is parsed as a whole. A plan that neither check
+proves closed (unknown lifecycle, unreadable JSON, over 8 MiB) stays open, takes a
+slot and is still rejected as corrupt.
 The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
 metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
 plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,

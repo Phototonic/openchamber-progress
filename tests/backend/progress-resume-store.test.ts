@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../../shared/store.ts';
 import { RESUME_LIMITS, type ResumeRequest } from '../../shared/progress-resume.ts';
+import { openPlanScan } from '../../shared/open-plan-scan.ts';
 import type { PlanState } from '../../shared/progress.ts';
 import { productionFixture, P1 } from '../fixtures/production.ts';
 
@@ -190,6 +191,40 @@ test('V7 damaged closed plans cannot hide an active one; anything not provably c
       put(value);
       assert.throws(() => f.read(), /corrupt/);
     }
+  } finally { f.cleanup(); }
+});
+
+test('V7 a plan the Store closed is known from its first and last characters; a cut or foreign row still gets the whole check', () => {
+  const f = fixture();
+  try {
+    const put = f.store.db.prepare('INSERT INTO plans VALUES(?,?,?,?) ON CONFLICT(source,id) DO UPDATE SET revision=excluded.revision,snapshot=excluded.snapshot');
+    const scan = (id: string) => openPlanScan(f.store.db, f.source.id, false)(id.slice(0, -1))!;
+    // Written by the Store itself, so this fails if its field order ever changes.
+    f.store.apply({ op: 'start', plan: 'P-done', oid: 'start', rev: 0, title: 'Say ","document":{" or ","lifecycle":"active" \u{1f331}', items: [{ id: 'I', title: 'Done "quoted"', kind: 'task', status: 'done' }] }, f.actor);
+    const active = String(f.store.db.prepare("SELECT snapshot FROM plans WHERE id='P-done'").get()!.snapshot);
+    f.store.apply({ op: 'finish', plan: 'P-done', oid: 'finish', rev: 1, outcome: 'finished' }, f.actor);
+    const text = String(f.store.db.prepare("SELECT snapshot FROM plans WHERE id='P-done'").get()!.snapshot);
+    f.store.db.exec('PRAGMA ignore_check_constraints=ON');
+    f.store.db.exec('BEGIN');
+    const closed = (snapshot: string, revision = 2) => { put.run(f.source.id, 'P-done', revision, snapshot); return scan('P-done').closed; };
+    // Damage that only a full parse can see shows that the full parse did not run.
+    const items = text.replace('"items":[', '"items":[?');
+    assert.notEqual(items, text);
+    assert.equal(closed(items), true);
+    assert.equal(closed(text), true);
+    for (let end = 1; end < text.length; end++) assert.equal(closed(text.slice(0, end)), false, `cut after ${end}`);
+    assert.equal(closed(`${text}x`), false);
+    // The first characters must describe this row, or only the whole text decides.
+    assert.equal(closed(items, 3), false); assert.equal(closed(text, 3), true);
+    assert.equal(closed(items.replace('"id":"P-done"', '"id":"P-else"')), false);
+    assert.equal(closed(items.replace(`"sourceId":"${f.source.id}"`, '"sourceId":"other"')), false);
+    assert.equal(closed(active, 1), false);
+    // Another field order, or a title and paths longer than the parts read, is parsed as before.
+    const { lifecycle, ...rest } = JSON.parse(text) as PlanState;
+    assert.equal(closed(JSON.stringify({ ...rest, lifecycle })), true);
+    assert.equal(closed(JSON.stringify({ ...rest, title: 'x'.repeat(3000), lifecycle })), true);
+    assert.equal(closed(JSON.stringify({ ...rest, lifecycle, document: { ...rest.document, path: '/x'.repeat(2000) } })), true);
+    f.store.db.exec('ROLLBACK');
   } finally { f.cleanup(); }
 });
 
