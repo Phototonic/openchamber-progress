@@ -6,7 +6,7 @@
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 // This module is what a frame uses: it holds the last input and hands each paint to the plan drawing or the one with supplied states.
 // The canvas (dependency-map-canvas.ts) keeps everything that outlives a paint.
-import { createMapCanvas } from './dependency-map-canvas.ts';
+import { createMapCanvas, type MapMeasure } from './dependency-map-canvas.ts';
 import { paintSupplied, type SuppliedMapInput } from './dependency-map-supplied.ts';
 import type { MapInteractionCommand } from './dependency-map-interaction.ts';
 import { createPlanPaint } from './dependency-map-plan.ts';
@@ -32,6 +32,8 @@ export interface DependencyMapView {
   revokeMotion: () => void;
   /** Puts the painted plan at an earlier time (null: now) without a paint. False: no plan's map is painted. */
   showMoment: (moment: MapMoment | null) => boolean;
+  /** The painted canvas and the height left for it; null while it is not on screen. */
+  measure: () => MapMeasure | null;
   dispose: () => void;
 }
 /** QA vocabulary: map-region data-{state,current,revision,tasks,edges,highlight}; map-card-ID
@@ -84,6 +86,7 @@ export function createDependencyMapView(): DependencyMapView {
     mount(next) { ensureMapStyle(next.ownerDocument); host = next; paint(); },
     update(next) { input = next; supplied = null; paint(); },
     command: canvas.command,
+    measure: canvas.measure,
     clearAnnouncements: canvas.clearAnnouncements,
     clearHelp: canvas.clearHelp,
     revokeMotion() {

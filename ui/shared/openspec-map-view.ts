@@ -46,7 +46,7 @@ export const mapViewStrings = {
   fitOne: t('Fit 1 artifact', 'Вместить всё: 1 артефакт', '全部适配：1 个工件'),
   fitMany: t('Fit all {count}', 'Вместить всё: {count}', '全部适配：{count}'),
   helpTitle: t('Map help', 'Справка по карте', '依赖图帮助'),
-  helpArrows: t('Arrows run from a prerequisite to what needs it. Dash: skipped · Faint: written.', 'Стрелка ведёт от нужного артефакта к тому, что от него зависит. Пунктир: пропущен · Бледная: написан.', '箭头从前置工件指向依赖它的项。虚线：已跳过 · 淡色：已写好。'),
+  helpArrows: t('Arrows run from a prerequisite to what needs it. Dash: skipped · Green: written.', 'Стрелка ведёт от нужного артефакта к тому, что от него зависит. Пунктир: пропущен · Зелёная: написан.', '箭头从前置工件指向依赖它的项。虚线：已跳过 · 绿色：已写好。'),
   description: t('Use arrow keys to move between cards. Open Map help for all map keys.', 'Перемещайтесь между карточками клавишами стрелок. Все клавиши перечислены в справке по карте.', '使用方向键浏览卡片。打开依赖图帮助可查看全部按键。'),
   focused: t('Focused current work.', 'Показана текущая работа.', '已聚焦当前工作。'),
   moved: t('That card is no longer on the map. Moved to the next card.', 'Этой карточки больше нет на карте. Фокус перенесён на следующую.', '该卡片已不在此图中，已移至下一张卡片。'),

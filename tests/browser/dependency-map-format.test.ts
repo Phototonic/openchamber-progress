@@ -95,7 +95,7 @@ test(`a focused plan card keeps its name and node through a quiet revision; desc
   const unlockRow = (root: FakeElement) => root.querySelector('[data-testid="map-dependents"] li[data-unlocks]');
   const row = unlockRow(before);
   assert.ok(row, 'the unlocked dependent is marked on its own row');
-  assert.ok(row.descendants().some(n => n.childNodes.some(text => text.textContent === 'Ready after this')), 'its short line says it is ready after this task');
+  assert.ok(row.descendants().some(n => n.childNodes.some(text => /, Ready after this$/.test(text.textContent ?? ''))), 'its words say it is ready after this task');
   const revised = items.map(item => item.id === 'C' ? { ...item, status: 'working' as const } : item);
   for (const [rows, revision, current] of [[items, 1, false], [revised, 2, true], [revised, 2, true]] as const) {
     reconcile(rows, current);

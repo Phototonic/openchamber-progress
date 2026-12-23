@@ -2,9 +2,11 @@
 // Geometry comes from the frame's full layout; nothing here holds state.
 import type { DerivedTask } from './dependency-derivation.ts';
 import type { Mark } from './dependency-map-copy.ts';
+import { laneOf } from './dependency-map-arrange.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { MapSnapshot } from './dependency-map.ts';
 import { el, testid } from './components.ts';
+import { statusMark } from './primitives.ts';
 import { showsLiveness, type ItemView, type PlanView } from './model.ts';
 
 export const CARD_METRICS = { width: 220, height: 100, columnGap: 70, rowGap: 25 };
@@ -28,7 +30,7 @@ export function arrowLayer(width: number, height: number, uid: string) {
     marker.setAttribute('class', `ap-map-marker ap-map-marker-${tone}`);
     for (const [k, val] of [['viewBox', bar ? '-9 -2 19 14' : '0 0 10 10'], ['refX', '9'], ['refY', '5'], ['markerWidth', bar ? '17.1' : '9'], ['markerHeight', bar ? '12.6' : '9'], ['markerUnits', 'userSpaceOnUse'], ['orient', 'auto']]) marker.setAttribute(k, val);
     const head = document.createElementNS(SVG, 'path');
-    head.setAttribute('d', 'M 0 0.5 L 10 5 L 0 9.5 z');
+    head.setAttribute('d', 'M 2 1 L 9 5 L 2 9');
     head.setAttribute('class', 'ap-map-arrowhead');
     marker.append(head);
     if (bar) { const stop = document.createElementNS(SVG, 'path'); stop.setAttribute('d', 'M -8 -1.5 L -4.5 -1.5 L -4.5 11.5 L -8 11.5 z'); stop.setAttribute('class', 'ap-map-stopbar'); marker.append(stop); }
@@ -38,35 +40,47 @@ export function arrowLayer(width: number, height: number, uid: string) {
   return svg;
 }
 
-/** Each shown arrow's path in world coordinates (padded), from the full layout and the arrows shown with it. */
+/** Each shown arrow's path in world coordinates (padded), from the placed layout and the arrows shown with it. */
 export function arrowPaths(layout: MapLayout, shownEdges: readonly (readonly [string, string])[]) {
-  const m = layout.metrics;
-  // Spread ports along card sides so converging arrowheads stay distinguishable.
-  const ports = (side: 0 | 1) => {
-    const by = new Map<string, string[]>();
-    for (const e of shownEdges) { const own = e[side], other = e[side ? 0 : 1]; const list = by.get(own) ?? []; list.push(other); by.set(own, list); }
-    for (const list of by.values()) list.sort((a, b) => layout.positions.get(a)!.y - layout.positions.get(b)!.y || layout.order.indexOf(a) - layout.order.indexOf(b));
-    return (own: string, other: string) => { const list = by.get(own)!; const n = list.length, k = list.indexOf(other); const step = Math.min(14, (m.height - 28) / Math.max(1, n - 1)); return m.height / 2 + (k - (n - 1) / 2) * step; };
+  const m = layout.metrics, down = layout.direction === 'down';
+  const card = down ? m.width : m.height, deep = down ? m.height : m.width, gap = down ? m.rowGap : m.columnGap;
+  // `side` runs across the map's direction, `along` in it.
+  const at = (id: string) => { const p = layout.positions.get(id)!; return { side: (down ? p.x : p.y) + PAD + card / 2, along: (down ? p.y : p.x) + PAD }; };
+  const order = new Map(layout.order.map((id, n) => [id, n]));
+  // Spread ports along card sides, in the order the arrows leave or arrive, so converging arrowheads stay distinguishable.
+  const ports = (end: 0 | 1) => {
+    const by = new Map<string, { other: string; side: number }[]>();
+    for (const e of shownEdges) {
+      const own = e[end], other = e[end ? 0 : 1], lane = laneOf(layout, e[0], e[1]);
+      const list = by.get(own) ?? [];
+      list.push({ other, side: lane.length ? lane.at(end ? -1 : 0)! + PAD : at(other).side }); by.set(own, list);
+    }
+    const shift = new Map<string, Map<string, number>>();
+    for (const [own, list] of by) {
+      list.sort((a, b) => a.side - b.side || order.get(a.other)! - order.get(b.other)!);
+      const step = Math.min(layout.compact ? 11 : 20, card * .5 / list.length);
+      shift.set(own, new Map(list.map(({ other }, k) => [other, (k - (list.length - 1) / 2) * step])));
+    }
+    return (own: string, other: string) => shift.get(own)?.get(other) ?? 0;
   };
   const outPort = ports(0), inPort = ports(1);
-  const pitch = m.height + m.rowGap;
-  const lastRow = Math.max(0, ...[...layout.positions.values()].map(s => s.row));
+  const point = (side: number, along: number) => down ? `${side} ${along}` : `${along} ${side}`;
   return (from: string, to: string) => {
-    const a = layout.positions.get(from)!, bb = layout.positions.get(to)!;
-    const x1 = a.x + m.width + PAD, y1 = a.y + PAD + outPort(from, to);
-    const x2 = bb.x + PAD - 1, y2 = bb.y + PAD + inPort(to, from);
-    const dx = Math.max(24, (x2 - x1) * 0.5);
-    // Adjacent columns: one curve inside the column gap. Longer spans travel along a row gap
-    // (slots share one grid, so it is free of cards in every column) instead of behind cards.
-    let d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-    if (bb.column - a.column > 1) {
-      const mid = (y1 + y2) / 2 - PAD;
-      const gap = Math.min(lastRow, Math.max(-1, Math.round((mid - m.height - m.rowGap / 2) / pitch)));
-      const yc = PAD + gap * pitch + m.height + m.rowGap / 2;
-      const xa = x1 + m.columnGap * 0.7, xb = x2 - m.columnGap * 0.7;
-      const ka = (xa - x1) / 2, kb = (x2 - xb) / 2;
-      d = `M ${x1} ${y1} C ${x1 + ka} ${y1}, ${xa - ka} ${yc}, ${xa} ${yc} L ${xb} ${yc} C ${xb + kb} ${yc}, ${x2 - kb} ${y2}, ${x2} ${y2}`;
+    const a = at(from), b = at(to), step = layout.positions.get(from)!.column;
+    let side = a.side + outPort(from, to), along = a.along + deep, d = `M ${point(side, along)}`;
+    const curve = (nextSide: number, nextAlong: number) => {
+      const bend = Math.max(8, (nextAlong - along) * .5);
+      d += ` C ${point(side, along + bend)}, ${point(nextSide, nextAlong - bend)}, ${point(nextSide, nextAlong)}`;
+      side = nextSide; along = nextAlong;
+    };
+    // Past every step in between, the arrow runs straight through its lane, so it is never behind a card.
+    const lanes = laneOf(layout, from, to);
+    if (lanes.length) {
+      const first = PAD + (step + 1) * (deep + gap), last = b.along - gap;
+      if (lanes.length === 2 && lanes[0] === lanes[1]) { curve(lanes[0]! + PAD, first); along = last; d += ` L ${point(side, along)}`; }
+      else lanes.forEach((lane, n) => { curve(lane + PAD, first + n * (deep + gap)); along += deep; d += ` L ${point(side, along)}`; });
     }
+    curve(b.side + inPort(to, from), b.along - 1);
     return d;
   };
 }
@@ -92,22 +106,45 @@ export function icon(name: keyof typeof ICONS) {
   svg.append(path);
   return svg;
 }
-/** One toolbar button: an icon named by its accessible name and tooltip, or an icon with visible words. */
-export function mapTool(id: string, name: keyof typeof ICONS, label: string, run: () => void, text = false) {
+/** One toolbar button: an icon named by its accessible name and tooltip. */
+export function mapTool(id: string, name: keyof typeof ICONS, label: string, run: () => void) {
   const t = testid(el('button', 'ap-map-tool'), id);
   t.type = 'button';
   t.append(icon(name));
-  if (text) { t.append(el('span', '', label)); t.dataset.text = ''; } else { t.setAttribute('aria-label', label); t.title = label; }
+  t.setAttribute('aria-label', label);
+  t.title = label;
   t.onclick = run;
   return t;
 }
 
-export function mark(kind: Mark | 'unknown') {
-  const m = el('span', 'ap-map-mark');
+/** The state's shape, the same as everywhere else in the plugin. `part`: how much of an unfinished thing is ticked, drawn as a filled piece of the ring. */
+export function mark(kind: Mark | 'unknown', part?: number) {
+  const m = statusMark(kind === 'waiting-skipped' ? 'waiting' : kind, { decorative: true, className: 'ap-map-mark' });
+  delete m.dataset.testid; // the task's own words name the state here
   m.dataset.mark = kind;
-  m.setAttribute('aria-hidden', 'true');
+  if (part === undefined || part <= 0 || kind === 'done') return m;
+  const arc = document.createElementNS(SVG, 'circle');
+  for (const [k, value] of Object.entries({ class: 'ap-map-mark-part', cx: 8, cy: 8, r: 6.2, pathLength: 1, transform: 'rotate(-90 8 8)', 'stroke-dasharray': `${Math.min(1, part)} 1` })) arc.setAttribute(k, String(value));
+  m.firstElementChild!.append(arc);
   return m;
 }
+/** Who: the first letter in a round badge. Its tone comes from the name, so one agent looks the same on every card. */
+export function whoBadge(name: string) {
+  const badge = el('span', 'ap-map-who-badge', ([...name].find(letter => /[\p{L}\p{N}]/u.test(letter)) ?? '•').toUpperCase());
+  let hash = 0;
+  for (const letter of name) hash = (Math.imul(hash, 145) + letter.codePointAt(0)!) >>> 0;
+  badge.dataset.tone = String(((hash ^ hash >>> 15) >>> 0) % 8);
+  badge.setAttribute('aria-hidden', 'true');
+  return badge;
+}
+/** The states on this map, each with its shape. Decorative: every card's name says its own. */
+export function mapKey(states: readonly (readonly [Mark | 'unknown', string])[]) {
+  const key = testid(el('div', 'ap-map-key'), 'map-key');
+  key.setAttribute('aria-hidden', 'true');
+  for (const [kind, word] of states) { const item = el('span'); item.append(mark(kind), word); key.append(item); }
+  return key;
+}
+export const KEY_ORDER = ['blocked', 'working', 'ready', 'waiting', 'waiting-skipped', 'pending', 'done', 'skipped', 'unknown'] as const;
 
 export function markOf(item: ItemView, fact: DerivedTask | undefined, guidance: boolean): Mark {
   if (item.status !== 'pending') return item.status;
@@ -120,12 +157,11 @@ export function markOf(item: ItemView, fact: DerivedTask | undefined, guidance: 
 // reported endpoint statuses of the displayed picture only. Never another frame's picture, session
 // activity or report age.
 export type Status = ItemView['status'];
-/** `working`: beads; `blocked`: static stop bar; null: the arrow keeps its existing style. */
+/** `working`: dashes that run into the task being worked on; `blocked`: static stop bar; null: the arrow keeps its existing style. */
 export type ArrowCue = 'working' | 'blocked' | null;
 export function arrowCue(prerequisite: Status | undefined, dependent: Status | undefined): ArrowCue {
-  if (prerequisite === 'working') return dependent === 'pending' || dependent === 'working' || dependent === 'blocked' ? 'working' : null;
   if (prerequisite === 'blocked') return dependent === 'pending' || dependent === 'working' || dependent === 'blocked' ? 'blocked' : null;
-  return null;
+  return dependent === 'working' && prerequisite && prerequisite !== 'skipped' ? 'working' : null;
 }
 /** New cues only for an active, unarchived plan whose displayed picture is current and ready. */
 export function arrowCuesEligible(plan: Pick<PlanView, 'lifecycle' | 'cleanup'>, picture: Pick<MapSnapshot, 'state' | 'current'>): boolean {

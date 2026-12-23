@@ -4,6 +4,7 @@ import type { PlanGraphItem } from '../../shared/progress.ts';
 import { deriveDependencies } from './dependency-derivation.ts';
 
 export interface CardMetrics { width: number; height: number; columnGap: number; rowGap: number }
+/** `column` is the task's step and `row` its place in it, whichever way the map runs; `x` and `y` are where the card is. */
 export interface Slot { readonly column: number; readonly row: number; readonly x: number; readonly y: number }
 export interface MapLayout {
   readonly key: string;
@@ -14,6 +15,11 @@ export interface MapLayout {
   readonly width: number;
   readonly height: number;
   readonly metrics: Readonly<CardMetrics>;
+  /** Set once the layout is placed on a canvas (dependency-map-arrange.ts). A step is a column across, a row down. */
+  readonly direction?: 'across' | 'down';
+  readonly compact?: boolean;
+  /** For each arrow that passes other steps: where it does, across the direction. */
+  readonly lanes?: ReadonlyMap<string, readonly number[]>;
 }
 
 export class DependencyMapLayout {
@@ -98,9 +104,19 @@ export function anchorSelection(before: Slot | undefined, after: Slot, transform
 
 export function neighbour(layout: MapLayout, id: string, visible: ReadonlySet<string>, direction: 'left' | 'right' | 'up' | 'down'): string | null {
   const from = layout.positions.get(id); if (!from) return null;
-  const candidates = layout.order.filter(n => n !== id && visible.has(n)).map(n => ({ id: n, p: layout.positions.get(n)! }));
-  return candidates.filter(({ p }) => direction === 'left' ? p.x < from.x : direction === 'right' ? p.x > from.x : direction === 'up' ? p.y < from.y : p.y > from.y)
-    .sort((a, b) => (a.p.x - from.x) ** 2 + (a.p.y - from.y) ** 2 - (b.p.x - from.x) ** 2 - (b.p.y - from.y) ** 2)[0]?.id ?? null;
+  const side = direction === 'left' || direction === 'right', sign = direction === 'right' || direction === 'down' ? 1 : -1;
+  const m = layout.metrics, card = side ? m.width : m.height, over = side ? m.height : m.width;
+  let best: string | null = null, least = Infinity;
+  for (const n of layout.order) {
+    if (n === id || !visible.has(n)) continue;
+    const p = layout.positions.get(n)!, dx = p.x - from.x, dy = p.y - from.y, ahead = (side ? dx : dy) * sign, aside = Math.abs(side ? dy : dx);
+    if (ahead <= 0) continue;
+    // Cards need not stand in one grid. The nearest card that is really on that side wins; one that is mostly above or
+    // below a sideways press (or beside an upright one) only when there is no other.
+    const distance = dx * dx + dy * dy + (ahead >= card || aside < over ? 0 : 1e12);
+    if (distance < least) { best = n; least = distance; }
+  }
+  return best;
 }
 export function relations(layout: MapLayout, id: string, direction: 'upstream' | 'downstream'): readonly string[] {
   const ids = new Set(layout.edges.filter(([a, b]) => direction === 'upstream' ? b === id : a === id).map(([a, b]) => direction === 'upstream' ? a : b));

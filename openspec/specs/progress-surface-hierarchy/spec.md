@@ -12,6 +12,7 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 #### Scenario: Plan with prerequisites
 - **WHEN** complete supported detail includes a task-to-task prerequisite in a new reading at least 320 CSS pixels wide
 - **THEN** Map opens under progress without an extra action
+- **AND** with a mouse the map takes the height that is left in the frame, with the selected task's details in one row under it
 
 #### Scenario: Plan without prerequisites
 - **WHEN** complete detail has no task-to-task prerequisite or the graph is unsupported

@@ -2,8 +2,8 @@
 // (openspec-map-view.ts) and a Beads epic's issues (beads-map-view.ts). Nothing here works out a state.
 import { el, testid } from './components.ts';
 import { underCanvas, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
-import { COPY, type Mark } from './dependency-map-copy.ts';
-import { arrowLayer, arrowPaths, icon, mark, PAD, SVG } from './dependency-map-drawing.ts';
+import { COPY, SHORT_TEXT, type Mark } from './dependency-map-copy.ts';
+import { arrowLayer, arrowPaths, icon, KEY_ORDER, mapKey, mark, PAD, SVG } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 
@@ -75,7 +75,7 @@ export interface SuppliedMapModel {
   arrow?(from: string, to: string): SuppliedArrow | null;
   /** What the arrow styles on this map mean, below the canvas. */
   legend?: { title: string; entries: { arrow: SuppliedArrow; text: string }[] };
-  /** Cards without an arrow fill rows below the linked ones instead of the first column. */
+  /** Every map puts cards without an arrow in rows of their own below the linked ones, so this changes nothing. */
   packUnlinked?: boolean;
   selection?: SuppliedSelection;
   /** Drawn under the canvas, with the selected card's details beside it (or in its place, in a narrow frame). */
@@ -135,6 +135,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   Object.assign(region.dataset, { frame: v.frame, kind: model.kind, tasks: String(layout.order.length), edges: String(edges.length), interactive: '' });
   if (v.coarse) region.dataset.pointer = 'coarse';
   if (selected) region.dataset.highlight = 'true';
+  if (layout.compact) region.dataset.compact = '';
 
   const body = el('div', 'ap-map-body'), stage = el('div', 'ap-map-stage');
   const viewport = testid(el('div', 'ap-map-viewport'), 'map-viewport');
@@ -146,7 +147,12 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   viewport.setAttribute('aria-describedby', helpId);
   if (st.dragging !== null) viewport.dataset.dragging = '';
 
-  const toolbar = mapToolbar({ fit: copy.fit });
+  const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
+  const toolbar = mapToolbar({ fit: copy.fit, help });
+  // The words of each state shown, taken from its first card: the owner's own.
+  const words = new Map<Mark | 'unknown', string>();
+  for (const card of model.cards) if (!words.has(card.mark)) words.set(card.mark, card.mark === 'unknown' ? card.word : SHORT_TEXT[language][card.mark]);
+  toolbar.querySelector('.ap-map-key')!.replaceWith(mapKey(KEY_ORDER.flatMap(kind => words.has(kind) ? [[kind, words.get(kind)!] as const] : [])));
   stage.append(toolbar);
   bindCanvas(viewport, null);
 
@@ -161,7 +167,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     : (from === selected || downstream.has(from)) && downstream.has(to) ? 'downstream' as const : null;
   for (const [from, to] of edges) {
     const prerequisite = byId.get(from)!;
-    const tone = prerequisite.settled ? 'quiet' : 'open';
+    const tone = prerequisite.settled && !prerequisite.skipped ? 'quiet' : 'open';
     const path = document.createElementNS(SVG, 'path');
     path.setAttribute('class', 'ap-map-edge');
     path.dataset.tone = tone;
@@ -192,13 +198,15 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     if (rel) node.dataset.related = rel;
     node.tabIndex = id === roving ? 0 : -1;
     Object.assign(node.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
-    const statusRow = el('span', 'ap-map-card-status');
-    statusRow.append(mark(card.mark), el('span', 'ap-map-card-word', card.word));
-    const title = el('span', 'ap-map-card-title', card.title);
+    const title = el('span', 'ap-map-card-title', card.title), foot = el('span', 'ap-map-card-status');
+    title.title = card.title;
     if (card.number !== undefined) title.prepend(el('span', 'ap-map-card-number', `${card.number}. `));
-    node.append(title, statusRow);
-    if (card.ticks?.total) node.append(ticks(card.ticks));
-    if (card.after) {
+    const ticked = card.ticks?.total ? card.ticks : null;
+    // Ticks say how far an ordinary card is; a state that needs attention keeps its word.
+    if (!ticked || !['done', 'working', 'pending', 'ready'].includes(card.mark)) foot.append(el('span', 'ap-map-card-word', card.word));
+    if (ticked) foot.append(ticks(ticked));
+    node.append(mark(card.mark, ticked ? ticked.done / ticked.total : undefined), title, foot);
+    if (card.after && !layout.compact) {
       // The named prerequisite only when it fits this line (measured once attached); otherwise the count.
       node.dataset.after = '';
       const line = testid(el('span', 'ap-map-card-prerequisite', card.after.named ?? card.after.counted), `map-card-after-${id}`);
@@ -218,44 +226,52 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   body.append(stage);
   if (model.legend) body.append(legend(model.legend));
   const chosen = selected ? model.selection : undefined;
-  const under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, v, uid) : null);
+  const under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, byId.get(selected!)!, v, uid) : model.selection && !model.strip ? hint(c.select) : null);
   if (under) body.append(under);
   region.append(body);
 
-  const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
   helpBody.append(el('p', 'ap-map-keys', c.keys));
   if (v.coarse) helpBody.append(testid(el('p', '', c.touchHelp), 'map-touch-help'));
   helpBody.append(testid(el('p', '', copy.arrows), 'map-arrow-key'));
-  toolbar.append(help);
   const description = el('p', 'ap-sr', copy.description); description.id = helpId; region.append(description);
 
   const before = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values());
   whenAttached(viewport, () => {
     fitPrerequisites(world);
     fitReasons(world);
-    restoreCanvas(viewport, b, before, v.frame);
+    restoreCanvas(viewport, b, before);
     v.onCanvas(viewport);
   });
 }
 
-/** The selected card's details, in the plan inspector's frame. */
-function inspector(selection: SuppliedSelection, id: string, v: SuppliedMapInput, uid: string) {
+/** The row under the canvas before anything is selected, when the owner has no strip for it. */
+function hint(text: string) {
+  const box = testid(el('div', 'ap-map-inspector'), 'map-hint');
+  box.dataset.selected = '';
+  box.append(el('p', 'ap-note', text));
+  return box;
+}
+/** The selected card's details, in the plan inspector's frame: its mark and full name stand in the head. */
+function inspector(selection: SuppliedSelection, id: string, card: SuppliedMapCard, v: SuppliedMapInput, uid: string) {
   const box = testid(el('section', 'ap-map-inspector'), 'map-inspector');
   box.setAttribute('aria-labelledby', `${uid}-inspector`);
-  box.dataset.selected = id;
+  Object.assign(box.dataset, { selected: id, mark: card.mark });
   // A focusable, labelled region, so long content scrolls by keyboard; never modal.
   box.tabIndex = 0;
   box.dataset.scrollKey = `map-inspector|${v.model.key}|${id}`;
-  const head = el('div', 'ap-map-inspector-head');
-  const title = el('h3', 'ap-h', selection.title); title.id = `${uid}-inspector`;
+  const body = selection.body(id, next => { v.interaction.dispatch({ type: 'relation', id: next }); });
+  const named = body.querySelector<HTMLElement>(':scope>.ap-map-inspector-title');
+  const head = el('div', 'ap-map-inspector-head'), title = el('h3', 'ap-map-inspector-title', named?.textContent || selection.title);
+  named?.remove();
+  title.id = `${uid}-inspector`;
   const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
   close.type = 'button';
   close.append(icon('close'));
   close.setAttribute('aria-label', selection.close);
   close.title = selection.close;
   close.onclick = () => { v.interaction.dispatch({ type: 'clear' }); };
-  head.append(title, close);
-  box.append(head, selection.body(id, next => { v.interaction.dispatch({ type: 'relation', id: next }); }));
+  head.append(mark(card.mark), title, close);
+  box.append(head, body);
   return box;
 }
 
@@ -283,11 +299,11 @@ function legend(input: NonNullable<SuppliedMapModel['legend']>) {
   return list;
 }
 
-/** Title, state and line together have four text lines: with a full title and a line below, a long state gets that line's place or stays on one. */
+/** A full card has four text lines and a compact one three: under a two-line title a long state gets the place of the line below it, or stays on one. */
 function fitReasons(root: HTMLElement) {
-  const full = [...root.querySelectorAll<HTMLElement>('.ap-map-card[data-wraps][data-after]')].filter(card => {
+  const full = [...root.querySelectorAll<HTMLElement>('.ap-map-card[data-wraps][data-after],.ap-map[data-compact] .ap-map-card[data-wraps]')].filter(card => {
     // What the words need, not what they got: a crowded title has already been squeezed.
-    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part)!; return Math.round(box.scrollHeight / parseFloat(getComputedStyle(box).lineHeight)); };
+    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part); return box ? Math.round(box.scrollHeight / parseFloat(getComputedStyle(box).lineHeight)) : 0; };
     return lines('.ap-map-card-title') > 1 && lines('.ap-map-card-word') > 1;
   });
   for (const card of full) {

@@ -5,6 +5,8 @@ import type { PlanDetail, PlanView } from './model.ts';
 
 export interface AssignmentLine {
   text: string;
+  /** The agent alone, where only a short form fits. */
+  agent: string;
   /** Set only while the named session is running: whose latest tool call may stand below the line. */
   running: SessionSource | null;
 }
@@ -30,7 +32,7 @@ export function assignmentStates(plan: PlanView, detail: PlanDetail, env: Env) {
     const session = live.get(child);
     if ((!bound && !linked.get(child)?.has(item.id)) || !session?.agent) continue;
     const state = liveLabel({ kind: 'live', session, project: census.project }, env.locale).label;
-    lines.set(item.id, { text: `${prefix} ${session.agent} · ${state}`, running: session.activity === 'running' ? { project: census.project.id, session: child } : null });
+    lines.set(item.id, { text: `${prefix} ${session.agent} · ${state}`, agent: session.agent, running: session.activity === 'running' ? { project: census.project.id, session: child } : null });
   }
   return lines;
 }
