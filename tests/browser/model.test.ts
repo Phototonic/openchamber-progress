@@ -575,6 +575,14 @@ test('motion CSS: gated, compositor-only keyframes, stopped by reduced motion (p
   assert.match(CSS, /\.ap-working-text\{color:var\(--oc-info-text\)\}/);
 });
 
+test('the edge fade never restyles the cards: its widths are registered as not inherited and set on the layer', () => {
+  const css = MAP_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const side of ['start', 'end', 'top', 'bottom']) {
+    assert.match(css, new RegExp(`@property --ap-fade-${side}\\{syntax:"<length>";inherits:false;initial-value:0px\\}`));
+    for (const [, selector] of css.matchAll(new RegExp(`([^{}]*)\\{[^}]*--ap-fade-${side}:`, 'g'))) assert.match(selector.trim(), /\.ap-map-layer$/, selector);
+  }
+});
+
 test('map motion CSS: the arrow dashes and the working ring, gated, on the shared period, never overriding the global stops', () => {
   const css = MAP_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = css.split('}').map((r) => r.trim());

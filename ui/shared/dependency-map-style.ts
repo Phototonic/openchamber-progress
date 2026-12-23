@@ -85,13 +85,18 @@ export const MAP_CSS = `
 /* Edge fade: cut-off content fades over 36 CSS px at an edge, only while content continues past it
    (data-fade-*, set by the view). The mask is on the untransformed layer inside the viewport, so the
    frame's border and corners and the toolbar are never faded. An edge clears while a focused or
-   selected card is in its strip. Forced colours show cut-off cards at full contrast. */
+   selected card is in its strip. Forced colours show cut-off cards at full contrast.
+   The widths are not inherited: a fade that comes or goes restyles the layer, not every card on it. */
 .ap-map-layer{position:absolute;inset:0}
-.ap-map-viewport{--ap-fade-start:0px;--ap-fade-end:0px;--ap-fade-top:0px;--ap-fade-bottom:0px}
-.ap-map-viewport[data-fade-left]{--ap-fade-start:36px}
-.ap-map-viewport[data-fade-right]{--ap-fade-end:36px}
-.ap-map-viewport[data-fade-top]{--ap-fade-top:36px}
-.ap-map-viewport[data-fade-bottom]{--ap-fade-bottom:36px}
+@property --ap-fade-start{syntax:"<length>";inherits:false;initial-value:0px}
+@property --ap-fade-end{syntax:"<length>";inherits:false;initial-value:0px}
+@property --ap-fade-top{syntax:"<length>";inherits:false;initial-value:0px}
+@property --ap-fade-bottom{syntax:"<length>";inherits:false;initial-value:0px}
+.ap-map-layer{--ap-fade-start:0px;--ap-fade-end:0px;--ap-fade-top:0px;--ap-fade-bottom:0px}
+.ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:36px}
+.ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:36px}
+.ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:36px}
+.ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:36px}
 .ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
 @media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}

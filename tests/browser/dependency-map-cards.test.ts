@@ -139,6 +139,18 @@ test('an earlier moment changes the cards in place and gives everything back', a
   await settled();
 });
 
+test('an outline is the canvas without its cards and arrows, and the next paint draws them all', async t => {
+  const m = planMap(t), cards = () => m.root.querySelectorAll('.ap-map-card').length, arrows = () => m.root.querySelectorAll('path[data-from]').length;
+  const whole = [cards(), arrows()], canvas = m.get('map-viewport').getAttribute('aria-label');
+  assert.deepEqual(whole, [5, 5]);
+  m.paint({ outline: true });
+  assert.deepEqual([cards(), arrows()], [0, 0]);
+  assert.equal(m.get('map-viewport').getAttribute('aria-label'), canvas, 'the canvas it measures is the same one');
+  m.paint();
+  assert.deepEqual([cards(), arrows()], whole);
+  await settled();
+});
+
 test('nothing painted: a moment is refused', t => {
   const page = createPage(); page.install(t, GLOBALS);
   assert.equal(createDependencyMapView().showMoment({ statusOf: () => 'done', label: 'Earlier' }), false);

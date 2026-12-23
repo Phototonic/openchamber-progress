@@ -27,6 +27,8 @@ export interface MapMoment {
 export interface DependencyMapViewInput extends MapSnapshot {
   /** Shown under the canvas, beside the selected task's details. */
   strip?: HTMLElement | null;
+  /** The canvas alone, to be measured: the cards come with the paint that follows in the same turn. */
+  outline?: boolean;
   /** Null or absent: the plan as it is now. */
   moment?: MapMoment | null;
   reading?: ReadingView;

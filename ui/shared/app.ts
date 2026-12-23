@@ -113,6 +113,11 @@ document.addEventListener('animationstart', (event) => {
   for (const a of event.target.getAnimations({ subtree: true })) if (a.startTime !== 0) a.startTime = 0;
 });
 
+/** Setting `lang` restyles the whole document, even to the value it has, so an ordinary paint leaves it alone. */
+function setDocumentLanguage(locale: string) {
+  if (document.documentElement.lang !== locale) document.documentElement.lang = locale;
+}
+
 const scopeKey = (s: ListScope | null) => (s ? `s:${s.session ?? ''}|d:${s.session ? '' : directoryKey(s.directory ?? '')}|a:${s.archived ?? 'exclude'}` : 'none');
 
 export function startView<U>(spec: ViewSpec<U>) {
@@ -1075,7 +1080,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       }
       root.dataset.countScope = JSON.stringify([identity, vc.session?.id, scopeKey(currentScope()), paintedRunScope]);
     }
-    document.documentElement.lang = vc.env.locale;
+    setDocumentLanguage(vc.env.locale);
     digests?.endPaint(); runs?.endPaint(); returnSummary?.endPaint();
     if (returnSave !== paintedReturnSave && paintedReturnSave === null) returnAnnouncement++;
     returnSave = paintedReturnSave;
@@ -1265,7 +1270,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     language.ready(next.locale, next.features?.deviceStorage === true);
     planningTools?.ready(next.features?.deviceStorage === true);
     void deviceView?.refresh(next.features?.deviceStorage === true);
-    document.documentElement.lang = paintedLanguage ?? language.snapshot().language;
+    setDocumentLanguage(paintedLanguage ?? language.snapshot().language);
     // Ready is authoritative, not just a theme notification. Adopt both fields before
     // any refresh/onContext callback; later directory/session events repeat this state.
     const nextSession = item.kind === 'target' ? { id: item.target.id, title: '', busy: false } : item.kind === 'invalid' ? null : hostSession;
