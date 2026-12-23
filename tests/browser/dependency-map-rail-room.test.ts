@@ -1,5 +1,5 @@
-// The rail map's canvas height leaves room for the rail footer bar (docs/ui/rail.md, Rail footer
-// bar): at scroll 0 the canvas ends at or above the bar's top, and where it already fit nothing changes.
+// The map's canvas takes the height that is left in its frame: under what stands above it, over the row under it, what
+// follows on the page, the rail's footer bar and the keyboard (docs/ui/map.md, Height; docs/ui/rail.md, Rail footer bar).
 // The CSS height expression is evaluated here with the frame's numbers; rendered checks run in Chromium.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -16,58 +16,56 @@ function cssLength(expression: string, h: number, vars: Record<string, number>) 
   return Function('clamp', `return ${js}`)((lo: number, v: number, hi: number) => Math.max(lo, Math.min(v, hi))) as number;
 }
 
-// Frames measured in the rendered map fixture: canvas document top, bar height, frame height.
-const short = [
-  { name: '390x560', coarse: false, h: 560, top: 184, bar: 49 },
-  { name: '320x520 touch', coarse: true, h: 520, top: 227, bar: 61 },
-  { name: '844x390 touch', coarse: true, h: 390, top: 227, bar: 61 },
-];
+const plan = (height: number) => ({ order: ['A', 'B', 'C'], height });
+const size = (frame: 'board' | 'rail', coarse: boolean, h: number, vars: Record<string, number>, height = 900) => cssLength(mapViewportHeight(frame, coarse, plan(height)), h, vars);
 
-test('rail map: at scroll 0 the canvas ends at or above the footer bar on a short frame', () => {
-  for (const f of short) {
-    const height = cssLength(mapViewportHeight('rail', f.coarse, 900), f.h, { '--ap-map-top': f.top, '--ap-rail-footer-height': f.bar });
-    assert.ok(f.top + height <= f.h - f.bar, `${f.name}: canvas bottom ${f.top + height} is below the bar top ${f.h - f.bar}`);
-    assert.ok(height > 0, `${f.name}: the canvas keeps a height`);
-  }
+test('with a mouse the canvas, the row under it and the footer bar fill the frame exactly', () => {
+  const rail = { '--ap-map-top': 150, '--ap-map-below': 282, '--ap-rail-footer-height': 49 };
+  assert.equal(size('rail', false, 1290, rail), 1290 - 150 - 282 - 49);
+  assert.equal(size('rail', false, 1290, { '--ap-map-top': 150, '--ap-map-below': 282 }), 1290 - 150 - 282 - 49, 'a bar that appears moves nothing: its place is kept');
+  assert.equal(size('board', false, 900, { '--ap-map-top': 196, '--ap-map-below': 240 }), 900 - 196 - 240);
+  assert.equal(size('rail', false, 1290, rail, 120), 1290 - 150 - 282 - 49, 'a small plan gets the same canvas, so the row under it never moves');
 });
 
-test('rail map: with the keyboard up the canvas ends above the raised bar, never below 96 px', () => {
+test('at scroll 0 a rail canvas ends at or above the footer bar on a short frame', () => {
+  for (const f of [
+    { name: '390x560', coarse: false, h: 560, top: 184, bar: 49 },
+    { name: '320x520 touch', coarse: true, h: 520, top: 227, bar: 61 },
+    { name: '844x390 touch', coarse: true, h: 390, top: 227, bar: 61 },
+  ]) {
+    const height = size('rail', f.coarse, f.h, { '--ap-map-top': f.top, '--ap-map-below': 230, '--ap-rail-footer-height': f.bar });
+    assert.ok(f.top + height <= f.h - f.bar, `${f.name}: canvas bottom ${f.top + height} is below the bar top ${f.h - f.bar}`);
+    assert.ok(height >= 96, `${f.name}: the canvas stays usable (${height})`);
+  }
+  // Too short for both: the canvas keeps 280 px and the row under it is a scroll away.
+  assert.equal(size('rail', false, 640, { '--ap-map-top': 184, '--ap-map-below': 230, '--ap-rail-footer-height': 49 }), 280);
+});
+
+test('with the keyboard up the canvas ends above the raised bar, never below 96 px', () => {
   // The bar rides on the keyboard (sticky at the keyboard edge), so its top is h - keyboard - bar.
   for (const f of [
-    { name: '390x844 keyboard 300', coarse: false, h: 844, top: 184, bar: 49, kb: 300, was: 311 },
-    { name: '390x844 touch keyboard 300', coarse: true, h: 844, top: 227, bar: 61, kb: 300, was: 256 },
-    { name: '844x390 touch keyboard 200', coarse: true, h: 390, top: 227, bar: 61, kb: 200, was: 96 },
+    { name: '390x844 keyboard 300', coarse: false, h: 844, top: 184, bar: 49, kb: 300, is: 280 },
+    { name: '390x844 touch keyboard 300', coarse: true, h: 844, top: 227, bar: 61, kb: 300, is: 256 },
+    { name: '844x390 touch keyboard 200', coarse: true, h: 390, top: 227, bar: 61, kb: 200, is: 96 },
   ]) {
-    const height = cssLength(mapViewportHeight('rail', f.coarse, 900), f.h, { '--ap-map-top': f.top, '--ap-rail-footer-height': f.bar, '--ap-keyboard-height': f.kb });
-    assert.equal(height, f.was, f.name);
-    if (height > 96) assert.ok(f.top + height <= f.h - f.kb - f.bar, `${f.name}: canvas bottom ${f.top + height} is below the raised bar top ${f.h - f.kb - f.bar}`);
+    const height = size('rail', f.coarse, f.h, { '--ap-map-top': f.top, '--ap-map-below': 230, '--ap-rail-footer-height': f.bar, '--ap-keyboard-height': f.kb });
+    assert.equal(height, f.is, f.name);
+    if (height > 96) assert.ok(f.top + height <= f.h - f.kb - f.bar, f.name);
   }
-  // Without a bar the keyboard alone does not shrink the map (the room does not bind).
-  assert.equal(cssLength(mapViewportHeight('rail', false, 900), 844, { '--ap-map-top': 184, '--ap-keyboard-height': 300 }), 506.4);
 });
 
-test('rail map: a frame where the canvas already fits above the bar keeps its height', () => {
-  for (const f of [{ coarse: false, h: 844, top: 184, bar: 49, was: 506.4 }, { coarse: true, h: 812, top: 227, bar: 61, was: 300 }]) {
-    assert.equal(cssLength(mapViewportHeight('rail', f.coarse, 900), f.h, { '--ap-map-top': f.top, '--ap-rail-footer-height': f.bar }), f.was);
-  }
-  // Short content keeps its own height (the rail minimum still applies with a fine pointer).
-  assert.equal(cssLength(mapViewportHeight('rail', false, 200), 844, { '--ap-map-top': 184, '--ap-rail-footer-height': 49 }), 320);
-  assert.equal(cssLength(mapViewportHeight('rail', true, 200), 812, { '--ap-map-top': 227, '--ap-rail-footer-height': 61 }), 200);
+test('a touch canvas keeps page around it to scroll by, and is no taller than its plan needs', () => {
+  assert.equal(Math.round(size('rail', true, 780, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 })), 437);
+  assert.equal(size('rail', true, 1200, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 }), 480);
+  assert.equal(size('rail', true, 1200, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 }, 150), 246);
+  assert.equal(size('board', true, 1200, { '--ap-map-top': 900 }), 480, 'the board scrolls, so what stands above does not bound it');
 });
 
-test('rail map: without a bar, or before the top is measured, the canvas keeps the earlier clamp', () => {
-  assert.equal(cssLength(mapViewportHeight('rail', false, 900), 560, {}), 336);
-  assert.equal(cssLength(mapViewportHeight('rail', true, 900), 390, {}), 300);
-  assert.equal(cssLength(mapViewportHeight('rail', true, 900), 390, { '--ap-map-top': 227 }), 300);
-  // A short rail without a bar keeps the 320 px floor (dependency-map-controls-qa, 390 x 500).
-  assert.equal(cssLength(mapViewportHeight('rail', false, 900), 500, { '--ap-map-top': 184 }), 320);
-  assert.equal(cssLength(mapViewportHeight('rail', false, 900), 560, { '--ap-rail-footer-height': 49 }), 336);
+test('an empty canvas is low, and before anything is measured the height is still a sensible one', () => {
+  for (const coarse of [false, true]) assert.equal(cssLength(mapViewportHeight('rail', coarse, { order: [], height: 0 }), 1290, { '--ap-map-top': 150 }), 180);
+  for (const frame of ['rail', 'board'] as const) { const height = size(frame, false, 900, {}); assert.ok(height > 280 && height <= 630, `${frame} ${height}`); }
 });
 
-test('board map: the footer bar and the rail top never bound it', () => {
-  for (const coarse of [false, true]) {
-    const expression = mapViewportHeight('board', coarse, 900);
-    assert.doesNotMatch(expression, /--ap-rail-footer-height|--ap-map-top/);
-    assert.equal(cssLength(expression, 1000, { '--ap-map-top': 900, '--ap-rail-footer-height': 80 }), coarse ? 300 : 640);
-  }
+test('the board never subtracts the rail footer', () => {
+  for (const coarse of [false, true]) assert.doesNotMatch(mapViewportHeight('board', coarse, plan(900)), /--ap-rail-footer-height|--ap-keyboard-height/);
 });

@@ -51,7 +51,7 @@ export const mapViewStrings = {
   artifactMap: t('Artifact map', 'Карта артефактов', '工件依赖图'),
   fit: t('Show the whole change', 'Показать всё изменение', '显示整个变更'),
   helpTitle: t('Map help', 'Справка по карте', '依赖图帮助'),
-  helpArrows: t('Arrows run from a document to what needs it, as the schema of this change records it. The order of the task groups is the order in the file, not a prerequisite.', 'Стрелка ведёт от документа к тому, для чего он нужен, как это записано в схеме изменения. Группы задач стоят по порядку в файле, это не условие.', '箭头从文档指向依赖它的内容，依据此变更的架构记录。任务组按文件中的顺序排列，并非前置条件。'),
+  helpArrows: t('Arrows run from a document to what needs it, as the schema of this change records it. The order of the task groups is the order in the file, not a prerequisite. Dash: skipped · Green: written.', 'Стрелка ведёт от документа к тому, для чего он нужен, как это записано в схеме изменения. Группы задач стоят по порядку в файле, это не условие. Пунктир: пропущен · Зелёная: написан.', '箭头从文档指向依赖它的内容，依据此变更的架构记录。任务组按文件中的顺序排列，并非前置条件。虚线：已跳过 · 绿色：已写好。'),
   sectionAfter: t('After', 'После', '前置'),
   sectionUnlocks: t('Needed for', 'Нужен для', '供以下内容使用'),
   selected: t('Selected card', 'Выбранная карточка', '所选卡片'),
@@ -165,20 +165,23 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
   const stillMissing = (waitingOn: readonly string[], requires: readonly string[]) => (waitingOn.length ? waitingOn : requires).filter(id => !settled.has(id));
   const ids = (requires: readonly string[]) => [...new Set(requires.flatMap(id => keys.get(artifactKey(id)) ?? []))];
   const named = (word: string, missing: readonly string[]) => missing.length ? [word, say('cardAfter', language, { list: listOf(missing.map(id => artifactName(id, language)), language) })] : [word];
+  // The one name of ours that is wider than a small card says where it may break.
   const cards = projection.cards.map((card: ArtifactCard): ChangeMapCard => {
     const missing = card.state === 'waiting' ? stillMissing(card.waitingOn, card.requires) : [], word = say(CARD_WORD[card.state], language), name = artifactName(card.id, language);
     return {
-      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name), mark: card.state, word,
+      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word,
       after: prerequisiteLine(missing, language), name: sentences([name, ...named(word, missing)], language),
-      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', ...(settled.has(card.id) ? {} : { outside: true }),
+      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', wraps: card.state === 'ready', ...(settled.has(card.id) ? {} : { outside: true }),
     };
   });
   const waits = apply.state === 'waiting', missing = waits ? stillMissing(apply.waitingOn, apply.requires) : [], open: string[] = [];
   const add = (key: string, title: string, o: Pick<ChangeMapCard, 'mark' | 'word'> & { said: string; ticks?: { done: number; total: number } }) => {
     const id = keys.get(key)!, done = o.mark === 'done', left = waits && !done;
     if (!done && !waits) open.push(id);
+    // The heading's own number stands apart: a small card leaves it out, so the words do not break after it.
+    const [, digits, words] = /^([1-9]\d{0,3})\.\s+(\S.*)$/s.exec(title) ?? [];
     cards.push({
-      id, kind: 'part', title: shorten(title), mark: left ? 'waiting' : o.mark, word: left ? say('cardWaiting', language) : o.word, after: left ? prerequisiteLine(missing, language) : null,
+      id, kind: 'part', title: shorten(words ?? title), ...(digits ? { number: Number(digits) } : {}), mark: left ? 'waiting' : o.mark, word: left ? say('cardWaiting', language) : o.word, after: left ? prerequisiteLine(missing, language) : null,
       name: sentences([title, o.said, ...(left ? named(say('cardWaiting', language), missing) : [])], language),
       requires: ids(apply.requires), settled: done, skipped: false, ...(o.ticks ? { ticks: o.ticks } : {}),
     });

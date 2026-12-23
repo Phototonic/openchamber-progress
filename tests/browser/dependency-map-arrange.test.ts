@@ -1,0 +1,125 @@
+// Where cards go on the canvas: direction, card size, gaps, lanes and what stays put (docs/ui/map.md, Layout).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { graphItems } from '../../shared/plan-graph.ts';
+import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement, laneOf, type ArrangeFor } from '../../ui/shared/dependency-map-arrange.ts';
+import { arrowPaths, CARD_METRICS, PAD } from '../../ui/shared/dependency-map-drawing.ts';
+import { DependencyMapLayout, neighbour, type MapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import type { ItemView } from '../../ui/shared/model.ts';
+import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
+import { generateLargePlan } from '../fixtures/large-plan.ts';
+
+const task = (id: string, dependencies: string[] = [], status: ItemView['status'] = 'pending'): ItemView => ({ id, title: id, kind: 'task', status, dependencies });
+const base = (items: ItemView[], cache = new DependencyMapLayout()) => cache.compute(graphItems(items), CARD_METRICS, BASE_WIDTH);
+const frame = (width: number, height: number): ArrangeFor => ({ room: { width, height }, full: .85, narrow: 560 });
+const TALL = frame(940, 745), WIDE = frame(1300, 480), NARROW = frame(364, 420);
+/** Ten tasks in five steps, with one arrow that passes a step. */
+const plan = () => [task('A'), task('Z'), task('B', ['A']), task('C', ['B']), task('I', ['Z', 'B']), task('L', ['B']), task('T', ['C', 'I']), task('M', ['C', 'L']), task('H', ['I']), task('R', ['T', 'M', 'H', 'A'])];
+const edgeless = (n: number) => Array.from({ length: n }, (_, k) => task(`T${k}`));
+
+/** No card on another, all inside the plan's box, and no long arrow's lane behind a card. */
+function sound(layout: MapLayout, name: string) {
+  const { width, height } = layout.metrics, down = layout.direction === 'down', slots = [...layout.positions];
+  const rows = new Map<number, [string, { x: number; y: number }][]>();
+  for (const [id, slot] of slots) {
+    assert.ok(slot.x >= 0 && slot.y >= 0 && slot.x + width <= layout.width && slot.y + height <= layout.height, `${name}: ${id} is inside`);
+    const key = slot.y; (rows.get(key) ?? rows.set(key, []).get(key)!).push([id, slot]);
+  }
+  if (slots.length <= 120) { for (const [n, [a, p]] of slots.entries()) for (const [b, q] of slots.slice(n + 1)) assert.ok(Math.abs(p.x - q.x) >= width || Math.abs(p.y - q.y) >= height, `${name}: ${a} and ${b} overlap`); }
+  else for (const row of rows.values()) { row.sort((a, b) => a[1].x - b[1].x); row.slice(1).forEach(([id, slot], n) => assert.ok(slot.x - row[n]![1].x >= width, `${name}: ${id} overlaps`)); }
+  const steps = new Map<number, number[]>(), linked = new Set(layout.edges.flat());
+  for (const [id, slot] of slots) if (linked.has(id)) (steps.get(slot.column) ?? steps.set(slot.column, []).get(slot.column)!).push(down ? slot.x : slot.y);
+  for (const [from, to] of layout.edges) {
+    const first = layout.positions.get(from)!.column, last = layout.positions.get(to)!.column, lane = laneOf(layout, from, to);
+    if (last - first > 1) assert.ok(lane.length, `${name}: ${from} to ${to} has a lane`);
+    if (lane.length === last - first - 1) lane.forEach((at, n) => assert.ok(steps.get(first + 1 + n)!.every(card => at < card || at > card + (down ? width : height)), `${name}: ${from} to ${to} runs behind a card of step ${first + 1 + n}`));
+  }
+}
+
+test('the direction with the larger cards is chosen for the frame, and across when both are alike', () => {
+  const tall = new MapArrangement().arrange(base(plan()), TALL), wide = new MapArrangement().arrange(base(plan()), WIDE);
+  assert.deepEqual([tall.direction, !!tall.compact], ['down', false]);
+  assert.equal(wide.direction, 'across');
+  assert.equal(new MapArrangement().arrange(base([task('A'), task('B', ['A'])]), frame(700, 700)).direction, 'across');
+  sound(tall, 'tall'); sound(wide, 'wide');
+  // The step runs along the direction.
+  for (const [layout, key] of [[tall, 'y'], [wide, 'x']] as const) for (const [from, to] of layout.edges) assert.ok(layout.positions.get(from)![key] < layout.positions.get(to)![key]);
+});
+
+test('a narrow frame gets compact cards instead of shrunken full ones', () => {
+  const layout = new MapArrangement().arrange(base(plan()), NARROW);
+  assert.equal(layout.compact, true);
+  assert.deepEqual([layout.metrics.width, layout.metrics.height], [COMPACT_CARD.width, COMPACT_CARD.height]);
+  sound(layout, 'narrow');
+  assert.equal(new MapArrangement().arrange(base([task('A'), task('B', ['A'])]), frame(364, 420)).metrics.width, FULL_CARD.width, 'two cards still fit whole');
+});
+
+test('nothing but the plan and a clear change of the frame moves a card', () => {
+  const kept = new MapArrangement(), logical = base(plan()), first = kept.arrange(logical, TALL);
+  for (const [w, h] of [[940, 745], [900, 745], [940, 640], [1100, 800], [800, 640]]) assert.equal(kept.arrange(logical, frame(w!, h!)), first, `${w}x${h}`);
+  // Small steps in one direction: the reference stays the frame it was arranged for.
+  const wide = kept.arrange(logical, WIDE);
+  assert.equal(wide.direction, 'across', 'another shape of frame');
+  assert.equal(kept.arrange(logical, frame(1250, 520)), wide);
+  // The same input gives the same places, in another instance too.
+  assert.deepEqual([...new MapArrangement().arrange(base(plan()), TALL).positions], [...first.positions]);
+  // A status is not an input: the logical layout stays the same object.
+  const cache = new DependencyMapLayout(), before = base(plan(), cache);
+  assert.equal(base(plan().map(item => ({ ...item, status: 'done' })), cache), before);
+});
+
+test('an unmeasured frame is only a guess: the first real size decides', () => {
+  const kept = new MapArrangement(), logical = base(plan());
+  kept.arrange(logical, { ...TALL, room: null });
+  assert.equal(kept.arrange(logical, NARROW).compact, true);
+});
+
+test('a revised plan keeps the places of the cards that stay on their step', () => {
+  const kept = new MapArrangement(), cache = new DependencyMapLayout(), before = kept.arrange(base(plan(), cache), TALL);
+  const after = kept.arrange(base([...plan(), task('N', ['B']), task('O')], cache), TALL);
+  sound(after, 'revised');
+  assert.equal(after.direction, before.direction);
+  for (const [id, slot] of before.positions) assert.deepEqual([after.positions.get(id)!.x, after.positions.get(id)!.y], [slot.x, slot.y], id);
+  assert.ok(after.positions.get('O')!.y > Math.max(...[...before.positions.values()].map(slot => slot.y)), 'a card without an arrow goes below');
+  const fewer = kept.arrange(base(plan().filter(item => item.id !== 'L').map(item => ({ ...item, dependencies: item.dependencies!.filter(id => id !== 'L') })), cache), TALL);
+  sound(fewer, 'removed');
+  for (const [id, slot] of fewer.positions) assert.equal(slot.x, before.positions.get(id)!.x, id);
+});
+
+test('a plan without prerequisites is a grid in list order that suits the frame', () => {
+  const six = new MapArrangement().arrange(base(edgeless(6)), TALL), slots = [...Array(6).keys()].map(n => six.positions.get(`T${n}`)!);
+  assert.equal(new Set(slots.map(slot => slot.x)).size, 2);
+  slots.slice(1).forEach((slot, n) => assert.ok(slot.y > slots[n]!.y || slot.y === slots[n]!.y && slot.x > slots[n]!.x, 'read like a page'));
+  for (const n of [1, 2, 7, 40, 300]) for (const room of [TALL, WIDE, NARROW]) sound(new MapArrangement().arrange(base(edgeless(n)), room), `${n} cards`);
+});
+
+test('the arrow keys go to the nearest card on that side in either direction', () => {
+  const layout = new MapArrangement().arrange(base(plan()), TALL), all = new Set(layout.order);
+  assert.equal(neighbour(layout, 'A', all, 'down'), 'B');
+  assert.equal(neighbour(layout, 'B', all, 'up'), 'A');
+  const step = ['L', 'C', 'I'].sort((a, b) => layout.positions.get(a)!.x - layout.positions.get(b)!.x);
+  assert.equal(neighbour(layout, step[1]!, all, 'left'), step[0]);
+  assert.equal(neighbour(layout, step[1]!, all, 'right'), step[2]);
+});
+
+test('an arrow starts and ends on the sides that face each other', () => {
+  for (const room of [TALL, WIDE]) {
+    const layout = new MapArrangement().arrange(base(plan()), room), path = arrowPaths(layout, layout.edges), { width, height } = layout.metrics;
+    for (const [from, to] of layout.edges) {
+      const n = path(from, to).match(/-?\d+(?:\.\d+)?/g)!.map(Number), a = layout.positions.get(from)!, b = layout.positions.get(to)!;
+      const [x1, y1, x2, y2] = [n[0]! - PAD, n[1]! - PAD, n.at(-2)! - PAD, n.at(-1)! - PAD];
+      if (layout.direction === 'down') assert.ok(Math.abs(y1 - a.y - height) < 1 && y2 <= b.y && b.y - y2 < 6 && x1 >= a.x && x1 <= a.x + width && x2 >= b.x && x2 <= b.x + width, `${from} to ${to}`);
+      else assert.ok(Math.abs(x1 - a.x - width) < 1 && x2 <= b.x && b.x - x2 < 6 && y1 >= a.y && y1 <= a.y + height && y2 >= b.y && y2 <= b.y + height, `${from} to ${to}`);
+    }
+  }
+});
+
+test('large plans stay sound and quick', () => {
+  for (const seed of [arrowMid(), generateLargePlan()]) for (const room of [TALL, NARROW]) {
+    const logical = base(seed.map(item => ({ ...item, status: item.status ?? 'pending' })) as ItemView[]), from = performance.now();
+    const layout = new MapArrangement().arrange(logical, room);
+    assert.ok(performance.now() - from < 400, `${layout.order.length} cards in ${performance.now() - from} ms`);
+    assert.equal(layout.positions.size, layout.order.length);
+    sound(layout, `${layout.order.length} cards`);
+  }
+});

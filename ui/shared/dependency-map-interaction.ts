@@ -108,6 +108,8 @@ export interface MapInteractionInput {
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
   readable?: number;
+  /** Lowest zoom at which the opening view may show the whole plan instead of the current work. */
+  overview?: number;
 }
 export interface MapInteractionState {
   readonly identity: string | null;
@@ -179,9 +181,8 @@ export function fitProjection(layout: MapLayout, ids: readonly string[], viewpor
 /**
  * The current-work frame: `target` (a card or a group) at `zoom`, held to the plan's own content so the
  * view never shows empty canvas beyond it. On an axis where the content with its framing margin fits the
- * room, all of it is centred. On an axis where it does not, the target is centred horizontally and its
- * first row starts at the top margin vertically, then the view is clamped so the content's edge meets
- * the margin rather than leaving a band. `shown` is the visible cards, the same set Fit uses.
+ * room, all of it is centred. On an axis where it does not, the target is centred, clear of the edge fade, and then
+ * the view is clamped so the content's edge meets the margin rather than leaving a band. `shown` is the visible cards, the same set Fit uses.
  */
 export function clampedFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, inset = 16): Transform {
   const bounds = (ids: readonly string[]) => {
@@ -202,7 +203,7 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
   return {
     zoom,
     x: place(room.width, content.left, content.right, room.width / 2 - ((card.left + card.right) / 2) * zoom),
-    y: place(room.height, content.top, content.bottom, inset - card.top * zoom),
+    y: place(room.height, content.top, content.bottom, room.height / 2 - ((card.top + card.bottom) / 2) * zoom),
   };
 }
 /** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
@@ -270,6 +271,8 @@ export class DependencyMapInteraction {
   private ownsFocus = false;
   private focusedTask: string | null = null;
   private followed: string | null = null;
+  /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
+  private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
@@ -298,7 +301,7 @@ export class DependencyMapInteraction {
   }
   reset() {
     this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
-    this.followed = null;
+    this.followed = this.framed = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
@@ -343,7 +346,13 @@ export class DependencyMapInteraction {
       removedRoving = true;
     }
     const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height);
-    if (changed) {
+    if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
+      && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
+      // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
+      if (this.framed.by === 'fit') this.fit(); else this.current();
+      const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
+      if (slot) { this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
+    } else if (changed) {
       const id = this.state.selected, slot = id ? next.layout.positions.get(id) : undefined;
       if (slot) this.viewport(anchorSelection(oldSlot, slot, this.state.transform, next.layout.metrics, next.viewport));
       // Without selection the world point at the viewport centre stays put, including resize.
@@ -373,6 +382,12 @@ export class DependencyMapInteraction {
     this.followWorking();
     this.rove();
   }
+  /** The same plan in a canvas of another size: framing and selection follow as they do on a paint. False: nothing is shown to resize. */
+  resize(viewport: MapViewport): boolean {
+    if (!this.input || !this.state.active || this.input.viewport.width <= 0 || viewport.width <= 0 || viewport.height <= 0) return false;
+    this.reconcile({ ...this.input, status: this.state.status, viewport });
+    return true;
+  }
   private followWorking() {
     const input = this.input;
     if (!this.state.following || !input || input.current === false || !input.guidance) return;
@@ -398,6 +413,7 @@ export class DependencyMapInteraction {
   private viewport(transform: Transform) {
     const old = this.state.transform;
     if (old.x === transform.x && old.y === transform.y && old.zoom === transform.zoom) return;
+    this.framed = null;
     this.state = { ...this.state, transform }; this.sink({ type: 'viewport', transform: { ...transform } });
   }
   /**
@@ -458,6 +474,11 @@ export class DependencyMapInteraction {
     this.sink({ type: 'selection', id: null });
     this.announce({ kind: 'cleared' });
   }
+  private fit() {
+    const i = this.input; if (!i) return;
+    this.viewport(fitProjection(i.layout, this.visible, i.viewport, i.framingInset ?? 16, i.framingMax));
+    this.framed = { by: 'fit', whole: true };
+  }
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
   private current(): boolean {
     const i = this.input; if (!i) return false;
@@ -472,7 +493,7 @@ export class DependencyMapInteraction {
     const readable = i.readable ?? MAP_ZOOM.readable;
     const all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
-    if (!first || all.zoom >= (readable >= 1 ? 1 : MAP_ZOOM.threshold)) { this.viewport(all); return !!first; }
+    if (!first || all.zoom >= (i.overview ?? (readable >= 1 ? 1 : MAP_ZOOM.threshold))) { this.viewport(all); this.framed = { by: 'current', whole: true }; return !!first; }
     const neighbours = new Set(work.length ? work : [first]);
     for (const [a, b] of i.layout.edges) {
       if (workSet.has(a) && visible.has(b)) neighbours.add(b);
@@ -484,6 +505,7 @@ export class DependencyMapInteraction {
     const grouped = group.zoom >= readable;
     const zoom = grouped ? group.zoom : Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
     this.viewport(clampedFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom));
+    this.framed = { by: 'current', whole: false };
     return true;
   }
   private endDrag() {
@@ -518,7 +540,7 @@ export class DependencyMapInteraction {
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
-      case 'fit': this.viewport(fitProjection(i.layout, this.visible, i.viewport, i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
+      case 'fit': this.fit(); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
       case 'zoom': { const room = i.viewport; this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;

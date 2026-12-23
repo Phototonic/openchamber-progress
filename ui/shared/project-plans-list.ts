@@ -279,6 +279,8 @@ export const PLAN_LIST_CSS = `
 .ap-tool-plans button.ap-tp-card[aria-current="true"]{border-color:var(--oc-primary);box-shadow:0 0 0 1px var(--oc-primary)}
 .ap-tp-thumb{display:grid;place-items:center;flex:none;height:148px;border-bottom:1px solid var(--oc-border);background:radial-gradient(color-mix(in srgb,var(--oc-fg) 9%,transparent) 1px,transparent 1px) 0 0/22px 22px,color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));overflow:hidden}
 .ap-tp-thumb>svg{display:block;width:100%;height:100%}
+/* The chip on the drawing's edge covers none of it. */
+.ap-tp-card:has(.ap-tp-person[data-edge]) .ap-tp-thumb{box-sizing:border-box;padding-bottom:10px}
 .ap-tp-card-body{display:flex;flex-direction:column;gap:9px;flex:1;min-width:0;padding:14px}
 .ap-tp-card-top{display:flex;align-items:baseline;gap:10px;min-width:0}
 .ap-tp-card-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

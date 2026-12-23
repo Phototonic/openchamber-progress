@@ -132,10 +132,10 @@ test('custom schema: long names keep their full wording in the accessible name, 
   assert.deepEqual(cards.map(c => c.requires), [[], ['card-0'], ['card-1'], ['card-2'], ['card-2'], ['card-2']], 'one group is never said to come after the other');
   assert.ok(cards.every(c => c.after === null), 'nothing waits');
   assert.equal(cards[1]!.name, `${LONG}. Written.`);
-  assert.deepEqual([cards[4]!.title, cards[4]!.word, cards[4]!.ticks], ['1. Export core', '1 left', { done: 2, total: 3 }]);
+  assert.deepEqual([cards[4]!.number, cards[4]!.title, cards[4]!.word, cards[4]!.ticks], [1, 'Export core', '1 left', { done: 2, total: 3 }]);
   assert.equal(cards[4]!.name, '1. Export core. 2 of 3 done.');
   assert.doesNotMatch(cards.slice(4).map(c => `${c.word} ${c.name}`).join(' '), /ready|started|progress/i, 'a file says nothing of work that runs');
-  assert.equal(byTitle(r, '1. Export core', 'ru').word, 'осталось: 1');
+  assert.equal(byTitle(r, 'Export core', 'ru').word, 'осталось: 1');
   assert.equal(unlockLine(known(r), 'en'), 'Can be written now: release-notes-draft.');
   const map = changeMap(r, complete, 'en', 'rail');
   assert.ok(map.known);
@@ -251,11 +251,9 @@ test('a prerequisite that is not an artifact of the reading makes the artifacts 
 
 // --- plan maps keep their own presentation, and Work Status keeps no map code -------------------------------------
 
-test('the three-line title is scoped to change cards: every three-line clamp needs a change card, and the plan paint never marks one', () => {
-  const rules = MAP_CSS.split('}').filter(rule => /line-clamp:\s*3/u.test(rule));
-  assert.ok(rules.length > 0);
-  for (const rule of rules) assert.match(rule, /\.ap-map-card\[data-card\]:not\(\[data-after\]\)/u, rule);
-  assert.match(MAP_CSS, /\.ap-map-card-title\{[^}]*-webkit-line-clamp:2/u, 'a plan card keeps two lines');
+test('every card title keeps two lines, and the plan paint never takes the attributes of a change card', () => {
+  assert.doesNotMatch(MAP_CSS, /line-clamp:\s*[3-9]/u);
+  assert.match(MAP_CSS, /\.ap-map-card-title\{[^}]*-webkit-line-clamp:2/u, 'two lines');
   const plan = read('ui/shared/dependency-map-plan.ts');
   assert.ok(plan.length > 1000);
   assert.doesNotMatch(plan, /\bcard:\s|data-card|data-after/u, 'the plan paint sets neither attribute');
@@ -284,7 +282,7 @@ function measure(root) {
     return {
       id: card.dataset.task, card: card.dataset.card ?? null, label: card.getAttribute('aria-label'), title: title.textContent,
       titleLines: Math.round(title.clientHeight / line), overflow: bottom - (card.clientHeight - parseFloat(style.paddingBottom)),
-      wordFits: word.scrollWidth <= word.clientWidth, after: after ? after.textContent : null, afterFits: after ? after.scrollWidth <= after.clientWidth : true,
+      wordFits: !word || word.scrollWidth <= word.clientWidth, after: after ? after.textContent : null, afterFits: after ? after.scrollWidth <= after.clientWidth : true,
       box: [card.offsetLeft, card.offsetTop, card.offsetWidth, card.offsetHeight],
     };
   });
@@ -312,7 +310,7 @@ globalThis.qa = {
       edges: [...root.querySelectorAll('path.ap-map-edge')].map(p => [p.dataset.from, p.dataset.to, p.dataset.tone, p.dataset.skipped ?? null]),
       follow: !!root.querySelector('[data-testid="map-follow-working"]'),
       fit: (b => b && [b.getAttribute('aria-label'), b.title])(root.querySelector('[data-testid="map-fit-all"]')),
-      region: map?.getAttribute('aria-label') ?? null, viewport: map?.querySelector('[data-testid="map-viewport"]')?.clientWidth ?? 0,
+      compact: map?.dataset.compact === '', region: map?.getAttribute('aria-label') ?? null, viewport: map?.querySelector('[data-testid="map-viewport"]')?.clientWidth ?? 0,
     };
   },
   async plan(title) {
@@ -352,7 +350,7 @@ style.textContent = 'body{margin:0;font:13px/1.4 system-ui,sans-serif;--oc-borde
 document.head.append(style);
 `;
 
-test('rendered: every card fits its text at rail 390 and 320 and phone 375 in three languages, with the arrows, tools and focus a change map has', { skip: chromium ? false : 'CHROMIUM_PATH is not set' }, async () => {
+test('rendered: every card fits its text at rail 900, 390 and 320 and phone 375 in three languages, with the arrows, tools and focus a change map has', { skip: chromium ? false : 'CHROMIUM_PATH is not set' }, async () => {
   const { launchChromium } = await import('./phone-cdp.ts');
   const base = process.platform === 'win32' ? tmpdir() : '/tmp/opencode';
   mkdirSync(base, { recursive: true });
@@ -380,8 +378,9 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
     await cdp.send('Page.navigate', { url: pathToFileURL(page).href });
     await loaded;
 
-    type Result = { cards: { id: string; card: string | null; label: string; title: string; titleLines: number; overflow: number; wordFits: boolean; after: string | null; afterFits: boolean; box: number[] }[]; next: string[]; edges: [string, string, string, string | null][]; follow: boolean; fit: [string, string] | null; region: string | null; viewport: number };
-    const frames = [{ width: 390, placement: 'rail', coarse: false }, { width: 320, placement: 'rail', coarse: false }, { width: 375, placement: 'board-narrow', coarse: true }] as const;
+    type Result = { cards: { id: string; card: string | null; label: string; title: string; titleLines: number; overflow: number; wordFits: boolean; after: string | null; afterFits: boolean; box: number[] }[]; next: string[]; edges: [string, string, string, string | null][]; follow: boolean; fit: [string, string] | null; region: string | null; compact: boolean; viewport: number };
+    const frames = [{ width: 900, placement: 'rail', coarse: false }, { width: 390, placement: 'rail', coarse: false }, { width: 320, placement: 'rail', coarse: false }, { width: 375, placement: 'board-narrow', coarse: true }] as const;
+    let compact = 0;
     const scenarios = { proposalOnly, customSchema, skippedSpecs, oneMissing, wideSchema };
     for (const frame of frames) for (const locale of LANGUAGES) for (const [name, make] of Object.entries(scenarios)) {
       await viewport(frame.width, frame.coarse);
@@ -394,10 +393,10 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
       assert.equal(got.follow, false, `${where}: no Follow work`);
       assert.deepEqual(got.fit, [expected.model.copy.fit, expected.model.copy.fit], `${where}: Fit is named`);
       assert.equal(got.region, expected.model.copy.region, where);
-      // One arrow per prerequisite; quiet once it is written or skipped; dashed for a skipped one.
+      // One arrow per prerequisite; quiet once it is written, dashed for a skipped one.
       const arrows = expected.model.cards.flatMap(c => c.requires.map(from => {
         const p = expected.model.cards.find(x => x.id === from)!;
-        return [from, c.id, p.settled ? 'quiet' : 'open', p.skipped ? 'true' : null];
+        return [from, c.id, p.settled && !p.skipped ? 'quiet' : 'open', p.skipped ? 'true' : null];
       }));
       assert.deepEqual([...got.edges].sort(), [...arrows].sort(), `${where}: arrows`);
       for (const card of got.cards) {
@@ -405,15 +404,18 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
         const at = `${where} ${card.id}`;
         assert.equal(card.label, model.name, `${at}: full text in the accessible name`);
         assert.ok(card.overflow <= 1, `${at}: content ends ${card.overflow}px past the card's content box`);
-        assert.ok(card.wordFits, `${at}: status words fit`);
+        // Under a title of two lines a compact card has one line for the state: the name and the details have all of it.
+        assert.ok(card.wordFits || got.compact && model.wraps && card.titleLines === 2, `${at}: status words fit`);
         assert.ok(card.afterFits, `${at}: prerequisite line fits (${card.after})`);
-        assert.ok(card.titleLines <= (model.after ? 2 : 3), `${at}: ${card.titleLines} title lines`);
-        assert.ok(model.after ? [model.after.named, model.after.counted].includes(card.after) : card.after === null, `${at}: named or counted (${card.after})`);
+        assert.ok(card.titleLines <= 2, `${at}: ${card.titleLines} title lines`);
+        assert.ok(model.after && !got.compact ? [model.after.named, model.after.counted].includes(card.after) : card.after === null, `${at}: named or counted (${card.after})`);
       }
       for (const [n, a] of got.cards.entries()) for (const b of got.cards.slice(n + 1)) {
         const apart = a.box[0]! + a.box[2]! <= b.box[0]! || b.box[0]! + b.box[2]! <= a.box[0]! || a.box[1]! + a.box[3]! <= b.box[1]! || b.box[1]! + b.box[3]! <= a.box[1]!;
         assert.ok(apart, `${where}: ${a.id} and ${b.id} overlap`);
       }
+      // A compact card leaves the line to its name and details, which say it in full.
+      if (got.compact) { compact++; continue; }
       if (name === 'proposalOnly') assert.equal(got.cards.find(c => c.id === 'card-3')!.after, expected.model.cards[3]!.after!.counted, `${where}: two missing is a count`);
       if (name === 'oneMissing') {
         const short = got.cards.find(c => c.title === artifactName('tasks', locale))!, long = got.cards.find(c => c.title === 'release-notes')!;
@@ -421,6 +423,8 @@ test('rendered: every card fits its text at rail 390 and 320 and phone 375 in th
         assert.equal(long.after, prerequisiteLine([LONG], locale)!.counted, `${where}: a long name that does not fit is counted`);
       }
     }
+
+    assert.ok(compact > 0 && compact < frames.length * LANGUAGES.length * Object.keys(scenarios).length, 'both sizes of card were seen');
 
     // A plan card keeps two title lines, whatever its title.
     const plan = await evaluate<Result['cards']>(`qa.plan(${JSON.stringify('A plan task whose title is long enough to need many lines on any card of this width at all')})`);

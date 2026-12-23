@@ -1,11 +1,13 @@
 // What a plan's map says before anything is drawn: the view's input, and the facts, filters, counts, selection chain and
 // completion preview read from its one consistent picture. No DOM beyond the focus a preview change asks for.
+import type { AssignmentLine } from './assignment-state.ts';
 import type { ReadingView } from './view-context.ts';
 import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
 import { attributionCopy, type MapAttributionCopy, type MapTaskAttribution } from './dependency-map-attribution.ts';
 import type { MapInteractionBinding } from './dependency-map-canvas.ts';
-import { COPY, INCOMPLETE_PREREQUISITES, MARK_TEXT, PREVIEW_COPY, type Mark } from './dependency-map-copy.ts';
+import { COPY, INCOMPLETE_PREREQUISITES, MARK_TEXT, mapNumber, PREVIEW_COPY, SHORT_TEXT, type Mark } from './dependency-map-copy.ts';
+import { markOf } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { MapPicture, MapSnapshot } from './dependency-map.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -25,10 +27,14 @@ export interface MapMoment {
 export interface DependencyMapViewInput extends MapSnapshot {
   /** Shown under the canvas, beside the selected task's details. */
   strip?: HTMLElement | null;
+  /** The canvas alone, to be measured: the cards come with the paint that follows in the same turn. */
+  outline?: boolean;
   /** Null or absent: the plan as it is now. */
   moment?: MapMoment | null;
   reading?: ReadingView;
-  assignmentLine?: (id: string) => string | null;
+  assignmentLine?: (id: string) => Pick<AssignmentLine, 'text' | 'agent'> | null;
+  /** How long a working task has been reported in progress, or a done one took, where the store can prove it. */
+  time?: (id: string) => HTMLElement | null;
   /** The selected task's proven running session: its latest tool call, or null. Only the details show it, never a card. */
   latest?: (id: string) => HTMLElement | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
@@ -161,6 +167,34 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     return c;
   };
   const selected = v.selected && byId.get(v.selected)?.kind === 'task' ? byId.get(v.selected)! : null;
+  // Who: only a proven assignment or a proven running assigned session, never a link or a report's author.
+  const whoOf = (id: string) => {
+    const assigned = v.current ? v.assignmentLine?.(id) ?? null : null, proof = attributionOf(id);
+    const live = assigned ? null : proof.live, name = assigned?.agent ?? (live ? proof.session : null);
+    return name ? { name, text: assigned?.text ?? name, live } : null;
+  };
+  /** Unfinished recorded prerequisites, in this plan and others. Null when one of them is not known. */
+  const waitsFor = (id: string, statusOf: (id: string) => ItemView['status'] | undefined) => {
+    const own = byId.get(id)?.dependencies ?? [], other = externalPrereqs.filter(row => row.item === id);
+    if (own.some(from => byId.get(from)?.kind !== 'task') || other.some(row => !row.observed)) return null;
+    return own.filter(from => statusOf(from) !== 'done').length + other.filter(row => row.observed!.status !== 'done').length;
+  };
+  /**
+   * A task's mark and words, now or at an earlier time. `word` is whole, `short` is what a card has room for. At an earlier
+   * time Ready and Waiting are said only when the statuses of that time prove them.
+   */
+  const shownState = (item: ItemView, moment: MapMoment | null | undefined) => {
+    const wait = (n: number | null) => n ? SHORT_TEXT[language].waits(mapNumber(n, language)) : null;
+    if (!moment) {
+      const kind = markOf(item, facts?.get(item.id), guidance), word = stateWord(item, kind);
+      return { kind, word, needs: !!needsYou(item), short: needsYou(item) ? SHORT_TEXT[language].needsYou : kind === 'waiting' || kind === 'waiting-skipped' ? wait(waitsFor(item.id, id => byId.get(id)?.status)) ?? SHORT_TEXT[language].waiting : SHORT_TEXT[language][kind] };
+    }
+    const status = moment.statusOf(item.id);
+    if (status !== 'pending') return { kind: status ?? 'pending' as Mark, word: status ? marks[status] : '', needs: false, short: status ? SHORT_TEXT[language][status] : '' };
+    const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && !ancestors(item.id).some(group => group.dependencies?.length);
+    const left = proven ? waitsFor(item.id, id => moment.statusOf(id)) : null, kind: Mark = left === null ? 'pending' : left ? 'waiting' : 'ready';
+    return { kind, word: marks[kind], needs: false, short: (kind === 'waiting' ? wait(left) : null) ?? SHORT_TEXT[language][kind] };
+  };
   // Upstream/downstream emphasis: fresh on-demand closure walks for the selection only.
   const upstreamSet = !assumed && selected && layout ? v.facts?.upstream(selected.id) ?? null : null;
   const downstreamSet = !assumed && selected && layout ? v.facts?.downstream(selected.id) ?? null : null;
@@ -172,7 +206,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     outCount, hiddenRelCount, relations, reading, previewAvailable, assumed, outcomes, newlyReady, remaining,
     previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents, hasExternal, unknownLabel,
     incompleteLabel, externalKey, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
-    selected, upstreamSet, downstreamSet, related, highlight,
+    whoOf, shownState, selected, upstreamSet, downstreamSet, related, highlight,
   };
 }
 export type PlanMapReading = ReturnType<typeof readPlanMap>;

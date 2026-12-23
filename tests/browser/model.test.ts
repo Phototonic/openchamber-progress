@@ -575,26 +575,38 @@ test('motion CSS: gated, compositor-only keyframes, stopped by reduced motion (p
   assert.match(CSS, /\.ap-working-text\{color:var\(--oc-info-text\)\}/);
 });
 
-test('map motion CSS: one gated SVG bead flow, dash offset only, on the shared period, never overriding the global stops', () => {
+test('the edge fade never restyles the cards: its widths are registered as not inherited and set on the layer', () => {
+  const css = MAP_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const side of ['start', 'end', 'top', 'bottom']) {
+    assert.match(css, new RegExp(`@property --ap-fade-${side}\\{syntax:"<length>";inherits:false;initial-value:0px\\}`));
+    for (const [, selector] of css.matchAll(new RegExp(`([^{}]*)\\{[^}]*--ap-fade-${side}:`, 'g'))) assert.match(selector.trim(), /\.ap-map-layer$/, selector);
+  }
+});
+
+test('map motion CSS: the arrow dashes and the working ring, gated, on the shared period, never overriding the global stops', () => {
   const css = MAP_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = css.split('}').map((r) => r.trim());
-  const animated = rules.filter((x) => /(^|[;{])animation(-name)?:/.test(x));
-  // Exactly one animated rule: the separate bead layer, under the region's own reported-work gate.
-  assert.equal(animated.length, 1, animated.join(' | '));
+  const animated = rules.filter((x) => /(^|[;{])animation(-name)?:(?!none)/.test(x));
+  // Two animated rules, both under the region's own reported-work gate: the separate layer of working arrows and the mark of a card in progress.
+  assert.equal(animated.length, 2, animated.join(' | '));
   assert.match(animated[0], /^\[data-motion="on"\] \.ap-map-flows \.ap-map-bead\{animation:ap-map-flow 2\.4s linear infinite$/);
-  // Its keyframes move only the SVG stroke dash offset, by whole bead spacings (seamless loop).
+  assert.match(animated[1], /^\[data-motion="on"\] \.ap-map-card>\.ap-map-mark\[data-mark="working"\] circle:first-child\{animation:ap-map-turn 2\.4s linear infinite$/);
+  // One moves only the dash offset, by whole dash lengths; the other makes whole turns. Both loops are seamless.
   const frames = css.match(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})+\}/g) ?? [];
-  assert.equal(frames.length, 1);
+  assert.equal(frames.length, 2);
   assert.match(frames[0], /^@keyframes ap-map-flow\{/);
   for (const [, prop] of frames[0].matchAll(/[{;]([a-z-]+):/g)) assert.equal(prop, 'stroke-dashoffset', frames[0]);
-  const spacing = Number(/\.ap-map-bead\{[^}]*stroke-dasharray:0 (\d+)/.exec(css)?.[1]), travel = Number(/to\{stroke-dashoffset:-(\d+)\}/.exec(frames[0])?.[1]);
-  assert.ok(spacing > 0 && travel % spacing === 0, `${travel} px per cycle over ${spacing} px spacing`);
-  // No transitions anywhere in the map, and nothing that could beat the global reduced-motion/hidden stops.
-  assert.ok(!/transition(-[a-z]+)?:(?!none)/.test(css), 'no map transitions');
-  assert.ok(!/animation[^;{}]*!important/.test(css), 'map animation never !important');
+  const dash = /\.ap-map-bead\{[^}]*stroke-dasharray:(\d+) (\d+)/.exec(css), length = Number(dash?.[1]) + Number(dash?.[2]), travel = Number(/to\{stroke-dashoffset:-(\d+)\}/.exec(frames[0])?.[1]);
+  assert.ok(length > 0 && travel % length === 0, `${travel} px per cycle over ${length} px of dash`);
+  assert.equal(frames[1], '@keyframes ap-map-turn{to{transform:rotate(360deg)}}');
+  // A state that changes fades to its new colour once. Nothing that moves or resizes has a transition, and reduced motion and hidden frames stop them all.
+  for (const [, list] of css.matchAll(/transition:([^;}]*)/g)) for (const part of list.replace(/\([^)]*\)/g, '').split(','))
+    assert.match(part.trim(), /^(none|background-color|border-color|color|fill|stroke|opacity)\b/, part);
+  assert.match(CSS, /@media\(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after\{[^}]*transition:none!important/);
+  assert.ok(!/(animation|transition)[^;{}]*!important/.test(css), 'map motion never !important');
   // The blocked stop bar is static: no animated rule names blocked arrows or the bar.
   assert.ok(!animated.some((r) => /blocked|stopbar/.test(r)));
-  // The list's own motion stays transform/opacity only (checked above); the map exception is the bead layer.
+  // The list's own motion stays transform/opacity only (checked above); the map exception is the dash layer.
   assert.ok(!/stroke-dashoffset/.test(CSS), 'the shared stylesheet never animates dash offsets');
 });
 

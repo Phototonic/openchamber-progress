@@ -1,0 +1,206 @@
+// What a map draws, on the fake page: cards, the key, the row under the canvas, an earlier moment shown in place,
+// supplied cards with ticks and numbers, and the small picture of a map.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { graphItems } from '../../shared/plan-graph.ts';
+import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
+import { CARD_METRICS, whoBadge } from '../../ui/shared/dependency-map-drawing.ts';
+import { DependencyMapInteraction, type MapInteractionEvent } from '../../ui/shared/dependency-map-interaction.ts';
+import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import type { DependencyMapViewInput, MapMoment } from '../../ui/shared/dependency-map-reading.ts';
+import { createSuppliedMapFrame } from '../../ui/shared/dependency-map-supplied-frame.ts';
+import type { SuppliedMapCard, SuppliedMapModel } from '../../ui/shared/dependency-map-supplied.ts';
+import { createDependencyMapView } from '../../ui/shared/dependency-map-view.ts';
+import { mapMini } from '../../ui/shared/map-mini.ts';
+import { deriveDependencies } from '../../shared/dependency-derivation.ts';
+import type { ItemView } from '../../ui/shared/model.ts';
+import { createPage } from './fake-page.ts';
+
+type Page = ReturnType<typeof createPage>;
+const GLOBALS = ['document', 'window', 'HTMLElement', 'HTMLButtonElement', 'HTMLDetailsElement', 'HTMLSelectElement', 'HTMLInputElement', 'HTMLStyleElement', 'Node', 'Element', 'CSS', 'getComputedStyle', 'matchMedia', 'innerHeight', 'innerWidth', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'addEventListener', 'removeEventListener'];
+const item = (id: string, title: string, status: ItemView['status'], dependencies: string[] = [], more: Partial<ItemView> = {}): ItemView => ({ id, title, kind: 'task', status, dependencies, ...more });
+const ITEMS = [
+  item('a', 'Collect notes', 'done'), item('b', 'Draft text', 'working', ['a']), item('c', 'Check links', 'blocked', ['a']),
+  item('d', 'Add pictures', 'pending', ['a']), item('e', 'Publish', 'pending', ['b', 'c']),
+];
+
+/** The canvas ends a paint in a microtask: a test waits for it before its page goes. */
+const settled = () => new Promise<void>(resolve => setImmediate(resolve));
+
+/** Every element in order with its attributes, whatever order they were set in. */
+const drawn = (root: { innerHTML: string }) => root.innerHTML.split(/(?=<)/).map(tag => tag.replace(/^<([^ >]+)((?: [^>]*?)?)>/, (_all, name: string, rest: string) => `<${name} ${(rest.match(/[^ =]+(?:="[^"]*")?/g) ?? []).sort().join(' ')}>`));
+
+/** One plan map on the page, with its real controller. `paint` draws it again, as every poll does. */
+function planMap(t: Parameters<Page['install']>[0], items = ITEMS, more: Partial<DependencyMapViewInput> = {}) {
+  const page = createPage();
+  page.install(t, GLOBALS);
+  const graph = graphItems(items), layout = new MapArrangement().arrange(new DependencyMapLayout().compute(graph, CARD_METRICS, BASE_WIDTH), { room: { width: 1000, height: 700 }, full: .85, narrow: 560 });
+  const relations = { coverage: 'complete', requires: [], requiredBy: [], children: { rows: [] } } as unknown as NonNullable<Parameters<typeof deriveDependencies>[1]>;
+  const binding = { sourceId: 'source', verified: true };
+  const plan = { key: 'source|P', id: 'P', sourceId: 'source', title: 'Sample plan', lifecycle: 'active', revision: 3, ownerSessionId: 'main', items };
+  const picture = { detail: { plan, detail: { items, relations }, snapshot: { identity: { binding } } }, graph, facts: deriveDependencies(graph, relations) };
+  const view = createDependencyMapView(), root = page.el('main', 'ap');
+  page.body.append(root);
+  let selected: string | null = null;
+  const controller = new DependencyMapInteraction(command => { view.command(command); if (command.type === 'selection') selected = command.id; });
+  controller.identify('reading'); controller.enter(true);
+  const paint = (extra: Partial<DependencyMapViewInput> = {}) => {
+    const host = page.el('div');
+    root.replaceChildren(host);
+    controller.reconcile({ identity: 'reading', items, layout, working: ['b'], ready: ['d'], status: 'all', viewport: { width: 1000, height: 700 } });
+    view.render(host as unknown as HTMLElement, {
+      state: 'ready', current: true, picture, facts: picture.facts, layout, frame: 'board', status: 'all', group: null, selected, motion: false, coarse: false,
+      interaction: { state: () => controller.value, dispatch: (event: MapInteractionEvent) => controller.dispatch(event), focusOwner: (owns: boolean) => controller.focusOwner(owns) },
+      onSelect() {}, onStatus() {}, onGroup() {}, onRetry() {}, onList() {}, ...more, ...extra,
+    } as unknown as DependencyMapViewInput);
+  };
+  const get = (id: string) => root.querySelector(`[data-testid="${id}"]`)!;
+  paint();
+  return { page, root, view, controller, paint, get, card: (id: string) => get(`map-card-${id}`), layout, select: (id: string) => { selected = id; controller.dispatch({ type: 'select', id }); paint(); } };
+}
+const word = (card: { querySelector(s: string): { textContent: string | null } | null }) => card.querySelector('.ap-map-card-word')?.textContent;
+
+test('a card says its state by its mark and a few words, and its name says all of it', async t => {
+  const m = planMap(t);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(id => [m.card(id).dataset.mark, word(m.card(id))]), [
+    ['done', 'Done'], ['working', 'In progress'], ['blocked', 'Blocked'], ['ready', 'Ready'], ['waiting', 'Waits for 2'],
+  ]);
+  assert.match(m.card('e').getAttribute('aria-label')!, /^Publish\. Waiting on earlier tasks\. .*2 direct recorded prerequisites/);
+  assert.equal((m.card('e').querySelector('.ap-map-card-title') as unknown as HTMLElement).title, 'Publish', 'a shortened title is whole on hover');
+  await settled();
+});
+
+test('the key names only the states on the map and is not read out', async t => {
+  const m = planMap(t), key = m.get('map-key');
+  assert.equal(key.getAttribute('aria-hidden'), 'true');
+  assert.equal(key.querySelectorAll('[data-mark="done"]').length, 1);
+  assert.equal(key.querySelectorAll('[data-mark="skipped"]').length, 0, 'no card is skipped');
+  await settled();
+});
+
+test('who does a task is a badge only where the assignment is known', async t => {
+  const m = planMap(t, ITEMS, { assignmentLine: id => id === 'b' ? { text: 'Assigned to writer · Running', agent: 'writer' } : null });
+  const badge = m.get('map-card-who-b') as unknown as HTMLElement;
+  assert.equal(badge.textContent, 'W');
+  assert.equal(badge.title, 'Assigned to writer · Running');
+  assert.match(m.card('b').getAttribute('aria-label')!, /Assigned to writer · Running/);
+  assert.equal(m.root.querySelectorAll('.ap-map-card .ap-map-who-badge').length, 1);
+  assert.equal(whoBadge('writer').dataset.tone, whoBadge('writer').dataset.tone, 'one agent keeps one tone');
+  m.paint({ current: false });
+  assert.equal(m.root.querySelectorAll('.ap-map-card .ap-map-who-badge').length, 0, 'an old picture names nobody');
+  await settled();
+});
+
+test('the details name the task, its state and its neighbours, and leave out what is empty', async t => {
+  const m = planMap(t);
+  m.select('b');
+  const details = m.get('map-inspector');
+  assert.equal(details.querySelector('.ap-map-inspector-title')!.textContent, 'Draft text');
+  assert.ok(details.querySelector('[data-testid="map-relation-a"]') && details.querySelector('[data-testid="map-relation-e"]'));
+  m.select('a');
+  assert.equal(m.get('map-inspector').querySelectorAll('.ap-map-rel').length, 1, 'a first task has no prerequisites row');
+  await settled();
+});
+
+test('a strip stands under the canvas, with the details beside it only while a task is selected', async t => {
+  const m = planMap(t), strip = m.page.el('div', 'sample-strip');
+  m.paint({ strip: strip as unknown as HTMLElement });
+  assert.ok(m.get('map-under').contains(strip));
+  assert.equal(m.get('map-under').dataset.details, undefined);
+  m.controller.dispatch({ type: 'select', id: 'b' });
+  m.paint({ strip: strip as unknown as HTMLElement, selected: 'b' });
+  assert.equal(m.get('map-under').dataset.details, '');
+  assert.ok(m.get('map-under').contains(strip), 'the strip stays');
+  await settled();
+});
+
+test('an earlier moment changes the cards in place and gives everything back', async t => {
+  const m = planMap(t, ITEMS, { assignmentLine: id => id === 'b' ? { text: 'Assigned to writer', agent: 'writer' } : null });
+  const region = m.get('map-region'), nodes = ['a', 'b', 'c', 'd', 'e'].map(m.card), before = drawn(region);
+  const places = JSON.stringify(nodes.map(n => [n.style.left, n.style.top])), transform = JSON.stringify(m.controller.value.transform);
+  const at = (statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label: 'Earlier' });
+  assert.equal(m.view.showMoment(at({ a: 'working', b: 'pending', c: 'pending' })), true);
+  assert.ok(region.hasAttribute('data-moment'));
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(m.card), nodes, 'the same cards');
+  assert.deepEqual(['a', 'b', 'd'].map(id => m.card(id).dataset.mark), ['working', 'waiting', 'pending']);
+  assert.ok(m.card('d').hasAttribute('data-absent') && !m.card('a').hasAttribute('data-absent'), 'a task that was not in the plan yet is faint');
+  assert.equal(m.get('map-key').querySelectorAll('[data-mark="pending"]').length, 0, 'and the key leaves it out');
+  assert.match(m.card('a').getAttribute('aria-label')!, /Collect notes\. In progress\. Earlier/);
+  assert.doesNotMatch(region.textContent!, /Needs you/);
+  assert.ok(region.querySelector('[data-from="a"][data-to="b"]')!.getAttribute('data-tone') === 'open');
+  assert.ok(region.querySelector('[data-from="a"][data-to="d"]')!.hasAttribute('data-absent'));
+  m.view.showMoment(at({ a: 'done', b: 'working', c: 'pending', d: 'pending', e: 'pending' }));
+  assert.equal(region.querySelector('[data-from="a"][data-to="b"]')!.getAttribute('data-arrow'), 'working');
+  assert.equal(m.card('d').dataset.mark, 'ready', 'its one prerequisite was done then');
+  assert.equal(JSON.stringify(nodes.map(n => [n.style.left, n.style.top])), places);
+  assert.equal(JSON.stringify(m.controller.value.transform), transform);
+  m.view.showMoment(null);
+  assert.deepEqual(drawn(region), before, 'now again, exactly');
+  await settled();
+});
+
+test('an outline is the canvas without its cards and arrows, and the next paint draws them all', async t => {
+  const m = planMap(t), cards = () => m.root.querySelectorAll('.ap-map-card').length, arrows = () => m.root.querySelectorAll('path[data-from]').length;
+  const whole = [cards(), arrows()], canvas = m.get('map-viewport').getAttribute('aria-label');
+  assert.deepEqual(whole, [5, 5]);
+  m.paint({ outline: true });
+  assert.deepEqual([cards(), arrows()], [0, 0]);
+  assert.equal(m.get('map-viewport').getAttribute('aria-label'), canvas, 'the canvas it measures is the same one');
+  m.paint();
+  assert.deepEqual([cards(), arrows()], whole);
+  await settled();
+});
+
+test('nothing painted: a moment is refused', t => {
+  const page = createPage(); page.install(t, GLOBALS);
+  assert.equal(createDependencyMapView().showMoment({ statusOf: () => 'done', label: 'Earlier' }), false);
+});
+
+test('supplied cards show steps as squares, many as a bar, and their place in the file', t => {
+  const page = createPage(); page.install(t, GLOBALS);
+  const card = (id: string, more: Partial<SuppliedMapCard>): SuppliedMapCard => ({ id, title: id, kind: 'pending', mark: 'pending', word: 'Not done', after: null, name: id, requires: [], settled: false, skipped: false, ...more });
+  const renderer = createSuppliedMapFrame('sample-host');
+  const host = renderer.draw({
+    key: 'k', kind: 'change', language: 'en', frame: 'board', current: [],
+    cards: [card('one', { number: 1, ticks: { done: 2, total: 3 } }), card('two', { number: 2, ticks: { done: 4, total: 20 } }), card('three', { number: 3 })],
+    copy: { map: 'Map', region: '3 tasks', fit: 'Fit', helpTitle: 'Help', arrows: '', description: '', focused: '', moved: '' },
+  } as SuppliedMapModel);
+  assert.ok(host);
+  page.body.append(host as never);
+  const cards = [...page.body.querySelectorAll('.ap-map-card')];
+  assert.equal(cards.length, 3);
+  const [one, two, three] = ['one', 'two', 'three'].map(id => cards.find(c => c.dataset.task === id || c.textContent!.includes(id))!);
+  assert.equal(one.querySelectorAll('.ap-map-ticks>i').length, 3);
+  assert.equal(one.querySelectorAll('.ap-map-ticks>i.ap-on').length, 2);
+  assert.match(one.textContent!, /2\/3/);
+  assert.equal(two.querySelectorAll('.ap-map-ticks>.ap-map-ticks-bar').length, 1);
+  assert.match(two.textContent!, /4\/20/);
+  assert.equal(three.querySelectorAll('.ap-map-ticks').length, 0);
+  assert.match(three.querySelector('.ap-map-card-number')!.textContent!, /3/);
+  renderer.forget();
+});
+
+test('the small picture draws every task and arrow, says nothing, and survives a plan it cannot lay out', t => {
+  const page = createPage(); page.install(t, GLOBALS);
+  const svg = mapMini([{ id: 'a', dependencies: [], mark: 'done' }, { id: 'b', dependencies: ['a'], mark: 'working', part: .5 }, { id: 'c', dependencies: ['gone'], mark: 'open' }], { width: 200, height: 80 });
+  assert.equal(svg.getAttribute('aria-hidden'), 'true');
+  assert.equal(svg.textContent, '');
+  assert.equal(svg.querySelectorAll('path').length, 1);
+  assert.equal(svg.querySelectorAll('rect').length, 4, 'three cards and the finished half of one');
+  const circle = mapMini([{ id: 'a', dependencies: ['b'], mark: 'open' }, { id: 'b', dependencies: ['a'], mark: 'open' }], { width: 200, height: 80 });
+  assert.equal(circle.querySelectorAll('rect').length, 0);
+});
+
+test('a newer report being read is said on the canvas and moves nothing; a failed read keeps its place above', async t => {
+  const m = planMap(t);
+  m.paint({ state: 'updating', current: false });
+  const notice = m.get('map-state') as unknown as HTMLElement;
+  assert.ok(notice.closest('.ap-map-stage'), 'it lies on the canvas');
+  assert.match(notice.textContent!, /^Updating… Showing revision/);
+  assert.match(notice.textContent!, /Ready and Unlocks next are hidden/, 'what is hidden is still said');
+  assert.equal((m.root.querySelector('.ap-map-head') as unknown as HTMLElement).hidden, true);
+  m.paint({ state: 'error', current: false });
+  assert.ok(!(m.get('map-state') as unknown as HTMLElement).closest('.ap-map-stage'));
+  assert.equal((m.root.querySelector('.ap-map-head') as unknown as HTMLElement).hidden, false);
+  await settled();
+});

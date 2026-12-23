@@ -1169,21 +1169,21 @@ try {
       await exists(PART_CARD);
       await viewLabelsFit('Map');
       if (cs.placement === 'board' && loc === 'en') {
-        const size = await guest<{ width: number; height: number; preferred: number }>(`
+        const size = await guest<{ width: number; height: number; content: number; page: number; frame: number }>(`
           const region = ${by(hook('map-region'))}, viewport = ${by(hook('map-viewport'))};
-          const cards = [...region.querySelectorAll('.ap-map-card')];
-          const height = Math.max(...cards.map(card => Number(card.dataset.y) + card.offsetHeight));
-          const preferred = height === cards[0].offsetHeight ? height + 96 : Math.ceil(height * 0.8 + 32);
-          return { width: region.clientWidth, height: viewport.getBoundingClientRect().height, preferred: Math.min(preferred, w.innerHeight * 0.64) };
+          const cards = [...region.querySelectorAll('.ap-map-card')].map(card => card.getBoundingClientRect()), box = viewport.getBoundingClientRect();
+          return { width: region.clientWidth, height: box.height, content: Math.max(...cards.map(r => r.bottom)) - Math.min(...cards.map(r => r.top)), page: d.scrollingElement.scrollHeight, frame: w.innerHeight };
         `);
-        assert.ok(size.width >= 760 && Math.abs(size.height - size.preferred) <= 1, `${phase}: wide change map stays content-sized ${JSON.stringify(size)}`);
+        console.log('wide change map', JSON.stringify(size));
+        assert.ok(size.width >= 760 && size.height >= Math.max(278, Math.min(size.content, 400)), `${phase}: wide change map takes the height that is left ${JSON.stringify(size)}`);
       }
       const mapHeader = await fitOf(HEADER_SELECTORS);
       assert.deepEqual(mapHeader, { page: true, clipped: [] }, `${phase}: header over a long-named change fits`);
       const cards = await fitOf('.ap-map-card, .ap-map-card *', false);
       assert.deepEqual(cards, { page: true, clipped: [] }, `${phase}: Map cards keep their text`);
-      const titleLines = await linesOf('.ap-map-card-title');
-      assert.ok(titleLines.length === await guest<number>(`return d.querySelectorAll('.ap-map-card').length`) && titleLines.length > 4 && titleLines.every((n) => n >= 1 && n <= 3), `${phase}: card titles on at most three lines ${JSON.stringify(titleLines)}`);
+      // Lines the reader sees: the title is shortened after the second, with the whole of it on hover and in the card's name.
+      const titleLines = await guest<number[]>(`return [...d.querySelectorAll('.ap-map-card-title')].map(n => { const s = w.getComputedStyle(n); return Math.round((n.clientHeight - parseFloat(s.paddingTop)) / parseFloat(s.lineHeight)); })`);
+      assert.ok(titleLines.length === await guest<number>(`return d.querySelectorAll('.ap-map-card').length`) && titleLines.length > 4 && titleLines.every((n) => n >= 1 && n <= 2), `${phase}: card titles on at most two lines ${JSON.stringify(titleLines)}`);
       assert.deepEqual(await fitOf('[data-testid="map-toolbar"], [data-testid="map-toolbar"] *, [data-testid="tool-plan-strip"], [data-testid="tool-plan-strip"] :not(.ap-tp-page-row *)'), { page: true, clipped: [] }, `${phase}: Map toolbar and what stands under the map fit`);
       await copyScan('Map');
       if (cs.coarse) {

@@ -213,6 +213,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans button.ap-tp-next-title:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
 .ap-tp-next-bar,.ap-tp-sheet-count{display:flex;align-items:center;gap:12px;min-width:0}
 .ap-tp-next>p{margin:0}
+.ap-tool-plans .ap-map[data-kind="change"][data-compact] .ap-map-card-number{display:none}
 /* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
    details take the place of what comes next, or of the cards after the first, and scroll inside it. */
 @container ap-map (min-width:760px){

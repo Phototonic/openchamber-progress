@@ -299,7 +299,7 @@ try {
     const proof = (surface: string) => guest<any>(surface, 'return w.mapPreview.attribution');
     const positions = (surface: string) => guest(surface, 'return w.mapPreview.coordinates');
     // ── Rendering probes (Designer): what the card and inspector actually say and where.
-    const card = (surface: string, id: string) => guest<any>(surface, `const n=d.querySelector('[data-testid="map-card-${id}"]');if(!n)return null;const who=n.querySelector('[data-testid="map-card-who-${id}"]'),live=n.querySelector('[data-testid="map-card-live-${id}"]'),t=who?.querySelector('.ap-map-card-who-text');return {attribution:n.dataset.attribution??null,live:n.dataset.live??null,name:n.getAttribute('aria-label'),status:n.querySelector('.ap-map-card-word')?.textContent,who:who?.textContent??null,whoFits:!!t&&t.scrollWidth<=t.clientWidth,chip:live?.dataset.live??null,markOnSession:!!live&&live.getAttribute('aria-hidden')==='true'&&live.nextSibling?.textContent==='Session map-child'&&getComputedStyle(live).borderRadius==='2px'&&live.offsetWidth===8,statusMarkRound:getComputedStyle(n.querySelector('.ap-map-mark')).borderRadius==='50%'}`);
+    const card = (surface: string, id: string) => guest<any>(surface, `const n=d.querySelector('[data-testid="map-card-${id}"]');if(!n)return null;const who=n.querySelector('[data-testid="map-card-who-${id}"]'),live=n.querySelector('[data-testid="map-card-live-${id}"]');return {attribution:n.dataset.attribution??null,live:n.dataset.live??null,name:n.getAttribute('aria-label'),status:n.querySelector('.ap-map-card-word')?.textContent,who:who?.title??null,badge:who?.textContent??null,chip:live?.dataset.live??null,markOnSession:!!live&&live.parentElement===who&&who.getAttribute('aria-hidden')==='true'&&getComputedStyle(live).borderRadius==='2px'&&live.offsetWidth===8,statusMarkRound:!!n.querySelector(':scope>.ap-map-mark circle')}`);
     /** Card boxes plus each row's box inside it: activity must change none of these numbers. */
     const boxes = (surface: string) => guest<string>(surface, `return JSON.stringify([...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].map(n=>[n.dataset.task,n.offsetLeft,n.offsetTop,n.offsetWidth,n.offsetHeight]))`);
     /** The persistent rows' boxes in one card. Cards with a session row use slightly tighter padding, so compare like with like. */
@@ -311,10 +311,10 @@ try {
       const card = d.querySelector('[data-testid="map-card-${id}"]');
       const title = card.querySelector('.ap-map-card-title'), status = card.querySelector('.ap-map-card-status');
       return title.offsetHeight >= parseFloat(getComputedStyle(title).lineHeight) * 1.9
-        && title.offsetTop + title.offsetHeight <= status.offsetTop
+        && title.offsetTop + title.offsetHeight <= status.offsetTop + 2 // the title's own padding, for letters with marks above
         && status.offsetTop + status.offsetHeight <= card.clientHeight;`);
     const contained = (surface: string) => guest<boolean>(surface, `const cards=[...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')];return cards.length>0&&cards.every(n=>[...n.children].every(c=>c.offsetTop+c.offsetHeight<=n.clientHeight+0.5))`);
-    const inspector = async (surface: string, id: string) => { const r = await guest<any>(surface, `const ins=d.querySelector('[data-testid="map-inspector"][data-selected]'),selected=ins?.dataset.selected??null,s=ins?.querySelector('[data-testid="map-attribution"]');if(!s)return {selected,assignment:null,live:'',assignmentText:null,links:null,reports:null,activity:null,session:null,liveMark:false};const t=id=>s.querySelector('[data-testid="'+id+'"] dd')?.textContent??null;return {selected,session:s.querySelector('[data-testid="map-attribution-live"] dt')?.textContent??null,assignment:s.dataset.assignment,live:s.dataset.live,assignmentText:t('map-attribution-assignment'),links:t('map-attribution-links'),reports:t('map-attribution-reports'),activity:t('map-attribution-live'),liveMark:!!s.querySelector('[data-testid="map-attribution-live"] .ap-map-live-mark[aria-hidden="true"]')}`); if (r.selected !== id) throw new Error(`map-inspector shows ${r.selected}, expected ${id}`); return r; };
+    const inspector = async (surface: string, id: string) => { const r = await guest<any>(surface, `const ins=d.querySelector('[data-testid="map-inspector"][data-selected]'),selected=ins?.dataset.selected??null,s=ins?.querySelector('[data-testid="map-attribution"]');if(!s)return {selected,assignment:null,live:'',assignmentText:null,links:null,reports:null,activity:null,session:null,liveMark:false};const t=id=>s.querySelector('[data-testid="'+id+'"] dd')?.textContent??null;return {selected,session:ins.querySelector('.ap-map-inspector-who')?.lastChild?.textContent??null,assignment:s.dataset.assignment,live:s.dataset.live,assignmentText:t('map-attribution-assignment'),links:t('map-attribution-links'),reports:t('map-attribution-reports'),activity:s.querySelector('[data-testid="map-attribution-live"]')?.textContent??null,liveMark:!!s.querySelector('[data-testid="map-attribution-live"] .ap-map-live-mark[aria-hidden="true"]')}`); if (r.selected !== id) throw new Error(`map-inspector shows ${r.selected}, expected ${id}`); return r; };
     const select = async (surface: string, id: string) => { await guest(surface, `w.mapPreview.dispatch({type:'select',id:'${id}'});return true`); await frames2(); };
     /** No “running”/“unassigned” in visible text or any accessible name inside the map region. */
     const words = (surface: string) => guest<boolean>(surface, `const r=d.querySelector('[data-testid="map-region"]');const text=r.textContent+' '+[...r.querySelectorAll('[aria-label]')].map(n=>n.getAttribute('aria-label')).join(' ');return !/\\brunning\\b/i.test(text)&&!/unassigned/i.test(text)`);
@@ -330,7 +330,7 @@ try {
       // Rendered words: only the proof-positive card says Assigned and carries the session chip.
       await wait(surface, `d.querySelector('[data-testid="map-card-live-B"]')`, 'proven session chip painted');
       const b = await card(surface, 'B'), cc = await card(surface, 'C'), a = await card(surface, 'A');
-      check(`attribution:render:${surface}:assigned-caption`, b.attribution === 'assigned' && b.who === 'Session map-child' && b.whoFits);
+      check(`attribution:render:${surface}:assigned-caption`, b.attribution === 'assigned' && b.who === 'Session map-child' && b.badge === 'S');
       check(`attribution:render:${surface}:session-mark-shape-on-session-name`, b.live === 'active' && b.chip === 'active' && b.markOnSession && b.statusMarkRound);
       check(`attribution:render:${surface}:status-stays-reported-working`, b.status === 'In progress');
       check(`attribution:render:${surface}:assigned-name`, b.name.includes('Session map-child') && b.name.includes('Assigned session active now, session activity only'));
@@ -338,7 +338,7 @@ try {
       check(`attribution:render:${surface}:no-assignee-no-line`, a.attribution === 'none' && a.who === null && a.chip === null);
       check(`attribution:render:${surface}:one-chip-only`, await guest(surface, `return d.querySelectorAll('[data-testid^="map-card-live-"]').length===1`));
       check(`attribution:render:${surface}:no-running-or-unassigned-words`, await words(surface));
-      check(`attribution:render:${surface}:rows-inside-fixed-slot`, await contained(surface) && await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].every(n=>n.offsetWidth===220&&n.offsetHeight===100)`));
+      check(`attribution:render:${surface}:rows-inside-fixed-slot`, await contained(surface) && await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].every(n=>n.offsetWidth===220&&n.offsetHeight===100)`), undefined, await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].map(n=>[n.offsetWidth,n.offsetHeight,n.clientHeight,[...n.children].map(c=>[c.className,c.offsetTop,c.offsetHeight])])`));
     }
     const coordinates = await positions('page');
     const visitCounts = async () => ({ runs: await count('/v1/subagent-runs'), polls: await count('/v1/plans') });
@@ -372,7 +372,7 @@ try {
     for (const surface of ['page', 'panel']) {
       await select(surface, 'B');
       const i = await inspector(surface, 'B');
-      check(`attribution:render:${surface}:inspector-verified`, i.assignment === 'assigned' && i.session === 'Session map-child' && i.assignmentText === null && i.links === null && i.reports === null && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return n.dataset.attribution==='assigned'&&n.querySelector('[data-testid="map-card-who-B"]').textContent==='Session map-child'&&/Session map-child/.test(n.getAttribute('aria-label'))&&!/Verified delegation/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
+      check(`attribution:render:${surface}:inspector-verified`, i.assignment === 'assigned' && i.session === 'Session map-child' && i.assignmentText === null && i.links === null && i.reports === null && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return n.dataset.attribution==='assigned'&&n.querySelector('[data-testid="map-card-who-B"]').title==='Session map-child'&&/Session map-child/.test(n.getAttribute('aria-label'))&&!/Verified delegation/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
       check(`attribution:render:${surface}:inspector-live-hedged`, i.live === 'active' && i.activity.startsWith('Assigned session active now') && i.liveMark && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return !d.querySelector('[data-testid="map-attribution-help"]')&&/Assigned session active now, session activity only/.test(n.getAttribute('aria-label'))&&!/Session activity only: the assigned session is active/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
       // Report authorship stays in Troubleshooting → Advanced details; the compact summary carries none.
       check(`attribution:render:${surface}:inspector-omits-report-authorship`, i.reports === null && await guest(surface, `return !/Reported (by|directly)|Last reported/.test(d.querySelector('[data-testid="map-inspector"]').innerText)`));
@@ -399,7 +399,7 @@ try {
     await theme('dark'); await mapShot('attribution-dark', 'page'); await theme('light');
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] }); await frames2();
     check('attribution:render:forced-colors-session-mark', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]'),n=d.querySelector('[data-testid="map-card-B"]');return w.matchMedia('(forced-colors: active)').matches&&getComputedStyle(m).backgroundColor===getComputedStyle(n).color&&getComputedStyle(m).backgroundColor!==getComputedStyle(n).backgroundColor`));
-    check('attribution:render:forced-colors-selected-rows-unsqueezed', await guest('page', `const n=d.querySelector('[data-testid="map-card-B"]'),t=n.querySelector('.ap-map-card-title'),wl=n.querySelector('.ap-map-card-who');return getComputedStyle(n).borderTopWidth==='3px'||parseFloat(getComputedStyle(n).borderTopWidth)>=3?t.offsetHeight>=16&&t.offsetTop+t.offsetHeight<=wl.offsetTop&&wl.offsetTop+wl.offsetHeight<=n.clientHeight+0.5:false`));
+    check('attribution:render:forced-colors-selected-rows-unsqueezed', await guest('page', `const n=d.querySelector('[data-testid="map-card-B"]'),t=n.querySelector('.ap-map-card-title'),wl=n.querySelector('.ap-map-card-status');return getComputedStyle(n).borderTopWidth==='3px'||parseFloat(getComputedStyle(n).borderTopWidth)>=3?t.offsetHeight>=16&&t.offsetTop+t.offsetHeight<=wl.offsetTop+2&&wl.offsetTop+wl.offsetHeight<=n.clientHeight+0.5:false`));
     await mapShot('attribution-forced-colors', 'page');
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }); await frames2();
     check('attribution:render:no-motion', await guest('page', `return [...d.querySelectorAll('[data-testid="map-region"] *')].every(n=>{const s=getComputedStyle(n);return s.animationName==='none'&&(s.transitionDuration.split(',').every(t=>parseFloat(t)===0))})`));
@@ -505,7 +505,7 @@ try {
       { id: 'map-child', title: 'Map worker', projectId: 'alpha', directory: '/fixture/main', parentId: 'M', archivedAt: null, worktree: null, activity, outcome: null, items: [] },
     ];
     await evaluate(`qa.sessionCoverage={alpha:[{directory:'/fixture/main',state:'ready'}]};qa.setSessions('alpha',${javascriptLiteral(sessionRecords('running'))});true`);
-    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.textContent==='Map worker'`, 'verified host title');
+    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.title==='Map worker'`, 'verified host title');
     check('attribution:render:verified-source-host-title', (await card('page', 'B')).name.includes('Map worker'));
     await mapShot('verified-host-title', 'page');
     await evaluate(`qa.setSessions('alpha',${javascriptLiteral(sessionRecords('waiting-question'))});true`);
@@ -514,11 +514,11 @@ try {
       const b = await card('page', 'B'), i = await inspector('page', 'B');
       check('attribution:render:waiting-card', b.live === 'waiting' && b.chip === 'waiting' && b.name.includes('Assigned session waiting for input now, session activity only'));
       check('attribution:render:waiting-inspector', i.live === 'waiting' && i.activity.startsWith('Assigned session waiting for input now') && i.liveMark);
-      check('attribution:render:waiting-mark-outlined', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]');return getComputedStyle(m).backgroundColor==='rgba(0, 0, 0, 0)'&&parseFloat(getComputedStyle(m).borderTopWidth)>0`));
+      check('attribution:render:waiting-mark-outlined', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]');return getComputedStyle(m).backgroundColor!==getComputedStyle(m).borderTopColor&&parseFloat(getComputedStyle(m).borderTopWidth)>0`));
     }
     await mapShot('waiting-session', 'page');
     await evaluate(`qa.setSessions('alpha',[]);true`);
-    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.textContent==='Session map-child'&&d.querySelector('[data-testid="map-card-live-B"]')?.dataset.live==='active'`, 'plain labels restored');
+    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.title==='Session map-child'&&d.querySelector('[data-testid="map-card-live-B"]')?.dataset.live==='active'`, 'plain labels restored');
     const lastRevision = await guest<string>('page', `return d.querySelector('[data-testid="map-region"]').dataset.revision`);
     await evaluate(`qa.holds.push({path:'/v1/plan-graph',frame:'page',tag:'attribution-newer-graph'});true`);
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'I', status: 'working' }] });
@@ -615,7 +615,7 @@ try {
       const active = (surface: string) => guest<any>(surface, `const a=d.activeElement;return {task:a?.dataset?.task??null,testid:a?.closest?.('[data-testid]')?.dataset.testid??null,tag:a?.tagName,inCanvas:!!a?.closest?.('[data-testid="map-viewport"]'),outline:a?getComputedStyle(a).outlineStyle+' '+getComputedStyle(a).outlineWidth:''}`);
       const focusOn = (surface: string, selector: string) => guest(surface, `const n=d.querySelector(${javascriptLiteral(selector)});n.focus();return d.activeElement===n`);
       const polls = async (surface: string, n = 2) => { const mark = await evaluate<number>('qa.replies.length'); await wait(surface, `parent.qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.status===200).length>=${n}`, `${n} completed polls`); };
-      const background = (surface: string) => evaluate<[number, number] | null>(`(()=>{const fr=frame('${surface}'),d=fr.contentDocument,v=d.querySelector('[data-testid="map-viewport"]');v.scrollIntoView({block:'center'});const b=v.getBoundingClientRect(),o=fr.getBoundingClientRect();for(let y=b.bottom-14;y>b.top+10;y-=12)for(let x=b.right-14;x>b.left+10;x-=12){const n=d.elementFromPoint(x,y);if(n&&v.contains(n)&&!n.closest('button'))return [o.x+x,o.y+y]}return null})()`);
+      const background = (surface: string) => evaluate<[number, number] | null>(`(()=>{const fr=frame('${surface}'),d=fr.contentDocument,v=d.querySelector('[data-testid="map-viewport"]');v.scrollIntoView({block:'center'});const b=v.getBoundingClientRect(),o=fr.getBoundingClientRect();for(let y=Math.min(b.bottom,innerHeight-o.top)-14;y>b.top+10;y-=12)for(let x=b.right-14;x>b.left+10;x-=12){const n=d.elementFromPoint(x,y);if(n&&v.contains(n)&&!n.closest('button'))return [o.x+x,o.y+y]}return null})()`);
       const mouse = (type: string, x: number, y: number, extra: object = {}) => c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
       const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
       const settled = (surface: string) => wait(surface, `(()=>{const v=d.querySelector('[data-testid="map-viewport"]'),h=d.querySelector('[data-testid="preview-map-host"]');return v&&h&&Number(h.dataset.canvasWidth)===v.clientWidth})()`, 'measured canvas after resize');
@@ -627,7 +627,7 @@ try {
         // Native help is closed by default, keyboard discoverable and scoped to this reading.
         check(`help:${tag}:collapsed-description`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]'),s=h.querySelector('summary'),v=d.querySelector('[data-testid="map-viewport"]');return !h.open&&s.tabIndex===0&&/Map help/.test(s.getAttribute('aria-label'))&&!!d.getElementById(v.getAttribute('aria-describedby'))`));
         await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Enter'); await frames2();
-        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrows move/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Beads: work in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
+        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrows move/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Blue dashes: in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
         await shot(`${tag}-help-open`, '[data-testid="map-region"]', 0, 1400, surface);
         await guest(surface, 'w.mapPreview.repaint();return true'); await frames2();
         check(`help:${tag}:repaint-preserves-open`, await guest(surface, `return d.querySelector('[data-testid="map-help"]').open&&d.activeElement?.dataset.testid==='map-help-trigger'`));
@@ -827,7 +827,7 @@ try {
       await focusOn('page', '[data-testid="map-card-A"]'); await key('ArrowRight'); await frames2(); await shot('keyboard-focus', '[data-testid="map-viewport"]', 40, 900, 'page');
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
       await command('page', { type: 'select', id: 'D' }); await frames2(); await focusOn('page', '[data-testid="map-card-D"]'); await key('ArrowLeft'); await key('ArrowRight'); await frames2();
-      check('interaction:forced-colors-system-marks', await guest('page', `const p=d.querySelector('path[data-path]'),c=d.querySelector('[data-related="upstream"]');return w.matchMedia('(forced-colors: active)').matches&&!!p&&getComputedStyle(p).strokeWidth==='3px'&&getComputedStyle(c).borderTopStyle==='solid'&&!!d.querySelector('.ap-map-card-rel')`));
+      check('interaction:forced-colors-system-marks', await guest('page', `const p=d.querySelector('path[data-path]:not([data-arrow="working"])'),c=d.querySelector('[data-related="upstream"]');return w.matchMedia('(forced-colors: active)').matches&&!!p&&getComputedStyle(p).strokeWidth==='3px'&&getComputedStyle(c).borderTopColor===getComputedStyle(p).stroke&&getComputedStyle(c).borderTopColor!==getComputedStyle(d.querySelector('.ap-map-card:not([data-related]):not([aria-current="true"])')).borderTopColor&&/Upstream of the selected task/.test(c.getAttribute('aria-label'))`), undefined, await guest('page', `return [...d.querySelectorAll('path[data-path]')].map(p=>[p.dataset.arrow,getComputedStyle(p).strokeWidth,getComputedStyle(p).stroke]).concat([...d.querySelectorAll('.ap-map-card')].map(c=>[c.dataset.related,getComputedStyle(c).borderTopColor,getComputedStyle(c).borderTopWidth]))`));
       await mapShot('forced-colors', 'page');
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       for (const width of [360, 600] as const) await realInput('panel', width);

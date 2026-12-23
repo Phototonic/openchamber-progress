@@ -381,11 +381,26 @@ test('a plan whose bounds have an empty corner cannot be left there', () => {
   const { c, cache, update } = setup(300);
   const layout = cache.compute(graphItems(fan), metrics, 300), viewport = { width: 300, height: 300 };
   update({ items: fan, layout, viewport, working: [], ready: [] });
+  c.dispatch({ type: 'zoom', factor: 1 / c.value.transform.zoom });
   c.dispatch({ type: 'select', id: 'M9' }); c.dispatch({ type: 'clear' });
   for (const x of [40, -40]) {
     for (let n = 0; n < 40; n++) c.dispatch({ type: 'pan', x, y: 0 });
     near(reach(c, { layout, viewport } as MapInteractionInput), MAP_REACH);
   }
+});
+test('a view the reader has not moved stays framed as the frame or the plan changes; one they moved is left to them', () => {
+  const { c, cache, input, update } = setup(900);
+  const viewport = { width: 1200, height: 700 };
+  c.dispatch({ type: 'fit' });
+  update({ viewport });
+  assert.deepEqual(c.value.transform, fitProjection(input.layout, c.visible, viewport), 'a whole plan stays whole in a larger frame');
+  const items = [...input.items, task('N1', ['B']), task('N2', ['N1'])], layout = cache.compute(graphItems(items), metrics, 1200);
+  update({ items, layout, viewport });
+  assert.deepEqual(c.value.transform, fitProjection(layout, c.visible, viewport), 'and as it grows');
+  c.dispatch({ type: 'pan', x: 30, y: 0 });
+  const moved = c.value.transform;
+  update({ items, layout, viewport: { width: 1000, height: 700 } });
+  assert.deepEqual(c.value.transform, { ...moved, x: moved.x - 100 }, 'a panned view keeps its centre');
 });
 test('a gap wider than the view can be crossed both ways', () => {
   const layout = new DependencyMapLayout().compute(graphItems([task('A'), task('B')]), { width: 100, height: 100, columnGap: 900, rowGap: 25 }, 2000);
@@ -419,4 +434,19 @@ test('a view a filter left empty is not pulled back, and moves only towards the 
   const start = c.value.transform;
   c.dispatch({ type: 'pan', x: 30, y: 0 }); assert.deepEqual(c.value.transform, start);
   c.dispatch({ type: 'pan', x: -30, y: 0 }); assert.equal(c.value.transform.x, start.x - 30);
+});
+test('a canvas that changes size in place follows the same rules as a paint, and keeps the filter in use', () => {
+  const { c } = setup();
+  c.dispatch({ type: 'fit' });
+  const before = c.value;
+  c.dispatch({ type: 'filters', status: 'unfinished' });
+  assert.equal(c.resize({ width: 600, height: 140 }), true);
+  assert.ok(c.value.transform.zoom < before.transform.zoom, 'the whole plan stays whole');
+  assert.equal(c.value.status, 'unfinished');
+  c.dispatch({ type: 'select', id: 'B' });
+  assert.equal(c.resize({ width: 600, height: 420 }), true);
+  assert.equal(c.value.selected, 'B');
+  assert.equal(c.resize({ width: 0, height: 0 }), false, 'a hidden canvas has no size to follow');
+  c.leave();
+  assert.equal(c.resize({ width: 600, height: 300 }), false, 'a view that was left is not framed');
 });

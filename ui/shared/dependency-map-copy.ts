@@ -56,13 +56,19 @@ export const MARK_TEXT: Record<InterfaceLanguage, Record<Mark, string>> = { en: 
   working: '进行中', ready: '已就绪', waiting: '等待前置任务', 'waiting-skipped': '等待已跳过的任务',
   blocked: '受阻', done: '已完成', skipped: '已跳过', pending: '未开始',
 } };
+/** The words with room on a card. The accessible name and the details say the whole ones above. */
+export const SHORT_TEXT: Record<InterfaceLanguage, Record<Mark, string> & { needsYou: string; waits: (n: string) => string }> = {
+  en: { ...MARK_TEXT.en, waiting: 'Waiting', 'waiting-skipped': 'Skipped before it', needsYou: 'Needs you', waits: n => `Waits for ${n}` },
+  ru: { ...MARK_TEXT.ru, blocked: 'Блокировка', waiting: 'Ждёт', 'waiting-skipped': 'Ждёт пропущенную', needsYou: 'Ждёт вас', waits: n => `Ждёт: ${n}` },
+  'zh-CN': { ...MARK_TEXT['zh-CN'], waiting: '等待中', 'waiting-skipped': '前置已跳过', needsYou: '需要你', waits: n => `等 ${n} 项` },
+};
 export const EN = {
   under: 'under 1%', viewList: 'View as list', retry: 'Try again', heading: 'Dependency map',
   closeDetails: 'Close task details', helpTitle: 'Map help and filters',
   needsYou: 'Needs you', clearFilters: 'Clear', openSession: 'Open session',
   stateCounts: (p: string, w: string, b: string, d: string, s: string) => `${p} not started, ${w} in progress, ${b} blocked, ${d} done, ${s} skipped`,
   touchHelp: 'Tap selects · tap away clears · drag pans · pinch zooms',
-  arrowKey: 'Beads: work in progress as reported, not progress made. Bar: blocked · Dash: skipped · Faint: done.',
+  arrowKey: 'Blue dashes: in progress as reported, not progress made. Bar: blocked · Grey dashes: skipped · Green: done.',
   mapDescription: 'Use arrow keys to navigate cards. Open Help and filters for all map keys.',
   unavailable: 'Map unavailable', notFound: 'This plan is no longer recorded', error: 'Couldn’t read the map', updatingMap: 'Updating the map…', loading: 'Loading the map…',
   inconsistent: 'The current plan can’t be matched to a consistent dependency picture, so the earlier map is no longer shown. The task list is unaffected.',
@@ -90,7 +96,7 @@ export const EN = {
   direct: (up: string, down: string) => `${up}, ${down}`, hiddenRelated: (n: string) => `${n} hidden by filters`, unlocksFor: (n: string) => `Unlocks ${n}`,
   relative: (name: string, rel: string) => `${name}. ${rel} of the selected task`, upstream: 'Upstream', downstream: 'Downstream',
   noCards: 'No task cards', emptyMap: 'Task map: no task cards', gone: 'The chosen group is no longer recorded.', noMatches: 'No tasks match these filters.', showAll: 'Show all tasks',
-  selected: 'Selected task', select: 'Select a card to see its recorded prerequisites, dependents and reported details.', noInspect: 'No task cards to inspect.', hidden: 'Hidden by filters',
+  selected: 'Selected task', select: 'Select a card to see its details.', noInspect: 'No task cards to inspect.', hidden: 'Hidden by filters',
   reason: 'Reason', next: 'Next action', assignment: 'Assignment', links: 'Links', reports: 'Reports', noReports: 'No reports recorded', activity: 'Session activity', hiddenSuffix: ' · hidden by filters',
   prerequisites: 'Prerequisites', dependents: 'Dependents',
   chain: (up: string, down: string) => `Highlighted on the map: ${up} it waits on, directly or through others, and ${down} waiting on it.`,
@@ -112,7 +118,7 @@ const RU: typeof EN = {
   needsYou: 'Нужно ваше участие', clearFilters: 'Сбросить', openSession: 'Открыть сессию',
   stateCounts: (p, w, b, d, s) => `Не начато: ${p}; в работе: ${w}; заблокировано: ${b}; выполнено: ${d}; пропущено: ${s}`,
   touchHelp: 'Тап: выбор · фон: сброс · сдвиг · щипок: масштаб',
-  arrowKey: 'Точки: работа по отчёту, а не прогресс. Черта: блокировка · Пунктир: пропуск · Бледная: готово.',
+  arrowKey: 'Синие штрихи: в работе по отчёту, а не прогресс. Черта: блок · Серые: пропуск · Зелёные: готово.',
   mapDescription: 'Перемещайтесь между карточками клавишами стрелок. Все клавиши перечислены в справке и фильтрах.',
   unavailable: 'Карта недоступна', notFound: 'Этот план больше не записан', error: 'Не удалось прочитать карту', updatingMap: 'Обновление карты…', loading: 'Загрузка карты…',
   inconsistent: 'Не удалось сопоставить текущий план с согласованной картиной зависимостей, поэтому прежняя карта больше не показана. Список задач не изменён.',
@@ -140,7 +146,7 @@ const RU: typeof EN = {
   direct: (up, down) => `${up}, ${down}`, hiddenRelated: n => `Фильтрами скрыто: ${n}`, unlocksFor: n => `Открывает: ${n}`,
   relative: (name, rel) => `${name}. ${rel} относительно выбранной задачи`, upstream: 'Предшествующие', downstream: 'Последующие',
   noCards: 'Нет карточек задач', emptyMap: 'Карта задач: нет карточек', gone: 'Выбранная группа больше не записана.', noMatches: 'Нет задач по этим фильтрам.', showAll: 'Показать все задачи',
-  selected: 'Выбранная задача', select: 'Выберите карточку, чтобы увидеть записанные зависимости, зависимые задачи и сообщённые сведения.', noInspect: 'Нет карточек задач для просмотра.', hidden: 'Скрыта фильтрами',
+  selected: 'Выбранная задача', select: 'Выберите карточку, чтобы увидеть подробности.', noInspect: 'Нет карточек задач для просмотра.', hidden: 'Скрыта фильтрами',
   reason: 'Причина', next: 'Следующее действие', assignment: 'Назначение', links: 'Связи', reports: 'Отчёты', noReports: 'Отчёты не записаны', activity: 'Активность сессии', hiddenSuffix: ' · скрыта фильтрами',
   prerequisites: 'Зависимости', dependents: 'Зависимые задачи',
   chain: (up, down) => `Выделены на карте: ${up}, которых задача ожидает прямо или косвенно, и ${down}, ожидающих её.`,
@@ -162,7 +168,7 @@ const ZH: typeof EN = {
   closeDetails: '关闭任务详情', helpTitle: '依赖图帮助和筛选',
   needsYou: '需要你处理', clearFilters: '清除', openSession: '打开会话',
   stateCounts: (p, w, b, d, s) => `未开始 ${p}，进行中 ${w}，受阻 ${b}，已完成 ${d}，已跳过 ${s}`,
-  arrowKey: '圆点：报告中的进行状态，不代表实际进度。横杠：受阻 · 虚线：已跳过 · 淡色：已完成。',
+  arrowKey: '蓝色虚线：报告中的进行状态，不代表实际进度。横杠：受阻 · 灰色虚线：已跳过 · 绿色：已完成。',
   mapDescription: '使用方向键浏览卡片。打开帮助和筛选可查看全部按键。',
   unavailable: '依赖图不可用', notFound: '此计划已无记录', error: '无法读取依赖图', updatingMap: '正在更新依赖图…', loading: '正在加载依赖图…',
   inconsistent: '当前计划无法匹配一致的依赖图，因此不再显示之前的图。任务列表不受影响。',
@@ -190,7 +196,7 @@ const ZH: typeof EN = {
   direct: (up, down) => `${up}，${down}`, hiddenRelated: n => `被筛选条件隐藏 ${n}`, unlocksFor: n => `可解锁 ${n}`,
   relative: (name, rel) => `${name}。所选任务的${rel}`, upstream: '上游', downstream: '下游',
   noCards: '没有任务卡片', emptyMap: '任务依赖图：没有任务卡片', gone: '所选分组已无记录。', noMatches: '没有任务符合这些筛选条件。', showAll: '显示全部任务',
-  selected: '所选任务', select: '选择卡片以查看其已记录的前置任务、后续任务和报告详情。', noInspect: '没有可查看的任务卡片。', hidden: '被筛选条件隐藏',
+  selected: '所选任务', select: '选择卡片以查看详情。', noInspect: '没有可查看的任务卡片。', hidden: '被筛选条件隐藏',
   reason: '原因', next: '下一步', assignment: '分配', links: '关联', reports: '报告', noReports: '未记录报告', activity: '会话活动', hiddenSuffix: ' · 被筛选条件隐藏',
   prerequisites: '前置任务', dependents: '后续任务',
   chain: (up, down) => `图中已突出显示：此任务直接或间接等待的 ${up}，以及等待此任务的 ${down}。`,
@@ -207,8 +213,12 @@ const ZH: typeof EN = {
   },
 };
 export const COPY: Record<InterfaceLanguage, typeof EN> = { en: EN, ru: RU, 'zh-CN': ZH };
+/** Made once for each language: a card's name asks for several plurals, and a plan can have a thousand cards. */
+const pluralRules = new Map<InterfaceLanguage, Intl.PluralRules>();
 function mapNoun(n: number, kind: keyof typeof EN.counts, language: InterfaceLanguage) {
-  const category = new Intl.PluralRules(language).select(n);
+  let rules = pluralRules.get(language);
+  if (!rules) pluralRules.set(language, rules = new Intl.PluralRules(language));
+  const category = rules.select(n);
   const index = ({ one: 0, few: 1, many: 2, other: 3 } as Record<string, number>)[category] ?? 3;
   return COPY[language].counts[kind][index];
 }

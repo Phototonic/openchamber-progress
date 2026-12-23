@@ -278,7 +278,7 @@ const PARTS = '.ap-tool-plans, .ap-tool-plans *';
 /** The names in a card's own lines end inside it. */
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
 /** Titles that show part of a line: squeezed by the words below them. */
-const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const lines=n.clientHeight/parseFloat(getComputedStyle(n).lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
+const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const s=getComputedStyle(n),lines=(n.clientHeight-parseFloat(s.paddingTop))/parseFloat(s.lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 /** Draft prompt: exactly one append to the composer for each press, its three answers, and focus that stays. */
@@ -369,7 +369,7 @@ async function fit() {
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
     assert.deepEqual(await squeezed(), [], `${page.phase}: a title shows whole lines`);
     const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"]')].filter(n=>{const word=n.querySelector('.ap-map-card-word');
-      const free=!n.querySelector('.ap-map-card-prerequisite')||n.querySelector('.ap-map-card-title').clientHeight<30;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
+      const free=!n.querySelector('.ap-map-card-prerequisite')&&!n.closest('.ap-map[data-compact]')||n.querySelector('.ap-map-card-title').clientHeight<24;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
     assert.deepEqual(cut, [], `${page.phase}: a reason uses its second line before it is cut`);
     const key = (await page.keyOf(LONG.slice(0, 20)))!;
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`);

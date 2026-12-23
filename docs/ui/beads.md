@@ -48,7 +48,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which every tool's plans share ([
 - One card for each issue with its state as icon and word. Arrows go from what comes first to what waits for it. Nesting is the line **In …** and never an arrow. Related and discovered-from links are in the details only.
 - An issue outside the epic, shown because it holds something back, has a dashed card and says **Outside this epic**. Something Beads does not list, or that is in another project, has such a card too.
 - A link that counts only after a failure is dashed, and one that waits for the issues in another issue is dotted. Both are named below the map when they are on it, and in the details.
-- A long reason takes a second line on its card before it is shortened. It takes the place of the line below it, unless that line says how many more waits there are. The accessible name and the details always say all of it.
+- A long reason takes a second line on its card before it is shortened. It takes the place of the line below it, unless that line says how many more waits there are. A compact card has no line below and keeps a long reason on one line under a two-line title. The accessible name and the details always say all of it.
 - Cards without an arrow stand in rows below the linked ones, so a flat epic does not become one tall column. They have no numbers: `bd` gives no order.
 - **Under the map** are up to three issues, by `bd`'s own states: **Ready**, **Needs a person**, **In progress**. A ready one has **Do this**; one that needs a person says that an agent cannot do it.
 - Map and List share the selected issue. When the issues wait for each other in a circle, Map says so and offers List.

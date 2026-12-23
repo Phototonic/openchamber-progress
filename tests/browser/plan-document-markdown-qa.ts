@@ -709,8 +709,7 @@ try {
       await click(view('map'));
       await wait(`${has('[data-testid="map-world"]')}?.style.transform===${js(savedMap)}`, 'Map resumes its transform');
       check(`${s}: Map restores zoom and viewport after List and Document`, true);
-      // The newer report shows the map's one-line Updating state above the toolbar; leave Map only
-      // after it settles, or the press lands where the view switch was before the line collapsed.
+      // The newer report shows the map's Updating state for a moment; leave Map only after it settles.
       await wait(`${has('[data-testid="map-region"]')}?.dataset.state==='ready'`, 'Map settled before leaving it');
       await click(view('list'));
       await wait(`!!${has('.ap-tasks[data-complete]')}&&Math.abs(w.scrollY-${savedList})<=2`, 'List resumes the lower reading');

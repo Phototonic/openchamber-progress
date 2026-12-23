@@ -3,9 +3,10 @@
 import type { PlanGraphItem } from '../../shared/progress.ts';
 import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
-import { mapCoarsePointer, mapFitLimit, mapFrameInset, type MapInteractionBinding } from './dependency-map-canvas.ts';
-import { CARD_METRICS, PAD } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction, MAP_TOUCH, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
+import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement } from './dependency-map-arrange.ts';
+import { mapCoarsePointer, mapFraming, mapRoom, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
+import { CARD_METRICS } from './dependency-map-drawing.ts';
+import { DependencyMapInteraction, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapCard, SuppliedMapInput, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
@@ -27,19 +28,8 @@ export function suppliedGraphItems(input: readonly PlanGraphItem[]): PlanGraphIt
   return input.map(item => ({ ...item, dependencies: [...new Set(item.dependencies)] }));
 }
 
-/** Cards without an arrow take rows of their own below the linked ones, on the same grid, as many to a row as there is room for. */
-export function packBelow(linked: MapLayout, unlinked: readonly string[], width: number): MapLayout {
-  if (!unlinked.length) return linked;
-  const m = linked.metrics, slots = [...linked.positions.values()];
-  const columns = Math.max(Math.floor((Math.max(width, linked.width) + m.columnGap) / (m.width + m.columnGap)), 1), first = Math.max(...slots.map(slot => slot.row)) + 1;
-  const positions = new Map(linked.positions);
-  unlinked.forEach((id, n) => {
-    const column = n % columns, row = first + Math.floor(n / columns);
-    positions.set(id, { column, row, x: column * (m.width + m.columnGap), y: row * (m.height + m.rowGap) });
-  });
-  const all = [...positions.values()];
-  return { ...linked, key: JSON.stringify([linked.key, unlinked, columns]), order: [...linked.order, ...unlinked], positions, width: Math.max(...all.map(slot => slot.x)) + m.width, height: Math.max(...all.map(slot => slot.y)) + m.height };
-}
+/** A card with a line under its state is taller; a compact one leaves that line to its name and the details. */
+const PLAIN = { full: FULL_CARD, compact: COMPACT_CARD }, LINED = { full: { ...FULL_CARD, height: 106 }, compact: COMPACT_CARD };
 
 /**
  * One frame per map and surface, outside the replaced root, like a plan's. It keeps the layout, the pan, zoom and selection
@@ -47,12 +37,13 @@ export function packBelow(linked: MapLayout, unlinked: readonly string[], width:
  * selection repaints that host in place.
  */
 export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
-  const view = createDependencyMapView(), geometry = new DependencyMapLayout();
-  let model: SuppliedMapModel | null = null, layout: MapLayout | null = null, layoutKey = '';
+  const view = createDependencyMapView(), geometry = new DependencyMapLayout(), arrangement = new MapArrangement();
+  let model: SuppliedMapModel | null = null, base: MapLayout | null = null, layout: MapLayout | null = null, layoutKey = '';
   let host: HTMLElement | null = null, painted: SuppliedMapInput | null = null, painting = false;
   /** The owner's selection: as last painted, or as the reader changed it here since. The owner need not paint for that. */
   let wanted: string | null = null;
-  let canvas = { width: 0, height: 0 }, measured: HTMLElement | null = null, measurement = 0;
+  const UNMEASURED: MapMeasure = { width: 0, height: 0, room: 0 };
+  let canvas = UNMEASURED, measured: HTMLElement | null = null, measurement = 0;
   const end = () => model?.language === 'zh-CN' ? '。' : '.';
   // The controller's own sentences speak of tasks and filters; this map says what happened in its owner's words.
   const spoken = (command: Extract<MapInteractionCommand, { type: 'announce' }>) => {
@@ -111,18 +102,16 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
         // Focus current work frames what can be worked on now, with its neighbours.
         working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
         viewport: { width: canvas.width, height: canvas.height },
-        framingMax: mapFitLimit(model.frame, layout, touch), framingInset: mapFrameInset(model.frame, touch),
-        ...(touch ? { readable: MAP_TOUCH.readable } : {}),
+        ...mapFraming(layout, canvas.width, touch),
       });
     } finally { painting = false; }
     adopt();
   };
   const measure = () => {
-    if (!measured?.isConnected) return;
-    const width = measured.clientWidth, height = measured.clientHeight;
-    if (width === canvas.width && height === canvas.height) return;
-    canvas = { width, height };
-    if (layout && (layout.edges.length === 0 || model?.packUnlinked)) layoutFor(model!);
+    const now = measured?.isConnected ? view.measure() : null;
+    if (!now || now.width === canvas.width && now.height === canvas.height && now.room === canvas.room) return;
+    canvas = now;
+    if (model) layoutFor(model);
     reconcile();
     if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout! });
   };
@@ -133,30 +122,24 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     if (measured === viewport) return;
     observer?.disconnect();
     measured = viewport;
-    observer?.observe(viewport);
+    for (const node of [viewport, ...viewport.closest('.ap-map')?.querySelectorAll('.ap-map-room,.ap-map-under') ?? []]) observer?.observe(node);
     measure();
   };
-  /** The layout of a model's cards; a graph without arrows packs to the measured width. Null when it cannot be laid out. */
+  /** The layout of a model's cards in this canvas. Null when it cannot be laid out. */
   const layoutFor = (next: SuppliedMapModel) => {
-    const items = next.cards.map(card => ({ id: card.id, kind: 'task' as const, status: STATUS[card.mark], parentId: null, dependencies: card.requires }));
-    const width = Math.max(canvas.width - PAD * 2, CARD_METRICS.width);
-    const linked = new Set(items.flatMap(i => i.dependencies.length ? [i.id, ...i.dependencies] : []));
-    const apart = !!next.packUnlinked && linked.size > 0 && linked.size < items.length;
-    const key = JSON.stringify([items.map(i => [i.id, i.dependencies]), linked.size && !apart ? 0 : width]);
-    if (key === layoutKey && layout) return layout;
-    try {
-      layout = geometry.compute(apart ? items.filter(i => linked.has(i.id)) : items, CARD_METRICS, width, suppliedGraphItems);
-      if (apart) layout = packBelow(layout, items.filter(i => !linked.has(i.id)).map(i => i.id), width);
-      layoutKey = key;
-    } catch { layout = null; layoutKey = ''; }
-    return layout;
+    const key = JSON.stringify(next.cards.map(card => [card.id, card.requires]));
+    if (key !== layoutKey || !base) {
+      const items = next.cards.map(card => ({ id: card.id, kind: 'task' as const, status: STATUS[card.mark], parentId: null, dependencies: card.requires }));
+      try { base = geometry.compute(items, CARD_METRICS, BASE_WIDTH, suppliedGraphItems); layoutKey = key; } catch { base = null; layoutKey = ''; }
+    }
+    return layout = base && arrangement.arrange(base, { ...mapRoom(canvas, coarse()), cards: next.cards.some(card => card.after || card.wraps) ? LINED : PLAIN });
   };
   // A card focused when the reading was asked for again: it gets focus back once the reply is drawn, unless focus moved on.
   let refocus: string | null = null;
   const detach = () => { observer?.disconnect(); measured = null; host = null; painted = null; };
   const forget = () => {
-    view.clearAnnouncements(); view.clearHelp(); geometry.clear(); interaction.reset();
-    model = null; layout = null; layoutKey = ''; canvas = { width: 0, height: 0 }; refocus = null;
+    view.clearAnnouncements(); view.clearHelp(); geometry.clear(); arrangement.clear(); interaction.reset();
+    model = null; base = layout = null; layoutKey = ''; canvas = UNMEASURED; refocus = null;
     detach();
   };
   return {
