@@ -489,6 +489,9 @@ try {
   await click('page', '[data-testid="insights-previous"] button');
   await wait('page', `d.querySelectorAll('.ap-insights-table tbody th button').length===6`, 'previous page restored');
   check('board:insights-first-page-focus', await onControl('insights-next'));
+  await click('page', '[data-testid="insights-back"] button');
+  await wait('page', `!d.querySelector('[data-testid="insights-page"]') && d.querySelector('.ap-plan-list')`, 'back at the plans');
+  check('board:insights-back-focus', await onControl('plans-trigger'));
   const all = await requests();
   check('requests:reads-only-first-page-opt-in-status-never', all.every((q) => q.method === 'GET' || q.path.startsWith('/v1/subagent-runs')) && all.filter((q) => q.durations !== null).every((q) => q.path === '/v1/plan' && !q.cursor && q.frame !== 'status'));
   check('no-console-errors', c.errors.length === 0, c.errors);
