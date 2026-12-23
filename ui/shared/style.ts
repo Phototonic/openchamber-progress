@@ -1071,8 +1071,12 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-detail:has(.ap-document-view){display:flex;flex-direction:column;align-self:stretch;min-height:0;gap:6px}
 .ap-detail:has(.ap-document-view)>:not(.ap-document-view){flex-shrink:0}
 .ap:has(.ap-document-view)>:not(.ap-board,.ap-document-view){flex-shrink:0}
-.ap-surface-panel{display:flex;flex-direction:column;gap:14px}
-.ap-surface-panel>.ap-h{text-transform:none;letter-spacing:0;font-size:15px}
+/* Back and the panel's name share a line; the name is the main heading of what is open. */
+.ap-surface-panel{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px 6px}
+.ap-surface-panel>.ap-h{margin:0;text-transform:none;letter-spacing:0;font-size:16px;color:var(--oc-fg)}
+.ap-surface-panel>.ap-h~*{grid-column:1/-1;min-width:0}
+/* Above such a panel the plan's title only says where one is. */
+:is(.ap-plan-head,.ap-rail-chooser)[data-context] :is(.ap-plan-title,.ap-plan-picker .oc-sdk-trigger){color:var(--oc-muted);font-weight:500}
 .ap-surface-view-switch{display:flex;flex-wrap:wrap;gap:2px;align-items:center;width:fit-content;max-width:100%;padding:2px;border-radius:var(--oc-radius,9px);background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .ap-detail>.ap-surface-view-switch{margin-block-end:6px}
 .ap-surface-view-switch button:focus-visible,.ap-more .ap-actions-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}

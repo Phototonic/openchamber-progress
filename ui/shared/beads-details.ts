@@ -26,8 +26,8 @@ const linkNote = (link: { role: BeadsLink['role']; children: BeadsLink['children
   return link.role === 'conditional' ? bsay(conditional, locale) : link.role === 'waits-for' ? bsay(link.children === 'any' ? any : all, locale) : null;
 };
 
-/** `jump` leads to another issue of this epic's reading. */
-export function issueDetails(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage, jump: (id: string) => void): HTMLElement {
+/** `jump` leads to another issue of this epic's reading; `draft` is what a ready issue offers. */
+export function issueDetails(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage, jump: (id: string) => void, draft: HTMLElement | null = null): HTMLElement {
   const box = testid(el('div', 'ap-bd-details'), 'beads-details');
   const reachable = (id: string) => tree.nodes.some(at => at.id === id);
   const section = (key: BeadsKey, lines: readonly Line[], id: string, more = 0) => {
@@ -55,6 +55,8 @@ export function issueDetails(node: BeadsNode, tree: BeadsTree, locale: Interface
   };
   const why = unknownText(node, tree, locale);
   if (why) box.append(testid(el('p', 'ap-bd-why', why), 'beads-why'));
+
+  if (draft) box.append(draft);
 
   const state = node.readiness, waits = state?.state === 'waiting' ? state.waits : [];
   const plain = (id: string, notes: (string | null)[] = []): Line => ({ id, text: nameOf(tree, id), notes });

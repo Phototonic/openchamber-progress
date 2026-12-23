@@ -6,10 +6,12 @@
 import { beadsEnabled, beadsIssueKey, beadsStoreKey, type BeadsGraphReply, type BeadsReason, type BeadsRootsReply, type BeadsStore, type BeadsStoreId } from '../../shared/beads.ts';
 import { BeadsKeys, beadsTree, nodeName, type BeadsTree } from './beads.ts';
 import { bsay, failureText, problemsOf } from './beads-copy.ts';
+import { issueDrafts } from './beads-draft.ts';
 import { epicsView, EPICS_VIEW_CSS } from './beads-epics-view.ts';
 import { listView, LIST_VIEW_CSS } from './beads-list-view.ts';
 import { mapView, BEADS_MAP_CSS } from './beads-map-view.ts';
 import { DETAILS_CSS } from './beads-details.ts';
+import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
 import { listedFolder, type Placement, type WorkspaceEntry } from './openspec-shell.ts';
@@ -52,7 +54,7 @@ export interface EpicReading {
   /** The one selected issue, the same in Map and List. */
   readonly selected: string | null;
 }
-export interface BeadsCalls {
+export interface BeadsCalls extends DraftCalls {
   back(): void;
   /** Back to the list of epics from an open one. */
   epics(): void;
@@ -88,10 +90,6 @@ export interface BeadsViewModule {
 
 export const BEADS_CSS = `
 .ap-beads{display:flex;flex-direction:column;gap:12px;min-width:0}
-/* Back and the heading share a line: an epic's own heading follows. */
-.ap-surface-panel[data-beads]{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:6px}
-.ap-surface-panel[data-beads]>.ap-beads{grid-column:1/-1;margin-top:4px}
-.ap-surface-panel[data-beads]>.ap-h{margin:0}
 .ap-board.ap-beads-board>.ap-plan-list.ap-beads-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 .ap-board.ap-beads-board .ap-beads-empty{min-height:8rem}
 .ap-beads .ap-surface-view-switch{width:100%}
@@ -105,6 +103,8 @@ export interface BeadsHooks {
   context(): { account: string | null; session: string | null; directory: string | null; workspace: readonly WorkspaceEntry[] | null };
   changed(): void;
   announce(text: string): void;
+  /** Host compose in append mode. */
+  compose(text: string): Promise<void>;
   language(): InterfaceLanguage;
   wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
@@ -197,7 +197,7 @@ export class BeadsReading {
   private drop(): void {
     this.gate.retire();
     this.roots = unread(); this.finished = null; this.epic = null; this.replaced = false; this.focus = null;
-    for (const module of [listView, mapView]) module.retire?.();
+    for (const module of [listView, mapView, issueDrafts]) module.retire?.();
   }
 
   /** The folder the board starts on: the one the host lists that is this directory, else the first it lists. */
@@ -242,7 +242,7 @@ export class BeadsReading {
   private closeEpic(): void {
     if (this.epic) this.gate.begin(this.epic.key); // its reply, if one is on its way, is late now
     this.epic = null;
-    for (const module of [listView, mapView]) module.retire?.();
+    for (const module of [listView, mapView, issueDrafts]) module.retire?.();
   }
 
   // -- reads ------------------------------------------------------------------------------------
@@ -403,6 +403,7 @@ export class BeadsReading {
       },
       epic: epic && { ...epic, view: this.view },
       calls: {
+        announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
         back: () => { this.close(); this.onBack?.(); },
         epics: () => this.showEpics(), refresh: () => this.refresh(), refreshList: () => this.refreshList(),
         choose: (id, name) => this.choose(id, name),

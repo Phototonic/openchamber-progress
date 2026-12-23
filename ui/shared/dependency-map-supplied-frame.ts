@@ -76,9 +76,10 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   // A repaint in place replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
   const repaint = (node: HTMLElement, input: SuppliedMapInput) => {
     const active = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
-    const task = active?.dataset.task, id = active?.dataset.testid;
+    // A kit button has its test id on the element around it.
+    const task = active?.dataset.task, named = active?.closest<HTMLElement>('[data-testid]'), id = named?.dataset.testid;
     view.renderSupplied(node, input);
-    const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]`) : null;
+    const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id && (named === active || active?.localName === 'button') ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]${named === active ? '' : ' button'}`) : null;
     again?.focus({ preventScroll: true });
   };
   // Inert while this map is not on screen (another view, a plan's map): the view's document listeners

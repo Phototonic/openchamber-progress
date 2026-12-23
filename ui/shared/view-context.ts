@@ -119,7 +119,7 @@ export interface ViewContext<U> {
   handoff: (h: Handoff) => void;
   summary: (plan: PlanView) => SummaryView | null;
   /** Rail only: starts a new session with this plan's handoff as an unsent draft; null when it cannot be offered. */
-  continueSession?: (plan: PlanView) => { busy: boolean; run: () => void } | null;
+  continueSession?: (plan: PlanView) => { disabled: boolean; run: () => void } | null;
   /** Full-page History digest of this plan in the current read; null elsewhere (rail, status). */
   digest: (plan: PlanView) => DigestPanel | null;
   /** Rail/Work Status only. Claim during paint with the whole admitted session list. */

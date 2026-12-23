@@ -1035,6 +1035,7 @@ try {
       await exists(hook('reading-switch'));
       assert.equal(await guest<boolean>(`return ${pressed('plan')}`), true);
       await fits('plan');
+      const place = () => guest<number[]>(`const r=${by(hook('reading-switch'))}.getBoundingClientRect();return [r.right,r.top].map(Math.round)`), before = await place();
       await shot(`${label}-plan`);
 
       await click(segment('openspec'));
@@ -1047,6 +1048,9 @@ try {
       if (placement === 'board') await wait(stageReady, 'the list beside it was read');
       else await exists(hook('openspec-chooser'));
       await fits('change');
+      // One reading at a time: the plan's state, count and bar are gone, and on the rail the switch has not moved.
+      for (const id of ['state-word', 'plan-progress']) assert.equal(await present(hook(id)), false, `${phase}: ${id} does not stand over the change`);
+      if (placement === 'rail') assert.deepEqual(await place(), before, `${phase}: the switch stays where it was pressed`);
       await shot(`${label}-change`);
 
       await click(segment('plan'));
@@ -1054,6 +1058,7 @@ try {
       assert.equal(await text(hook('plan-title')) !== null, true);
       assert.equal(await guest<string>(`return ${by(hook('plan-title'))}.textContent`), 'Trim plan', `${phase}: the same plan`);
       await wait(`${pressed('plan')}&&${focused('plan')}`, 'the plan is back, with focus on the switch');
+      assert.equal(await present(hook('state-word')), true, `${phase}: and says its state`);
       checks.push(`${phase}: to the plan's change and back`);
     }
 

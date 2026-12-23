@@ -24,6 +24,8 @@ import { planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
 export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec' | 'beads';
 /** The panels that hold a reading of their own beside the plan. */
 const READINGS: readonly SurfacePanel[] = ['openspec', 'beads'];
+/** Every panel but Sessions, which is the plan's own, has a subject of its own: the plan is then only its place (docs/ui/plan-header.md). */
+const ownSubject = (panel: SurfacePanel | null) => panel !== null && panel !== 'sessions';
 const MORE_TRIGGER = 'more-trigger';
 const SUMMARY_DIALOG = 'summary';
 
@@ -116,6 +118,8 @@ export class ProgressShell {
     this.review = null; this.newHistory = false; if (!keepPanel) this.focus = null; this.previousView = 'list'; this.go = null;
   }
   get activePanel() { return this.panel; }
+  /** Whether a closed plan's Archive and Delete stand under the open panel: not under another subject, unless one of them asks. */
+  ownsPlanActions<U>(vc: ViewContext<U>) { return !ownSubject(this.panel) || !!vc.cleanup.target || vc.cleanup.pending; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
   panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
     const key = this.key, from = this.board ? 'settings' : 'more';
@@ -194,14 +198,15 @@ export class ProgressShell {
   }
   /**
    * The way to the OpenSpec change this plan follows, and back (docs/ui/openspec.md From a plan), or null. The rail also offers it for
-   * a plan that follows none, where More offers OpenSpec changes: it then opens the list. The rail's plan header stays while the
-   * panel is open, so there it is the same control; on the board the change's own header paints the way back. Focus stays on it.
+   * a plan that follows none, where More offers OpenSpec changes: it then opens the list. On the rail it stays while the panel is
+   * open, so there it is the same control; on the board the change's own header paints the way back. Focus stays on it. While
+   * another panel is open it shows neither, and Plan leads back.
    */
   private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
     const reading = vc.openspec, rail = !!options.railActions;
     if (!reading?.available || vc.planningTools?.choice('openspec').value === 'hide') return null;
-    const change = reading.changeOf(plan.document.path), shown = rail && this.panel === 'openspec';
-    if (!change && !shown && !(rail && this.toolRows.offered(vc, 'openspec', !!this.menu?.isOpen()))) return null;
+    const change = reading.changeOf(plan.document.path), shown = rail && this.panel === 'openspec' ? 'openspec' : ownSubject(this.panel) ? null : 'plan';
+    if (!change && shown !== 'openspec' && !(rail && this.toolRows.offered(vc, 'openspec', !!this.menu?.isOpen()))) return null;
     const show = () => {
       vc.overlay.close(SUMMARY_DIALOG, false);
       if (!rail) return;
@@ -209,12 +214,12 @@ export class ProgressShell {
       this.setPanel('openspec');
     };
     return readingSwitch({
-      shown: shown ? 'openspec' : 'plan', change: change?.name ?? null, busy: reading.seekingFor(plan.key),
-      plan: () => { if (this.key !== key || !shown) return; this.setPanel(null); vc.setUi({}); },
+      shown, change: change?.name ?? null, busy: reading.seekingFor(plan.key),
+      plan: () => { if (this.key !== key || shown === 'plan') return; this.setPanel(null); vc.setUi({}); },
       openspec: () => {
         if (this.key !== key) return;
         if (change) reading.openPlanChange(plan.key, change, () => this.key === key, show);
-        else if (!shown) { reading.show(vc.directory); show(); vc.setUi({}); }
+        else if (shown !== 'openspec') { reading.show(vc.directory); show(); vc.setUi({}); }
       },
     }, resolveLanguage('auto', vc.env.locale));
   }
@@ -305,7 +310,7 @@ export class ProgressShell {
     if (this.panel === 'openspec' && (!openspec || !openspec.checked)) this.setPanel(null);
     const beads = options.railActions && vc.beads?.available ? vc.beads : null;
     if (this.panel === 'beads' && (!beads || !beads.checked)) this.setPanel(null);
-    // With a change or an epic open the plan's own rows, its summary dialog and its cancellation are absent; the plan header stays.
+    // With a change or an epic open the plan's own rows, its summary dialog and its cancellation are absent; the plan's title and More stay.
     const planRows = !!plan && !openspec?.changeOpen && !beads?.epicOpen;
     const detail = plan ? vc.detail(plan) : null;
     const cancellation = planRows ? vc.cancelPlan(plan) : null;
@@ -321,7 +326,7 @@ export class ProgressShell {
         add('summary-handoff', t.handoffNote, () => this.openSummary(vc, plan, summary, 'handoff', key));
       }
       const next = rail ? vc.continueSession?.(plan) : null;
-      if (next) add('continue-session', t.continueSession, next.run, { disabled: next.busy, description: t.continueAbout });
+      if (next) add('continue-session', t.continueSession, next.run, { disabled: next.disabled, description: t.continueAbout });
       const offer = ready ? completionOffer(vc.env, vc.reading, ready, dependencyTasksOf(plan, ready)) : NO_OFFER;
       if (offer.state !== 'none') add('preview-completions', t.previewCompletions, () => this.previewCompletions(vc, plan, offer, key));
       const count = participants(plan, ready).length;
@@ -359,7 +364,16 @@ export class ProgressShell {
       menu.setOptions(menuOptions);
       menu.mount(options.railActions ?? holder);
     }
-    if (plan) {
+    const context = ownSubject(this.panel);
+    if (plan && context) {
+      const change = this.readingSwitch(vc, plan, options, key);
+      // The switch keeps the place it has at the end of the plan's state line.
+      const lead = change ? el('div', 'ap-plan-status-line') : null;
+      if (change) lead!.append(change);
+      const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null, context });
+      head.dataset.testid = 'surface-header';
+      if (head.childElementCount) root.append(head);
+    } else if (plan) {
       const language = resolveLanguage('auto', vc.env.locale);
       const s = summarize(plan, ready);
       // The report's state for this plan only (docs/ui/plan-header.md Plan status word): never the session or
@@ -406,9 +420,10 @@ export class ProgressShell {
       const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
       const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
       if (progress.childElementCount) root.append(progress);
-      const dialog = this.summaryDialog(vc, summary, t);
-      if (dialog) root.append(dialog);
     }
+    // With a panel open none is painted, and the one still held is retired here.
+    const dialog = plan && this.summaryDialog(vc, summary, t);
+    if (dialog) root.append(dialog);
     const confirmation = cancellation?.confirmation;
     if (confirmation) {
       const copy = cancelCopy(vc.env.locale);

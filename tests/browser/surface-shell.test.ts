@@ -399,19 +399,19 @@ test('board More holds plan actions only, and the Settings gear stays separate',
 test('rail More offers Continue in new session after Handoff note, and the board never does', () => {
   const f = fixture(), pressed: string[] = [];
   f.vc.summary = () => summaryOf([]);
-  let busy = false;
-  f.vc.continueSession = (plan: any) => ({ busy, run: () => { pressed.push(plan.id); } });
+  let disabled = false;
+  f.vc.continueSession = (plan: any) => ({ disabled, run: () => { pressed.push(plan.id); } });
   railPaint(f, f.plan);
   assert.deepEqual(ids(moreOf(f)).slice(0, 4), ['summary-progress', 'summary-handoff', 'continue-session', 'sessions']);
   const row = moreOf(f).items[2];
   assert.equal(row.label, 'Continue in new session'); assert.match(row.description, /Nothing is sent/);
   moreOf(f).onSelect('continue-session');
   assert.deepEqual(pressed, [f.plan.id]);
-  busy = true; railPaint(f, f.plan);
+  disabled = true; railPaint(f, f.plan);
   assert.equal(moreOf(f).items[2].disabled, true);
   f.vc.continueSession = () => null; railPaint(f, f.plan);
   assert.equal(ids(moreOf(f)).includes('continue-session'), false);
-  f.vc.continueSession = () => ({ busy: false, run() {} }); boardPaint(f, f.plan);
+  f.vc.continueSession = () => ({ disabled: false, run() {} }); boardPaint(f, f.plan);
   assert.equal(ids(moreOf(f)).includes('continue-session'), false);
 });
 test('Sessions carries its participant count as a trailing value, not in its label', () => {

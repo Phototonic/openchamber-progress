@@ -17,7 +17,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 ### Entry and leaving
 
-- **Rail.** The entry opens a temporary panel. **Back** and Escape return focus to **More**. The plan header stays. While a change is open, the plan's rows in More, its summary dialog and Finish as cancelled are absent. Choosing the entry again returns to the stage board.
+- **Rail.** The entry opens a temporary panel. **Back** and Escape return focus to **More**. Of the plan only its [title, More and the switch](plan-header.md#header-line) stay, so its progress is not read as the change's. While a change is open, the plan's rows in More, its summary dialog and Finish as cancelled are absent. Choosing the entry again returns to the stage board.
 - **Board.** The entry is the last row of the Plans menu. The stage board replaces the plan list and its menu; **Back to plans** returns both with search, filters and selection untouched. Focus goes to the menu, or to the list's heading if the menu went with its last entry. Changing Current/Archived, the filters, the submitted search or the Insights page closes the reading. Selecting another plan does not.
 
 ### Retiring a reading
@@ -43,7 +43,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - A plan follows a change when its recorded document lies in `openspec/changes/<name>/`, or in the archive, of a folder the host lists. Only the path's text is compared (`recordedTarget`, the rule the evidence read uses). The plan's title, tasks and session prove nothing.
 - Pressing **OpenSpec** first asks for the change by its name. What is shown stays until the change is found, and the button is marked busy. A change that was archived since is found too: the entry the path names, else the active change, else the one archived last. A change that is gone, or could not be read, is said once and moves nothing. Another plan, session or account, or opening OpenSpec by hand, drops the request.
 - The change is read before the list beside it, because the service reads one thing of a root at a time.
-- **Rail.** The plan header stays above the panel, so the switch is one control. It is also there for a plan that follows no change, wherever More offers OpenSpec changes, and then opens the list. The panel reads the folder the change lies in, which need not be the session's.
+- **Rail.** The switch stays above the panel in the same place, so it is one control. While Beads issues, Setup or Troubleshooting is open neither side is pressed and **Plan** leads back too. It is also there for a plan that follows no change, wherever More offers OpenSpec changes, and then opens the list. The panel reads the folder the change lies in, which need not be the session's.
 - **Board.** Only a plan that follows a change has it. The change's header paints it in the same place, and only while that change is the one the plan opened. **Plan** returns with search, filters and selection untouched.
 - Focus stays on the switch both ways. **Hide** in [Planning tools](shared.md#planning-tools) removes it.
 
@@ -60,7 +60,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - **Empty and failed** are different: no OpenSpec folder, an empty folder, and **OpenSpec changes could not be read.** with **Try again**.
 - **Returned to the board.** A change read refused as a conflict, not found, invalid or unsupported returns to the stage board. A conflict says the change moved and the new list replaces the old one. Any other failure is said in place and removes nothing.
 
-![The OpenSpec changes panel on the rail in dark theme: Back, the heading, the scope line Worktree Studio site, Explore and Propose, the route line Read by openspec 2.3.0 with just now and Refresh, then the Planning, In progress and Complete groups, one change each with its artifact and task counts, and the closed Archived fold (synthetic example)](../images/openspec-stage-board-rail.png)
+![The OpenSpec changes panel on the rail in dark theme: Back, the heading, the scope line Project folder Studio site, Explore and Propose, the route line Read by openspec 2.3.0 with just now and Refresh, then the Planning, In progress and Complete groups, one change each with its artifact and task counts, and the closed Archived fold (synthetic example)](../images/openspec-stage-board-rail.png)
 
 ## Change header
 
@@ -91,7 +91,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 ## Workflow drafts
 
-- **Explore** and **Propose** are on the stage board; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. This is the only call that changes anything outside the interface. Nothing is sent, started, run or written. The person sends the draft.
+- **Explore** and **Propose** are on the stage board; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. This and the [draft of a Beads issue](beads.md#draft-prompt) are the only calls of the two readings that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft. The row of buttons and the outcomes are in `compose-draft.ts`, which both use.
 - There is one template per action and language. It names the upstream skill and, for Apply and Archive, the change and the registered repository's ID. No file content, task text, path or count enters a draft.
 - **Apply** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
 - If an apply list was cut to fit, Archive stays, Apply is withheld and the header says that not all prerequisites are shown.

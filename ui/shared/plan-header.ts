@@ -117,9 +117,13 @@ export interface PlanAction { id: string; label: string; run: () => void; disabl
  * beside a chooser (which shows the title) and the visible title text with a single plan; the
  * header holds the headline line and the meta line. Either way the plan's literal title stays the
  * `plan-title` heading, the focus target of a recovered read. Source warnings stay visible.
+ *
+ * `context`: a panel with a subject of its own is open under it. Only the title, the actions and `lead` are left, so the plan's
+ * state and count do not stand over another reading's.
  */
-export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null; titleSlot?: HTMLElement | null } = {}) {
+export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' = 'h2', o: { picker?: HTMLElement | null; actions?: HTMLElement | null; info?: HTMLElement | null; lead?: HTMLElement | null; titleSlot?: HTMLElement | null; context?: boolean } = {}) {
   const head = el('header', 'ap-plan-head');
+  if (o.context) (o.titleSlot ?? head).dataset.context = '';
   // Owning heading of a recovered read (docs/ui/shared.md Repainting): a focus target, never a Tab stop.
   const title = testid(el(headingLevel, 'ap-plan-title', plan.title), 'plan-title');
   title.tabIndex = -1;
@@ -139,11 +143,12 @@ export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' =
     if (o.picker) lead.append(o.picker);
     top.append(lead);
     if (o.lead) top.append(o.lead);
-    else if (plan.lifecycle !== 'active') top.append(lifecycleBadge(plan, env.locale));
+    else if (plan.lifecycle !== 'active' && !o.context) top.append(lifecycleBadge(plan, env.locale));
     if (o.info) top.append(o.info);
     if (o.actions) top.append(o.actions);
     head.append(top);
   }
+  if (o.context) return head;
   const meta = el('div', 'ap-meta');
   meta.append(el('span', '', planLocation(plan, env.live, env.boundSource, env.locale)), age(plan.reportedAt, env, say('Updated ', env.locale)));
   if (env.boundSource !== null && plan.sourceId !== env.boundSource) meta.append(testid(warningBadge(say('From another OpenCode setup', env.locale), 'info'), 'other-source'));
@@ -215,9 +220,9 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
 /**
  * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
  * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own
- * name, or null where the plan follows none and the second button opens the list.
+ * name, or null where the plan follows none and the second button opens the list. `shown` is null while something else is open.
  */
-export function readingSwitch(o: { shown: 'plan' | 'openspec'; change: string | null; busy?: boolean; plan(): void; openspec(): void }, language: InterfaceLanguage) {
+export function readingSwitch(o: { shown: 'plan' | 'openspec' | null; change: string | null; busy?: boolean; plan(): void; openspec(): void }, language: InterfaceLanguage) {
   const t = READING_SWITCH[language];
   const box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), 'reading-switch');
   box.setAttribute('role', 'group'); box.setAttribute('aria-label', t.label);
