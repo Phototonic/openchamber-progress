@@ -269,6 +269,10 @@ try {
   const fade = (id: string) => guest(`return w.getComputedStyle(d.querySelector('[data-testid="map-inspector"][data-selected="${id}"]'),'::after').content`);
   const withAnswer = await fade('review'); await select('draft');
   check('details:fade-where-they-go-on', withAnswer === 'none' && await fade('draft') === '""', withAnswer);
+  // A box beside its request leaves that text an edge of its own: the fade is there, behind the box.
+  await resize(620, 900); await select('review');
+  const beside = await guest(`const i=d.querySelector('[data-testid="map-inspector"]'),b=i.querySelector('.ap-map-ask>.ap-reply'),f=i.querySelector('.ap-map-ask>.ap-map-facts'),a=w.getComputedStyle(i,'::after');return {beside:b.getBoundingClientRect().left>=f.getBoundingClientRect().right,fade:a.content,under:Number(a.zIndex)<Number(w.getComputedStyle(b).zIndex)}`);
+  check('details:fade-behind-an-answer-box-beside-the-request', beside.beside && beside.fade === '""' && beside.under, beside);
   // In a low frame the answer box of a chosen card is brought into the page.
   await resize(306, 600); await select('draft'); await guest('w.scrollTo(0,0)'); await settle();
   await activate('map-focus-current');
