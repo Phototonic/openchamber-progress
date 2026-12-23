@@ -56,6 +56,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     region.dataset.tasks = String(layout?.order.length ?? 0); region.dataset.edges = String(layout?.edges.length ?? 0);
     if (b) region.dataset.interactive = '';
     if (v.coarse) region.dataset.pointer = 'coarse';
+    if (v.awaits) region.dataset.awaits = '';
 
     const listButton = (parent: Element) => button(parent, 'map-list', c.viewList, () => v.onList(v.selected), 'outline');
     const retryButton = (parent: Element) => recovers(button(parent, 'map-retry', c.retry, v.onRetry, 'outline'), MAP_RECOVERY);

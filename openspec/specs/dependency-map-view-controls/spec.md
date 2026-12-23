@@ -97,6 +97,11 @@ The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels o
 - **WHEN** a card is selected in a narrow frame
 - **THEN** its details stand in the strip's place, and closing them brings the strip back
 
+#### Scenario: The first timeline
+- **WHEN** a plan has had one report, its map is open and untouched, and the next report brings a timeline in place of the low row
+- **THEN** the cards keep their arrangement, size and place while the canvas gives up the height
+- **AND** where the same report also adds a line above the map, the plan moves up or gets smaller only as far as it must to stay whole
+
 #### Scenario: A long request
 - **WHEN** the reader selects a task that waits for them and whose request is longer than the details are high
 - **THEN** the answer box is whole and in view at once, with the beginning of the request over or beside it, and scrolling the details shows the request to its end

@@ -83,7 +83,9 @@ export const MAP_ZOOM = Object.freeze({ min: 0.0001, max: 2, threshold: 0.7, rea
  * text is too small to read at arm's length.
  */
 export const MAP_TOUCH = Object.freeze({ slop: 10, pinchMin: 0.1, readable: 1 });
-export interface MapViewport { width: number; height: number }
+/** `foot`: how much of the height below stays free of a framed plan, because something will soon take it. */
+export interface MapViewport { width: number; height: number; foot?: number }
+const aboveFoot = ({ width, height, foot = 0 }: MapViewport): MapViewport => ({ width, height: height - foot });
 export interface MapPoint { x: number; y: number }
 export interface MapInteractionInput {
   /** Use mapReadingKey(claim), including authority/scope/cleanup; never just a plan ID. */
@@ -336,7 +338,7 @@ export function mapFade(t: Readonly<Transform>, content: MapExtent, frame: { wid
 }
 
 /** A card that is whole and this far inside the canvas is in view; one that is brought into view goes this far in, clear of the fade. */
-const IN_VIEW = 8, BROUGHT_IN = 44;
+const IN_VIEW = 8, BROUGHT_IN = 44, LIFT_INSET = 12;
 /**
  * The shift, without zooming, that brings these cards into view, or null when they are. The first is the one that matters: the
  * others come along as far as they fit beside it. An axis on which they are in view already stays as it is.
@@ -461,7 +463,9 @@ export class DependencyMapInteraction {
     } else if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
       && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
       // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
-      if (this.framed.by === 'fit') this.fit(); else this.current();
+      const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && next.viewport.height < previous.viewport.height ? this.lifted(aboveFoot(next.viewport).height) : null;
+      if (calm) { const { framed } = this; this.viewport(calm); this.framed = framed; }
+      else if (this.framed.by === 'fit') this.fit(); else this.current();
       const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
       if (slot) { this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
     } else if (changed) {
@@ -496,7 +500,7 @@ export class DependencyMapInteraction {
   }
   /**
    * The same plan in a canvas of another size: framing and selection follow as they do on a paint. False: nothing is shown to resize.
-   * `held`: the selected task's details came or went under the canvas. The cards stay where they are, and the selected one in view.
+   * `held`: the selected task's details, or the timeline of a plan that had none, came or went under the canvas. The cards stay where they are, and the selected one in view.
    */
   resize(viewport: MapViewport, held = false): boolean {
     if (!this.input || !this.state.active || this.input.viewport.width <= 0 || viewport.width <= 0 || viewport.height <= 0) return false;
@@ -556,6 +560,12 @@ export class DependencyMapInteraction {
       this.select(p.id, this.ownsFocus && p.generation === this.state.generation, true);
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
+  }
+  /** The whole plan in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
+  private lifted(height: number): Transform | null {
+    const { layout } = this.input!, t = this.state.transform, tops = this.visible.map(id => t.y + layout.positions.get(id)!.y * t.zoom);
+    const top = Math.min(...tops), bottom = Math.max(...tops) + layout.metrics.height * t.zoom, up = Math.max(0, bottom + LIFT_INSET - height);
+    return tops.length && top - up >= LIFT_INSET ? { ...t, y: t.y - up } : null;
   }
   private viewport(transform: Transform) {
     const old = this.state.transform;
@@ -624,13 +634,13 @@ export class DependencyMapInteraction {
   }
   private fit() {
     const i = this.input; if (!i) return;
-    this.viewport(fitProjection(i.layout, this.visible, i.viewport, i.framingInset ?? 16, i.framingMax));
+    this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax));
     this.framed = { by: 'fit', whole: true };
   }
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
   private current(): boolean {
     const i = this.input; if (!i) return false;
-    const room = i.viewport;
+    const room = aboveFoot(i.viewport);
     const visible = new Set(this.visible);
     const ordered = (ids: readonly string[]) => i.layout.order.filter(id => ids.includes(id) && visible.has(id));
     const working = i.guidance === false ? [] : ordered(i.working);

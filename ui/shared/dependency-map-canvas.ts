@@ -29,7 +29,10 @@ export const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 
 /** Controls on the canvas: a press on one is never a background press. */
 const MAP_CONTROL = 'button,a,select,input,textarea,summary';
 /** What a narrow frame keeps free under the canvas for the selected card's details: a fifth of a tall frame, and this unless it is short. */
-const MAP_UNDER_NARROW = 190;
+const MAP_UNDER_NARROW = 190, STRIP_BAR = 96;
+/** The height of the row of a timeline that is still to come (as the stylesheet has it), and the least it leaves to the map. */
+const timelineRow = (wide: boolean, frame: number) => Math.round(wide ? Math.max(150, Math.min(226, frame * .28)) : Math.max(150, Math.min(320, frame * .19)));
+const LEAST_ROOM = 180, ROW_GAP = 12;
 /** At most this much of what follows the map on the page is shown with it; the rest is a scroll away. */
 const MAP_TRAILING = 72;
 /**
@@ -60,6 +63,8 @@ export interface MapMeasure {
   width: number; height: number; room: number;
   /** How much of the room a selection's details have now. The plan is not laid out again for them. */
   taken?: number;
+  /** How much of the room the timeline of a plan that has none yet will take. The plan is laid out and framed without it, so that nothing moves when it comes. */
+  foot?: number;
 }
 /** The host's optional pointer hint wins, otherwise use the media query. Presentation only. */
 export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)): boolean {
@@ -142,7 +147,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   // What stands above and below the canvas, kept across root replacement so a repaint starts at the right height.
   let around: { top: number; below: number; bar: number } | null = null, underNarrow = 0, underStrip = 0, bar = 0;
   /** Without a strip that keeps its place: the height of the row before a selection, and how much more the details take. */
-  let underQuiet = 0, taken = 0;
+  let underQuiet = 0, taken = 0, awaited = 0;
   /** The room there was without them, and the frame it was measured in: the plan stays laid out for it. */
   let free: { room: number; width: number; frame: number } | null = null;
   /** A footer bar stands, or may come to stand, under this canvas on the rail. */
@@ -170,9 +175,12 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     if (under) {
       // The strip down to its handle: its lanes begin there.
       const lanes = under.querySelector('.ap-strip-lanes');
-      if (lanes) { if (lanes.getClientRects().length) bar = Math.round(lanes.getBoundingClientRect().top - box.bottom + 6); } else if (strip) bar ||= 96; else bar = 0;
+      if (lanes) { if (lanes.getClientRects().length) bar = Math.round(lanes.getBoundingClientRect().top - box.bottom + 6); } else if (strip) bar ||= STRIP_BAR; else bar = 0;
     }
     if (!details) underQuiet = strip ? 0 : kept + gap;
+    const awaits = 'awaits' in region.dataset, touch = region.dataset.pointer === 'coarse';
+    if (awaits && touch) bar = STRIP_BAR;
+    awaited = awaits && !touch ? Math.max(0, timelineRow(wide, innerHeight) + ROW_GAP - underQuiet) : 0;
     taken = !details ? 0 : strip ? asked : Math.max(0, kept + gap - underQuiet);
     let end = box.bottom, pad = 0;
     for (let at: HTMLElement = node; at !== surface && at.parentElement; at = at.parentElement) {
@@ -197,7 +205,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const now = { room: v.querySelector<HTMLElement>(':scope>.ap-map-room')?.offsetHeight ?? v.clientHeight, width: v.clientWidth, frame: innerHeight };
     if (!taken) free = now;
     const room = !taken ? now.room : free?.width === now.width && free.frame === now.frame ? free.room : now.room + taken;
-    return { width: v.clientWidth, height: v.clientHeight, room, taken };
+    const foot = Math.min(awaited, Math.max(0, room - LEAST_ROOM));
+    return { width: v.clientWidth, height: v.clientHeight, room: room - foot, taken, foot: Math.max(0, foot - taken) };
   }
   let listening: Document | null = null;
   // Each painted card's name without the selection-relative Upstream/Downstream phrase.

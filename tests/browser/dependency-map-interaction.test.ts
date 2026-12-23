@@ -402,6 +402,23 @@ test('a view the reader has not moved stays framed as the frame or the plan chan
   update({ items, layout, viewport: { width: 1000, height: 700 } });
   assert.deepEqual(c.value.transform, { ...moved, x: moved.x - 100 }, 'a panned view keeps its centre');
 });
+test('a plan without a timeline is framed above the room of the one to come, and stays when it comes', () => {
+  const { c, input } = setup(900), size = (height: number, foot = 0) => ({ width: 1200, height, foot });
+  c.reconcile({ ...input, viewport: size(700, 200) });
+  c.dispatch({ type: 'fit' });
+  const first = c.value.transform;
+  assert.deepEqual(first, fitProjection(input.layout, c.visible, size(500)), 'framed as if the timeline were there');
+  assert.equal(c.resize(size(500), true), true);
+  assert.deepEqual(c.value.transform, first);
+  // Another line over the map takes a little more: no zoom, and up only as far as the lowest card must go.
+  const bottom = (t = c.value.transform) => Math.max(...c.visible.map(id => t.y + (input.layout.positions.get(id)!.y + metrics.height) * t.zoom));
+  const spare = 500 - bottom();
+  c.resize(size(500 - Math.floor(spare / 2)));
+  assert.equal(c.value.transform.zoom, first.zoom);
+  assert.ok(c.value.transform.y <= first.y && bottom() <= 500 - Math.floor(spare / 2));
+  c.resize(size(200));
+  assert.deepEqual(c.value.transform, fitProjection(input.layout, c.visible, size(200)), 'too high for that: framed again');
+});
 test('a gap wider than the view can be crossed both ways', () => {
   const layout = new DependencyMapLayout().compute(graphItems([task('A'), task('B')]), { width: 100, height: 100, columnGap: 900, rowGap: 25 }, 2000);
   const viewport = { width: 300, height: 200 }, { c, update } = setup();

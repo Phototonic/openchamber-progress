@@ -82,14 +82,15 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     const mapHost = testid(el('div', 'ap-map-host'), 'map-host');
     host.append(mapHost);
     const bound = vc.read?.binding;
+    const timeline = plan.revision > 1 ? planTimeline(vc, plan, null) : null;
     const { strip, moment } = shell.replay.paint({
-      timeline: plan.revision > 1 ? planTimeline(vc, plan, null) : null, plan, detail, locale: env.locale, progress: shell.progress,
+      timeline, plan, detail, locale: env.locale, progress: shell.progress,
       pill: shell.pill, asks: !!bound?.verified && bound.sourceId === plan.sourceId,
       pick: id => { map.revealTask(id); }, show: map.showMoment, say: map.say, camera: map.camera, history: () => change('history'),
     });
     // Without a timeline to draw, the row says what is under way and what can start.
     const row = strip ?? nowNext({ plan, detail, own: !!bound?.verified && bound.sourceId === plan.sourceId, locale: env.locale, pick: id => { map.revealTask(id); } });
-    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip: row, moment, answering: pane.answering?.() ?? null });
+    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip: row, awaits: !strip && plan.lifecycle === 'active' && (plan.revision === 1 || !!timeline?.data), moment, answering: pane.answering?.() ?? null });
     navigation.map(mapHost, painted);
     shell.progress?.line.select(painted.selected); shell.replay.select(painted.selected);
     shell.pickTask = id => { map.revealTask(id); };

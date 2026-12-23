@@ -46,6 +46,7 @@ export interface ReplayCamera {
 export interface DependencyMapViewInput extends MapSnapshot {
   /** Shown under the canvas, beside the selected task's details. */
   strip?: HTMLElement | null;
+  awaits?: boolean;
   /** The canvas alone, to be measured: the cards come with the paint that follows in the same turn. */
   outline?: boolean;
   /** Null or absent: the plan as it is now. */

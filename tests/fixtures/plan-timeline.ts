@@ -52,14 +52,20 @@ export function timelineStory(now = Date.now()) {
   return f;
 }
 
-/** A plan with prerequisites, several workers, a blocker and unfinished work, reported within one hour: what the map winds back through. */
-export function replayStory(now = Date.now()) {
-  const f = timelineFixture(now), builder = f.session('ses-builder'), designer = f.session('ses-designer');
+/** The same plan after its first report. */
+export function replayStart(now = Date.now()) {
+  const f = timelineFixture(now);
   const task = (id: string, title: string, dependencies: string[] = [], status = 'pending') => ({ id, title, kind: 'task', status, dependencies });
   f.report(58, { op: 'start', title: 'Offline notes', items: [
     task('format', 'Pick a storage format', [], 'working'), task('banner', 'Design the offline banner', ['format']), task('save', 'Save notes on the device', ['format']),
     task('queue', 'Queue changes while offline', ['save']), task('show', 'Show the offline banner', ['banner', 'save']), task('conflict', 'Choose which edit wins', ['save']),
     task('help', 'Write the help page', ['show']), task('slow', 'Test on a slow connection', ['queue', 'show']), task('merge', 'Merge two edits', ['queue', 'conflict']), task('release', 'Release', ['help', 'slow', 'merge'])] });
+  return f;
+}
+
+/** A plan with prerequisites, several workers, a blocker and unfinished work, reported within one hour: what the map winds back through. */
+export function replayStory(now = Date.now()) {
+  const f = replayStart(now), builder = f.session('ses-builder'), designer = f.session('ses-designer');
   f.change(49, { id: 'format', status: 'done' }, { id: 'banner', status: 'working' }, { id: 'save', status: 'working' });
   f.report(48, { op: 'link', child: designer.sessionId, assign: ['banner'] }, f.actor, designer);
   f.report(47, { op: 'link', child: builder.sessionId, assign: ['save'] }, f.actor, builder);

@@ -42,6 +42,8 @@ export interface MapFramePaint {
   census: Census;
   /** Drawn under the canvas, with the selected task's details beside it (or in its place, in a narrow frame). */
   strip?: HTMLElement | null;
+  /** There is no timeline yet, and one of the next reports brings it: the plan is laid out for the room that it will leave. */
+  awaits?: boolean;
   /** The plan at an earlier time. `showMoment` changes it without a paint; the next paint says it again. */
   moment?: MapMoment | null;
   /** The task whose answer box is open in Needs you (`rowKey`). */
@@ -107,8 +109,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let measurementFrame = 0;
   const measureCanvas = () => {
     const now = view.measure();
-    if (!now || now.width === measured.width && now.height === measured.height && now.room === measured.room) return;
-    const taller = now.width === measured.width, held = taller && (now.taken ?? 0) !== (measured.taken ?? 0);
+    if (!now || now.width === measured.width && now.height === measured.height && now.room === measured.room && now.foot === measured.foot) return;
+    const taller = now.width === measured.width, held = taller && ((now.taken ?? 0) !== (measured.taken ?? 0) || (now.foot ?? 0) !== (measured.foot ?? 0));
     measured = now;
     // A canvas that only grew or shrank below keeps its cards: the viewport moves in place, without a second paint of the whole plan.
     if (taller && drawn && base && latest && arrangement.arrange(base, mapRoom(now, mapCoarsePointer(latest.device))) === drawn && interaction.resize(now, held)) {
@@ -279,7 +281,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
-            status: vc.reading?.status ?? 'all', viewport: { width: measured.width, height: measured.height }, ...mapFraming(layout, measured.width, coarse),
+            status: vc.reading?.status ?? 'all', viewport: measured, ...mapFraming(layout, measured.width, coarse),
           });
         } finally { painting = false; }
       }
@@ -324,7 +326,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, strip: input.strip,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, strip: input.strip, awaits: input.awaits,
         // A large plan is not drawn twice to open it. A hidden frame draws it when it is shown and has a size.
         outline: !!canvasObserver && !(measured.width > 0) && (layout?.order.length ?? 0) > OUTLINE_FIRST,
         moment: input.moment,
