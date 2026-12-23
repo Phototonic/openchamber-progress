@@ -2106,6 +2106,10 @@ try {
           await wait('panel', `qa.loaded.panel===${seq}&&d.querySelector('${setupAction}')`, 'unconfigured rail offers Setup', 20_000);
           await tabTo('panel', setupAction); await key('Enter');
           await wait('panel', `d.querySelector('[data-testid="surface-panel-setup"] [data-testid="setup-panel"]')`, 'compact Setup panel', 20_000);
+          // The folder field is behind a closed disclosure; the keyboard opens it.
+          const folder = '[data-testid="setup-folder-choice"]';
+          await tabTo('panel', `${folder} summary`); await key('Enter');
+          await wait('panel', `d.querySelector('${folder}').open`, 'folder field open');
           const sw = await walk('rail-360-light-setup');
           const sids = [...new Set(sw.list.map((x: any) => x.testid))];
           inventory['rail-setup-hooks'] = sids;

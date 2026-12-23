@@ -107,7 +107,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
     },
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); if (kind === 'beads') vc.beads?.close(); },
     renderPanel: kind => {
-      if (kind === 'setup') return setupBlock(vc);
+      if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
       if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'beads') return vc.beads?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'troubleshooting') {
@@ -121,10 +121,10 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   });
 }
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
- * Hidden while Setup is already open, so the rail never shows a button that does nothing. */
+ * Not painted while Setup is open: Setup then says it. */
 function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
   const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
-  return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+  return emptyBlock('setup-needed', t.setup, t.connect, true, { label: t.setUp, onClick: open });
 }
 /**
  * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
@@ -421,10 +421,11 @@ startView<Ui>({
     const notice = cleanupNotice(vc); if (notice) root.append(notice);
     if (!read) {
       if (vc.progressAction && failure?.code === 'ACTION_CONTEXT') root.append(testid(el('p', 'ap-note', ACTION_READ_REFUSED[language]), 'session-action-read-refused'));
-      if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
+      // Setup comes before a session: without it there is nothing a session could show.
+      if (!vc.session?.id && (failure || !vc.health || vc.health.ready)) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       else if (vc.health && !vc.health.ready) {
-        root.append(setupNeeded(vc, t));
+        if (shell.activePanel !== 'setup') root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
       // No read, no entries: an open sheet closes rather than staying open unpainted.

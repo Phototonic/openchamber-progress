@@ -244,7 +244,9 @@ export const recoveredNotice = (vc: { env?: Pick<Env, 'locale'> }, locale: Inter
 /** The device-store retry's outcome: saved choices, not progress, came back. */
 export const deviceRecoveredNotice = (vc: { env?: Pick<Env, 'locale'> }) => (_h: HTMLElement, currentLocale: InterfaceLanguage = (vc.env?.locale as InterfaceLanguage | undefined) ?? 'en') =>
   say('Choices on this device are available again', currentLocale);
-export const setupRecovery: Handoff = { heading: root => root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]'),
+/** Setup's one heading: its status, or the step card that takes the screen. */
+export const setupHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="setup-migration-heading"]') ?? root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]');
+export const setupRecovery: Handoff = { heading: setupHeading,
   notice: (_h, locale = 'en') => say('Setup status is available again', locale) };
 /** Where a recovered list read leaves focus, whether Try again or an ordinary refresh brought it back. */
 export const readRecovery: Handoff = { heading: recoveredHeading, notice: recoveredNotice({}) };
@@ -291,7 +293,7 @@ export function emptyBlock(id: string, title: string, body: string, compact = fa
   box.dataset.handoffName = title;
   if (compact) {
     box.append(el('p', '', title), el('p', 'ap-note', body));
-    if (action) button(box, `${id}-action`, action.label, action.onClick, 'ghost');
+    if (action) button(box, `${id}-action`, action.label, action.onClick, id === 'setup-needed' ? 'default' : 'ghost');
   } else {
     mountEmpty(box, { title, body, action });
     // The SDK's centered action carries no hook of its own; give it the one the compact form uses.

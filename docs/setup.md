@@ -22,10 +22,12 @@ service. Declining approval or a host policy refusal is not bypassed. Installati
 approval alone does not authorize selecting existing progress data. Reports are
 explicit, and tool access still depends on host policy.
 
-Open **Agent progress → Setup**. Leave **Progress folder** empty to use the
-recommended private folder shown below the field (`openchamber-progress` inside
-the OpenCode data folder). To choose your own, enter the full (absolute) path to a
-private folder in your account. Review the resolved config/data scope and exact store.
+Open **Agent progress** and choose **Set up**. Setup says what it adds; **Continue**
+shows every step before anything changes. The recommended private folder is
+`openchamber-progress` inside the OpenCode data folder. To choose your own, open
+**Use a different folder** and enter the full (absolute) path to a private folder in
+your account. Review the exact store, and the resolved config/data scope in the
+disclosure. Tick the consent line and choose **Start setup**.
 Explicit acknowledgement and confirmation are required. Config/data roots must
 already exist, be canonical, belong to the current account and pass platform
 checks. They are not inferred from a project, PID, browser or account label.
@@ -90,7 +92,8 @@ complete. Pausing or failing inside a group leaves that group paused or failed,
 not complete. Migration keeps its separate internal sequence with plain labels.
 
 The fresh review shows its purpose, grouped steps and one unchecked consent line:
-the progress service runs with your account's access. Canonical paths, proposed
+the progress service runs with your account's access. The progress folder is shown
+with its step. Other canonical paths, proposed
 identities, package and delivery facts, recording consequences and internal steps
 are in one disclosure that can be opened before confirmation. Consent remains
 bound to the same reviewed facts whether or not the disclosure was opened; changed
@@ -129,7 +132,7 @@ Language follows **Settings → Language**, including before setup is complete; 
 Setup action. Troubleshooting's Advanced details and copied support summary
 retain the diagnostic vocabulary needed for support.
 
-![Fresh Setup at phone width in dark theme: the recording state, the optional progress folder with the recommended folder, Review configuration and a collapsed Details disclosure (synthetic example)](images/setup-fresh.png)
+![First visit to Setup at phone width in dark theme: what Setup adds, Continue, and the closed folder choice and Details (synthetic example)](images/setup-fresh.png)
 
 Each request has a 17-second work deadline and an 18-second response deadline
 below the host's 20-second limit, and no step starts a process. Health remains

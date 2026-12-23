@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as steps from '../../ui/shared/setup-steps.ts';
 import * as copy from '../../ui/shared/managed-copy.ts';
+import {setupCopy} from '../../ui/shared/setup-copy.ts';
 import {managedFreshStepFixtures} from '../fixtures/managed-fresh-steps.ts';
 import {nodes,paintSetup,texts} from './setup-render-harness.ts';
 import type {ManagedFreshStepProgress} from '../../shared/managed-steps.ts';
@@ -183,8 +184,8 @@ for(const locale of ['en','ru','zh-CN'])test(`fresh ${locale}: read failure qual
   for (const [view, action] of [[pendingShown,'setup-migration-continue'],[shown,'setup-migration-status']] as const) {
     const i=(hook:string)=>view.all.indexOf(view.node(hook));
     assert.ok(i('setup-migration-heading')<i('setup-migration-capture-warning'));
-    assert.ok(i('setup-migration-capture-warning')<i(action) && i(action)<i('setup-fresh-groups'));
-    assert.ok(i('setup-fresh-groups')<i('setup-details'));
+    assert.ok(i('setup-migration-capture-warning')<i('setup-fresh-groups') && i('setup-fresh-groups')<i(action));
+    assert.ok(i(action)<i('setup-details'));
     const facts=nodes(view.node('setup-details'));
     for (const hook of ['setup-fresh-plan','managed-load-observation','setup-disclosure']) assert.ok(facts.includes(view.node(hook)));
     assert.ok(!view.has('managed-capture-control'));
@@ -200,6 +201,35 @@ for(const locale of ['en','ru','zh-CN'])test(`fresh ${locale}: read failure qual
   assert.ok(!noDiagnostic.has('setup-recording-state'));
   assert.ok(noDiagnostic.text.includes(f.completedRecording.unknown));
   assert.ok(!noDiagnostic.text.includes(f.completedReadUnavailable));
+});
+
+for(const locale of ['en','ru','zh-CN'])test(`first visit ${locale}: one heading, what Setup adds, and the folder choice behind its disclosure`,()=>{
+  const shown=opening(locale,{defaultStoreRoot});
+  const own=setupCopy(locale);
+  assert.equal(shown.all.filter(n=>/^H[1-6]$/.test(n.tagName)).length,1);
+  for(const part of [own.folder,own.connect,own.record])assert.ok(shown.text.includes(part.title)&&shown.text.includes(part.body));
+  assert.equal(shown.node('managed-capture-control').textContent,copy.managedFreshCopy(locale).recording.off);
+  const choice=shown.node('setup-folder-choice');
+  assert.equal(choice.tagName,'DETAILS');
+  assert.ok(!(choice as unknown as {open?:boolean}).open);
+  assert.ok(nodes(choice).includes(shown.node('setup-storeRoot')));
+  assert.ok(shown.all.indexOf(shown.node('setup-inspect'))<shown.all.indexOf(choice));
+});
+
+test('a refused folder shows the field and its reason without a disclosure',async ()=>{
+  const shown=opening('en',{defaultStoreRoot,refusal:'foreign-files'});
+  shown.press('setup-inspect');
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const root=shown.paint();
+  assert.ok(root.hook('setup-storeRoot')&&!root.hook('setup-folder-choice'));
+});
+
+test('a setup finished earlier opens on the ordinary status, with recording as it is now',()=>{
+  const done=(capture:'on'|'off')=>render({...prepared,sequence:8,state:'complete',step:null,lastCompleted:{name:'reconcile',batch:0},recovery:'none',capture:{state:capture,observedAt:'2026-01-02T03:04:05.000Z'}} as ManagedFreshStepProgress);
+  for(const capture of ['on','off'] as const){
+    const shown=done(capture);
+    assert.ok(!shown.has('setup-migration-progress')&&shown.has('setup-status-heading')&&shown.has('managed-capture-control'),capture);
+  }
 });
 
 test('fresh retention wording distinguishes database creation in an existing directory from reconnection',()=>{

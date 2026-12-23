@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readdirSync, readFileSync} from 'node:fs';
 import * as copy from '../../ui/shared/managed-copy.ts';
+import {setupCopy} from '../../ui/shared/setup-copy.ts';
 import {supportSummary} from '../../ui/shared/reporting-health.ts';
 import {lines, nodes, renderSetup, texts, type Observation} from './setup-render-harness.ts';
 
@@ -90,7 +91,7 @@ test('unconfigured and invalid details keep the full paragraphs', () => {
   }
 });
 
-for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} is unchanged`, () => {
+for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale}: its consequence, then the full wording`, () => {
   const words = copy.managedCopy(locale);
   const shown = renderSetup({locale, review: action, open: () => {}});
   const card = shown.node('setup-review');
@@ -98,7 +99,12 @@ for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as
   const text = nodes(card).filter(n => n.tagName === 'P' || n.tagName === 'H3').map(n => n.ownText);
   const title = action === 'managed-migrate' ? words.migrate : action === 'managed-enable' ? words.enable : words.disable;
   const effect = action === 'managed-migrate' ? words.switchEffect : words.controlEffect;
-  assert.deepEqual(text, [title, words.privilege, words.lifecycle, words.reach, effect]);
+  const own = setupCopy(locale), short = action === 'managed-enable' ? [own.turnOn] : action === 'managed-disable' ? [own.turnOff] : [];
+  assert.deepEqual(text, [title, ...short, words.privilege, words.lifecycle, words.reach, effect]);
+  // Turning recording on or off keeps the full wording one closed disclosure away; the legacy move shows it at once.
+  const full = card.hook('setup-changes');
+  assert.equal(!!full, action !== 'managed-migrate');
+  if (full) assert.ok(texts(full).includes(words.privilege) && texts(full).includes('/example/store') && !texts(full).includes(short[0]));
   assert.ok(!card.hook('setup-guide-link'));
 });
 
@@ -120,20 +126,20 @@ test('the copied support summary is byte-for-byte unchanged', () => {
   assert.equal(hash(summary), '7d5068c7b47008eacef92dc88a38eb78cc8e7d6992e5c9f109118ac1ff301dcb');
 });
 
-// The review and confirmation steps: the whole card's text, per action and language, pinned to what it
-// read before this change (sha-256 of the node lines).
+// The review and confirmation steps: the whole card's text, per action and language (sha-256 of the node
+// lines), so any change to what a person consents to is deliberate.
 const CARD_PINS: Record<string, string> = {
-  'managed-enable/en': '65acee9c847ac6d77ea5b6c879c2a9d524b5420c9bb17c3e7a8efa9daf89a06a',
-  'managed-enable/ru': 'ccdc3f5808371b86a334ca8d583db4a403195aab29d2a695226ac4c830619e51',
-  'managed-enable/zh-CN': 'e5ec42ac5cc75dd6447f6f3c30113f37cd828389c1512dfeac299797d86135f8',
-  'managed-disable/en': '5390077570ba4ed02ec0d39da909ef3509dc45fa89f2461e61b1007ddb8ded60',
-  'managed-disable/ru': '09e6dddc2696dee561c705d010f82de4941f40880d29fcda2189c1bfbd60f25d',
-  'managed-disable/zh-CN': '8fab0491013761385c721a8abbd9b4d5532cbadb6880faa0f645ef18b8cecfcb',
+  'managed-enable/en': '8f1054b7c777e00942d5a9f9540578a0b2b9609d2c727498675351d7d7b77def',
+  'managed-enable/ru': '426b8bf505ca0eb4338b9cab6ab83c3e178d42558241584bdad733eb92e1dc1e',
+  'managed-enable/zh-CN': '943649648e7248fad0f10e75e88c715df2c5620d613888b6a38ba9fcc6d793d1',
+  'managed-disable/en': '51faebf6c4490de23e03a61ecf342ecc536caf285f06ea1740fc399dbd7d7a76',
+  'managed-disable/ru': '22d58fd45f9c601a927f626e3d93a2a020860ade97ef24ade98baf4f9da6f289',
+  'managed-disable/zh-CN': 'b0d773e4535c23890fcebcfd1ff8e2dd6b5ff50c82186c71e93659aa62d7ebde',
   'managed-migrate/en': '2fcf93e8bf2e53511d322842adee672aa47f5a4ba90d57cdc32412bf19ad89ba',
   'managed-migrate/ru': '9f6aafaf7d45ee501642f98298def8965ff9162e25ba07ccc0e90fde5406459a',
   'managed-migrate/zh-CN': '1d4de551c0695f27d6807baf60a83eca75f440ca4f53e517c7480dcd81d841d5',
 };
-for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} reads byte-for-byte as before`, () => {
+for (const action of ['managed-enable', 'managed-disable', 'managed-migrate'] as const) for (const locale of LOCALES) test(`review card ${action}/${locale} reads byte-for-byte as pinned`, () => {
   const shown = renderSetup({locale, review: action, open: () => {}});
   const card = shown.node('setup-review');
   const digest = createHash('sha256').update(lines(card)).digest('hex');

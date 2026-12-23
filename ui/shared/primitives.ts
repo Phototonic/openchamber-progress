@@ -63,7 +63,7 @@ const LABELS: Record<InterfaceLanguage, { marks: Record<MarkStatus, string>; act
 };
 
 /** Plain interface icons (never status). Decorative unless given a name. */
-export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change';
+export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change' | 'plan' | 'folder' | 'plug' | 'record' | 'pause';
 
 const ICON_SHAPES: Record<IconName, Part[]> = {
   info: [['circle', { cx: 8, cy: 8, r: 6.3, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['path', { d: 'M8 7.3v3.6', ...LINE, 'stroke-width': 1.6 }], ['circle', { cx: 8, cy: 5.1, r: 0.95, fill: 'currentColor' }]],
@@ -75,6 +75,12 @@ const ICON_SHAPES: Record<IconName, Part[]> = {
   filter: [['path', { d: 'M2.5 4.5h11M4.5 8h7M6.5 11.5h3', ...LINE, 'stroke-width': 1.6 }]],
   copy: [['path', { d: 'M5.5 5.5h8v8h-8z', ...LINE, 'stroke-width': 1.4 }], ['path', { d: 'M10.5 3.6V2.3H2.5v8.2h1.4', ...LINE, 'stroke-width': 1.4 }]],
   external: [['path', { d: 'M9 2.8h4.2V7M13 3 7.6 8.4M11.5 9.6v2.6a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.6', ...LINE, 'stroke-width': 1.4 }]],
+  // Setup screens.
+  plan: [['path', { d: 'm2.2 4.3 1.2 1.2 2-2.3M2.2 11l1.2 1.2 2-2.3M8 4.4h5.8M8 11.1h5.8', ...LINE, 'stroke-width': 1.5 }]],
+  folder: [['path', { d: 'M2 4.6a1.2 1.2 0 0 1 1.2-1.2h2.9l1.5 1.7h5.2A1.2 1.2 0 0 1 14 6.3v5.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.4z', ...LINE, 'stroke-width': 1.4 }]],
+  plug: [['path', { d: 'M5.9 2.2v3M10.1 2.2v3M4 5.2h8v2.3a4 4 0 0 1-8 0zM8 11.5v2.4', ...LINE, 'stroke-width': 1.4 }]],
+  record: [['circle', { cx: 8, cy: 8, r: 5.8, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 2.5, fill: 'currentColor' }]],
+  pause: [['path', { d: 'M5.9 4v8M10.1 4v8', ...LINE, 'stroke-width': 1.8 }]],
   // Linked-work kind cues: an issue ring, and a change (pull, merge or change request) glyph.
   issue: [['circle', { cx: 8, cy: 8, r: 5.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 1.5, fill: 'currentColor' }]],
   change: [['circle', { cx: 4.5, cy: 3.8, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['circle', { cx: 4.5, cy: 12.2, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['circle', { cx: 11.5, cy: 12.2, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['path', { d: 'M4.5 5.4v5.2M11.5 10.6V6.8a2 2 0 0 0-2-2H7.6M9 3.2 7.4 4.8 9 6.4', ...LINE, 'stroke-width': 1.3 }]],
