@@ -501,6 +501,13 @@ export function readGsdVerification(text: string): ProjectVerification {
 export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null } | null }
 export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
   const names = new Set<string>();
+  /** `02` in a plan of phase 03 is that phase's plan 03-02. */
+  const inPhase = (ref: string, id: string): string => {
+    const number = /^(\d+)([a-z]?)$/i.exec(ref), own = id.slice(0, id.lastIndexOf('-') + 1);
+    if (!number) return ref;
+    const same = files.find(at => { const other = /^(\d+)([a-z]?)$/i.exec(at.id.slice(own.length)); return at.id.startsWith(own) && other && Number(other[1]) === Number(number[1]) && other[2]!.toLowerCase() === number[2]!.toLowerCase(); });
+    return same?.id ?? own + ref;
+  };
   const items = files.map(({ id, text, summary }) => {
     const keys = frontmatter(text ?? ''), objective = /<objective>\s*([^<]*)/i.exec(text ?? '')?.[1]?.split(/\r?\n\s*\r?\n/)[0];
     const halted = summary !== null && word(frontmatter(summary.text ?? ''), 'status').toLowerCase() === 'halted';
@@ -510,12 +517,14 @@ export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | nu
     const wave = Number(word(keys, 'wave'));
     if (word(keys, 'wave') !== '' && Number.isSafeInteger(wave) && wave >= 0) item.wave = wave;
     const needs = keys.get('depends_on'), list = typeof needs === 'string' ? needs.split(',') : needs ?? [];
-    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)))];
+    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)).map(at => inPhase(at, id)))];
     // Each piece runs from one opening tag to the next, so no text is looked at twice.
     for (const piece of (text ?? '').split(/<task(?=[\s>])/i).slice(1)) {
       const tag = piece.indexOf('>'), end = piece.search(/<\/task>/i);
       if (tag < 0 || end < tag) continue;
-      const body = piece.slice(tag + 1, end), name = /<name>([^<]*)/i.exec(body)?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? '';
+      const body = piece.slice(tag + 1, end), options = body.search(/<options?[\s>]/i);
+      // The options of a decision have names of their own.
+      const name = /<name>([^<]*)/i.exec(options < 0 ? body : body.slice(0, options))?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? '';
       item.steps.push({ text: clean(tidy(name).replace(/^Task \d+ ?: ?/i, ''), T.step) || '…', done: null, person: /\stype\s*=\s*["']checkpoint/i.test(piece.slice(0, tag)) });
     }
     for (const [key, name] of [['files_modified', 'Files'], ['requirements', 'Requirements']] as const) { const value = keys.get(key), listed = Array.isArray(value) ? value.join('; ') : value ?? ''; if (listed) item.details.push({ name, text: clean(listed, T.detail) }); }

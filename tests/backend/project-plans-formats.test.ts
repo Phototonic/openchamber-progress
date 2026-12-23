@@ -220,6 +220,12 @@ test('GSD: a plan is done once its summary is there, and its result is a separat
   assert.deepEqual(brief(phase), ['01-01 done Scaffold the app', '01-02 stopped Add accounts.', '01-03 open Add accounts.', '01-04 unknown 01-04']);
   assert.deepEqual(waits(phase), { '01-02': ['01-01'], '01-03': ['01-02', '?00-01'] });
   assert.deepEqual([phase.items[0]!.wave, phase.items[0]!.steps, phase.items[0]!.details], [2, [{ text: 'Table', done: null, person: false }, { text: 'Sign-in', done: null, person: true }], [{ name: 'Files', text: 'src/a.ts; src/b.ts' }]]);
+  // A plan may name another of its phase by the number alone, and the options of a decision have names too.
+  const local = (needs: string, body = '') => `---\ndepends_on: ${needs}\n---\n<tasks>${body}</tasks>`;
+  const choice = '<task type="checkpoint:decision" gate="blocking"><decision>Choose database</decision><options><option id="a"><name>Postgres</name></option><option id="b"><name>SQLite</name></option></options></task>';
+  const short = readGsdPhase([{ id: '03-01', text: local('[]', choice), summary: null }, { id: '03-02', text: local('["01"]'), summary: null }, { id: '03-03', text: local('["2", "03-01", "09"]'), summary: null }], null);
+  assert.deepEqual(waits(short), { '03-02': ['03-01'], '03-03': ['03-02', '03-01', '?03-09'] });
+  assert.deepEqual(short.items[0]!.steps, [{ text: 'Choose database', done: null, person: true }]);
   const inserted = gsdRoadmapPhase(roadmap, '02.1-hotfix')!;
   assert.deepEqual([inserted.goal, inserted.dependsOn], [null, 'Phase 1']);
   assert.deepEqual(['passed', 'gaps_found', 'human_needed', 'odd'].map(status => readGsdVerification(`---\nstatus: ${status}\n---\n`)), ['passed', 'gaps', 'person', 'other']);
