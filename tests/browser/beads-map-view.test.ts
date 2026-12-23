@@ -25,15 +25,16 @@ const mapOf = (rows: Row[], root: string, locale = 'en', selected: string | null
 test('a card says the state the issue came with, in the words of List', () => {
   const { model } = mapOf(releaseRows(), 'app-10');
   const by = (title: string) => model.cards.find((card: any) => card.title === title);
-  const says = (title: string) => { const card = by(title); return [card.mark, card.word, card.after?.counted ?? null]; };
-  assert.deepEqual(says('Store changes made without a connection'), ['ready', 'Ready', 'Releases 2']);
-  assert.deepEqual(says('Send saved changes'), ['waiting', 'Waiting for Store changes made without a connection', null]);
-  assert.deepEqual(says('Send in the order they were made').slice(0, 2), ['waiting', 'Its parent is waiting for Store changes made without a connection']);
+  const says = (title: string) => { const card = by(title); return [card.mark, card.word]; };
+  assert.deepEqual(says('Store changes made without a connection'), ['ready', 'Ready']);
+  assert.deepEqual(says('Send saved changes'), ['waiting', 'Waits for 1']);
+  assert.deepEqual(says('Test on a slow connection'), ['waiting', 'Waits for 2']);
   assert.match(by('Send in the order they were made').name, /Its parent Send saved changes is waiting for Store changes/, 'the accessible name names the parent');
-  assert.deepEqual([by('Test on a slow connection').after, by('Settle two changes to the same note').after.spare], [{ named: null, counted: 'and 1 more' }, true], 'how many more is never given up for a longer reason');
+  assert.match(by('Store changes made without a connection').name, /Finishing this releases /, 'and what finishing it releases');
   assert.deepEqual(says('Shorten the welcome tour').slice(0, 1), ['waiting']);
   assert.equal(says('Check the wording with support')[1], 'review', 'a state of the project’s own keeps its name');
   assert.deepEqual([by('Approve the release').outside, by('Send saved changes').outside, by('Offline mode')], [true, false, undefined], 'the opened epic is the map, not a card on it');
+  assert.equal(says('Move the test servers')[1], 'Outside epic');
   assert.match(by('Move the test servers').name, /Outside this epic/);
   // The key: a state's own word, true of every card with it, and never that a person's step is blocked.
   const key = (title: string) => by(title).keyWord;

@@ -236,6 +236,9 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
   return row;
 }
 
+/** The switch over a view, unless the view has taken it in: a map that is drawn has it in its toolbar. */
+export const withViews = (views: HTMLElement, body: HTMLElement): HTMLElement[] => body.contains(views) ? [body] : [views, body];
+
 /**
  * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
  * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own

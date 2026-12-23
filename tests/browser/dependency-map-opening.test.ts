@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { DependencyMapInteraction, fitProjection, openingFrame, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { DependencyMapInteraction, fitProjection, openingFrame, wholeCardsFrame, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
 import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
 import { mapFrameInset, mapFraming, mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
@@ -271,6 +271,26 @@ test('the opening view leaves no card at an edge: it moves a little, or is drawn
   assert.equal(moved.zoom, 1);
   assert.ok(rows[2]!.top >= 16 && rows[2]!.bottom <= view.height - 16);
   for (const box of rows) for (const gap of [box.top, view.height - box.bottom]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(rows));
+});
+
+test('a map with supplied states that cannot open whole opens on whole cards', () => {
+  const size = { width: 212, height: 76 };
+  const layoutOf = (columns: number, rows: number, shift = 0) => ({ order: Array.from({ length: columns * rows }, (_, i) => `${i}`), positions: new Map(Array.from({ length: columns * rows }, (_, i) => [`${i}`, { x: (i % columns) * 264, y: Math.floor(i / columns) * 94 + (i % columns) * shift, column: 0, row: 0 }])), metrics: size }) as unknown as MapInteractionInput['layout'];
+  const crossing = (layout: MapInteractionInput['layout'], t: { x: number; y: number; zoom: number }, room: { width: number; height: number }) => [...layout.positions.values()].map(p => [p.x * t.zoom + t.x, p.y * t.zoom + t.y, (p.x + size.width) * t.zoom + t.x, (p.y + size.height) * t.zoom + t.y] as const)
+    // A few pixels are a sliver, not a cut card.
+    .filter(([left, top, right, bottom]) => right > 0 && bottom > 0 && left < room.width && top < room.height && (left < -9 || top < -9 || right > room.width + 9 || bottom > room.height + 9) && right > 9 && bottom > 9 && left < room.width - 9 && top < room.height - 9).length;
+  // In step, any frame: no half card, never under the smallest zoom, and the wanted card is whole.
+  for (const room of [{ width: 900, height: 420 }, { width: 700, height: 333 }, { width: 1076, height: 505 }, { width: 640, height: 610 }]) for (const target of ['0', '27', '59']) {
+    const layout = layoutOf(6, 10), t = wholeCardsFrame(layout, layout.order, [target], room, 1, .7), at = layout.positions.get(target)!;
+    assert.equal(crossing(layout, t, room), 0, `${room.width}x${room.height} on ${target}: ${JSON.stringify(t)}`);
+    assert.ok(t.zoom >= .7 - .001 && t.zoom <= 1.001);
+    assert.ok(at.x * t.zoom + t.x >= 0 && (at.x + size.width) * t.zoom + t.x <= room.width && at.y * t.zoom + t.y >= 0 && (at.y + size.height) * t.zoom + t.y <= room.height, 'the card it is for is whole');
+  }
+  // Columns out of step with each other cannot all end between two cards: as few as can be are cut.
+  const uneven = layoutOf(6, 10, 31), room = { width: 900, height: 420 }, least = wholeCardsFrame(uneven, uneven.order, ['27'], room, 1, .7);
+  assert.ok(crossing(uneven, least, room) <= crossing(uneven, openingFrame(uneven, uneven.order, ['27'], room, .85, .7), room));
+  assert.deepEqual(mapFraming(uneven, 900, false, true).overview, .7);
+  assert.equal(mapFraming(uneven, 900, false).wholeCards, undefined, 'a reported plan opens as it did');
 });
 
 test('a filter that hides cards frames the visible plan: no band where the hidden cards were', () => {

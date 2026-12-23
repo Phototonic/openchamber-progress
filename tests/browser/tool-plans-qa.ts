@@ -24,14 +24,14 @@ import { createProjectPlans } from '../../service/project-plans.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
-import { beadsWorld, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
+import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
 import { countedAssertions } from './counted-assert.ts';
 import { internalCopy } from './interface-copy.ts';
 import { chromiumPath } from './phone-cdp.ts';
 import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
-const PARTS = ['flow', 'draft', 'setting', 'fit', 'pictures', 'service'] as const;
+const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'pictures', 'service'] as const;
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
@@ -458,6 +458,37 @@ async function fit() {
   }
 }
 
+/** Every map opens whole where its cards can still be read, and otherwise on whole cards: never on half a row. */
+async function opening() {
+  const long = filePlanOf('speckit', 'specs/003-print', 'Print an album', Array.from({ length: 24 }, (_, n) => item(`T${String(n + 1).padStart(3, '0')}`, ['Lay out a page', 'Place the pictures', 'Write the captions', 'Check the margins'][n % 4]!, { state: n < 6 ? 'done' : 'open', waits: n > 3 ? [`T${String(n - 3).padStart(3, '0')}`] : [] })), { documents: ['specs/003-print/tasks.md'] });
+  const plain = filePlanOf('superpowers', 'docs/superpowers/plans/2027-05-01-help.md', 'Help pages', Array.from({ length: 14 }, (_, n) => item(`${n + 1}`, ['Write the page', 'Take the pictures', 'Link it from the app'][n % 3]!, { state: n < 5 ? 'done' : 'open' })), { documents: ['docs/superpowers/plans/2027-05-01-help.md'] });
+  const cases: (Case & { height: number })[] = [{ placement: 'board', width: 1440, height: 944 }, { placement: 'board', width: 1280, height: 900 }, { placement: 'board', width: 900, height: 900 }, { placement: 'rail', width: 430, height: 944 }, { placement: 'rail', width: 640, height: 944 }];
+  const seen: Record<string, unknown>[] = [];
+  for (const dark of [false, true]) for (const at of cases) {
+    const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
+    say(`opening ${name}`);
+    everything();
+    state.world = beadsWorld([...releaseRows(), ...fortyRows()], { custom: RELEASE_CUSTOM }); state.files = filePlansWorld([...samplePlans(), long, plain]);
+    await page.fresh({ ...at, dark }); await page.openEntry();
+    for (const [tool, title] of [['beads', 'Offline mode'], ['beads', 'Import from other apps'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['speckit', 'Print an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search'], ['superpowers', 'Help pages']] as const) {
+      await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(250);
+      const map = await page.guest<{ cards: number; whole: number; cut: string[]; zoom: number; compact: boolean; frame: string }>(`const box=d.querySelector('.ap-map-viewport').getBoundingClientRect(),cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n,n.getBoundingClientRect()]);
+        const part=r=>Math.max(0,Math.min(r.right,box.right)-Math.max(r.left,box.left))*Math.max(0,Math.min(r.bottom,box.bottom)-Math.max(r.top,box.top))/(r.width*r.height);
+        return {cards:cards.length,whole:cards.filter(([,r])=>part(r)>.98).length,cut:cards.filter(([,r])=>part(r)>.12&&part(r)<.88).map(([n])=>n.getAttribute('aria-label').slice(0,40)),zoom:Math.round(new DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform).a*100)/100,compact:'compact' in d.querySelector('.ap-map').dataset,frame:Math.round(box.width)+'x'+Math.round(box.height)}`);
+      seen.push({ name, title, ...map });
+      assert.deepEqual(map.cut, [], `${page.phase}: ${title} opens without half cards ${JSON.stringify(map)}`);
+      // Only forty issues in a frame under 700 px are too many to read at once.
+      if (title === 'Import from other apps' && at.width <= 900) assert.ok(map.whole >= 12 && map.zoom >= .85, `${page.phase}: ${title} opens on a readable part ${JSON.stringify(map)}`);
+      else assert.equal(map.whole, map.cards, `${page.phase}: ${title} opens whole ${JSON.stringify(map)}`);
+      assert.ok(map.zoom >= (map.compact ? .75 : .7), `${page.phase}: ${title} can be read ${JSON.stringify(map)}`);
+      await page.shot(`${name}-${tool}-${title.toLowerCase().replaceAll(/[^a-z]+/g, '-')}`);
+      await toList();
+    }
+  }
+  writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
+  done('every kind of plan opens whole or on whole cards');
+}
+
 async function pictures() {
   for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
@@ -528,7 +559,7 @@ async function service() {
   } finally { state.tools = null; server.close(); store.close(); rmSync(scratch, { recursive: true, force: true }); }
 }
 
-const RUN = { flow, draft, setting, fit, pictures, service };
+const RUN = { flow, draft, setting, fit, opening, pictures, service };
 try {
   for (const part of PARTS) if (only === undefined || only === part) await RUN[part]();
   assert.deepEqual(page.errors, [], 'no browser errors');

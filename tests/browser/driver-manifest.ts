@@ -102,6 +102,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'tool-plans-draft', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'draft'], seconds: 20, timeout: 240 },
   { id: 'tool-plans-fit', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'fit'], seconds: 75, timeout: 240 },
   { id: 'tool-plans-flow', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'flow'], seconds: 45, timeout: 240 },
+  { id: 'tool-plans-opening', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'opening'], seconds: 60, timeout: 240 },
   { id: 'tool-plans-pictures', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'pictures'], seconds: 45, timeout: 240 },
   { id: 'tool-plans-service', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'service'], seconds: 15, timeout: 240 },
   { id: 'tool-plans-setting', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'setting'], seconds: 30, timeout: 240 },

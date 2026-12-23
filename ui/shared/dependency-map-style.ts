@@ -98,7 +98,8 @@ export const MAP_CSS = `
 /* Edge fade: cut-off content fades over 36 CSS px at an edge, only while content continues past it
    (data-fade-*, set by the view). The mask is on the untransformed layer inside the viewport, so the
    frame's border and corners and the toolbar are never faded. An edge clears while a focused or
-   selected card is in its strip. Forced colours show cut-off cards at full contrast.
+   selected card is in its strip. A map with supplied states opens on whole cards, some of them near an edge, and has a
+   narrower fade that leaves their text alone. Forced colours show cut-off cards at full contrast.
    The widths are not inherited: a fade that comes or goes restyles the layer, not every card on it. */
 .ap-map-layer{position:absolute;inset:0}
 @property --ap-fade-start{syntax:"<length>";inherits:false;initial-value:0px}
@@ -110,9 +111,13 @@ export const MAP_CSS = `
 .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:36px}
 .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:36px}
 .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:36px}
+.ap-map[data-kind] .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:16px}
 .ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
+.ap-map[data-kind] .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:16px}
 @media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
+.ap-map[data-kind] .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:16px}
 .ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.ap-map[data-kind] .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:16px}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
 .ap-map-toolbar{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
 /* The view switch, the key and the tools share one row where there is room; the tools take a second one otherwise. */
@@ -175,7 +180,7 @@ export const MAP_CSS = `
 .ap-map-card:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-map-card>.ap-map-mark{width:22px;height:22px}
 .ap-map-card-title{align-self:start;box-sizing:border-box;margin-top:-1px;max-height:calc(2lh + 2px);font-size:13.5px;font-weight:620;line-height:17.5px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;padding-top:2px}
-.ap-map-card>.ap-map-card-status,.ap-map-card>.ap-map-card-prerequisite{grid-column:1/-1}
+.ap-map-card>.ap-map-card-status{grid-column:1/-1}
 .ap-map-card[data-mark="working"]{--ap-map-tone:var(--oc-info);background:color-mix(in srgb,var(--oc-info) 14%,var(--oc-bg))}
 .ap-map-card[data-mark="blocked"]{--ap-map-tone:var(--oc-warning);background:color-mix(in srgb,var(--oc-warning) 14%,var(--oc-bg))}
 .ap-map-card[data-mark="done"]{--ap-map-tone:color-mix(in srgb,var(--oc-success) 48%,var(--oc-bg));background:color-mix(in srgb,var(--oc-success) 11%,var(--oc-bg))}
@@ -187,6 +192,9 @@ export const MAP_CSS = `
 /* Compact cards: the same parts, the mark beside the last line. */
 .ap-map[data-compact] .ap-map-card{grid-template-columns:15px minmax(0,1fr);gap:2px 5px;padding:6px 7px 5px;border-radius:9px}
 .ap-map[data-compact] .ap-map-card>.ap-map-mark{grid-area:2/1;align-self:center;width:15px;height:15px}
+/* A card with a supplied state is lower than a plan's: it has no time, child or badge, and more of them stand in one view. */
+.ap-map[data-kind]:not([data-compact]) .ap-map-card{gap:3px 9px;padding:8px 12px 5px}
+.ap-map[data-kind][data-compact] .ap-map-card>.ap-map-card-status{letter-spacing:-.02em;margin-inline:-1px -4px}
 .ap-map[data-compact] .ap-map-card-title{grid-area:1/1/2/-1;font-size:11.5px;line-height:14px;margin-top:-2px}
 .ap-map[data-compact] .ap-map-card>.ap-map-card-status{grid-area:2/2;gap:4px;font-size:10.5px;line-height:17px;min-height:17px}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
@@ -256,9 +264,7 @@ export const MAP_CSS = `
 /* A mark, a badge and a word on one line: tight enough that "Needs you" is never cut. */
 .ap-map-card .ap-map-card-status[data-who]{gap:4px;margin-inline:-3px;letter-spacing:-.015em}
 .ap-map[data-compact] .ap-map-card .ap-map-card-status[data-who]{gap:3px;margin-inline:-2px -4px;letter-spacing:-.025em}
-.ap-map-card[data-wraps] .ap-map-card-word{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:2lh;line-height:15px;white-space:normal;overflow-wrap:anywhere}
 .ap-map-card-child{min-width:0;margin-left:auto;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--oc-fg) 9%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:17px;font-variant-numeric:tabular-nums}
-.ap-map-card-prerequisite{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-size:11px;line-height:15px}
 /* Who: a letter on a tone of its own, turned from the host's accent so it stays in the theme. The letter keeps the text colour. */
 .ap-map-who-badge{--ap-who:var(--oc-primary);position:relative;flex:none;display:inline-grid;place-items:center;width:19px;height:19px;border-radius:50%;background:color-mix(in srgb,var(--ap-who) 34%,var(--oc-bg));color:var(--oc-fg);font-size:10.5px;font-weight:700;line-height:1}
 @supports (color:oklch(from red l c h)){
@@ -286,6 +292,7 @@ export const MAP_CSS = `
 .ap-map-ticks>i{flex:none;box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--oc-muted) 60%,var(--oc-bg));border-radius:3px;transition:background-color .3s,border-color .3s}
 /* A selection on a map with supplied states changes its cards in place, at once: fading hundreds of them costs more than drawing them. */
 .ap-map[data-kind] :is(.ap-map-card,.ap-map-edge,.ap-map-ticks>i){transition:none}
+.ap-map-ticks[data-plain]{flex:none;margin-left:auto}
 .ap-map-ticks>i.ap-on{border-color:var(--oc-success);background:var(--oc-success)}
 .ap-map-ticks>.ap-map-ticks-bar{flex:1 1 auto;width:auto;max-width:110px;height:7px;border:0;border-radius:4px;background:linear-gradient(to right,var(--oc-success) calc(var(--ap-part) * 100%),color-mix(in srgb,var(--oc-muted) 35%,var(--oc-bg)) 0)}
 .ap-map-ticks-count{margin-left:auto}

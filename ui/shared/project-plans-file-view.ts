@@ -8,7 +8,7 @@ import { recovers } from './focus-handoff.ts';
 import { formatCount } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { loadingBlock } from './notices.ts';
-import { surfaceViewSwitch } from './plan-header.ts';
+import { surfaceViewSwitch, withViews } from './plan-header.ts';
 import { TOOL_NAMES } from './planning-tools.ts';
 import { icon, statusMark } from './primitives.ts';
 import { colon, listOf, nameList, psay, readFailureText, sentences } from './project-plans-copy.ts';
@@ -200,11 +200,11 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
   const { locale, state, calls, frame } = slot, plan = state.plan!, r = plan.reading, idOf = (key: string) => state.cards.get(key)!;
   const byCard = new Map(r.items.map(item => [idOf(item.key), item]));
   const card = (item: ProjectPlanItem, i: number): SuppliedMapCard => {
-    const own = item.label === String(i + 1), wait = waitsLine(item, plan, locale), bar = stepsBar(item), marks = marksLine(item, locale), group = item.group === null ? null : cleanName(r.groups[item.group] ?? '') || null, line = marksLine(item, locale, true) ?? group;
+    const own = item.label === String(i + 1), wait = openWaits(item, plan), bar = stepsBar(item), marks = marksLine(item, locale), group = item.group === null ? null : cleanName(r.groups[item.group] ?? '') || null;
     return {
       id: idOf(item.key), kind: 'plan-item', title: !plan.linked && own ? cleanName(item.title) : fullName(item), mark: item.state === 'stopped' ? 'blocked' : item.state === 'done' ? 'done' : item.state === 'unknown' ? 'unknown' : wait ? 'waiting' : 'pending',
-      word: item.state === 'open' ? wait ?? stateText(item, locale) : stateText(item, locale), keyWord: item.state === 'open' && wait !== null ? psay('keyAfter', locale) : stateText(item, locale), wraps: item.state === 'open' && wait !== null,
-      after: line === null ? null : { named: null, counted: line },
+      // What it waits for is in its name and details; a card counts it.
+      word: item.state === 'open' && wait ? psay(wait.sure ? 'cardWaits' : 'cardComesAfter', locale, { n: wait.items.length }) : stateText(item, locale), keyWord: item.state === 'open' && wait ? psay('keyAfter', locale) : stateText(item, locale),
       name: sentences([fullName(item), stateText(item, locale), waitsLine(item, plan, locale, Infinity) ?? '', marks ?? '', group ?? ''], locale),
       requires: [...new Set(item.waits)].filter(key => plan.byKey.has(key)).map(idOf), settled: item.state === 'done', skipped: false,
       ...(bar ? { ticks: bar } : {}),
@@ -252,10 +252,10 @@ function strip(slot: FilePlanSlot): HTMLElement | null {
     }),
   }, locale);
 }
-function mapBlock(slot: FilePlanSlot): HTMLElement {
+function mapBlock(slot: FilePlanSlot, views: HTMLElement): HTMLElement {
   const { locale, state, calls } = slot, plan = state.plan!, box = testid(el('section', 'ap-tp-map'), 'tool-plan-map');
   if (!plan.reading.items.length) { box.append(testid(el('p', 'ap-note', psay('noItems', locale)), 'tool-plan-no-items')); return box; }
-  const drawn = renderer?.draw(filePlanMap(slot));
+  const drawn = renderer?.draw({ ...filePlanMap(slot), viewSwitch: views });
   if (drawn) box.append(drawn);
   else {
     box.append(testid(el('p', 'ap-note', psay('circle', locale)), 'tool-plan-circle'));
@@ -328,10 +328,10 @@ export const filePlanView = {
     box.append(header(slot));
     if (!state.plan) return box;
     const filter = state.plan.reading.items.length ? { unfinished: state.unfinished, set: calls.setUnfinished } : undefined;
-    box.append(surfaceViewSwitch(view, next => { if ((VIEWS as readonly string[]).includes(next)) calls.setView(next as FilePlanView); }, locale, false, filter, { modes: VIEWS, label: psay('planView', locale) }));
+    const views = surfaceViewSwitch(view, next => { if ((VIEWS as readonly string[]).includes(next)) calls.setView(next as FilePlanView); }, locale, false, filter, { modes: VIEWS, label: psay('planView', locale) });
     if (state.selected === null || view === 'document') itemRow.unmount();
     if (view !== 'map') for (const row of nextRows) row.unmount();
-    box.append(view === 'map' ? mapBlock(slot) : view === 'list' ? listBlock(slot) : documentBlock(slot));
+    box.append(...withViews(views, view === 'map' ? mapBlock(slot, views) : view === 'list' ? listBlock(slot) : documentBlock(slot)));
     return box;
   },
   /** Runs before every paint, with the open plan. */

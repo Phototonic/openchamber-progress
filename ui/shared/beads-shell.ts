@@ -14,7 +14,7 @@ import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
-import { surfaceViewSwitch } from './plan-header.ts';
+import { surfaceViewSwitch, withViews } from './plan-header.ts';
 import type { PlanningTool } from './planning-tools.ts';
 import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
 import type { PlanFrame } from './project-plans-parts.ts';
@@ -55,6 +55,8 @@ export interface EpicSlot {
   readonly calls: BeadsCalls;
   readonly epics: Held<BeadsRootsReply>;
   readonly epic: EpicReading;
+  /** The switch of the epic's views, for the map's toolbar. */
+  readonly viewSwitch?: HTMLElement;
 }
 /** What a view may hold between paints. `sync` runs before every paint, with the epic when this view shows it. */
 export interface BeadsViewModule {
@@ -342,9 +344,10 @@ export class BeadsReading implements ToolReading {
     box.className = 'ap-tp-plan';
     box.dataset.testid = 'beads-epic';
     box.append(renderEpicHeader(slot));
-    if (epic.tree) box.append(
-      surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) }),
-      (epic.view === 'map' ? mapView : listView).render(slot));
+    if (epic.tree) {
+      const views = surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) });
+      box.append(...withViews(views, (epic.view === 'map' ? mapView : listView).render({ ...slot, viewSwitch: views })));
+    }
     return box;
   }
   beforePaint(): void {

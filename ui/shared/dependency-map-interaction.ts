@@ -110,6 +110,8 @@ export interface MapInteractionInput {
   readable?: number;
   /** Lowest zoom at which the opening view may show the whole plan instead of the current work. */
   overview?: number;
+  /** A plan that is not shown whole opens on whole cards, even where that means a smaller zoom or another place than its middle. */
+  wholeCards?: boolean;
 }
 export interface MapInteractionState {
   readonly identity: string | null;
@@ -240,6 +242,49 @@ export function openingFrame(layout: MapLayout, shown: readonly string[], target
   }
   return chosen!;
 }
+/**
+ * A part of a plan that cannot be shown whole, without half cards: the zoom from `most` down to `least` and the place at which no
+ * card, or else the least of them, stands across the frame's edge. The first of `target` is always whole; then as many of the others and as many
+ * cards as can be. Only places near the target are weighed, so a very large plan costs no more than a look at each card.
+ */
+export function wholeCardsFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, most: number, least: number, inset = 16): Transform {
+  const slots = shown.flatMap(id => layout.positions.get(id) ?? []), aim = layout.positions.get(target[0] ?? '');
+  const first = clampedFrame(layout, shown, target.slice(0, 1), room, most, inset);
+  if (!aim || !slots.length) return first;
+  const wanted = new Set(target.flatMap(id => layout.positions.get(id) ?? [])), axes = [['x', 'width'], ['y', 'height']] as const;
+  let chosen = first, best: number[] | null = null;
+  for (let step = 0; step <= 20; step++) {
+    const zoom = most - (most - least) * step / 20, start = clampedFrame(layout, shown, target.slice(0, 1), room, zoom, inset);
+    if (step && most === least) break;
+    const places = axes.map(([at, size]) => {
+      const length = layout.metrics[size] * zoom, end = room[size], lines = [...new Set(slots.map(slot => slot[at] * zoom))];
+      const low = Math.min(...lines), high = Math.max(...lines) + length;
+      if (high - low + 2 * inset <= end) return [start[at]];
+      // Never far past the plan's own edge, and always with the wanted card whole.
+      const own = aim[at] * zoom, least = Math.max(end - inset * 2 - high, inset / 2 - own), greatest = Math.min(inset * 2 - low, end - inset / 2 - own - length);
+      // A card just inside an edge, or just past it.
+      const all = lines.flatMap(line => [inset - line, end - inset - length - line, -length - 2 - line, end + 2 - line]).map(place => Math.max(least, Math.min(greatest, place)));
+      return [start[at], ...[...new Set(all)].sort((a, b) => Math.abs(a - start[at]) - Math.abs(b - start[at])).slice(0, 14)];
+    });
+    const width = layout.metrics.width * zoom, height = layout.metrics.height * zoom;
+    for (const x of places[0]!) for (const y of places[1]!) {
+      let cut = 0, whole = 0, near = 0;
+      for (const slot of slots) {
+        const left = slot.x * zoom + x, top = slot.y * zoom + y;
+        if (left + width <= 0 || top + height <= 0 || left >= room.width || top >= room.height) continue;
+        const seen = (Math.min(left + width, room.width) - Math.max(left, 0)) / width * (Math.min(top + height, room.height) - Math.max(top, 0)) / height;
+        // A sliver at an edge is little beside a card cut in half.
+        if (seen < .999) cut += Math.min(seen, 1 - seen); else { whole++; if (wanted.has(slot)) near++; }
+      }
+      const score = [-Math.round(cut * 10), near, whole];
+      const at = best ? score.findIndex((n, i) => n !== best![i]) : 0;
+      if (at >= 0 && (!best || score[at]! > best[at]!)) { best = score; chosen = { zoom, x, y }; }
+    }
+  }
+  return chosen;
+}
+/** The smallest zoom a part of a plan opens at: with the whole out of reach, its text matters more than a few more cards. */
+const PART_LEAST = .85;
 /** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
 export const MAP_REACH = 48;
 /**
@@ -594,9 +639,17 @@ export class DependencyMapInteraction {
     const work = [...new Set([...working, ...needsYou])], workSet = new Set(work);
     const first = work[0] ?? ready[0];
     const readable = i.readable ?? MAP_ZOOM.readable;
-    const all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
+    let all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
+    // Whole is worth a narrower margin.
+    if (i.wholeCards && all.zoom < i.overview!) all = fitProjection(i.layout, this.visible, room, 8, i.framingMax);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
     if (!first || all.zoom >= (i.overview ?? (readable >= 1 ? 1 : MAP_ZOOM.threshold))) { this.viewport(all); this.framed = { by: 'current', whole: true }; return !!first; }
+    if (i.wholeCards) {
+      const most = Math.min(1, Math.max(MAP_ZOOM.min, (room.width - 32) / i.layout.metrics.width));
+      this.viewport(wholeCardsFrame(i.layout, this.visible, [first, ...work], room, most, Math.min(most, Math.max(i.overview ?? 0, PART_LEAST))));
+      this.framed = { by: 'current', whole: false };
+      return true;
+    }
     const neighbours = new Set(work.length ? work : [first]);
     for (const [a, b] of i.layout.edges) {
       if (workSet.has(a) && visible.has(b)) neighbours.add(b);

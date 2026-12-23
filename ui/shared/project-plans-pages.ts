@@ -178,7 +178,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans .ap-tp-map .ap-map-under:has(.ap-tp-strip[data-pages="true"]){grid-template-columns:minmax(0,1fr) minmax(0,340px)}
 .ap-tool-plans .ap-map-under>.ap-map-strip{grid-area:1/1/2/-1;height:auto;overflow:visible}
 .ap-tool-plans .ap-map-under>.ap-map-strip~.ap-map-inspector{grid-area:1/2/2/-1;height:auto;contain:size}
-.ap-map-under .ap-tp-strip-in{min-height:160px}
+.ap-map-under .ap-tp-strip-in{min-height:140px}
 .ap-map-under .ap-tp-next{max-height:226px}
 .ap-map-under[data-details] .ap-tp-next:nth-of-type(n+2){visibility:hidden}
 }

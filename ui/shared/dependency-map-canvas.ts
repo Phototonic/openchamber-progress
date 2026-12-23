@@ -79,19 +79,25 @@ export function mapFrameInset(width: number, coarse = false) {
   return !coarse && width >= 560 ? 32 : 16;
 }
 
-/** What a laid-out map is framed with: how far Fit enlarges, and from which zoom its text is readable. */
-export function mapFraming(layout: MapLayout, width: number, coarse: boolean) {
+/** The smallest zoom at which a map with supplied states opens whole, in full and in compact cards. */
+const SUPPLIED_LEAST = { full: .7, compact: .75 };
+/**
+ * What a laid-out map is framed with: how far Fit enlarges, and from which zoom its text is readable. A map with `supplied` states
+ * may open whole a little smaller than a plan's, and otherwise opens on whole cards.
+ */
+export function mapFraming(layout: MapLayout, width: number, coarse: boolean, supplied = false) {
   return {
+    ...(supplied ? { wholeCards: true } : {}),
     framingMax: mapFitLimit(layout, coarse), framingInset: mapFrameInset(width, coarse),
-    readable: coarse || layout.compact ? 1 : .85, overview: coarse ? layout.compact ? .85 : 1 : .8,
+    readable: coarse || layout.compact ? 1 : .85, overview: coarse ? layout.compact ? .85 : 1 : supplied ? SUPPLIED_LEAST[layout.compact ? 'compact' : 'full'] : .8,
   };
 }
 /** With more cards than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
 export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
-export function mapRoom(measured: MapMeasure, coarse: boolean): ArrangeFor {
+export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
-  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560 };
+  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560, ...(supplied && !coarse ? { compact: 0, across: 1.15 } : {}) };
 }
 
 /**

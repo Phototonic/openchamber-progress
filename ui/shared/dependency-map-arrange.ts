@@ -21,17 +21,24 @@ export interface ArrangeFor {
   room: { width: number; height: number } | null;
   /** The smallest zoom at which full cards are still preferred to compact ones. */
   full: number;
+  /** The smallest zoom at which compact cards that show the whole plan are preferred to full ones that do not. Default 80%. */
+  compact?: number;
+  /** How many times larger downwards has to be before a plan stops reading across. Default 1.04. */
+  across?: number;
   /** Below this width a plan that does not fit is drawn with compact cards, however small they then are. */
   narrow: number;
-  cards?: { full: CardSize; compact: CardSize };
+  /** `wide`: a compact card with more room for its title, taken where that costs the map no size. */
+  cards?: Cards;
 }
+interface Cards { full: CardSize; compact: CardSize; wide?: CardSize }
+const sizeOf = (cards: Cards, choice: Pick<Choice, 'compact' | 'wide'>) => !choice.compact ? cards.full : choice.wide && cards.wide || cards.compact;
 
 /** The width the logical layout is given. Only a plan without arrows is packed to it, and its places are chosen here instead. */
 export const BASE_WIDTH = 760;
 
 export type MapDirection = 'across' | 'down';
 /** `columns`: how many cards without any arrow stand side by side; with arrows elsewhere they fill rows below the linked ones. */
-interface Choice { direction: MapDirection; compact: boolean; step: number; side: number; columns: number }
+interface Choice { direction: MapDirection; compact: boolean; wide: boolean; step: number; side: number; columns: number }
 interface Kept { base: MapLayout; layout: MapLayout; choice: Choice; room: { width: number; height: number } | null; across: ReadonlyMap<string, number>; loose: readonly string[] }
 
 /** Another direction or card size must be this much larger on screen before a map that is already drawn changes. */
@@ -162,10 +169,10 @@ export class MapArrangement {
     const ranked = linked.size && (fresh || reshaped) ? rank(base, new Set(loose)) : null;
     const choice = fresh || reshaped ? choose(ranked, loose.length, o.room ?? { width: 760, height: 560 }, o, cards, fresh ? null : old!.choice)
       : { ...old!.choice, columns: old!.choice.columns || (loose.length ? 1 : 0) };
-    const same = !!old && !fresh && (['direction', 'compact', 'step', 'side', 'columns'] as const).every(k => old.choice[k] === choice[k]);
+    const same = !!old && !fresh && (['direction', 'compact', 'wide', 'step', 'side', 'columns'] as const).every(k => old.choice[k] === choice[k]);
     if (same && old.base === base) { this.kept = { ...old, room: o.room }; return old.layout; }
-    const size = choice.compact ? cards.compact : cards.full;
-    const keeps = !!old && !fresh && old.choice.direction === choice.direction && old.choice.compact === choice.compact && old.choice.side === choice.side;
+    const size = sizeOf(cards, choice);
+    const keeps = !!old && !fresh && old.choice.direction === choice.direction && old.choice.compact === choice.compact && old.choice.wide === choice.wide && old.choice.side === choice.side;
     const placed = !linked.size ? { across: new Map<string, number>(), lanes: new Map<string, number[]>() }
       : keeps ? extend(base, linked, old, choice, size) : spread(base, ranked ?? rank(base, new Set(loose)), choice, size);
     const layout = finish(base, placed, loose, choice, size);
@@ -177,40 +184,40 @@ export class MapArrangement {
 const shared = (left: number, gaps: number, most: number) => gaps ? Math.round(Math.max(0, Math.min(most, left / gaps))) : 0;
 
 /** The direction, card size and gaps that show the whole plan largest in this frame. A drawn map changes only for a clear gain. */
-function choose(ranked: Ranked | null, loose: number, room: { width: number; height: number }, o: ArrangeFor, cards: { full: CardSize; compact: CardSize }, current: Choice | null): Choice {
-  const options = [false, true].flatMap(compact => {
-    const size = compact ? cards.compact : cards.full;
-    if (!ranked) return [gridChoice(loose, room, size, compact)];
+function choose(ranked: Ranked | null, loose: number, room: { width: number; height: number }, o: ArrangeFor, cards: Cards, current: Choice | null): Choice {
+  const optionsOf = (compact: boolean, wide: boolean) => {
+    const size = sizeOf(cards, { compact, wide });
+    if (!ranked) return [gridChoice(loose, room, size, compact, wide)];
     return (['across', 'down'] as const).map(direction => {
       const down = direction === 'down', card = down ? size.width : size.height, deep = down ? size.height : size.width;
       const step = size.step[direction], side = size.side[direction], steps = ranked.rows.length;
       const breadth = Math.max(...ranked.rows.map(row => breadthOf(row, card, size.lane, side))), length = steps * deep + (steps - 1) * step;
       const gap = size.side.down, width = down ? breadth : length, height = down ? length : breadth;
       // As many loose cards side by side as the linked ones are wide, or as the frame shows at their scale.
-      const wide = Math.max(width, room.width / Math.min(size.max, room.width / width, room.height / height));
-      const columns = Math.min(loose, Math.max(1, Math.floor((wide + gap) / (size.width + gap))));
+      const broad = Math.max(width, room.width / Math.min(size.max, room.width / width, room.height / height));
+      const columns = Math.min(loose, Math.max(1, Math.floor((broad + gap) / (size.width + gap))));
       const below = loose ? size.step.down + Math.ceil(loose / columns) * (size.height + gap) - gap : 0;
       const whole = { width: Math.max(width, columns * (size.width + gap) - gap), height: height + below };
       const scale = Math.min(size.max, room.width / whole.width, room.height / whole.height);
       // Room that is left over goes between the cards, up to a point, so a small plan fills its canvas calmly.
       const spare = { width: room.width / scale - whole.width, height: room.height / scale - whole.height }, widest = Math.max(...ranked.rows.map(row => row.length));
-      return { scale, choice: { direction, compact, columns, step: step + shared(down ? spare.height : spare.width, steps - 1, size.height * .7), side: side + shared(down ? spare.width : spare.height, widest - 1, size.height * .5) } };
+      return { scale, choice: { direction, compact, wide, columns, step: step + shared(down ? spare.height : spare.width, steps - 1, size.height * .7), side: side + shared(down ? spare.width : spare.height, widest - 1, size.height * .5) } };
     });
-  });
-  const biggest = (compact: boolean) => {
+  };
+  const biggest = (compact: boolean, wide = false) => {
     // Across is how a plan reads by default: down has to be larger, not equal.
-    const [first, second] = options.filter(option => option.choice.compact === compact), better = second && second.scale > first!.scale * 1.04 ? second : first!;
+    const [first, second] = optionsOf(compact, wide), better = second && second.scale > first!.scale * (o.across ?? 1.04) ? second : first!;
     const held = current?.compact === compact ? [first!, second].find(option => option?.choice.direction === current.direction) : undefined;
     return held && better.scale < held.scale * SWITCH ? held : better;
   };
-  const full = biggest(false), compact = biggest(true);
+  const full = biggest(false), small = biggest(true), wide = cards.wide && biggest(true, true), compact = wide && wide.scale >= small.scale * .95 ? wide : small;
   // Full cards while their text stays readable; compact ones in a narrow frame, or where they let the whole plan be read at once.
   const limit = o.full * (current ? current.compact ? 1.1 : .9 : 1);
-  return (full.scale < limit && (room.width < o.narrow || compact.scale >= .8) ? compact : full).choice;
+  return (full.scale < limit && (room.width < o.narrow || compact.scale >= (o.compact ?? .8)) ? compact : full).choice;
 }
 
 /** A plan without prerequisites: rows in list order, with the number of columns that shows it largest. */
-function gridChoice(count: number, room: { width: number; height: number }, size: CardSize, compact: boolean) {
+function gridChoice(count: number, room: { width: number; height: number }, size: CardSize, compact: boolean, wide: boolean) {
   const gap = size.side.down;
   let best: { scale: number; columns: number; rows: number; odd: number } | null = null;
   for (let columns = 1; columns <= Math.min(count, 60); columns++) {
@@ -223,7 +230,7 @@ function gridChoice(count: number, room: { width: number; height: number }, size
   const { scale, columns, rows } = best!;
   const side = gap + shared(room.width / scale - columns * size.width - (columns - 1) * gap, columns - 1, size.height * .45);
   const step = gap + shared(room.height / scale - rows * size.height - (rows - 1) * gap, rows - 1, size.height * .45);
-  return { scale, choice: { direction: 'down' as const, compact, columns, step, side } };
+  return { scale, choice: { direction: 'down' as const, compact, wide, columns, step, side } };
 }
 
 /** Every card anew: steps centred, then drawn towards the cards they are linked to so that arrows run straight where they can. */

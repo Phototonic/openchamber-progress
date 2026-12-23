@@ -14,7 +14,7 @@ import { archiveChangeName, recordedTarget, type RecordedTarget } from '../../sh
 import type { ChangeIdentity, ChangeReply, ChangesReply, ChangeSummary, Completeness, EvidenceReply, PlanRef, StoreList } from '../../shared/openspec.ts';
 import type { Envelope } from '../../shared/progress.ts';
 import { openSpecEnabled } from './adapter.ts';
-import { surfaceViewSwitch } from './plan-header.ts';
+import { surfaceViewSwitch, withViews } from './plan-header.ts';
 import type { DetailView } from './default-view.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { PlanningTool } from './planning-tools.ts';
@@ -209,7 +209,7 @@ export interface ChangeHeaderSlot extends SlotBase {
   /** Apply and Archive, from the drafts slot. */
   readonly actions: ChangeDrafts | null;
 }
-export interface MapSlot extends SlotBase { readonly change: ChangeReading }
+export interface MapSlot extends SlotBase { readonly change: ChangeReading; /** The switch of the change's views, for the map's toolbar. */ readonly viewSwitch?: HTMLElement }
 export interface ReadingViewSlot extends SlotBase { readonly change: ChangeReading }
 export interface DraftsSlot extends SlotBase { readonly scope: ScopeFacts }
 
@@ -915,12 +915,12 @@ export class OpenSpecReading implements ToolReading {
     box.className = 'ap-openspec';
     box.dataset.testid = 'openspec-change';
     box.dataset.placement = frame.placement;
+    const views = surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined);
     box.append(
       boardView.renderChangeHeader({ ...base, frame, scope, stage: this.stageReading(), change, fromPlan: frame.placement !== 'rail' && this.origin !== null && this.origin.change === this.change, actions: drafts.changeDrafts({ ...base, scope }, change) }),
-      surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined),
-      change.view === 'map' ? mapView.renderMap(slot)
+      ...withViews(views, change.view === 'map' ? mapView.renderMap({ ...slot, viewSwitch: views })
         : change.view === 'list' ? readingViews.renderList(slot)
-        : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot));
+        : change.view === 'document' ? readingViews.renderDocument(slot) : readingViews.renderHistory(slot)));
     return box;
   }
   beforePaint(): void {

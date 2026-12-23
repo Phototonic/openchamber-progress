@@ -16,17 +16,11 @@ export interface SuppliedMapCard {
   /** The cleaned, shortened name shown on the card. */
   title: string;
   mark: Mark | 'unknown';
+  /** The state in one short line, the only line under the title. What it waits for, and all else, is in `name` and the details. */
   word: string;
   /** What the map's key calls this state: the owner's word, true of every card that has it. */
   keyWord: string;
-  /**
-   * The line under the state: `named` is shown only when it fits, else `counted`; without `named` the line is `counted`, shortened
-   * by the card. A `spare` line gives its place to a state that needs it. Null for a card without one.
-   */
-  after: { named: string | null; counted: string; spare?: boolean } | null;
-  /** The state is a sentence: it takes a second line where the card has one, before it is shortened. */
-  wraps?: boolean;
-  /** The accessible name: full name, state and everything the visible lines may shorten. */
+  /** The accessible name: full name, state in full and everything the card leaves out. */
   name: string;
   /** Map-local ids of every prerequisite: one arrow each, settled or not. */
   requires: string[];
@@ -80,6 +74,8 @@ export interface SuppliedMapModel {
   /** Every map puts cards without an arrow in rows of their own below the linked ones, so this changes nothing. */
   packUnlinked?: boolean;
   selection?: SuppliedSelection;
+  /** Which view of the plan is shown. It stands in the toolbar, as a plan's map has it, and leaves its line to the canvas. */
+  viewSwitch?: HTMLElement;
   /** Drawn under the canvas, with the selected card's details beside it (or in its place, in a narrow frame). */
   strip?: HTMLElement | null;
 }
@@ -151,7 +147,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   if (st.dragging !== null) viewport.dataset.dragging = '';
 
   const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
-  const toolbar = mapToolbar({ fit: copy.fit, help });
+  const toolbar = mapToolbar({ fit: copy.fit, viewSwitch: model.viewSwitch, help });
   // The states shown, in the owner's words. One mark can stand for two of them.
   const words = new Map<Mark | 'unknown', Set<string>>();
   for (const card of model.cards) { const said = words.get(card.mark); if (said) said.add(card.keyWord); else words.set(card.mark, new Set([card.keyWord])); }
@@ -188,26 +184,17 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     node.type = 'button';
     Object.assign(node.dataset, { task: id, x: String(slot.x), y: String(slot.y), mark: card.mark, card: card.kind });
     if (card.outside) node.dataset.outside = '';
-    if (card.wraps) node.dataset.wraps = '';
     Object.assign(node.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
     const title = el('span', 'ap-map-card-title', card.title), foot = el('span', 'ap-map-card-status');
     title.title = card.title;
     if (card.number !== undefined) title.prepend(el('span', 'ap-map-card-number', `${card.number}. `));
     const ticked = card.ticks?.total ? card.ticks : null;
-    // Ticks say how far an ordinary card is; a state that needs attention keeps its word.
-    if (!ticked || !['done', 'working', 'pending', 'ready'].includes(card.mark)) foot.append(el('span', 'ap-map-card-word', card.word));
-    if (ticked) foot.append(ticks(ticked));
+    // Ticks say how far an ordinary card is; a state that needs attention keeps its word, with the count alone beside it.
+    const worded = !ticked || !['done', 'working', 'pending', 'ready'].includes(card.mark);
+    if (worded) foot.append(el('span', 'ap-map-card-word', card.word));
+    if (ticked) foot.append(ticks(ticked, worded));
     node.append(cardMark(card), title, foot);
-    if (card.after && !layout.compact) {
-      // The named prerequisite only when it fits this line (measured once attached); otherwise the count.
-      node.dataset.after = '';
-      const line = testid(el('span', 'ap-map-card-prerequisite', card.after.named ?? card.after.counted), `map-card-after-${id}`);
-      line.setAttribute('aria-hidden', 'true');
-      if (card.after.spare) line.dataset.spare = '';
-      if (card.after.named) { line.dataset.named = ''; line.dataset.counted = card.after.counted; }
-      node.append(line);
-    }
-    // The name carries the full title, the status and every prerequisite still missing; the visible line may shorten them.
+    // The name carries the full title, the state and every prerequisite still missing; the card only counts them.
     node.setAttribute('aria-label', card.name);
     bindCard(node, id, card.name, () => { b.dispatch({ type: 'select', id }); });
     nodes.set(id, node); world.append(node);
@@ -257,8 +244,6 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
 
   const placed = placePaint(host, region, viewport, world, model.key, layout, layout.positions.values());
   whenAttached(viewport, () => {
-    fitPrerequisites(world);
-    fitReasons(world);
     restoreCanvas(viewport, b, placed);
     v.onCanvas(viewport);
   });
@@ -292,11 +277,12 @@ function inspector(selection: SuppliedSelection, id: string, card: SuppliedMapCa
 /** A card's mark, with the ticked part of its steps drawn round it: the same on the card and at the head of its details. */
 const cardMark = (card: SuppliedMapCard) => mark(card.mark, card.ticks?.total ? card.ticks.done / card.ticks.total : undefined);
 
-/** Steps ticked: a square for each up to eight, a bar beyond, and the count. The card's name says it in words. */
-function ticks({ done, total }: { done: number; total: number }) {
+/** Steps ticked: a square for each up to eight, a bar beyond, and the count, which stands alone beside a word. The card's name says it in words. */
+function ticks({ done, total }: { done: number; total: number }, plain: boolean) {
   const row = el('span', 'ap-map-ticks');
   row.setAttribute('aria-hidden', 'true');
-  if (total <= 8) for (let n = 0; n < total; n++) row.append(el('i', n < done ? 'ap-on' : ''));
+  if (plain) row.dataset.plain = '';
+  else if (total <= 8) for (let n = 0; n < total; n++) row.append(el('i', n < done ? 'ap-on' : ''));
   else { const bar = el('i', 'ap-map-ticks-bar'); bar.style.setProperty('--ap-part', String(Math.min(1, done / total))); row.append(bar); }
   row.append(el('span', 'ap-map-ticks-count', `${done}/${total}`));
   return row;
@@ -314,24 +300,4 @@ function legend(input: NonNullable<SuppliedMapModel['legend']>) {
     svg.append(line); item.append(svg, el('span', '', text)); list.append(item);
   }
   return list;
-}
-
-/** A full card has four text lines and a compact one three: under a two-line title a long state gets the place of the line below it, or stays on one. */
-function fitReasons(root: HTMLElement) {
-  const full = [...root.querySelectorAll<HTMLElement>('.ap-map-card[data-wraps][data-after],.ap-map[data-compact] .ap-map-card[data-wraps]')].filter(card => {
-    // What the words need, not what they got: a crowded title has already been squeezed.
-    const lines = (part: string) => { const box = card.querySelector<HTMLElement>(part); return box ? Math.round(box.scrollHeight / parseFloat(getComputedStyle(box).lineHeight)) : 0; };
-    return lines('.ap-map-card-title') > 1 && lines('.ap-map-card-word') > 1;
-  });
-  for (const card of full) {
-    const line = card.querySelector<HTMLElement>('.ap-map-card-prerequisite[data-spare]');
-    if (line) { line.remove(); delete card.dataset.after; } else delete card.dataset.wraps;
-  }
-}
-
-/** A named prerequisite line wider than its card shows the count instead. Read once the card is laid out. */
-function fitPrerequisites(root: HTMLElement) {
-  for (const line of root.querySelectorAll<HTMLElement>('.ap-map-card-prerequisite[data-named]')) {
-    if (line.scrollWidth > line.clientWidth) { line.textContent = line.dataset.counted ?? ''; delete line.dataset.named; }
-  }
 }

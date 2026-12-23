@@ -32,10 +32,6 @@ export const mapViewStrings = {
   cardWaiting: t('Waiting', 'Ждёт', '等待中'),
   cardSkipped: t('Skipped', 'Пропущено', '已跳过'),
   cardAfter: t('After: {list}', 'После: {list}', '前置：{list}'),
-  cardAfterMany: t('After {n} artifacts', 'После {n} артефактов', '前置：{n} 个工件'),
-  /** Russian only: a count ending in 1 (not 11) takes the singular, as in "После 21 артефакта". */
-  cardAfterManyOne: t('After {n} artifacts', 'После {n} артефакта', '前置：{n} 个工件'),
-  cardAfterOneCount: t('After 1 artifact', 'После 1 артефакта', '前置：1 个工件'),
   applyTitle: t('Apply tasks', 'Выполнение задач', '执行任务'),
   partLeft: t('{n} left', 'осталось: {n}', '剩余 {n} 项'),
   partDone: t('Done', 'Готово', '已完成'),
@@ -101,14 +97,8 @@ export function registerChangeMap(next: SuppliedMapRenderer): void { renderer = 
 
 const shorten = (text: string) => labelFor(text).text;
 
-/** The prerequisite line of a card that still waits for `missing` (artifact ids, in the reading's order). */
-export function prerequisiteLine(missing: readonly string[], language: InterfaceLanguage): ChangeMapCard['after'] {
-  if (missing.length === 0) return null;
-  // A name the label cap already cut does not fit by definition: only a whole name is named.
-  if (missing.length === 1) { const label = labelFor(artifactName(missing[0]!, language)); return { named: label.shortened ? null : say('cardAfter', language, { list: label.text }), counted: say('cardAfterOneCount', language) }; }
-  const n = missing.length, singular = language === 'ru' && n % 10 === 1 && n % 100 !== 11;
-  return { named: null, counted: say(singular ? 'cardAfterManyOne' : 'cardAfterMany', language, { n }) };
-}
+/** The one line of a card that still waits for `missing` (artifact ids, in the reading's order): how many. Its name and details say which. */
+export const waitingWord = (missing: readonly string[], language: InterfaceLanguage): string => missing.length ? psay('cardWaits', language, { n: missing.length }) : say('cardWaiting', language);
 
 type KnownProjection = Extract<ArtifactProjection, { known: true }>;
 
@@ -170,9 +160,9 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
   const cards = projection.cards.map((card: ArtifactCard): ChangeMapCard => {
     const missing = card.state === 'waiting' ? stillMissing(card.waitingOn, card.requires) : [], word = say(CARD_WORD[card.state], language), name = artifactName(card.id, language);
     return {
-      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word, keyWord: word,
-      after: prerequisiteLine(missing, language), name: sentences([name, ...named(word, missing)], language),
-      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', wraps: card.state === 'ready', ...(settled.has(card.id) ? {} : { outside: true }),
+      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word: card.state === 'waiting' ? waitingWord(missing, language) : word, keyWord: word,
+      name: sentences([name, ...named(word, missing)], language),
+      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', ...(settled.has(card.id) ? {} : { outside: true }),
     };
   });
   const waits = apply.state === 'waiting', missing = waits ? stillMissing(apply.waitingOn, apply.requires) : [], open: string[] = [];
@@ -182,7 +172,7 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
     // The heading's own number stands apart: a small card leaves it out, so the words do not break after it.
     const [, digits, words] = /^([1-9]\d{0,3})\.\s+(\S.*)$/s.exec(title) ?? [];
     cards.push({
-      id, kind: 'part', title: shorten(words ?? title), ...(digits ? { number: Number(digits) } : {}), mark: left ? 'waiting' : o.mark, word: left ? say('cardWaiting', language) : o.word, keyWord: left ? say('cardWaiting', language) : o.keyWord, after: left ? prerequisiteLine(missing, language) : null,
+      id, kind: 'part', title: shorten(words ?? title), ...(digits ? { number: Number(digits) } : {}), mark: left ? 'waiting' : o.mark, word: left ? waitingWord(missing, language) : o.word, keyWord: left ? say('cardWaiting', language) : o.keyWord,
       name: sentences([title, o.said, ...(left ? named(say('cardWaiting', language), missing) : [])], language),
       requires: ids(apply.requires), settled: done, skipped: false, ...(o.ticks ? { ticks: o.ticks } : {}),
     });
@@ -308,7 +298,7 @@ export const mapView: MapViewModule = {
     if (!map.known) return note(map.text);
     const { reading } = read.value, { change } = slot, keyOf = (id: string) => [...map.keys].find(([, at]) => at === id)?.[0] ?? null;
     const drawn = renderer?.draw({
-      ...map.model, strip: strip(map, slot, reading),
+      ...map.model, viewSwitch: slot.viewSwitch, strip: strip(map, slot, reading),
       selection: {
         id: change.selected === null ? null : map.keys.get(change.selected) ?? null, changed: id => change.select(id === null ? null : keyOf(id), true),
         title: say('selected', locale), close: say('close', locale), body: (id, jump) => details(id, map, slot, reading, jump),

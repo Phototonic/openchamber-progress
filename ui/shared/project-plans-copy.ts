@@ -83,6 +83,9 @@ export const projectPlansStrings = {
   stateStopped: t('Stopped', 'Остановлена', '已停止'),
   stateUnknown: t('Not tracked', 'Не отмечается', '未跟踪'),
   waitsFor: t('Waits for {list}', 'Ждёт: {list}', '等待 {list}'),
+  /** On a map's card, which only counts them. */
+  cardWaits: t('Waits for {n}', 'Ждёт: {n}', '等待 {n} 项'),
+  cardComesAfter: t('After {n}', 'После: {n}', '排在 {n} 项之后'),
   comesAfter: t('Comes after {list}', 'Идёт после: {list}', '排在 {list} 之后'),
   waitsAsWritten: t('Prerequisites as written: {text}', 'Условия, как написано: {text}', '前置条件原文：{text}'),
   unresolved: t('Names {list}, not clearly found in this plan', 'Указано: {list}, но в этом плане однозначно не найдено', '提到 {list}，但在此计划中无法明确找到'),

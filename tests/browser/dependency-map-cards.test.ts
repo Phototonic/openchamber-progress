@@ -246,7 +246,7 @@ function suppliedMap(t: Parameters<Page['install']>[0], cards: (Partial<Supplied
   const renderer = createSuppliedMapFrame('sample-host');
   const host = renderer.draw({
     key: 'k', kind: 'files', language: 'en', frame: 'board', current: [],
-    cards: cards.map(card => ({ title: card.id, kind: 'plan-item', mark: 'pending', word: 'Not done', keyWord: 'Not done', after: null, name: card.id, requires: [], settled: false, skipped: false, ...card })),
+    cards: cards.map(card => ({ title: card.id, kind: 'plan-item', mark: 'pending', word: 'Not done', keyWord: 'Not done', name: card.id, requires: [], settled: false, skipped: false, ...card })),
     copy: { map: 'Map', region: 'Tasks', fit: 'Fit', helpTitle: 'Help', arrows: '', description: '', focused: '', moved: '' },
     selection: { id: null, changed() {}, title: 'Details', close: 'Close', body: () => page.el('div') as unknown as HTMLElement },
   });
@@ -256,7 +256,7 @@ function suppliedMap(t: Parameters<Page['install']>[0], cards: (Partial<Supplied
 
 test('supplied cards show steps as squares, many as a bar, and their place in the file', t => {
   const page = createPage(); page.install(t, GLOBALS);
-  const card = (id: string, more: Partial<SuppliedMapCard>): SuppliedMapCard => ({ id, title: id, kind: 'pending', mark: 'pending', word: 'Not done', keyWord: 'Not done', after: null, name: id, requires: [], settled: false, skipped: false, ...more });
+  const card = (id: string, more: Partial<SuppliedMapCard>): SuppliedMapCard => ({ id, title: id, kind: 'pending', mark: 'pending', word: 'Not done', keyWord: 'Not done', name: id, requires: [], settled: false, skipped: false, ...more });
   const renderer = createSuppliedMapFrame('sample-host');
   const host = renderer.draw({
     key: 'k', kind: 'change', language: 'en', frame: 'board', current: [],

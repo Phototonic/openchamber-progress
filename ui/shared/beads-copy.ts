@@ -4,7 +4,7 @@ import { BEADS_LIMITS, BEADS_TESTED_RELEASES, withdrawsReadiness, type BeadsReas
 import { formatCount } from './format.ts';
 import { builtInStatus, nameOf, type BeadsGroup, type BeadsNode, type BeadsTree } from './beads.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { namesOf, sentences } from './project-plans-copy.ts';
+import { namesOf, psay, sentences } from './project-plans-copy.ts';
 import type { BeadsFailureReason } from './source.ts';
 
 const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
@@ -45,6 +45,7 @@ export const beadsStrings = {
   notTask: t('Not a task', 'Не задача', '非任务'),
   notListed: t('Not found in Beads', 'Нет в Beads', '在 Beads 中未找到'),
   otherProject: t('In another project', 'В другом проекте', '在其他项目中'),
+  cardOutside: t('Outside epic', 'Вне эпика', '史诗之外'),
   outside: t('Outside this epic', 'Вне этого эпика', '此史诗之外'),
   // Waits. A wait for children is for the issues in an issue, which may itself be closed.
   waitBlocker: t('Waiting for {name}', 'Ждёт: {name}', '等待：{name}'),
@@ -61,14 +62,12 @@ export const beadsStrings = {
   // A wait an issue has from the one it belongs to: that one is held back, and this one with it. {wait} starts in lower case.
   parentWaits: t('Its parent {name} is {wait}', 'Её родительская задача «{name}» {wait}', '其上级 {name} {wait}'),
   aboveWaits: t('{name} above it is {wait}', 'Задача «{name}» выше по уровню {wait}', '其上级 {name} {wait}'),
-  parentWaitsShort: t('Its parent is {wait}', 'Её родительская задача {wait}', '其上级{wait}'),
   holdsParent: t('holds back its parent {name}', 'держит её родительскую задачу «{name}»', '使其上级 {name} 无法开始'),
   holdsAbove: t('holds back {name} above it', 'держит задачу «{name}» выше по уровню', '使其上级 {name} 无法开始'),
   inheritedFrom: t('This comes from {name}, which it belongs to', 'Причина в задаче, куда она входит: {name}', '这源自其上级 {name}'),
   andMore: t('and {n} more', 'и ещё {n}', '另有 {n} 项'),
   // Lines and details
   releasesLine: t('Finishing this releases {list}', 'Освободит: {list}', '完成后可释放：{list}'),
-  releasesCount: t('Releases {n}', 'Освободит: {n}', '可释放 {n} 项'),
   inParent: t('In {name}', 'Входит в: {name}', '属于 {name}'),
   sectionWaiting: t('Waiting for', 'Ждёт', '等待'),
   sectionReleases: t('Finishing this releases', 'Освободит', '完成后可释放'),
@@ -154,14 +153,14 @@ export function waitText(wait: BeadsWait, tree: BeadsTree, locale: InterfaceLang
   }
 }
 const inherited = (wait: BeadsWait): string | null => wait.kind === 'parent' ? null : wait.through;
-/** A wait as this issue has it. One that comes from an issue above says that this is the one held back; `short` leaves its name out. */
-export function heldText(node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage, short = false): string {
+/** A wait as this issue has it. One that comes from an issue above says that this is the one held back. */
+export function heldText(node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): string {
   const above = inherited(wait);
   if (above === null) return waitText(wait, tree, locale);
   // "Timer is over" is no state of the parent: it still waits for that timer.
   const own = wait.kind === 'gate' && wait.expired ? bsay('waitTimer', locale, { name: nameOf(tree, wait.issue) }) : waitText(wait, tree, locale);
   const text = own.charAt(0).toLocaleLowerCase(locale) + own.slice(1);
-  return bsay(short ? 'parentWaitsShort' : above === node.path.at(-1) ? 'parentWaits' : 'aboveWaits', locale, { name: nameOf(tree, above), wait: text });
+  return bsay(above === node.path.at(-1) ? 'parentWaits' : 'aboveWaits', locale, { name: nameOf(tree, above), wait: text });
 }
 /** Beside what is waited for: which issue above it holds back. */
 export const throughText = (node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): string | null => {
@@ -170,7 +169,7 @@ export const throughText = (node: BeadsNode, wait: BeadsWait, tree: BeadsTree, l
 };
 
 /** The state in a few words. A waiting issue names the first thing it waits for. */
-export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage, short = false): string {
+export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {
   const { issue, readiness } = node;
   if (!issue || !readiness) return bsay(node.missing === 'other-project' ? 'otherProject' : 'notListed', locale);
   // A project's own state name is shown as bd has it.
@@ -180,7 +179,7 @@ export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLan
     case 'ready': return withOwn(bsay('groupReady', locale));
     case 'in-progress': return bsay('groupProgress', locale);
     case 'closed': return bsay('groupDone', locale);
-    case 'waiting': return heldText(node, readiness.waits[0]!, tree, locale, short);
+    case 'waiting': return heldText(node, readiness.waits[0]!, tree, locale);
     case 'unknown': return withOwn(bsay('groupUnknown', locale));
     case 'held': return own ?? bsay(status === 'blocked' ? 'heldBlocked' : status === 'hooked' ? 'heldHooked' : 'heldPinned', locale);
     case 'not-offered': {
@@ -191,6 +190,14 @@ export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLan
       return gate.awaits ? bsay('gateOther', locale, { what: gate.awaits.text }) : bsay('gatePlain', locale);
     }
   }
+}
+/** What a map's card says in its one line: an issue from elsewhere that it is, one that waits for how many things. What they are is in its name and details. */
+export function cardWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {
+  const state = node.readiness;
+  if (node.outside && !node.missing && state?.state !== 'not-offered') return bsay('cardOutside', locale);
+  if (state?.state !== 'waiting') return stateWord(node, tree, locale);
+  // An issue put off until later waits for no other.
+  return state.waits.length + state.waitsOmitted === 1 && state.waits[0]!.kind === 'deferred' && state.waits[0]!.through === null ? bsay('waitDeferredPlain', locale) : psay('cardWaits', locale, { n: state.waits.length + state.waitsOmitted });
 }
 /** Every wait in full, for accessible names; the first five, then how many more. */
 export function stateSentence(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {

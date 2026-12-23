@@ -138,33 +138,21 @@ For a change, Map SHALL draw one card per artifact with an arrow from each prere
 - **THEN** Follow work is not offered, and the Fit control's accessible name and tooltip say artifacts where a plan's say tasks
 - **AND** attribution, session activity, history jumps and the completion preview are absent
 
-### Requirement: A waiting card states its prerequisites within its card
+### Requirement: A waiting card counts its prerequisites
 
-For a change, a waiting card SHALL carry one line for the prerequisites it still waits for. The line SHALL name the prerequisite only when there is exactly one and its name fits the line; otherwise it SHALL give their number. An arrow SHALL come from every prerequisite, and the card's accessible name SHALL name each one it waits for. A card's title MAY take three lines when the card has no such line, and two otherwise. A plan's cards SHALL keep their own rules.
+For a change, a waiting card SHALL say for how many prerequisites it still waits, in its one line of state. A written or skipped prerequisite SHALL NOT be counted. An arrow SHALL come from every prerequisite, and the card's accessible name SHALL name each one it waits for. A card's title SHALL take two lines at most.
 
-#### Scenario: One prerequisite that fits
-- **WHEN** a group of tasks waits only for `tasks`
-- **THEN** its prerequisite line names tasks, in English "After: tasks"
+#### Scenario: Two still missing
+- **WHEN** tasks waits for specs and design
+- **THEN** its card says that it waits for two, two arrows lead to it, and its accessible name names both
 
-#### Scenario: Several prerequisites
-- **WHEN** an artifact waits for two artifacts
-- **THEN** its prerequisite line gives their number, in English "After 2 artifacts", an arrow comes from each of them, and the card's accessible name lists both names
-
-#### Scenario: One prerequisite that does not fit
-- **WHEN** a card waits for one artifact whose name is wider than the line
-- **THEN** the line gives the number one instead of a cut-off name, and the accessible name still gives the full name
-
-#### Scenario: A prerequisite already met
-- **WHEN** a card has two prerequisites and one of them is written or skipped
-- **THEN** arrows still come from both, and the line and the accessible name state only the one it still waits for
-
-#### Scenario: Three-line title
-- **WHEN** a card without a prerequisite line has a long artifact name
-- **THEN** its title may wrap onto three lines, while a card with a prerequisite line keeps its title to two
+#### Scenario: One was skipped
+- **WHEN** specs was skipped and design is not written
+- **THEN** the card of tasks says that it waits for one, and its accessible name names design only
 
 #### Scenario: A plan's map is unchanged
-- **WHEN** Map shows a plan
-- **THEN** its cards keep the two-line title, their existing lines and Follow work, and Fit states the number of tasks
+- **WHEN** Map shows a reported plan
+- **THEN** its cards keep their own size and lines and Follow work, and Fit states the number of tasks
 
 ### Requirement: List keeps sections and source checkboxes
 

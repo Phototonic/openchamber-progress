@@ -19,6 +19,11 @@ Once per reading, the map SHALL open on the whole plan if it fits at 80% or more
 - **AND** where a small move of the view allows it, no card ends at or within a few pixels of an edge
 - **AND** cards cut by the frame edge remain partly visible; no caption is shown, and the Fit control's accessible name and tooltip state the number of tasks Fit shows, in English, Russian and Simplified Chinese
 
+#### Scenario: Map with supplied states
+- **WHEN** the map of a project's plan (an OpenSpec change, a Beads epic, a plan kept in files) opens with a fine pointer
+- **THEN** it opens whole at 70% or more with full cards and 75% or more with compact ones, with cards that state their state in one short line and a layout that reads across unless downwards is clearly larger
+- **AND** when it does not fit at that zoom, it opens between 85% and 100% with the first card that can be worked on whole, at the place where the least of any card stands across an edge, never on half a row where a place without one exists
+
 #### Scenario: No current work
 - **WHEN** the plan is closed or has no in-progress, Needs you or ready card
 - **THEN** the map opens on the whole plan

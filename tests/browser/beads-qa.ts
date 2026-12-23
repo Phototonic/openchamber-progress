@@ -376,9 +376,8 @@ async function fit() {
     await check('Map');
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
     assert.deepEqual(await squeezed(), [], `${page.phase}: a title shows whole lines`);
-    const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"]')].filter(n=>{const word=n.querySelector('.ap-map-card-word');
-      const free=!n.querySelector('.ap-map-card-prerequisite')&&!n.closest('.ap-map[data-compact]')||n.querySelector('.ap-map-card-title').clientHeight<24;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
-    assert.deepEqual(cut, [], `${page.phase}: a reason uses its second line before it is cut`);
+    const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"] .ap-map-card-word')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.textContent)`);
+    assert.deepEqual(cut, [], `${page.phase}: a card says in full for how many it waits`);
     const key = (await page.keyOf(LONG.slice(0, 20)))!;
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`);
     await page.exists(hook('map-inspector')); await check('Map with details');

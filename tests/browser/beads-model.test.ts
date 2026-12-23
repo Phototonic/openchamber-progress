@@ -7,7 +7,7 @@ import { LIMITS } from '../../shared/progress.ts';
 import { beadsGraphBody, beadsRootsBody, parseHealth } from '../../ui/shared/adapter.ts';
 import { readBeadsGraph, readBeadsRoots } from '../../ui/shared/source.ts';
 import { BeadsKeys, beadsTree, epicCounts, groupNodes, groupOf, markOfNode, miniOfEpic, nameOf, nextNodes, type BeadsTree } from '../../ui/shared/beads.ts';
-import { beadsStrings, failureText, heldText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
+import { beadsStrings, cardWord, failureText, heldText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
 import { HEALTH } from './fixtures.ts';
 import { internalCopy } from './interface-copy.ts';
 import { NOW, RELEASE_CUSTOM, STORE_ID, beadsWorld, manyRows, releaseRows, row, value, type Row } from './beads-fixture.ts';
@@ -75,7 +75,11 @@ test('a waiting issue names its blocker, the ancestor it comes through, a gate a
   const tree = treeOf(releaseRows(), 'app-10'), say = (id: string) => stateSentence(at(tree, id), tree, 'en');
   assert.equal(say('app-14'), 'Waiting for Store changes made without a connection');
   assert.equal(say('app-15'), 'Its parent Send saved changes is waiting for Store changes made without a connection');
-  assert.equal(stateWord(at(tree, 'app-15'), tree, 'en', true), 'Its parent is waiting for Store changes made without a connection');
+  // A card of the map counts them in one short line; the sentence is its name.
+  const card = (id: string, locale: 'en' | 'ru' = 'en') => cardWord(at(tree, id), tree, locale);
+  assert.deepEqual(['app-12', 'app-14', 'app-15', 'app-18', 'app-21', 'app-24', 'app-25'].map(id => card(id)), ['Ready', 'Waits for 1', 'Waits for 1', 'Waits for 2', 'Outside epic', 'Needs a person', 'review']);
+  assert.equal(card('app-23'), 'Deferred', 'until when is in its name and details');
+  assert.equal(card('app-18', 'ru'), 'Ждёт: 2');
   assert.equal(waitRest(at(tree, 'app-15'), 'en'), null);
   assert.equal(say('app-18'), 'Waiting for Show when the app is offline; Waiting for Move the test servers');
   assert.equal(waitRest(at(tree, 'app-18'), 'en'), 'and 1 more');
