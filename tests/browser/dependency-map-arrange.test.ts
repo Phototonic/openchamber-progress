@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
 import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement, laneOf, type ArrangeFor } from '../../ui/shared/dependency-map-arrange.ts';
+import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import { arrowPaths, CARD_METRICS, PAD } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout, neighbour, type MapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
@@ -53,6 +54,15 @@ test('a narrow frame gets compact cards instead of shrunken full ones', () => {
   assert.deepEqual([layout.metrics.width, layout.metrics.height], [COMPACT_CARD.width, COMPACT_CARD.height]);
   sound(layout, 'narrow');
   assert.equal(new MapArrangement().arrange(base([task('A'), task('B', ['A'])]), frame(364, 420)).metrics.width, FULL_CARD.width, 'two cards still fit whole');
+});
+
+test('the margin around the map does not decide which canvas is narrow', () => {
+  const narrow = (width: number, coarse = false) => { const o = mapRoom({ width, height: 604, room: 604 }, coarse); return o.room!.width < o.narrow; };
+  assert.deepEqual([560, 598, 623, 624, 639, 640, 760].map(width => narrow(width)), [true, true, true, false, false, false, false]);
+  assert.deepEqual([591, 592, 640].map(width => narrow(width, true)), [true, false, false], 'by touch');
+  // A board of 1000 px: 28 tasks, two of them linked, keep the small cards that show most of them.
+  const items = Array.from({ length: 28 }, (_, n) => task(`T${n}`, n === 1 ? ['T0'] : []));
+  assert.equal(new MapArrangement().arrange(base(items), mapRoom({ width: 598, height: 523, room: 523 }, false)).compact, true);
 });
 
 test('nothing but the plan and a clear change of the frame moves a card', () => {

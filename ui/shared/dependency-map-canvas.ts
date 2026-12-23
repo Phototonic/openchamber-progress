@@ -91,7 +91,9 @@ export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
 export function mapRoom(measured: MapMeasure, coarse: boolean): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
-  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560 };
+  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85,
+    // A canvas under 624 px (592 by touch) is narrow, whichever margin it has.
+    narrow: coarse ? 560 : 624 - inset };
 }
 
 /**
