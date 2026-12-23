@@ -18,8 +18,7 @@ import { quietAbout } from './notices.ts';
 import { planHeader, planLocation, planStatusLine, progressBlock, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
-import { PLANNING_TOOLS, type PlanningTool } from '../../shared/planning-tools.ts';
-import { planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
+import { PLANNING_TOOLS, type PlanningTool, planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
 
 export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec' | 'beads';
 /** The panels that hold a reading of their own beside the plan. */

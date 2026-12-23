@@ -970,9 +970,11 @@ test('no reply of the route carries an absolute path or a forbidden key', async 
   }
 });
 
-test('the route object is stateless and a second instance behaves the same', async () => {
+test('the route object is stateless and a second instance behaves the same', async t => {
   const copy = fixture('basic');
   try {
+    // A continuation holds the second of its reading: both readings have to be of the same one.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     const root = await open(copy.root);
     const a = await fileRoute.listChanges(root, { archived: false, cursor: null });
     const b = await createFileRoute().listChanges(root, { archived: false, cursor: null });

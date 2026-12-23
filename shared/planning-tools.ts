@@ -2,7 +2,9 @@
 // a folder of the tool is there, never what is in it. The rules in words are in docs/contracts.md, "Planning tools in use".
 import { OPENSPEC_LIMITS, isAbsolutePathText } from './openspec.ts';
 
-export const PLANNING_TOOLS = ['openspec', 'beads'] as const;
+/** Tools whose plans are read straight from their files (shared/project-plans.ts). A service knows them when it advertises that reading. */
+export const FILE_PLAN_TOOLS = ['speckit', 'superpowers', 'omo', 'slim', 'gsd'] as const;
+export const PLANNING_TOOLS = ['openspec', 'beads', ...FILE_PLAN_TOOLS] as const;
 export type PlanningTool = typeof PLANNING_TOOLS[number];
 
 export const PLANNING_TOOLS_ROUTE = '/v1/planning-tools';
