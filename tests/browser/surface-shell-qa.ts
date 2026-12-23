@@ -15,7 +15,7 @@ import { S } from './fixtures.ts';
 import { FULL_HISTORY } from './plan-controls.ts';
 import { startPhoneShell } from './phone-layout-shell.ts';
 import { startDigestShell } from './change-digests-shell.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -108,7 +108,7 @@ try {
     const opens = () => evaluate<{ surface: string; url: string }[]>('qa.opens');
     const noOverflow = (surface: string) => guest<boolean>(surface, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth');
 
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture!.port}/` });
+    await openPage(c, `http://127.0.0.1:${fixture!.port}/`);
     await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
     await setLinks(owner);
     const projects = { kind: 'projects', state: 'ready', projects: [{ id: 'alpha', name: 'Alpha', directory: '/fixture/Alpha' }] };
@@ -377,7 +377,7 @@ try {
   if (linkedOnly) await linkedWork();
   // Focused iteration mode; the ordinary invocation still runs the full shell matrix.
   if (!process.argv.includes('--review-only') && !linkedOnly) {
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
   // Only fixture chrome changes here, never guest styles or control state.
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context(${js(fixture.session)});true`);
@@ -676,7 +676,7 @@ try {
   if (!linkedOnly) {
   // Map order uses the real service fixture; no R/N/M behaviour is substituted here.
   maps = await startPhoneShell({ source: process.argv.includes('--source') });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${maps.port}/` });
+  await openPage(c, `http://127.0.0.1:${maps.port}/`);
   for (const surface of ['panel', 'page']) for (const size of [390, 1280]) {
     await viewport(size);
     await evaluate(`qa.show(${js(surface)},${size},844);true`);
@@ -756,7 +756,7 @@ try {
   await shot('page-empty-archived-inbox');
   digest = await startDigestShell(false, true);
   await viewport(1280);
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${digest.port}/` });
+  await openPage(c, `http://127.0.0.1:${digest.port}/`);
   await evaluate(`(async()=>{while(!window.qa)await new Promise(requestAnimationFrame);qa.show(['page'],1280);for(const s of document.querySelectorAll('section[data-frame]')){s.style.margin='0';s.querySelector('h1').hidden=true;s.querySelector('iframe').style.height='844px'}return true})()`);
   await wait('page', `!!d.querySelector('[data-testid="plan-row-P-digest"]')`);
   const hub = '[data-testid="needs-you-toggle"]';

@@ -8,7 +8,7 @@ import { ARROW_SMALL, arrowMid, seedArrowPlan } from '../fixtures/dependency-map
 import { generateLargePlan } from '../fixtures/large-plan.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -74,7 +74,7 @@ try {
     await wait('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)})`);
     await guest('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${js(title)}).closest('[role="option"]').click();return true`);
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', '!!d.body');
   // Fixture chrome only: mobile screenshots must use a 1:1 CSS-pixel viewport, not the browser's
   // legacy 980px mobile layout scaled down around the 390px guest.

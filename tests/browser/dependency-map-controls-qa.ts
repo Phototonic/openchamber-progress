@@ -9,7 +9,7 @@ import type { BlockerItemInput } from '../../shared/progress.ts';
 import { seedArrowPlan } from '../fixtures/dependency-map-arrows.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts'), before = process.argv.includes('--capture-before');
@@ -57,7 +57,7 @@ try {
   const key = async (key: string) => { for (const type of ['keyDown','keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: ({Enter:13,Escape:27,Tab:9} as Record<string,number>)[key] ?? 0, ...(type === 'keyDown' && key === 'Enter' ? {text:'\r'} : {}) }); };
   const activate = async (id: string) => { await guest(`d.querySelector('[data-testid="${id}"]').focus();return true`); await key('Enter'); await settle(); };
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format:'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data,'base64')); };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('!!d.body');
   await evaluate(`const n=document.createElement('meta');n.name='viewport';n.content='width=device-width,initial-scale=1';document.head.append(n);document.querySelectorAll('section').forEach(n=>n.style.margin='0');true`);
   for (const [width,height,coarse,rows] of [[390,900,false,2],[390,900,false,4],[600,900,false,100],[390,500,false,100],[390,844,true,100]] as const) {

@@ -118,7 +118,8 @@ try {
   /** Horizontal overflow of the frame document and of any visible element (popups included). */
   const overflow = (f: string) => guest<{ ok: boolean; sw: number; cw: number; out: string[] }>(f, `const cw=d.documentElement.clientWidth,sw=d.documentElement.scrollWidth;const out=[...d.querySelectorAll('body *')].filter(n=>{if(n.closest('.ap-map-canvas,.ap-map-world,[data-testid="map-viewport"],.ap-sr'))return false;const r=n.getBoundingClientRect();return r.width>0&&r.height>0&&(r.right>cw+0.5||r.left<-0.5)}).map(n=>n.dataset.testid||String(n.className).slice(0,40)||n.tagName).slice(0,10);return {ok:sw<=cw&&!out.length,sw,cw,out}`);
   /** Visible interactive targets smaller than 44 x 44 CSS px. The map is audited by phone-map-qa.ts. */
-  const smallTargets = (f: string) => guest<string[]>(f, `const sel='button,summary,a[href],select,input:not([type=hidden]),textarea,[role=tab],[role=option],[role=menuitem],[tabindex="0"]';return [...d.querySelectorAll(sel)].filter(n=>{if(n.closest('.ap-map,[hidden],.ap-sr'))return false;const r=n.getBoundingClientRect();if(!r.width||!r.height)return false;const s=w.getComputedStyle(n);if(s.visibility==='hidden'||s.display==='none')return false;return r.width<43.5||r.height<43.5}).map(n=>{const r=n.getBoundingClientRect();return (n.dataset.testid||n.closest('[data-testid]')?.dataset.testid||'')+' '+n.tagName+' '+Math.round(r.width)+'x'+Math.round(r.height)})`);
+  /** A progress block is pressed over the whole height of its bar, and is a button only from 24 px (docs/ui/plan-header.md, Progress bar). */
+  const smallTargets = (f: string) => guest<string[]>(f, `const sel='button,summary,a[href],select,input:not([type=hidden]),textarea,[role=tab],[role=option],[role=menuitem],[tabindex="0"]';return [...d.querySelectorAll(sel)].filter(n=>{if(n.closest('.ap-map,[hidden],.ap-sr'))return false;const r=n.getBoundingClientRect();if(!r.width||!r.height)return false;const s=w.getComputedStyle(n);if(s.visibility==='hidden'||s.display==='none')return false;if(n.matches('.ap-seg>button'))return r.width<23.5||n.parentElement.getBoundingClientRect().height<43.5;return r.width<43.5||r.height<43.5}).map(n=>{const r=n.getBoundingClientRect();return (n.dataset.testid||n.closest('[data-testid]')?.dataset.testid||'')+' '+n.tagName+' '+Math.round(r.width)+'x'+Math.round(r.height)})`);
   const hooks = (f: string) => guest<Record<string, string | null>>(f, `const h=d.documentElement,o={};for(const a of ${js(HOOKS)})o[a]=h.getAttribute(a);for(const v of ${js(VARS)})o[v]=h.style.getPropertyValue(v)||null;return o`);
   /** Delivers a host ready (optionally with device hints) and waits until the guest processed it. */
   const ready = async (device: unknown) => {
@@ -160,6 +161,7 @@ try {
     await wait('page', `d.querySelector('[data-testid="plan-detail"] article[data-testid="plan-P-phone"] .ap-tasks[data-complete]')`, 'board progress complete');
   };
   const layout = async (f: string, id: string, targets = true) => {
+    await frames2(f); // A bar draws itself again for a new width in the next frame.
     const o = await overflow(f);
     check(`${id}:no-horizontal-overflow`, o.ok, o);
     if (targets) { const small = await smallTargets(f); check(`${id}:touch-targets-44`, small.length === 0, small); }

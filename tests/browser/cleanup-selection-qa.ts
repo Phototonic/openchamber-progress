@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 import { selectionCopy, tidyCopy } from '../../ui/shared/cleanup.ts';
 import { MORE } from './plan-controls.ts';
 
@@ -101,7 +101,7 @@ try {
     await click(id);
     await wait(`d.querySelector(${js(control(id))})?.getAttribute('aria-pressed')==='true' && !!d.querySelector('[data-testid="plans-trigger"]')`);
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context('M');qa.show('page',1280);true`);
   for (const size of [1280, 390]) for (const locale of ['en', 'ru', 'zh-CN']) for (const dark of [false, true]) {
     width = size;

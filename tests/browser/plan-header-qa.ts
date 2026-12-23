@@ -16,7 +16,7 @@ import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { planStatusLabel } from '../../ui/shared/plan-status.ts';
 import { phoneFixture } from './phone-layout-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -276,7 +276,7 @@ try {
       word:(()=>{const n=d.querySelector('[data-testid="state-word"]');if(!n)return null;const s=w.getComputedStyle(n);return {cls:n.className,font:s.font,color:s.color,bg:s.backgroundColor,pad:s.padding,border:s.borderTopWidth,radius:s.borderRadius}})(),
       height:d.documentElement.scrollHeight}`);
 
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
+  await openPage(c, `http://127.0.0.1:${shell.port}/`);
   await viewport(390, 844, false);
   await evaluate(`qa.theme('dark');true`);
   for (const f of FRAMES) await wait(f, `d.querySelector('[data-testid="surface-header"],[data-testid="status-plan-title"],[data-testid="plan-list-heading"]')`, `${f} painted`);

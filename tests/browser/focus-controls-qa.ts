@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { startFocusFixture } from './focus-controls-fixture.ts';
 import { progressInput } from './progress-qa.ts';
 import { CORE_ITEMS } from './focus-controls-fixtures.ts';
+import { openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -91,7 +92,7 @@ try {
   await c.send('Page.enable');
   // Reduced motion is set before navigation so every guest starts under it.
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await openPage(c, `http://127.0.0.1:${port}/`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
