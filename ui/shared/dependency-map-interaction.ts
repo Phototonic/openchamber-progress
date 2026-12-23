@@ -342,6 +342,8 @@ export function mapFade(t: Readonly<Transform>, content: MapExtent, frame: { wid
 
 /** A card that is whole and this far inside the canvas is in view; one that is brought into view goes this far in, clear of the fade. */
 const IN_VIEW = 8, BROUGHT_IN = 44, LIFT_INSET = 12;
+/** A canvas that loses no more than this is only finding its height, and the plan is framed for it again. */
+const SETTLES = 2;
 /**
  * The shift, without zooming, that brings these cards into view, or null when they are. The first is the one that matters: the
  * others come along as far as they fit beside it. An axis on which they are in view already stays as it is.
@@ -466,7 +468,7 @@ export class DependencyMapInteraction {
     } else if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
       && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
       // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
-      const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && next.viewport.height < previous.viewport.height ? this.lifted(aboveFoot(next.viewport).height) : null;
+      const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && previous.viewport.height - next.viewport.height > SETTLES ? this.lifted(aboveFoot(next.viewport).height) : null;
       if (calm) { const { framed } = this; this.viewport(calm); this.framed = framed; }
       else if (this.framed.by === 'fit') this.fit(); else this.current();
       const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
