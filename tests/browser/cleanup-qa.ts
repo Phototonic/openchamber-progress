@@ -310,6 +310,9 @@ choosePage('P-only'); button('page', 'cleanup-archive');
 wait('page', `!d.querySelector('[data-testid="plan-row-P-only"]') && d.querySelector('[data-testid="cleanup-archived"]')`);
 button('page', 'cleanup-archived'); wait('page', `d.querySelector('[data-testid="plan-row-P-only"]')`);
 show('page', 360); noOverflow('page'); shot('archived-narrow', 'page', '[data-testid="plan-detail"]');
+// The open menu of an archived plan is also the guide's picture of it.
+click('page', MORE); wait('page', rowReady('cleanup-restore')); assert.ok(guest('page', `return !!d.querySelector('[role="menu"] [data-testid="cleanup-delete"]')`)); shot('archived-actions', 'page', '[data-testid="plan-detail"]');
+key('Escape'); wait('page', `!d.querySelector('[role="menu"]:not([hidden])')`);
 }
 
 async function searchSelection() {

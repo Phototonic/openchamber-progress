@@ -155,7 +155,7 @@ One polite `map-announcer` per map-capable frame lives outside the replaced root
 - Forced colours keep distinct shapes, a `Highlight` selection and chain with thicker borders, bars and dashes. Reduced motion stops the loops and the fades.
 - Map styles are one `<style data-map-style>` in the document head, so repaints do not duplicate them.
 
-![Single-row phone map opened with its only row centred in the frame, so there is room to pan on every side](../images/phone-single-row-map.png)
+![A plan of one chain on the phone: its four cards run down the middle of the map and are all in view](../images/phone-single-row-map.png)
 
 ## Child plans
 

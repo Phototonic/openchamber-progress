@@ -78,7 +78,8 @@ try {
   if (!await evaluate(`(async()=>{const end=performance.now()+10000;while(performance.now()<end){if(window.qa)return true;await new Promise(r=>setTimeout(r,25))}return false})()`)) throw new Error('Documentation shell did not load');
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="surface-header"]')`);
-  await evaluate(`qa.theme('dark')`);
+  // The page around the frame shows through its scroll gutter.
+  await evaluate(`qa.theme('dark');document.documentElement.style.background=document.body.style.background='#191b20';true`);
   for (const language of ['ru', 'zh-CN', 'en']) {
     await evaluate(`qa.setLocale(${js(language)})`);
     for (const surface of ['panel', 'page']) {
@@ -102,6 +103,11 @@ try {
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await shot('panel', 'rail');
+  await click('panel', '[data-testid="plan-view-list"] button');
+  await wait('panel', `!!d.querySelector('[data-testid="item-toggle-task-b"]')`);
+  await shot('panel', 'rail-list');
+  await click('panel', '[data-testid="plan-view-map"] button');
+  await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
   await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
@@ -114,11 +120,6 @@ try {
   await shot('panel', 'rail-needs-you');
   await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')`);
-  await click('panel', '[data-testid="plan-view-list"] button');
-  await wait('panel', `!!d.querySelector('[data-testid="item-toggle-task-b"]')`);
-  await shot('panel', 'rail-list');
-  await click('panel', '[data-testid="plan-view-map"] button');
-  await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await click('panel', '[data-testid="map-help-trigger"]');
   await wait('panel', `d.querySelector('[data-testid="map-help"]').open`);
   await shot('panel', 'rail-help');

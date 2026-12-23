@@ -10,7 +10,7 @@
 Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) extension that turns your agents' plans into a calm, live progress view. One glance tells you what's done, what's running, what's blocked and what needs you. When you want more, the detail is one click away.
 
 <p align="center">
-  <img src="docs/images/readme/map-arrows.gif" alt="Animated dependency map on the fullscreen board: arrows connect tasks that must finish first, blue beads move from a task in progress, and a blocked prerequisite has a stop bar before its arrowhead" width="860">
+  <img src="docs/images/readme/map-arrows.gif" alt="Animated dependency map on the fullscreen board: arrows connect tasks that must finish first, blue dashes run into the task in progress, and a blocked prerequisite has a stop bar before its arrowhead" width="860">
 </p>
 
 ## Why you'll like it

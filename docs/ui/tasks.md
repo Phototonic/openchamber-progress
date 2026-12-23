@@ -37,7 +37,7 @@ Readiness classifies the tasks of an **active** plan from recorded prerequisites
 
 Map cards and the opened facts of List rows can show, for example, **Assigned to reviewer · Running**. A closed List row has the assignee's badge, which says the same in its accessible text. The words after the name are the session's last reported state; task status still comes from reports. The plan needs a current recorded assignee and either a verified delegation for this revision or an explicit link between that session and task. The host must place the agent under the plan's owner in the verified source with complete project coverage. A routine refresh keeps the line while that coverage holds.
 
-![List row showing an assigned reviewer and its running session](../images/task-assignment-state.png)
+![List row of a ready task with the badge of its assigned reviewer](../images/task-assignment-state.png)
 
 ### Latest tool call
 
