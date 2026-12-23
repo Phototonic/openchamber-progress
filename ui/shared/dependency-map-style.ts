@@ -297,6 +297,8 @@ export const MAP_CSS = `
 .ap-map-inspector .ap-map-card-status{font-size:12px;flex-wrap:wrap}
 .ap-map-inspector-title{font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
 .ap-map-tag{padding:0 7px;border:1px solid var(--oc-border);border-radius:999px;font-size:11px;font-weight:500;color:var(--oc-muted)}
+.ap-map-inspector .ap-latest-line{font-size:12px}
+.ap-map-inspector .ap-latest-lead{margin:0;color:var(--oc-fg);overflow-wrap:anywhere}
 .ap-map-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;font-size:12px;min-width:0}
 .ap-map-facts>div{display:contents}
 .ap-map-facts dt{color:var(--oc-muted)}

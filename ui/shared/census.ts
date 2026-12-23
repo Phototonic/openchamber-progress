@@ -12,7 +12,7 @@
 // - no receipt times: when this window received a snapshot is never shown as activity time.
 // - bounds (A5): 2,000 records visited, depth 32, 128 retained rows; any cap is a visible gap.
 import { directoryKey } from './path.ts';
-import { planProject, type Activity, type LiveProject, type LiveSession, type LiveSnapshot } from './live.ts';
+import { planProject, sessionsCurrent, type Activity, type LiveProject, type LiveSession, type LiveSnapshot } from './live.ts';
 import type { PlanDetail, PlanView } from './model.ts';
 
 export const CENSUS_LIMITS = { records: 2000, depth: 32, rows: 128 } as const;
@@ -77,11 +77,7 @@ export function censusFor(rootId: string | null | undefined, directory: string |
   if (!entry || (entry.state === 'loading' && !entry.records.length)) return { state: 'loading', rootId };
   if (entry.state === 'error') return { state: 'unavailable', rootId, reason: 'error' };
   const gaps = new Set<CensusGap>();
-  // Current: a ready snapshot with complete coverage, or the host's periodic loading → ready reload
-  // of the same subscription keeping rows of such a snapshot, while no directory reports failure.
-  // A failed or absent coverage, an incomplete retained snapshot or a refused stream is a gap.
-  const reloadOfComplete = entry.state === 'loading' && entry.reload?.complete === true && !!entry.coverage && !entry.coverage.some((c) => c.state === 'error');
-  if (!reloadOfComplete && (entry.state !== 'ready' || !entry.coverage || entry.coverage.some((c) => c.state !== 'ready'))) gaps.add('coverage');
+  if (!sessionsCurrent(entry)) gaps.add('coverage');
   let records = entry.records;
   if (records.length > CENSUS_LIMITS.records) { gaps.add('records'); records = records.slice(0, CENSUS_LIMITS.records); }
   const byId = new Map<string, LiveSession | null>();

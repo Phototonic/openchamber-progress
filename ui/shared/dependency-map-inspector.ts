@@ -95,13 +95,15 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, panel: nu
       words.append(mark, who.live.text);
       activity = words;
     }
+    const latest = v.latest?.(id);
     if (who.live && who.session) {
       row(who.session, 'map-attribution-live', [activity]);
       ws.append(whoList);
       const open = v.sessionAction?.(v.attribution?.get(id)?.assignment?.childSessionId ?? '');
+      if (latest) ws.append(latest);
       if (open) ws.append(open);
       inspector.append(ws);
-    }
+    } else if (latest) inspector.append(latest);
     // Relationships: one row per recorded task (mark, title, a short state line). Empty sections are
     // left out. A dependent this task would unlock says so on its own row instead of its routine
     // “waiting” word; a word dropped from view stays in the row's accessible name.

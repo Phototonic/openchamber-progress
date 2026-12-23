@@ -188,7 +188,7 @@ test('actual expanded task facts keep mixed-language values and recorded provena
       nextAction: 'Original <script>next</script>', mode: 'parent-relay', reporterSessionId: 'main', attributedSessionId: 'session-a' } };
   const detail = { items: [item], links: [], contributions: [] };
   const p = { plan: { key: 'source/plan', sourceId: 'source', lifecycle: 'active' }, detail,
-    env: { locale: 'en', boundSource: null }, entries: new Map(), unlocks: null, who: null,
+    env: { locale: 'en', boundSource: null }, entries: new Map(), assignmentLines: new Map(), unlocks: null, who: null,
     discoveries: new Map([['a', ['Migration follow-up']]]),
     byId: new Map([['b', { id: 'b', kind: 'task', title: 'Original prerequisite', status: 'done' }]]),
     label: (id: string) => `Original ${id}`, compareSession: null, trusted: false };

@@ -100,7 +100,7 @@ Opening Map uses the latest explicit task target from List once: it selects and 
 
 ## Selected-task summary
 
-`map-inspector` is not modal, never resizes the canvas and keeps its scroll for the same task. It follows the canvas in Tab order and can be scrolled with the keyboard. It shows the title, state, literal blocker reason and next action, a proven running assignee, child-plan progress and the direct relationships. It has no explanatory sentences, relationship counts or empty sections.
+`map-inspector` is not modal, never resizes the canvas and keeps its scroll for the same task. It follows the canvas in Tab order and can be scrolled with the keyboard. It shows the title, state, literal blocker reason and next action, a proven running assignee with its latest tool call, child-plan progress and the direct relationships. It has no explanatory sentences, relationship counts or empty sections.
 
 - Every direct prerequisite and dependent is a button. It clears only the filter hiding that task, selects it and focuses its card. Hidden tasks say so. A dependent's routine state word (waiting or not started) is for screen readers only; every other state is visible.
 - **Ready after this** marks a dependent that this task would unlock. It is guidance from recorded prerequisites, not permission to start.
@@ -112,6 +112,7 @@ Opening Map uses the latest explicit task target from List once: it selects and 
 
 The map is stricter than the list. A name needs a verified delegation for the displayed revision that matches assignee and coordinator in the verified source, or the current host-backed assignment ([task assignments](tasks.md#verified-task-assignments)), which takes precedence. An unverified assignee, a link or a report author is never a card row. Missing proof shows no line, never "unassigned".
 
+- The [latest tool call](tasks.md#latest-tool-call) of the running assigned session is in the selected task's details only. A card has a fixed size, and one more line there would take the title's second line. Where the run records do not name the session, the line brings its **Assigned to …** words along.
 - Assignment and activity never change status, readiness, counts, filters, geometry or Needs you.
 - The small square on the session name (filled for active, outlined for waiting for input) needs a current picture and the bound child's loaded, consistently latest, verified run in this frame's own run visit. An ended run shows no square unless a resume was observed. It describes the session, not which task it works on. It never animates or moves the card, and its accessible name says "session activity only".
 - A rail rooted in a contributing child shows nothing for a child outside its subtree, even if the board does.

@@ -6,7 +6,7 @@ import { assignmentStates } from './assignment-state.ts';
 import type { Census } from './census.ts';
 import { el, recordedLabel, testid } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
-import { mapAttribution } from './dependency-map-attribution.ts';
+import { mapAttribution, type MapTaskAttribution } from './dependency-map-attribution.ts';
 import { mapCoarsePointer, mapFitLimit, mapFrameInset, pointerHint, railRoom, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
@@ -19,6 +19,7 @@ import { createDependencyMapView } from './dependency-map-view.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapSnapshot } from './dependency-map.ts';
 import { resolveLanguage } from './i18n.ts';
 import { canOpen, coverageFor } from './live.ts';
+import { latestLine } from './latest-call.ts';
 import { itemNeedsYou, type PlanView } from './model.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
@@ -219,7 +220,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       latest = vc;
       map.reconcile(claimOf(vc, input.plan, input.scope));
       const snapshot = map.value;
-      const attribution = input.runs ? mapAttribution({ snapshot, request: input.runs.request, runs: input.runs.panel, census: input.census, liveSeq: vc.live.seq ?? 0 }) : new Map();
+      const attribution: ReadonlyMap<string, MapTaskAttribution> = input.runs ? mapAttribution({ snapshot, request: input.runs.request, runs: input.runs.panel, census: input.census, liveSeq: vc.live.seq ?? 0 }) : new Map();
       const graph = snapshot.picture?.graph ?? null, width = canvasWidth || CARD_METRICS.width;
       const coarse = mapCoarsePointer(vc.device);
       // Same graph: reuse the full-plan layout (edgeless packing only re-packs for a new canvas width).
@@ -250,10 +251,21 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const state = interaction.value;
       const assignmentLines = snapshot.current && snapshot.picture
         ? assignmentStates(input.plan, snapshot.picture.detail.detail, vc.env) : null;
+      const latestOf = (id: string) => {
+        const line = assignmentLines?.get(id), proof = attribution.get(id);
+        // With proof from the run records the details already name the session; otherwise the line brings its assignment.
+        if (proof?.live.proven) {
+          const child = proof.live.kind === 'active' && proof.assignment?.childSessionId, census = input.census;
+          return child && census.state === 'ready' && census.rows.some(r => r.id === child && !r.archived)
+            ? latestLine({ project: census.project.id, session: child }, vc.env) : null;
+        }
+        return line?.running ? latestLine(line.running, vc.env, line.text) : null;
+      };
       host.dataset.canvasWidth = String(canvasWidth);
       view.render(host, {
         reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
-        assignmentLine: id => assignmentLines?.get(id) ?? null,
+        assignmentLine: id => assignmentLines?.get(id)?.text ?? null,
+        latest: latestOf,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;

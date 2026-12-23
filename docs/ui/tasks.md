@@ -39,6 +39,17 @@ Map cards and List rows can show, for example, **Assigned to reviewer · Running
 
 ![List row showing an assigned reviewer and its running session](../images/task-assignment-state.png)
 
+### Latest tool call
+
+While the assigned session is running, one quiet line below says what it called last, for example **Latest: edit · src/pages/home.tsx**. Sub-agent cards and the details of a selected map task show the same line ([Sub-agents](subagents.md#cards), [Map](map.md#assigned-sessions-on-the-map)).
+
+- **What it is.** The host's optional `tool` of a session record: the call running now, or the one that ended last while the agent thinks. The word is therefore "Latest", never "now" or "working on", and there is no time, because the host gives none. The host never includes a shell command's text.
+- **Whose.** Only a session that the rules above, or a sub-agent card's own, already prove and that is running. Never a link, an unverified assignee or a reporter.
+- **When there is none.** An older host, no call, a session that is not running, a snapshot that is not current, or another project shows no line, never an earlier call. A routine reload of a complete snapshot keeps it, exactly as it keeps the word Running.
+- **Values.** Checked where the session records are read (`live.ts`): a name of at most 64 characters and a path of at most 1,024, without control or direction characters. A doubtful name drops the line, a doubtful path only the path. They are kept beside the records, so nothing that compares, counts, copies, stores or sends sessions sees them.
+- **Reading it.** One line of fixed height. A long path is cut on its left, so the file name stays; the whole path is in the title and in the text for assistive technology. In a row or card, which is itself a control, the line is hidden from assistive technology, because a focused control whose name keeps changing would be read again and again. The opened facts have it as **Latest** instead.
+- **It never changes** status, counts, readiness, filters, summaries, copied text or stored data. How it is written: [Repainting](shared.md#repainting).
+
 ## Task discovery origins
 
 An expanded task can show **Discovered while working on** and, on the original task, **Work discovered**. The coordinator records this explicitly. It never affects readiness or counts. Removing either task retires the link, even if its ID is reused. See the [contract](../contracts.md#task-discovery-origins).

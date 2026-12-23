@@ -17,6 +17,7 @@ import { recovers } from './focus-handoff.ts';
 import { partRecovery } from './notices.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
+import { latestFact, latestRowLine } from './latest-call.ts';
 
 export interface SubagentsView extends RosterInput {
   surface: 'panel' | 'page';
@@ -330,11 +331,13 @@ function card(e: SubagentEntry, v: SubagentsView) {
   title.append(spokenComma(language));
   summary.append(icon('chevron-down'), title, chipNode(chip, language, !!meta));
   if (meta) summary.append(meta);
+  if (e.running) summary.append(latestRowLine(e.running, env));
   d.append(summary);
   const body = el('div', 'ap-sub-card-body');
   const facts = el('dl', 'ap-sub-facts');
   const add = (term: string, value: Node, hook: string) => { const f = el('div'); f.dataset.fact = hook; f.append(el('dt', '', term)); const dd = el('dd'); dd.append(value); f.append(dd); facts.append(f); };
   add(c.ran, runFact(e, env, language), 'ran');
+  if (e.running) facts.append(latestFact(e.running, env));
   if (e.claimed) add(c.says, saysFact(e.claimed, env, language), 'claimed');
   if (e.accepted) add(c.task, el('span', 'ap-obs-assign', taskText(e.accepted, language)), 'accepted');
   if (workflow) {

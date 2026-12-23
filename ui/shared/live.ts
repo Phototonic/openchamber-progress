@@ -99,6 +99,41 @@ export function hostWorkContext(value: { agent?: unknown; links?: unknown }): Pi
   return { ...(agent ? { agent } : {}), ...(links.length ? { links } : {}), ...(moreLinks ? { moreLinks: true } : {}) };
 }
 
+/** A proven session, named in its project's stream. */
+export interface SessionSource { project: string; session: string }
+/** The tool a running session works with: the call running now, or the one that ended last while the agent thinks. */
+export interface SessionTool {
+  name: string;
+  /** Relative to the session's directory; null when the call names no file or its path cannot be shown. */
+  target: string | null;
+}
+// Beside the records, not a field of them: it changes with every call, and what compares, counts or copies sessions must
+// not see it. It goes with its record, so a replaced or dropped snapshot leaves none behind.
+const tools = new WeakMap<LiveSession, SessionTool>();
+export const sessionTool = (record: LiveSession): SessionTool | null => tools.get(record) ?? null;
+/** Control, line-break, zero-width and direction characters: such a value could show as something it is not. */
+const UNSAFE_LINE = /[\u0000-\u001f\u007f-\u009f\u061c\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+const TOOL_LIMITS = { name: 64, target: 1024 } as const;
+/** Keeps the host's optional `tool` for a running session's record. A doubtful name drops it all, a doubtful path only the path. */
+export function keepSessionTool(record: LiveSession, value: unknown): LiveSession {
+  if (record.activity !== 'running' || !value || typeof value !== 'object') return record;
+  const text = (v: unknown, limit: number): v is string => typeof v === 'string' && v.length <= limit && !!v.trim() && !UNSAFE_LINE.test(v);
+  const { name, target } = value as Partial<Record<keyof SessionTool, unknown>>;
+  if (text(name, TOOL_LIMITS.name)) tools.set(record, { name, target: text(target, TOOL_LIMITS.target) ? target : null });
+  return record;
+}
+
+/**
+ * Whether a session stream's rows are current: a ready snapshot with complete coverage, or the host's periodic
+ * loading → ready reload of the same subscription keeping the rows of such a snapshot, while no directory reports
+ * failure. Failed or absent coverage, an incomplete retained snapshot and a refused stream are not.
+ */
+export function sessionsCurrent(entry: { state: LoadState; coverage?: DirectoryCoverage[]; reload?: { complete: boolean } }) {
+  if (!entry.coverage) return false;
+  if (entry.state === 'loading') return entry.reload?.complete === true && !entry.coverage.some((c) => c.state === 'error');
+  return entry.state === 'ready' && !entry.coverage.some((c) => c.state !== 'ready');
+}
+
 export type Coverage =
   | { kind: 'live'; session: LiveSession; project?: LiveProject }
   | { kind: 'loading' }
@@ -357,7 +392,7 @@ export class LiveWorkspace {
           if (r.activity === 'idle') idleSeq = before && ACTIVE.has(before.activity) ? ++this.seq : before?.activity === 'idle' ? before.idleSeq : undefined;
           else if (ACTIVE.has(r.activity)) activeSeq = before?.activity === 'idle' ? ++this.seq : before && ACTIVE.has(before.activity) ? before.activeSeq : undefined;
           seen.set(r.id, { activity: r.activity, idleSeq, activeSeq });
-          return { id: r.id, title: r.title, projectId: r.projectId, directory: r.directory, parentId: r.parentId, archivedAt: r.archivedAt, worktree: r.worktree ? { directory: r.worktree.directory, name: r.worktree.name, branch: r.worktree.branch } : null, activity: r.activity, outcome: r.outcome, createdAt: Number.isFinite(r.createdAt) ? r.createdAt : undefined, ...hostWorkContext(r), ...(idleSeq !== undefined ? { idleSeq } : {}), ...(activeSeq !== undefined ? { activeSeq } : {}) };
+          return keepSessionTool({ id: r.id, title: r.title, projectId: r.projectId, directory: r.directory, parentId: r.parentId, archivedAt: r.archivedAt, worktree: r.worktree ? { directory: r.worktree.directory, name: r.worktree.name, branch: r.worktree.branch } : null, activity: r.activity, outcome: r.outcome, createdAt: Number.isFinite(r.createdAt) ? r.createdAt : undefined, ...hostWorkContext(r), ...(idleSeq !== undefined ? { idleSeq } : {}), ...(activeSeq !== undefined ? { activeSeq } : {}) }, r.tool);
         });
         if (seen.size > SEEN_LIMIT) { const listed = new Set(s.sessions.map((r) => r.id)); for (const id of seen.keys()) if (!listed.has(id)) seen.delete(id); }
         lastReady = records;
