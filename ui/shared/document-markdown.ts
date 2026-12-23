@@ -41,34 +41,60 @@ markdown.inline.State = class extends markdown.inline.State {
 
 export const isMarkdownDocument = (path: string | undefined) => path?.slice(-3).toLowerCase() === '.md';
 
+/** A tag of a planning file: where it stands, whether it stands at an edge of its line, and the tag it belongs to. */
+interface Tag { start: number; end: number; name: string; closes: boolean; line: number; edge: boolean; pair: Tag | null }
+/** The tags of a line, without those in its code. */
+function tagsOf(line: string, n: number): Tag[] {
+  if (!line.includes('<')) return [];
+  const ticks = [...line.matchAll(/`+/g)].map(run => run.index);
+  let at = 0;
+  return [...line.matchAll(/<(\/?)([a-z][\w-]*)(?: [^<>]*)?>/g)].flatMap(found => {
+    while (at < ticks.length && ticks[at]! < found.index) at++;
+    // After an odd run of ticks, with another one behind it: code.
+    if (at % 2 && at < ticks.length) return [];
+    return [{ start: found.index, end: found.index + found[0].length, name: found[2]!, closes: !!found[1], line: n, edge: false, pair: null }];
+  });
+}
+
 /**
  * The words of a planning tool's file, without what is written for programs: the YAML block it opens with, and the tags that
- * stand around its parts. Only a tag that is opened and closed in the file counts, and only at the start of a line, or closing
- * at its end: `<name>` in a sentence is somebody's words. Code blocks stay as they are.
+ * stand around its parts. A tag goes only together with its other half, and only where both stand at an edge of their lines:
+ * `<name>` in a sentence is somebody's words, and so is `<kbd>Enter</kbd>` at its end. Code stays as it is.
  */
 export function withoutMarkup(text: string): string {
   const body = text.replace(/^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*(?:\r?\n|$)).*\r?\n)*?---[ \t]*(?:\r?\n|$)/, head => /^[\w-]+[ \t]*:/m.test(head) ? '' : head);
-  const lines = body.split('\n'), code: boolean[] = [], opened = new Set<string>(), closed = new Set<string>();
+  const lines = body.split('\n'), tags: Tag[][] = [], open = new Map<string, Tag[]>();
   let fence = '';
-  for (const line of lines) {
-    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    code.push(!!fence || !!mark);
+  lines.forEach((line, n) => {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line), code = !!fence || !!mark;
     if (mark && !fence) fence = mark[1]!;
     else if (mark && mark[1]!.startsWith(fence) && !mark[2]!.trim()) fence = '';
-    if (!code.at(-1)) for (const [, end, name] of line.matchAll(/<(\/?)([a-z][\w-]*)(?: [^<>]*)?>/g)) (end ? closed : opened).add(name!);
-  }
-  const strip = (all: string, name: string) => opened.has(name) && closed.has(name) ? '' : all;
+    const own = code ? [] : tagsOf(line, n);
+    tags.push(own);
+    for (const tag of own) {
+      if (!tag.closes) { const same = open.get(tag.name); if (same) same.push(tag); else open.set(tag.name, [tag]); continue; }
+      const other = open.get(tag.name)?.pop();
+      if (other) { other.pair = tag; tag.pair = other; }
+    }
+  });
+  // At an edge: paired tags in a row from the start of the line, and closing ones in a row up to its end.
+  const blank = (line: string, from: number, to: number) => !line.slice(from, to).trim();
+  lines.forEach((line, n) => {
+    const own = tags[n]!;
+    for (let i = 0, from = 0; i < own.length && own[i]!.pair && blank(line, from, own[i]!.start); i++) { own[i]!.edge = true; from = own[i]!.end; }
+    for (let i = own.length - 1, to = line.length; i >= 0 && own[i]!.pair && own[i]!.closes && blank(line, own[i]!.end, to); i--) { own[i]!.edge = true; to = own[i]!.start; }
+  });
   return lines.map((line, n) => {
-    if (code[n] || !line.includes('<')) return line;
-    const whole = line.trim();
-    let words = whole, last = '', first = '';
-    // Parts on one line stand in one another. What a tag begins or ends is a paragraph of its own.
-    do { last = words; words = words.replace(/<\/([a-z][\w-]*)>$/, strip).trimEnd(); } while (words !== last);
-    const ends = words !== whole;
-    first = words;
-    do { last = words; words = words.replace(/^<\/?([a-z][\w-]*)(?: [^<>]*)?>/, strip).trimStart(); } while (words !== last);
-    if (!ends && words === first) return line;
-    return words && (words !== first ? '\n' : '') + words + (ends ? '\n' : '');
+    const gone = tags[n]!.filter(tag => tag.edge && tag.pair!.edge);
+    if (!gone.length) return line;
+    let words = '', from = 0;
+    for (const tag of gone) { words += line.slice(from, tag.start); from = tag.end; }
+    const begins = blank(line, 0, gone[0]!.start);
+    words += line.slice(from);
+    const ends = blank(line, gone.at(-1)!.end, line.length);
+    // What a tag begins or ends is a paragraph of its own; a line that only ends with one keeps its indentation.
+    words = begins ? words.trim() : words.trimEnd();
+    return words.trim() && (begins ? '\n' : '') + words + (ends ? '\n' : '');
   }).join('\n');
 }
 

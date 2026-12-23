@@ -125,3 +125,18 @@ test('the words of a planning file go without its header block and the tags arou
   const long = '---\n' + 'a: b\n'.repeat(50_000), before = performance.now();
   assert.equal(withoutMarkup(long), long); assert.ok(performance.now() - before < 1000);
 });
+
+test('a tag in the words of a line keeps both halves, and its line the indentation', () => {
+  for (const same of ['Press the key called <kbd>Enter</kbd>', '- <b>Bold item</b>', '- parent\n  - child <i>x</i>', 'x<sup>2</sup>', '<b>Bold</b> and more', 'See <a>\nthe page</a>', 'Use `<b>` and `</b>`',
+    '<b>Bold</b> then <i>x</i>']) assert.equal(withoutMarkup(same), same);
+  // The part's own tags go, the words' own stay.
+  assert.equal(withoutMarkup('<action>\n- parent\n    - press <kbd>Enter</kbd></action>'), '\n- parent\n    - press <kbd>Enter</kbd>\n');
+  assert.equal(withoutMarkup('<action>Use `<action>` and <b>this</b></action>'), '\nUse `<action>` and <b>this</b>\n');
+  // One half in the words of a line: the other half stays with it.
+  assert.equal(withoutMarkup('Then <note>\nread this\n</note>'), 'Then <note>\nread this\n</note>');
+});
+
+test('a line of nothing but tags takes time in step with its length', () => {
+  const time = (line: string) => { const from = performance.now(); withoutMarkup(line); return performance.now() - from; };
+  for (const [name, one] of [['closing', '</a>'], ['pairs', '<a></a>'], ['opening', '<a>'], ['ticks', '`<a>`'], ['spaces', '<a> </a> '], ['unfinished', '<a ']] as const) for (const line of [one.repeat(240_000 / one.length), '<a>' + one.repeat(240_000 / one.length)]) assert.ok(time(line) < 1000, name);
+});
