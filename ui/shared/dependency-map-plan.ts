@@ -205,7 +205,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
 
     const { help, summary: summaryHelp, body: helpBody } = helpDisclosure(c.helpTitle, st?.identity ?? plan.key);
-    // ── Body: stage (toolbar + canvas) and inspector (beside on a wide board, stacked in the rail)
+    // ── Body: the stage (toolbar and canvas), then the row under it with the strip and the details.
     const body = el('div', 'ap-map-body');
     const stage = el('div', 'ap-map-stage');
     if (floating) stage.append(state);
