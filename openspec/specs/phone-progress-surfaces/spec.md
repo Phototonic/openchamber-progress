@@ -52,7 +52,7 @@ At about 390 CSS pixels, board and rail SHALL remain one column. Board controls 
 
 #### Scenario: Map on a phone
 - **WHEN** a plan with prerequisites opens on a phone-width rail
-- **THEN** Map is the first reading under the header, progress and view controls, with its frame no taller than 300 CSS pixels and zoom, Fit and help reachable by tap
+- **THEN** Map is the first reading under the header, progress and view controls, with its frame no taller than 56% of the visible height or 480 CSS pixels and zoom, Fit and help reachable by tap
 - **AND** the page scrolls normally outside the map
 
 #### Scenario: Needs you and its actions

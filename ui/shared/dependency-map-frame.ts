@@ -4,17 +4,17 @@ import type { RunRequest } from '../../shared/subagent-runs.ts';
 import type { ViewContext } from './view-context.ts';
 import { assignmentStates } from './assignment-state.ts';
 import type { Census } from './census.ts';
-import { el, recordedLabel, testid } from './components.ts';
+import { el, elapsedLabel, recordedLabel, testid } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
 import { mapAttribution, type MapTaskAttribution } from './dependency-map-attribution.ts';
-import { mapCoarsePointer, mapFitLimit, mapFrameInset, pointerHint, railRoom, type MapInteractionBinding } from './dependency-map-canvas.ts';
+import { BASE_WIDTH, MapArrangement } from './dependency-map-arrange.ts';
+import { mapCoarsePointer, mapFraming, mapRoom, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction, MAP_TOUCH } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createSuppliedMapFrame } from './dependency-map-supplied-frame.ts';
-import { MAP_INSPECTOR_DEFAULT_CAP } from './dependency-map-style.ts';
 import type { MapMoment } from './dependency-map-reading.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapSnapshot } from './dependency-map.ts';
@@ -24,6 +24,7 @@ import { latestLine } from './latest-call.ts';
 import { itemNeedsYou, type PlanView } from './model.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
+import { doneSpanLabel } from './reported-durations-view.ts';
 import type { RunsPanel } from './runs.ts';
 
 /** What one production frame paints into its map host this turn. */
@@ -86,36 +87,22 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   registerBeadsMap(beadsMap);
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
-  // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.
-  let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
-  let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
-  let awaitingOpeningMeasurement = false;
-  let measuredCanvas: {
-    viewport: HTMLElement; region: HTMLElement;
-    details?: { node: HTMLElement; rail: HTMLElement; trailing: Element[]; footer: HTMLElement | null };
-  } | null = null;
+  // Measured canvas, kept across root replacement.
+  const UNMEASURED: MapMeasure = { width: 0, height: 0, room: 0 };
+  let measured = UNMEASURED;
+  let lastGraph: MapPicture['graph'] | null = null, base: MapLayout | null = null, drawn: MapLayout | null = null;
+  const arrangement = new MapArrangement();
   let measurementFrame = 0;
   const measureCanvas = () => {
-    if (!measuredCanvas?.viewport.isConnected) return;
-    const { viewport, region, details } = measuredCanvas;
-    if (details && details.node.getClientRects().length) {
-      const { node, rail, trailing, footer } = details;
-      // Take the height of the inspector out of the normal flow's end position. The result
-      // includes the canvas and everything after the inspector (including an expanded counts
-      // note), but not the footer's auto margin or sticky position.
-      const end = trailing.findLast(el => el.getClientRects().length)?.getBoundingClientRect().bottom ?? region.getBoundingClientRect().bottom;
-      const css = getComputedStyle(rail);
-      const inset = parseFloat(footer ? css.rowGap : css.paddingBottom) || 0;
-      const occupied = `${Math.ceil(end - node.getBoundingClientRect().height + (document.scrollingElement?.scrollTop ?? 0) + inset)}px`;
-      // With no bar, the rail's bottom padding already includes the safe inset and keyboard.
-      const room = footer ? railRoom(occupied, `${Math.ceil(footer.getBoundingClientRect().height)}px`) : `100dvh - ${occupied}`;
-      const maxHeight = `max(${MAP_INSPECTOR_DEFAULT_CAP}px, ${room})`;
-      if (node.style.maxHeight !== maxHeight) node.style.maxHeight = maxHeight;
+    const now = view.measure();
+    if (!now || now.width === measured.width && now.height === measured.height && now.room === measured.room) return;
+    const taller = now.width === measured.width;
+    measured = now;
+    // A canvas that only grew or shrank below keeps its cards: the viewport moves in place, without a second paint of the whole plan.
+    if (taller && drawn && base && latest && arrangement.arrange(base, mapRoom(now, mapCoarsePointer(latest.device))) === drawn && interaction.resize(now)) {
+      view.command({ type: 'viewport', transform: interaction.value.transform });
+      return;
     }
-    const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
-    if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
-    awaitingOpeningMeasurement = false;
-    canvasWidth = width; canvasHeight = height; mapWidth = regionWidth;
     latest?.invalidate();
   };
   // A host can reveal an already-sized iframe without firing a window resize in the guest.
@@ -126,7 +113,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   const stopMeasuring = () => {
     canvasObserver?.disconnect();
     if (measurementFrame) cancelAnimationFrame(measurementFrame);
-    measurementFrame = 0; measuredCanvas = null;
+    measurementFrame = 0;
   };
   // View as list: reveal the map's selected task once in the canonical list of the same reading.
   let reveal: { id: string | null; identity: string | null } | null = null;
@@ -178,7 +165,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     refreshSerial: vc.refreshSerial, active: shown, visible: document.visibilityState !== 'hidden', failure: vc.failure,
   });
   let graphKey: string | null = null;
-  const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); interaction.reset(); lastLayout = lastGraph = null; packedWidth = 0; canvasWidth = mapWidth = 0; awaitingOpeningMeasurement = false; reveal = null; };
+  const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); arrangement.clear(); interaction.reset(); base = lastGraph = null; measured = UNMEASURED; reveal = null; };
   addEventListener('resize', () => { if (shown) latest?.invalidate(); });
   // Without a host device hint the coarse presentation follows the pointer media query; repaint when it
   // changes (a hint change already repaints through the ready context).
@@ -228,16 +215,12 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       map.reconcile(claimOf(vc, input.plan, input.scope));
       const snapshot = map.value;
       const attribution: ReadonlyMap<string, MapTaskAttribution> = input.runs ? mapAttribution({ snapshot, request: input.runs.request, runs: input.runs.panel, census: input.census, liveSeq: vc.live.seq ?? 0 }) : new Map();
-      const graph = snapshot.picture?.graph ?? null, width = canvasWidth || CARD_METRICS.width;
-      const coarse = mapCoarsePointer(vc.device);
-      // Same graph: reuse the full-plan layout (edgeless packing only re-packs for a new canvas width).
-      const reusable = graph === lastGraph && lastLayout && (lastLayout.edges.length > 0 || packedWidth === width);
-      const layout = graph && innerWidth > 0 ? reusable ? lastLayout : geometry.compute(graph.items, CARD_METRICS, width) : null;
-      // A new edgeless packing changes the content-height frame. Do not consume initial framing
-      // (or a list target) with the previous layout's measured height.
-      awaitingOpeningMeasurement = !!layout && layout.edges.length === 0 && !interaction.value.initialFramingDone && !reusable;
-      lastLayout = layout; lastGraph = graph; packedWidth = width;
-      if (layout && snapshot.picture && canvasWidth > 0 && canvasHeight > 0 && !awaitingOpeningMeasurement) {
+      const graph = snapshot.picture?.graph ?? null, coarse = mapCoarsePointer(vc.device);
+      // Same graph: same steps. The arrangement moves cards only when the plan or the frame's shape changes.
+      if (graph !== lastGraph || !base) base = graph && innerWidth > 0 ? geometry.compute(graph.items, CARD_METRICS, BASE_WIDTH) : null;
+      lastGraph = graph;
+      const layout = drawn = base && arrangement.arrange(base, mapRoom(measured, coarse));
+      if (layout && snapshot.picture && measured.width > 0 && measured.height > 0) {
         painting = true;
         try {
           const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
@@ -246,10 +229,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
-            status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight },
-            framingMax: mapFitLimit(frame, layout, coarse), framingInset: mapFrameInset(frame, coarse),
-            // A coarse pointer frames at full size: 75% card text is too small at arm's length.
-            ...(coarse ? { readable: MAP_TOUCH.readable } : {}),
+            status: vc.reading?.status ?? 'all', viewport: { width: measured.width, height: measured.height }, ...mapFraming(layout, measured.width, coarse),
           });
         } finally { painting = false; }
       }
@@ -266,10 +246,16 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         }
         return line?.running ? latestLine(line.running, vc.env, line.text) : null;
       };
-      host.dataset.canvasWidth = String(canvasWidth);
+      host.dataset.canvasWidth = String(measured.width);
       view.render(host, {
         reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
-        assignmentLine: id => assignmentLines?.get(id)?.text ?? null,
+        assignmentLine: id => assignmentLines?.get(id) ?? null,
+        // Only a time the store can prove: no "unknown" on a card.
+        time: id => {
+          const ready = snapshot.current ? snapshot.picture?.detail : null, item = ready?.detail.items.find(i => i.id === id);
+          const label = item && (elapsedLabel(ready!.plan, item, ready!.detail, vc.env) ?? doneSpanLabel(item, ready!.detail, vc.env.locale));
+          return label && label.dataset.kind !== 'unknown' ? label : null;
+        },
         latest: latestOf,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
@@ -293,26 +279,9 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       stopMeasuring();
       if (shown) {
         if (!listTransition) reveal = null; // back on Map, unless an explicit departure is crossing paint
-        const viewport = root.querySelector<HTMLElement>('[data-testid="map-viewport"]');
-        const region = root.querySelector<HTMLElement>('[data-testid="map-region"]');
-        if (viewport && region) {
-          measuredCanvas = { viewport, region };
-          if (frame === 'rail' && region.dataset.pointer !== 'coarse' && vc.device?.formFactor !== 'phone') {
-            const node = region.querySelector<HTMLElement>('.ap-map-inspector:not([hidden])');
-            const host = region.parentElement;
-            if (node && host?.parentElement === root) {
-              const footer = root.querySelector<HTMLElement>(':scope > .ap-rail-footer');
-              const trailing: Element[] = [];
-              for (let el = host.nextElementSibling; el && el !== footer; el = el.nextElementSibling) trailing.push(el);
-              measuredCanvas.details = { node, rail: root, trailing, footer };
-              // The note can expand in place without a repaint or a change to the canvas.
-              for (const el of trailing) canvasObserver?.observe(el);
-            }
-          }
-          measureCanvas();
-          canvasObserver?.observe(viewport);
-          canvasObserver?.observe(region);
-        }
+        measureCanvas();
+        // The room for the canvas also changes with what stands around it (a strip that grew, a note that opened).
+        for (const node of root.querySelectorAll('[data-testid="map-viewport"],.ap-map-room,.ap-map-under')) canvasObserver?.observe(node);
         return;
       }
       const r = reveal; if (!r) return;

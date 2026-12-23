@@ -4,9 +4,9 @@
 import { canAssumeCompletion } from './completion-preview.ts';
 import { appendCompletionResults } from './completion-view.ts';
 import { button, el, testid } from './components.ts';
-import { MAP_FRAME_PADDING, underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
-import { COPY, EN, mapCount, mapNumber, type Mark } from './dependency-map-copy.ts';
-import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, mark, markOf, PAD, SVG } from './dependency-map-drawing.ts';
+import { underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
+import { COPY, EN, mapCount, mapNumber, SHORT_TEXT } from './dependency-map-copy.ts';
+import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, KEY_ORDER, mapKey, mark, PAD, SVG, whoBadge, type ArrowCue } from './dependency-map-drawing.ts';
 import { planInspector } from './dependency-map-inspector.ts';
 import { readPlanMap, type DependencyMapViewInput, type MapMoment } from './dependency-map-reading.ts';
 import { recovers } from './focus-handoff.ts';
@@ -28,6 +28,7 @@ export function createPlanPaint(canvas: MapCanvas) {
   function release() { observer?.disconnect(); observer = null; }
   /** Puts the last paint's cards and arrows at an earlier time, or back to now. */
   let patch: ((moment: MapMoment | null) => void) | null = null;
+  const arrowHead = (cue: ArrowCue, tone: string, onChain: boolean) => `url(#${uid}-arrow-${cue === 'blocked' ? onChain ? 'blocked-path' : 'blocked' : onChain ? 'path' : cue ?? tone})`;
   function paint(host: HTMLElement, input: DependencyMapViewInput) {
     patch = null;
     const v = input, b = v.interaction ?? null;
@@ -47,6 +48,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     region.setAttribute('aria-labelledby', `${uid}-title`);
     region.dataset.state = v.state; region.dataset.current = String(v.current);
     region.dataset.revision = String(p?.graph.revision ?? '');
+    if (layout?.compact) region.dataset.compact = '';
     region.dataset.tasks = String(layout?.order.length ?? 0); region.dataset.edges = String(layout?.edges.length ?? 0);
     if (b) region.dataset.interactive = '';
     if (v.coarse) region.dataset.pointer = 'coarse';
@@ -103,10 +105,10 @@ export function createPlanPaint(canvas: MapCanvas) {
     // ── Picture facts (all from one consistent picture)
     const read = readPlanMap(v, p, layout);
     const {
-      plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible,
+      plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible, whoOf, shownState,
       edges, shownEdges, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
       outcomes, newlyReady, remaining, previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents,
-      hasExternal, incompleteLabel, anyRecorded, marks, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
+      hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
       selected, upstreamSet, downstreamSet, related, highlight,
     } = read;
     const stateCount = (status: ItemView['status']) => mapNumber(tasks.filter(i => i.status === status).length, language);
@@ -137,8 +139,12 @@ export function createPlanPaint(canvas: MapCanvas) {
       retryButton(stateRow);
     } else {
       state.dataset.tone = 'quiet';
-      const text = el('p');
-      text.append(el('strong', '', c.updating), c.retained(p.graph.revision));
+      // Every report brings this for a moment, so it lies on the canvas's edge and moves nothing. The rest of it is in the tooltip and for screen readers.
+      if (layout) state.dataset.floating = '';
+      const text = el('p'), short = el('span', '', ` ${c.showing(p.graph.revision)}`);
+      short.setAttribute('aria-hidden', 'true');
+      text.title = c.retained(p.graph.revision).trim();
+      text.append(el('strong', '', c.updating), short, el('span', 'ap-sr', c.retained(p.graph.revision)));
       stateRow.append(text);
       retryButton(stateRow);
     }
@@ -153,8 +159,10 @@ export function createPlanPaint(canvas: MapCanvas) {
     else if (!anyRecorded) context.append(el('strong', '', c.noPrerequisites), tasks.length ? c.listOrder : '.');
     else if (!edges.length && !hasExternal) context.append(el('strong', '', c.noTaskPrerequisites), c.groupArrows);
     else context.hidden = true;
-    head.append(state, context);
-    head.hidden = v.current && v.state === 'ready' && context.hidden;
+    const floating = 'floating' in state.dataset;
+    if (!floating) head.append(state);
+    head.append(context);
+    head.hidden = (floating || v.current && v.state === 'ready') && context.hidden;
     region.append(head);
 
     // ── Controls: Show all / Unfinished (the list's pressed pair and predicate) and group subtree filter.
@@ -196,9 +204,11 @@ export function createPlanPaint(canvas: MapCanvas) {
       region.append(line);
     }
 
+    const { help, summary: summaryHelp, body: helpBody } = helpDisclosure(c.helpTitle, st?.identity ?? plan.key);
     // ── Body: stage (toolbar + canvas) and inspector (beside on a wide board, stacked in the rail)
     const body = el('div', 'ap-map-body');
     const stage = el('div', 'ap-map-stage');
+    if (floating) stage.append(state);
     const viewport = testid(el('div', 'ap-map-viewport'), 'map-viewport');
     viewport.setAttribute('role', 'region');
     viewport.setAttribute('aria-label', c.taskMap);
@@ -206,20 +216,13 @@ export function createPlanPaint(canvas: MapCanvas) {
     const helpId = `${uid}-help`;
     let world: HTMLElement | null = null;
     let toolbar: HTMLElement | null = null;
-    if (layout && b) {
-      sizeCanvas(viewport, layout, v.frame, !!v.coarse);
-      if (v.frame === 'board' && !v.coarse && layout.order.length) {
-        const { height, rowGap } = layout.metrics;
-        // Four full-size rows in the canvas, plus framing room and the two viewport borders.
-        viewport.style.setProperty('--ap-map-plan-board-floor', `${4 * height + 3 * rowGap + MAP_FRAME_PADDING + 2}px`);
-      }
-    }
+    if (layout && b) sizeCanvas(viewport, layout, v.frame, !!v.coarse);
     if (b) {
       viewport.dataset.interactive = '';
       viewport.setAttribute('aria-describedby', helpId);
       if (st!.dragging !== null) viewport.dataset.dragging = '';
       const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
-      toolbar = mapToolbar({ fit: c.fit(count(visible.size, 'task'), visible.size === 1), viewSwitch: v.viewSwitch, follow: { label: followLabel, enabled: guidance } });
+      toolbar = mapToolbar({ fit: c.fit(count(visible.size, 'task'), visible.size === 1), viewSwitch: v.viewSwitch, follow: { label: followLabel, enabled: guidance }, help });
       stage.append(toolbar);
 
       bindCanvas(viewport, assumed ? () => { exitPreview(); return true; } : null);
@@ -249,7 +252,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       for (const [from, to] of shownEdges) {
         const d = arrowPath(from, to);
         const prereq = byId.get(from)?.status;
-        const tone = prereq === 'done' || prereq === 'skipped' ? 'quiet' : 'open';
+        const tone = prereq === 'done' ? 'quiet' : 'open';
         const cue = cues ? arrowCue(prereq, byId.get(to)?.status) : null;
         const path = document.createElementNS(SVG, 'path');
         path.setAttribute('class', 'ap-map-edge');
@@ -265,7 +268,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         // An edge lies on the selection's chain when both ends are in its upstream (or downstream) closure.
         const way = chainOf(from, to);
         if (way) path.dataset.path = way;
-        path.setAttribute('marker-end', `url(#${uid}-arrow-${cue === 'blocked' ? way ? 'blocked-path' : 'blocked' : way ? 'path' : cue ?? tone})`);
+        path.setAttribute('marker-end', arrowHead(cue, tone, !!way));
         if (way) onPath.push(path); else svg.append(path);
         if (cue === 'working') {
           // Decorative beads over the canonical edge; never data-from/data-to, so counts stay single.
@@ -283,13 +286,15 @@ export function createPlanPaint(canvas: MapCanvas) {
       if (flowLayer.firstChild) world.append(flowLayer);
       region.dataset.flows = String(flows);
       // Motion needs this paint's affirmative permission and an interactive viewport (zoom bound).
-      setMotion(v.motion === true && cues && b ? { arrows: edges.length, flows } : null);
+      // The turning rings count like the arrows; off a selected chain they stand still.
+      const working = [...visible].filter(id => byId.get(id)?.status === 'working' && (!highlight || id === selected?.id || related(id))).length;
+      setMotion(v.motion === true && cues && b ? { arrows: edges.length, flows: Math.max(flows, working) } : null);
 
       for (const id of layout.order) {
         if (!visible.has(id)) continue;
         const i = byId.get(id), slot = layout.positions.get(id);
         if (!i || !slot) continue;
-        const fact = facts?.get(id), kind = markOf(i, fact, guidance), unlocks = [...unlocking(id), ...externalUnlocking(id)];
+        const fact = facts?.get(id), state = shownState(i, null), { kind } = state, unlocks = [...unlocking(id), ...externalUnlocking(id)];
         const card = testid(el('button', 'ap-map-card'), `map-card-${id}`);
         card.type = 'button';
         Object.assign(card.dataset, { task: id, x: String(slot.x), y: String(slot.y), status: i.status, readiness: guidance ? fact?.group ?? '' : '', unlocks: unlocks.join(','), mark: kind });
@@ -306,50 +311,40 @@ export function createPlanPaint(canvas: MapCanvas) {
         const prereqs = (inCount.get(id) ?? 0) + externalPrereqs.filter(r => r.item === id).length;
         const dependents = (outCount.get(id) ?? 0) + externalDependents.filter(r => r.item === id).length;
         const hiddenRel = hiddenRelCount.get(id) ?? 0;
-        const statusRow = el('span', 'ap-map-card-status');
-        statusRow.append(mark(kind), el('span', 'ap-map-card-word', stateWord(i, kind)));
-        const title = el('span', 'ap-map-card-title', i.title);
-        // A proven running session gets one line without taking the title's second line.
-        const who = attributionOf(id);
-        card.dataset.attribution = who.kind;
-        card.append(title, statusRow);
-        const child = childProgress(id);
-        const assigned = v.current ? v.assignmentLine?.(id) : null;
-        const runMark = assigned ? null : who.live;
-        if (runMark) card.dataset.live = runMark.kind;
-        if (assigned || (runMark && who.session)) {
-          card.dataset.who = '';
-          const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
-          line.dataset.attribution = who.kind;
-          const text = el('span', 'ap-map-card-who-text');
-          // Session activity: a small square (status marks are round) placed on the assigned SESSION's
-          // name, never beside the task's status words. Inline in this fixed line, so it moves nothing
-          // else; its words are in the card's name and the inspector.
-          if (runMark && who.session) {
-            const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
-            live.dataset.live = runMark.kind; live.setAttribute('aria-hidden', 'true');
-            text.append(live);
-          }
-          text.append(assigned ?? who.session ?? '');
-          line.append(text);
-          card.append(line);
+        // The mark and the title, then one line: who and how long, or the state's word.
+        const who = whoOf(id), child = childProgress(id), foot = el('span', 'ap-map-card-status');
+        card.dataset.attribution = attributionOf(id).kind;
+        if (who?.live) card.dataset.live = who.live.kind;
+        const badge = who && testid(whoBadge(who.name), `map-card-who-${id}`);
+        if (badge && who.live) {
+          // Session activity: a small square (status marks are round) on the SESSION's badge, never beside the
+          // task's own mark. Its words are in the card's name and the details.
+          const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
+          live.dataset.live = who.live.kind; badge.append(live);
         }
-        if (child) card.append(testid(el('span', 'ap-map-card-child', `${child.label}: ${child.value}`), `map-child-plan-${id}`));
-        // Use the spare metadata line for an unambiguous local prerequisite on a phone.
-        // Assigned work, live sessions and child-plan progress retain their existing space.
-        const dependency = i.dependencies?.[0];
-        const namedPrerequisite = v.coarse && guidance && (i.status === 'working' || needsYou(i))
-          && !assigned && !runMark && !child && prereqs === 1 && dependency && visible.has(dependency)
-          ? titleOf(dependency) : null;
-        if (namedPrerequisite) card.append(el('span', 'ap-map-card-prerequisite', `← ${namedPrerequisite}`));
+        if (badge) { badge.title = who.text; card.dataset.who = ''; }
+        const time = state.needs || i.status === 'blocked' ? null : v.time?.(id) ?? null;
+        if (time) { time.classList.add('ap-map-card-time'); time.dataset.testid = `map-card-time-${id}`; }
+        const word = el('span', 'ap-map-card-word', state.short);
+        if (state.short !== state.word) word.title = state.word;
+        // Someone else's turn reads first; otherwise who does it does.
+        foot.append(...(state.needs || i.status === 'blocked' || !badge ? [time ?? word, badge] : [badge, time ?? word]).filter(part => part !== null));
+        if (child) {
+          const line = testid(el('span', 'ap-map-card-child'), `map-child-plan-${id}`);
+          line.append(el('span', 'ap-sr', `${child.label}: `), child.value);
+          line.title = `${child.label}: ${child.value}`;
+          foot.append(line);
+        }
+        const title = el('span', 'ap-map-card-title', i.title);
+        title.title = i.title; // two lines at most: the whole title on hover, and always in the card's name
+        card.append(mark(kind), title, foot);
         // Native focus speaks the card name and description without a live-region message.
         // Unlock guidance disappears while the picture is Updating; keep it out of the name
         // so that an unchanged focused task isn't read again as the guidance drops and returns.
         const name = [
-          i.title, stateWord(i, kind), previewRole && previewCopy[previewRole], child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
+          i.title, state.word, previewRole && previewCopy[previewRole], child && `${child.label}: ${child.value}`, who?.text, who?.live ? c.sessionOnly(who.live.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
-          namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
         card.setAttribute('aria-label', rel ? c.relative(name, rel === 'upstream' ? c.upstream : c.downstream) : name);
@@ -363,12 +358,11 @@ export function createPlanPaint(canvas: MapCanvas) {
           if (b) b.dispatch({ type: 'select', id }); else v.onSelect(id);
         });
         world.append(card);
-        // Chain tag: a label on the card's top edge, outside its clipped content, so it never competes
-        // with status words or chips. Decorative: the card's name carries the same words.
-        if (rel || previewRole) {
-          const tag = el('span', 'ap-map-card-rel', previewRole ? previewCopy[previewRole] : rel === 'upstream' ? c.upstream : c.downstream);
-          if (rel) tag.dataset.related = rel;
-          if (previewRole) tag.dataset.preview = previewRole;
+        // A completion preview's role: a label on the card's top edge, outside its clipped content. Decorative: the
+        // card's name carries the same words.
+        if (previewRole) {
+          const tag = el('span', 'ap-map-card-rel', previewCopy[previewRole]);
+          tag.dataset.preview = previewRole;
           tag.setAttribute('aria-hidden', 'true');
           Object.assign(tag.style, { left: `${slot.x + PAD + m.width - 10}px`, top: `${slot.y + PAD - 8}px` });
           world.append(tag);
@@ -409,12 +403,12 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
     body.append(stage);
 
-    const inspector = planInspector(canvas, read, id => { focusCard = id; });
+    const details = (moment: MapMoment | null) => planInspector(canvas, read, id => { focusCard = id; }, moment);
+    let inspector = details(v.moment ?? null);
     const under = underCanvas(v.strip, inspector);
     if (under) body.append(under);
     region.append(body);
 
-    const { help, summary: summaryHelp, body: helpBody } = helpDisclosure(c.helpTitle, st?.identity ?? plan.key);
     if (filtered) summaryHelp.dataset.filtered = '';
     if (b) {
       helpBody.append(el('p', 'ap-map-keys', assumed ? previewCopy.keys : c.keys));
@@ -422,7 +416,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     }
     helpBody.append(controls, el('p', '', c.arrows));
     helpBody.append(testid(el('p', '', assumed ? previewCopy.arrows : c.arrowKey), 'map-arrow-key'));
-    if (toolbar) toolbar.append(help); else region.prepend(help);
+    if (!toolbar) region.prepend(help);
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
     // ── Group context: legal group-owned prerequisites stay inspectable without becoming arrows.
@@ -445,30 +439,50 @@ export function createPlanPaint(canvas: MapCanvas) {
     // The live words and marks of every card and arrow, so an earlier time can be undone without a paint.
     if (world) {
       const cards = [...world.querySelectorAll<HTMLElement>('.ap-map-card')].map(node => {
-        const row = node.querySelector<HTMLElement>('.ap-map-card-status')!;
-        return { node, id: node.dataset.task!, row, live: { mark: node.dataset.mark!, row: [...row.childNodes], label: node.getAttribute('aria-label')! } };
+        const parts = [...node.childNodes];
+        return { node, item: byId.get(node.dataset.task!)!, parts, live: { mark: node.dataset.mark!, label: node.getAttribute('aria-label')! } };
       });
-      const arrows = [...world.querySelectorAll<SVGPathElement>('.ap-map-edge')].map(node => ({ node, tone: node.dataset.tone!, arrow: node.dataset.arrow, marker: node.getAttribute('marker-end')! }));
+      const arrows = [...world.querySelectorAll<SVGPathElement>('.ap-map-edge')].map(node => ({ node, tone: node.dataset.tone!, arrow: node.dataset.arrow, skipped: 'skipped' in node.dataset, marker: node.getAttribute('marker-end')! }));
+      const key = (kinds: Iterable<string>) => { const shown = new Set(kinds); toolbar?.querySelector('.ap-map-key')?.replaceWith(mapKey(KEY_ORDER.flatMap(kind => kind !== 'unknown' && shown.has(kind) ? [[kind, kind === 'blocked' && asking ? SHORT_TEXT[language].needsYou : SHORT_TEXT[language][kind]] as const] : []))); };
+      const blocked = tasks.filter(i => i.status === 'blocked'), asking = blocked.length > 0 && blocked.every(i => needsYou(i));
+      const live = new Set(cards.map(card => card.live.mark));
+      key(live);
+      let keyed = [...live].sort().join(), detailed = '';
+      /** The selected task and its direct links: what the details say about a time. */
+      const near = selected ? [selected.id, ...edges.flatMap(([from, to]) => from === selected.id ? [to] : to === selected.id ? [from] : [])] : [];
       patch = moment => {
         region.toggleAttribute('data-moment', !!moment);
         if (moment) canvas.revokeMotion();
-        for (const { node, id, row, live } of cards) {
-          const status = moment?.statusOf(id);
-          node.toggleAttribute('data-absent', !!moment && !status);
-          const next = moment ? status ?? 'pending' : live.mark;
-          if (node.dataset.mark === next && (moment ? node.dataset.at === (status ?? '') : node.dataset.at === undefined)) continue;
-          node.dataset.mark = next;
-          if (!moment) { delete node.dataset.at; row.replaceChildren(...live.row); node.setAttribute('aria-label', live.label); continue; }
-          node.dataset.at = status ?? '';
-          const word = status ? marks[status] : '';
-          row.replaceChildren(mark(next as Mark), el('span', 'ap-map-card-word', word));
-          node.setAttribute('aria-label', [titleOf(id), word, moment.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
+        for (const { node, item, parts, live } of cards) {
+          const state = moment && shownState(item, moment), at = state ? `${state.kind} ${state.short}` : undefined;
+          node.toggleAttribute('data-absent', !!moment && !moment.statusOf(item.id));
+          if (node.dataset.at === at) continue;
+          if (!state) { delete node.dataset.at; node.dataset.mark = live.mark; node.replaceChildren(...parts); node.setAttribute('aria-label', live.label); continue; }
+          node.dataset.at = at; node.dataset.mark = state.kind;
+          const foot = el('span', 'ap-map-card-status');
+          foot.append(el('span', 'ap-map-card-word', state.short));
+          node.replaceChildren(mark(state.kind), parts[1]!, foot);
+          node.setAttribute('aria-label', [item.title, state.word, moment!.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
         }
-        for (const { node, tone, arrow, marker } of arrows) {
-          if (!moment) { node.dataset.tone = tone; if (arrow) node.dataset.arrow = arrow; node.setAttribute('marker-end', marker); continue; }
-          const from = moment.statusOf(node.dataset.from!), next = from === 'done' || from === 'skipped' ? 'quiet' : 'open';
-          node.dataset.tone = next; delete node.dataset.arrow;
-          node.setAttribute('marker-end', `url(#${uid}-arrow-${node.dataset.path ? 'path' : next})`);
+        for (const { node, tone, arrow, skipped, marker } of arrows) {
+          const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
+          // An arrow is no older than the two tasks it joins.
+          node.toggleAttribute('data-absent', !!moment && !(from && to));
+          node.dataset.tone = moment ? from === 'done' ? 'quiet' : 'open' : tone;
+          if (cue) node.dataset.arrow = cue; else delete node.dataset.arrow;
+          if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;
+          node.setAttribute('marker-end', moment ? arrowHead(cue as ArrowCue, node.dataset.tone, !!node.dataset.path) : marker);
+        }
+        const kinds = [...new Set(cards.map(card => card.node.dataset.mark!))].sort(), now = kinds.join();
+        if (now !== keyed) { keyed = now; key(kinds); }
+        const said = moment ? near.map(id => moment.statusOf(id) ?? '-').join() : '';
+        if (selected && said !== detailed) {
+          detailed = said;
+          // The details follow; a control in them that has focus keeps it.
+          const held = inspector.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>('[data-testid]')?.dataset.testid : null, top = inspector.scrollTop;
+          const next = details(moment);
+          inspector.replaceWith(next); inspector = next; next.scrollTop = top;
+          if (held) (next.dataset.testid === held ? next : next.querySelector<HTMLElement>(`[data-testid="${CSS.escape(held)}"]`) ?? next).focus({ preventScroll: true });
         }
       };
       if (v.moment) patch(v.moment);
@@ -476,7 +490,7 @@ export function createPlanPaint(canvas: MapCanvas) {
 
     const before = placePaint(host, region, viewport, world, scrollKey, layout, [...visible].map(id => layout?.positions.get(id)));
     whenAttached(viewport, () => {
-      if (b) { restoreCanvas(viewport, b, before, v.frame); return; }
+      if (b) { restoreCanvas(viewport, b, before); return; }
       if (scroll.left || scroll.top) { viewport.scrollLeft = scroll.left; viewport.scrollTop = scroll.top; }
       if (focusCard) {
         const target = viewport.querySelector<HTMLElement>(`[data-task="${CSS.escape(focusCard)}"]`);

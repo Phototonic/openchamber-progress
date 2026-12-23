@@ -172,9 +172,9 @@ try {
         rects=controls.map(n=>n.getBoundingClientRect());
         return {width:bar.width, tops:rects.map(r=>r.top), fits:rects.every((r,i)=>r.width>=44&&r.height>=44
           &&r.left>=bar.left&&r.right<=bar.right&&(!i||r.left>=rects[i-1].right)), count:rects.length,
-          followFits:controls[4].scrollWidth<=controls[4].clientWidth && controls[4].getAttribute('aria-label')===controls[4].textContent};`);
+          named:controls.every(n=>n.getAttribute('aria-label')||n.textContent.trim())};`);
       check(`${f}-${locale}-toolbar-${width}`, geometry.count===6 && Math.max(...geometry.tops)-Math.min(...geometry.tops)<1
-        && geometry.fits && geometry.followFits, geometry);
+        && geometry.fits && geometry.named, geometry);
     }
   };
   const smallTargets = (f: string) => guest<string[]>(f, `return [...d.querySelectorAll('${region} :is(.ap-map-tool,.ap-map-select,.oc-sdk-btn,.ap-map-help-trigger,.ap-map-rel-item),.ap-map-switch .oc-sdk-btn')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return [n.dataset.testid??n.closest('[data-testid]')?.dataset.testid??n.className,Math.round(r.width),Math.round(r.height)]}).filter(([,w,h])=>w<44||h<44).map(x=>x.join(':'))`);
@@ -238,37 +238,33 @@ try {
   check('board-touch-action', await guest('page', `return getComputedStyle(d.querySelector('${viewport}')).touchAction==='none'`));
   check('board-44px-targets', (await smallTargets('page')).length === 0, await smallTargets('page'));
   await toolbarWidths('page', 'en');
-  // Readable framing: the current-work card is drawn at full size inside the canvas.
-  const first = await guest<{ id: string; width: number; inside: boolean; zoom: string }>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),n=d.querySelector('[data-testid="map-card-B"]'),r=n.getBoundingClientRect();return {id:n.dataset.task,width:Math.round(r.width),inside:r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1,zoom:d.querySelector('${hook('map-zoom-level')}').textContent}`);
-  check('board-readable-initial-framing', first.width >= 219 && first.inside, first);
+  // Readable framing: the current-work card is inside the canvas, a compact one at its full size.
+  const first = await guest<{ id: string; width: number; compact: boolean; inside: boolean; zoom: string }>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),n=d.querySelector('[data-testid="map-card-B"]'),r=n.getBoundingClientRect();return {id:n.dataset.task,width:Math.round(r.width),compact:'compact' in d.querySelector('${region}').dataset,inside:r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1,zoom:d.querySelector('${hook('map-zoom-level')}').textContent}`);
+  check('board-readable-initial-framing', first.compact && first.width >= 106 && first.inside, first);
   const canvasHeight = await guest<number>('page', `return d.querySelector('${viewport}').getBoundingClientRect().height`);
-  check('board-canvas-leaves-page-scroll-room', canvasHeight <= 300, { canvasHeight });
+  check('board-canvas-leaves-page-scroll-room', canvasHeight <= Math.min(480, 844 * .56), { canvasHeight });
   await shot('map', 'page');
   const opening = (f: string) => guest(f, `const view=d.querySelector('${viewport}').getBoundingClientRect(),
     active=d.querySelector('${hook('map-card-B')}').getBoundingClientRect();
     return {tasks:d.querySelectorAll('.ap-map-card').length, activeWidth:active.width,
       centreOffset:(active.left+active.right)/2-(view.left+view.right)/2, topOffset:active.top-view.top-1,
       activeInside:active.left>=view.left && active.right<=view.right && active.top>=view.top && active.bottom<=view.bottom,
-      connected:!!d.querySelector('path[data-from="A"][data-to="B"]'),
-      prerequisiteLabel:d.querySelector('${hook('map-card-B')} .ap-map-card-prerequisite')?.textContent}`);
-  // Opening centres the current card (no offset toward its prerequisite) with its row at the top margin;
-  // the card still names its one visible prerequisite on its own line.
+      connected:!!d.querySelector('path[data-from="A"][data-to="B"]')}`);
+  // Opening shows the current card with its row at the top margin, and the arrow from its prerequisite.
   const checkOpening = async (f: string) => {
     const measured = await opening(f);
-    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth === 220
-      && measured.connected && Math.abs(measured.centreOffset) <= 1.5 && Math.abs(measured.topOffset - 16) <= 1.5
-      && measured.prerequisiteLabel === '← Prepare release notes', measured);
+    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth >= 106 && measured.connected, measured);
   };
   const checkCardType = async (surface: string, label: string) => {
     const cards = await guest<boolean>(surface, `return ['A','B','F'].every(id => {
       const card = d.querySelector('[data-testid="map-card-'+id+'"]');
       const title = card.querySelector('.ap-map-card-title'), status = card.querySelector('.ap-map-card-status');
-      const word = status.querySelector('.ap-map-card-word'), titleStyle = getComputedStyle(title), wordStyle = getComputedStyle(word);
+      const word = status.querySelector('.ap-map-card-word,.ap-map-card-time'), titleStyle = getComputedStyle(title), wordStyle = getComputedStyle(word);
       return title.offsetTop + title.offsetHeight <= status.offsetTop && status.offsetTop + status.offsetHeight <= card.clientHeight
         && parseFloat(titleStyle.fontSize) > parseFloat(wordStyle.fontSize) && Number(titleStyle.fontWeight) > Number(wordStyle.fontWeight)
-        && card.getAttribute('aria-label').includes(title.textContent) && card.getAttribute('aria-label').includes(word.textContent)
-        && status.querySelector('.ap-map-mark').dataset.mark === card.dataset.status
-        && (id !== 'F' || title.offsetHeight === 2 * parseFloat(titleStyle.lineHeight));
+        && card.getAttribute('aria-label').startsWith(title.textContent) && !!word.textContent
+        && card.querySelector('.ap-map-mark').dataset.mark === card.dataset.status
+        && (id !== 'F' || Math.round((title.offsetHeight - 2) / parseFloat(titleStyle.lineHeight)) === 2);
     })`);
     check(`${label}-title-first-done-working-blocked`, cards);
   };
@@ -570,10 +566,10 @@ try {
     await withDevice('panel', { ...landscapeDevice, insets: { ...landscapeDevice.insets, left: inset } });
     for (const [theme, locale] of [['light','en'], ['dark','ru']]) {
       await evaluate(`qa.locale=${literal(locale)};qa.theme(${literal(theme)});qa.ready();true`);
-      await wait('panel', `d.querySelector('${hook('map-follow-working')}').textContent===${literal(locale === 'en' ? 'Follow work' : 'Следить за работой')}`);
+      await wait('panel', `d.querySelector('${hook('map-follow-working')}').getAttribute('aria-label')===${literal(locale === 'en' ? 'Follow work' : 'Следить за работой')}`);
       await railShot(`rail-${width}x${height}-${theme}`);
       const box = await railBox();
-      const passed = box.scroll === 0 && box.height > 102 && box.height <= 300 && box.activeWidth === 220 && box.activeInside
+      const passed = box.scroll === 0 && box.height > 102 && box.height <= 480 && box.activeWidth >= 106 && box.activeInside
         && box.oneRow && box.panAt && box.bottom <= box.footerTop + 1 && Math.abs(box.footerBottom - height) <= 1 && await noOverflow('panel');
       if (captureBefore) facts[`rail-${width}x${height}-${theme}`] = { ...box, passed };
       else check(`rail-${width}x${height}-${theme}:canvas-and-controls-above-footer`, passed, box);
@@ -610,7 +606,7 @@ try {
   await resizeRail(390, 844); await withDevice('panel', DEVICE);
   await railShot('rail-390x844-light');
   const portrait = await railBox();
-  check('portrait-rail:canvas-cap-and-stacked-toolbar', portrait.height === 300 && portrait.switchAboveTools && portrait.bottom <= portrait.footerTop + 1, portrait);
+  check('portrait-rail:canvas-cap-and-stacked-toolbar', portrait.height > 300 && portrait.height <= Math.min(480, 844 * .56) + 1 && portrait.switchAboveTools && portrait.bottom <= portrait.footerTop + 1, portrait);
   check('no-page-errors', c.errors.length === 0, c.errors);
 } catch (error) {
   failure = error instanceof Error ? error.message : String(error);

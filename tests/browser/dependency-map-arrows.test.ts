@@ -1,6 +1,6 @@
 // Dependency-map arrow state: pure classification, picture eligibility, motion permission, the
 // rendering-cost bounds and the waiting-inspector sentence (docs/ui/map.md, Arrows).
-// Rendered behaviour (beads, bar, phase, fallback in the browser) is in dependency-map-final-qa.ts.
+// Rendered behaviour (dashes, bar, phase, fallback in the browser) is in dependency-map-final-qa.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveDependencies } from '../../ui/shared/dependency-derivation.ts';
@@ -15,10 +15,10 @@ const STATUSES: Status[] = ['pending', 'working', 'blocked', 'done', 'skipped'];
 test('arrow cue: the reviewed prerequisite × dependent table, by reported endpoint status only', () => {
   // Rows: prerequisite; columns: dependent (pending, working, blocked, done, skipped).
   const table: Record<Status, (string | null)[]> = {
-    pending: [null, null, null, null, null],
-    working: ['working', 'working', 'working', null, null],
+    pending: [null, 'working', null, null, null],
+    working: [null, 'working', null, null, null],
     blocked: ['blocked', 'blocked', 'blocked', null, null],
-    done: [null, null, null, null, null],
+    done: [null, 'working', null, null, null],
     skipped: [null, null, null, null, null],
   };
   for (const from of STATUSES) for (const [n, to] of STATUSES.entries()) assert.equal(arrowCue(from, to), table[from][n], `${from} → ${to}`);
@@ -26,12 +26,14 @@ test('arrow cue: the reviewed prerequisite × dependent table, by reported endpo
   assert.equal(arrowCue('working', undefined), null);
 });
 
-test('arrow cue: direction matters (a pending prerequisite of a working task is never a flow)', () => {
-  assert.equal(arrowCue('working', 'pending'), 'working');
-  assert.equal(arrowCue('working', 'working'), 'working', 'work moved back: an in-progress task feeding another in-progress task still shows beads');
+test('arrow cue: the dashes run into the task being worked on, never out of it', () => {
+  assert.equal(arrowCue('done', 'working'), 'working', 'what the work builds on');
+  assert.equal(arrowCue('working', 'pending'), null, 'nothing says the next task has started');
+  assert.equal(arrowCue('working', 'working'), 'working');
   assert.equal(arrowCue('working', 'done'), null);
   assert.equal(arrowCue('working', 'skipped'), null);
-  assert.equal(arrowCue('pending', 'working'), null);
+  assert.equal(arrowCue('skipped', 'working'), null, 'a skipped prerequisite keeps its own line');
+  assert.equal(arrowCue('blocked', 'working'), 'blocked', 'a stopped prerequisite outranks the work after it');
   assert.equal(arrowCue('blocked', 'pending'), 'blocked');
   assert.equal(arrowCue('pending', 'blocked'), null);
 });
@@ -85,15 +87,15 @@ test('cost bounds: shipped limits stay inside the contract and are inclusive at 
 
 test('flow count: visible endpoints and the selection chain only; filters cannot bypass the full-plan arrow ceiling', () => {
   const status: Record<string, Status> = { W1: 'working', W2: 'working', P1: 'pending', P2: 'pending', B: 'blocked', K: 'working', D: 'done' };
-  const edges = [['W1', 'P1'], ['W1', 'B'], ['W2', 'P2'], ['W1', 'K'], ['B', 'P2'], ['W2', 'D']] as const;
+  const edges = [['W1', 'P1'], ['W1', 'B'], ['P2', 'K'], ['W1', 'K'], ['B', 'P2'], ['D', 'W2']] as const;
   const all = () => true;
-  assert.equal(arrowFlowCount(edges, id => status[id], all, null), 4, 'working → pending/blocked/working; never → done');
-  assert.equal(arrowFlowCount(edges, id => status[id], id => id !== 'P2', null), 3, 'a hidden endpoint removes the flow');
-  assert.equal(arrowFlowCount(edges, id => status[id], id => id !== 'K', null), 3, 'a hidden working dependent removes its flow');
-  assert.equal(arrowFlowCount(edges, id => status[id], all, (a, z) => a === 'W1' && z === 'P1'), 1, 'chain only while selected');
+  assert.equal(arrowFlowCount(edges, id => status[id], all, null), 3, 'into the working tasks only');
+  assert.equal(arrowFlowCount(edges, id => status[id], id => id !== 'D', null), 2, 'a hidden prerequisite removes the flow');
+  assert.equal(arrowFlowCount(edges, id => status[id], id => id !== 'K', null), 1, 'a hidden working task removes its flows');
+  assert.equal(arrowFlowCount(edges, id => status[id], all, (a, z) => a === 'W1' && z === 'K'), 1, 'chain only while selected');
   // A filtered view still reports the FULL plan's arrows to the bound: here 301 recorded arrows, 1 visible flow.
   const many = Array.from({ length: 301 }, (_, n) => [`X${n}`, `Y${n}`] as const);
-  const visibleFlows = arrowFlowCount([['W1', 'P1']], id => status[id], all, null);
+  const visibleFlows = arrowFlowCount([['D', 'W1']], id => status[id], all, null);
   assert.equal(arrowMotionFallback({ arrows: [...many].length, flows: visibleFlows, zoom: 1 }), 'arrows');
 });
 
