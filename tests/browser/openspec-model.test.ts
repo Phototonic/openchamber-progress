@@ -382,6 +382,14 @@ test('document choices are ordered by kind, with spec deltas by capability and c
   assert.equal(choices[0]!.name.text, 'proposal.md');
 });
 
+test('what the schema asks for and has no file is a choice at its place, as it is a card of the map', () => {
+  const documents = [{ id: '1', path: 'proposal.md', kind: 'proposal', capability: null, artifact: null, state: 'listed' }, { id: '2', path: 'tasks.md', kind: 'tasks', capability: null, artifact: null, state: 'not-written' }] satisfies DocumentEntry[];
+  const a = (id: string, status: 'ready' | 'done' | 'blocked' | 'skipped') => ({ id, requires: [], status, missing: [] });
+  const choices = documentChoices(documents, [a('proposal', 'done'), a('design', 'ready'), a('specs', 'ready'), a('tasks', 'blocked')]);
+  assert.deepEqual(choices.map(c => [c.artifact, c.state, c.selectable]), [['proposal', 'listed', true], ['specs', 'not-written', false], ['design', 'not-written', false], ['tasks', 'not-written', false]]);
+  assert.deepEqual(documentChoices(documents, [a('proposal', 'done'), a('design', 'skipped'), a('specs', 'done'), a('tasks', 'blocked')]).map(c => c.artifact), ['proposal', 'tasks'], 'skipped or written: nothing is made up');
+});
+
 // --- evidence ---------------------------------------------------------------------------------
 
 const ev = (file: string, line: number, text: string, plan = 'p') => ({ task: { file, line, text }, plan: { source: 's', plan }, status: 'working' as const, reporter: null, since: null, assignee: null, blocker: null });

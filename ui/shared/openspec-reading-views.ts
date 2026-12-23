@@ -281,7 +281,7 @@ function renderDocument(slot: ReadingViewSlot): HTMLElement {
   const box = section('openspec-document', 'document');
   return withReading(slot, box, reading => {
     const { locale } = slot, access = slot.change.documents;
-    const choices = documentChoices(reading.documents);
+    const choices = documentChoices(reading.documents, reading.artifacts);
     if (!choices.length) { box.append(testid(el('p', 'ap-note', say('noDocuments', locale)), 'openspec-no-documents')); return; }
     const parts = changeParts(reading), withTasks = (c: DocumentChoice) => partsOf(c, parts).length > 0;
     const chosen = choices.find(c => c.id === access.selected) ?? choices.find(withTasks) ?? choices.find(c => c.selectable) ?? choices[0]!;

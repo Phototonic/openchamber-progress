@@ -38,6 +38,7 @@ export const isPartDone = (part: Pick<ChangePart, 'tasks' | 'done'>): boolean =>
 
 /** The whole name of a document. */
 export function documentLabel(choice: DocumentChoice, all: readonly DocumentChoice[], locale: InterfaceLanguage): string {
+  if (choice.unnamed) return artifactName(choice.path, locale);
   const path = literal(choice.path);
   switch (choice.kind) {
     case 'proposal': return say('docProposal', locale);
@@ -49,14 +50,14 @@ export function documentLabel(choice: DocumentChoice, all: readonly DocumentChoi
   }
 }
 const shortLabel = (choice: DocumentChoice, all: readonly DocumentChoice[], locale: InterfaceLanguage) =>
-  choice.kind === 'spec' ? choice.name.text : choice.kind === 'tasks' && all.filter(c => c.kind === 'tasks').length === 1 ? say('docTasksShort', locale)
+  choice.unnamed ? artifactName(choice.path, locale) : choice.kind === 'spec' ? choice.name.text : choice.kind === 'tasks' && all.filter(c => c.kind === 'tasks').length === 1 ? say('docTasksShort', locale)
     : choice.kind === 'tasks' ? literal(choice.path) : documentLabel(choice, all, locale);
 
 /** The groups of one task document, or none where not every task of the change is known. */
 export const partsOf = (choice: Pick<DocumentChoice, 'path' | 'state'>, parts: readonly ChangePart[] | null): ChangePart[] => choice.state === 'listed' ? (parts ?? []).filter(part => part.file === choice.path) : [];
 /** The documents of a change in their order: a page each, written or not. */
 export function changePages(reading: Reading, locale: InterfaceLanguage): PlanPage[] {
-  const choices = documentChoices(reading.documents), parts = changeParts(reading);
+  const choices = documentChoices(reading.documents, reading.artifacts), parts = changeParts(reading);
   return choices.map((choice): PlanPage => {
     const mine = partsOf(choice, parts), total = mine.reduce((sum, part) => sum + part.tasks.length, 0), done = mine.reduce((sum, part) => sum + part.done, 0), written = choice.state !== 'not-written';
     return {

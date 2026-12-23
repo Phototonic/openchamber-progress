@@ -344,20 +344,32 @@ export interface DocumentChoice {
   selectable: boolean;
   /** The artifact it belongs to, where that is known. */
   artifact: string | null;
+  /** An artifact without a file and without a path: it goes by the artifact's name. */
+  unnamed?: true;
 }
 const ARTIFACT_OF: Partial<Record<DocumentEntry['kind'], string>> = { proposal: 'proposal', design: 'design', spec: 'specs', tasks: 'tasks' };
 
+const KIND_OF: Partial<Record<string, DocumentEntry['kind']>> = { proposal: 'proposal', design: 'design', specs: 'spec', tasks: 'tasks' };
 const KIND_ORDER: Record<DocumentEntry['kind'], number> = { proposal: 0, spec: 1, design: 2, tasks: 3, artifact: 4 };
 
-export function documentChoices(documents: readonly DocumentEntry[]): DocumentChoice[] {
-  return documents
+/**
+ * The documents in their order. `artifacts`: what the schema asks for. One that is known to have no file yet and is not in the
+ * list is a choice too, as it is a card of the map; `unnamed` because no path is known for it.
+ */
+export function documentChoices(documents: readonly DocumentEntry[], artifacts: ChangeReading['artifacts'] = null): DocumentChoice[] {
+  const listed = documents
     .map((d, index) => {
       const choice: DocumentChoice = {
         id: d.id, path: d.path, kind: d.kind, state: d.state, ...(d.reason ? { reason: d.reason } : {}), selectable: d.state === 'listed', artifact: d.artifact ?? ARTIFACT_OF[d.kind] ?? null,
         name: labelFor(d.kind === 'spec' && d.capability !== null ? d.capability : d.kind === 'artifact' && d.artifact !== null ? d.artifact : d.path),
       };
       return { choice, index };
-    })
+    });
+  const has = new Set(listed.map(({ choice }) => choice.artifact));
+  const unwritten = (artifacts ?? []).filter(a => (a.status === 'ready' || a.status === 'blocked') && !has.has(a.id)).map((a, index) => ({
+    choice: { id: `unwritten:${a.id}`, path: a.id, kind: KIND_OF[a.id] ?? 'artifact', name: labelFor(a.id), state: 'not-written', selectable: false, artifact: a.id, unnamed: true } satisfies DocumentChoice, index: listed.length + index,
+  }));
+  return [...listed, ...unwritten]
     .sort((a, b) => KIND_ORDER[a.choice.kind] - KIND_ORDER[b.choice.kind] || (a.choice.kind === 'spec' || a.choice.kind === 'artifact' ? a.choice.name.text.localeCompare(b.choice.name.text, 'en') : 0) || a.index - b.index)
     .map(x => x.choice);
 }

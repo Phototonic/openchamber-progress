@@ -51,7 +51,7 @@
 ## Change header
 
 - A card opens the change in Map. The view, the unfinished-only choice and the selected document belong to that reading, in memory only.
-- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), **Continue in chat**, **Archive**, the ⓘ with Refresh, the task count with its bar and, where the bar cannot say it, the stage. The count of documents is behind the ⓘ; the pages under the map show it. While the change is read again, its card's stage and counts stand in.
+- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), **Continue in chat**, **Archive**, the ⓘ with Refresh, the task count with its bar and, where the bar cannot say it, the stage. The count of documents is behind the ⓘ; the pages under the map show it, with a page for each document that the schema asks for and that has no file yet, as on the map. While the change is read again, its card's stage and counts stand in.
 
 ## How a change was read
 
