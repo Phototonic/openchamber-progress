@@ -252,6 +252,31 @@ try {
   const grown = await measure();
   check('selected-resize:space-restored', grown.selected === 'review' && answerable(grown) &&
     grown.inspector.height === tall.inspector.height && Math.abs(grown.viewport.height - tall.viewport.height) <= 1, grown);
+  // A press gives a card at the edge the focus, but nothing moves until the click chooses it.
+  const mouse = (type: string, at: { x: number; y: number }, down = type !== 'mouseMoved') => c.send('Input.dispatchMouseEvent', { type, ...at, ...(down ? { button: 'left', clickCount: 1 } : {}) });
+  const cardAt = (id: string) => guest(`const f=w.frameElement.getBoundingClientRect(),r=d.querySelector('[data-testid="map-card-${id}"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();
+    return {left:r.left-v.left,right:v.right-r.right,x:f.x+Math.max(r.left,v.left)+18,y:f.y+(Math.max(r.top,v.top)+Math.min(r.bottom,v.bottom))/2,selected:d.querySelector('[data-testid="map-inspector"]')?.dataset.selected}`);
+  await select('draft');
+  const canvas = await guest(`const f=w.frameElement.getBoundingClientRect(),r=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {x:f.x+r.x+r.width/2,y:f.y+r.y+12}`), start = await cardAt('review');
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...canvas, deltaX: start.left + 60, deltaY: 0 }); await settle();
+  const cut = await cardAt('review');
+  await mouse('mouseMoved', cut); await mouse('mousePressed', cut); await settle();
+  const held = await cardAt('review');
+  await mouse('mouseReleased', cut); await settle();
+  const whole = await cardAt('review');
+  check('press:cut-off-card-stays-under-the-pointer', cut.left < -20 && Math.abs(held.left - cut.left) < 1 && held.selected === 'draft', { cut, held });
+  check('press:its-click-chooses-it-and-shows-it-whole', whole.selected === 'review' && whole.left >= 7, whole);
+  const fade = (id: string) => guest(`return w.getComputedStyle(d.querySelector('[data-testid="map-inspector"][data-selected="${id}"]'),'::after').content`);
+  const withAnswer = await fade('review'); await select('draft');
+  check('details:fade-where-they-go-on', withAnswer === 'none' && await fade('draft') === '""', withAnswer);
+  // In a low frame the answer box of a chosen card is brought into the page.
+  await resize(306, 600); await select('draft'); await guest('w.scrollTo(0,0)'); await settle();
+  await activate('map-focus-current');
+  const low = await cardAt('review'); await mouse('mouseMoved', low); await mouse('mousePressed', low); await mouse('mouseReleased', low); await settle();
+  await wait(`d.querySelector('[data-testid="map-inspector"]').dataset.selected==='review'`); await settle();
+  const answer = await guest(`const box=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom}};return {answer:box(d.querySelector('.ap-map-ask>.ap-reply')),details:box(d.querySelector('[data-testid="map-inspector"]')),footer:box(d.querySelector('[data-testid="rail-footer"]')),scroll:w.scrollY}`);
+  check('low-frame:answer-box-of-a-chosen-card-in-view', answer.answer.top >= 0 && answer.answer.bottom <= answer.footer.top && answer.answer.top >= answer.details.top && answer.answer.bottom <= answer.details.bottom, answer);
+  await shot('low-frame-chosen');
   for (const [width, height] of [[320, 520], [844, 390]]) {
     await resize(width, height, true);
     await evaluate(`(()=>{const w=frame('panel').contentWindow;w.__beforePhonePost??=w.postMessage;w.postMessage=function(m,o){if(m?.type==='ready')m={...m,payload:{...m.payload,device:{formFactor:'phone',pointer:'coarse'}}};return w.__beforePhonePost.call(w,m,o)};qa.ready('panel');return true})()`);

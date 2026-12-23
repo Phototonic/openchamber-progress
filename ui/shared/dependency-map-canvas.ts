@@ -183,7 +183,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       if (low && !wide) region.style.setProperty('--ap-map-kept', `${kept}px`);
       // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.
       if (answering) { asked = Math.max(0, row - kept); kept += asked; }
-    } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), answering ? row : 0);
+    } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), low ? stripMost(innerHeight) : 0, answering ? row : 0);
     if (under) {
       // The strip down to its handle: its lanes begin there.
       const lanes = under.querySelector('.ap-strip-lanes');
@@ -205,8 +205,11 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       pad += at.parentElement === surface && surface.dataset.surface === 'panel' && footerBar ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
     }
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
+    // The board's open Needs you list moves the map down the page and takes nothing from it.
+    const list = surface?.querySelector<HTMLElement>('.ap-inbox-compact'), open = list?.getBoundingClientRect();
+    const listed = open?.height && open.bottom <= box.top ? open.height + (parseFloat(getComputedStyle(list!.parentElement!).rowGap) || 0) : 0;
     // Rounded up, or a fraction of a pixel would give the page a scroll bar.
-    const top = Math.ceil(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0) - .01), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
+    const top = Math.ceil(box.top - listed + (node.ownerDocument.scrollingElement?.scrollTop ?? 0) - .01), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
     if (around?.top !== top || around.below !== below || around.bar !== bar) around = { top, below, bar };
     useAround(node);
   }
@@ -305,6 +308,15 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     if (r.top < top) page.scrollTop += r.top - top - 8;
     else if (r.bottom > bottom) page.scrollTop += Math.min(r.top - top - 8, r.bottom - bottom + 8);
   }
+  /** Pan just enough to show a card whole, and bring it into the page. */
+  function bringIn(card: HTMLElement) {
+    const bb = binding(), viewport = viewportNode; if (!bb || !viewport?.contains(card)) return;
+    const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
+    const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
+    const dx = shift(r.left, r.right, box.left, box.right), dy = shift(r.top, r.bottom, box.top, box.bottom);
+    if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
+    revealInPage(card);
+  }
   /** `settle`: this is the post-connect pass, after the owner's own focus restoration. */
   function tryFocus(settle: boolean) {
     const b = binding(), want = pendingFocus;
@@ -354,9 +366,18 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   };
   /** Empty canvas: not a card or another control on it. */
   const onBackground = (target: EventTarget | null) => !!viewportNode?.contains(target as Node) && !(target as Element).closest(MAP_CONTROL);
-  const onPress = () => { binding()?.dispatch({ type: 'press' }); };
+  /**
+   * A press on the canvas gives its card the focus, and the click comes when it is let go: until then nothing may move under the
+   * pointer. A press without a click (a drag) ends with the next key.
+   */
+  let pressed = false;
+  /** The card a click chose, until the paint with its details: an answer box in them is brought into the page. */
+  let chosen: string | null = null;
+  const onPress = (e: Event) => { pressed = !!viewportNode?.contains(e.target as Node); binding()?.dispatch({ type: 'press' }); };
+  const onKey = () => { pressed = false; };
   // The canvas's own listener takes a background tap's click. One that lands anywhere else activates nothing.
   const onClick = (e: MouseEvent) => {
+    pressed = false;
     if (!e.detail || onBackground(e.target)) return;
     if (binding()?.dispatch({ type: 'click', pointerId: (e as PointerEvent).pointerId, background: false })) { e.preventDefault(); e.stopImmediatePropagation(); }
   };
@@ -366,13 +387,13 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     if (listening === doc) return;
     unlisten(); listening = doc;
     doc.addEventListener('pointermove', onMove); doc.addEventListener('pointerup', onEnd); doc.addEventListener('pointercancel', onEnd);
-    doc.addEventListener('pointerdown', onPress, true); doc.addEventListener('click', onClick, true);
+    doc.addEventListener('pointerdown', onPress, true); doc.addEventListener('click', onClick, true); doc.addEventListener('keydown', onKey, true);
     doc.addEventListener('focusin', onFocusIn); doc.defaultView?.addEventListener('blur', onBlur);
   }
   function unlisten() {
     const doc = listening; if (!doc) return; listening = null;
     doc.removeEventListener('pointermove', onMove); doc.removeEventListener('pointerup', onEnd); doc.removeEventListener('pointercancel', onEnd);
-    doc.removeEventListener('pointerdown', onPress, true); doc.removeEventListener('click', onClick, true);
+    doc.removeEventListener('pointerdown', onPress, true); doc.removeEventListener('click', onClick, true); doc.removeEventListener('keydown', onKey, true);
     doc.removeEventListener('focusin', onFocusIn); doc.defaultView?.removeEventListener('blur', onBlur);
   }
 
@@ -415,6 +436,15 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       }
     }
     tryFocus(true);
+    if (chosen !== null) {
+      const answer = chosen === b.state().selected ? regionNode?.querySelector<HTMLElement>('.ap-map-ask>.ap-reply') : null, details = answer?.closest<HTMLElement>('.ap-map-inspector');
+      chosen = null;
+      if (answer && details) {
+        const hidden = answer.getBoundingClientRect().bottom + 8 - details.getBoundingClientRect().bottom;
+        if (hidden > 0) details.scrollTop += hidden;
+        revealInPage(answer);
+      }
+    }
     measureFade(); updateFade(); // measured only once the owner has attached this root
   }
 
@@ -436,16 +466,11 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       e.preventDefault();
       if (e.key === '+' || e.key === '-') { zoomFeedback(); announce(zoomSentence(bb.state().transform.zoom)); }
     });
-    // Tab into an off-screen roving card: pan just enough to show it (no selection change). Passive
-    // focus restoration after a repaint (e.g. an unchanged poll) never pans: the reader's pan stays.
+    // Tab into an off-screen roving card shows it (no selection change). Passive focus restoration after a
+    // repaint (e.g. an unchanged poll) never pans: the reader's pan stays. Nor does the focus a press gives.
     viewport.addEventListener('focusin', e => {
-      const card = e.target as HTMLElement, bb = binding();
-      if (!bb || restoring || suppressFocusReveal || !card.classList.contains('ap-map-card')) return;
-      const r = card.getBoundingClientRect(), box = viewport.getBoundingClientRect(), inset = 8;
-      const shift = (start: number, end: number, lo: number, hi: number) => start < lo + inset ? lo + inset - start : end > hi - inset ? Math.max(lo + inset - start, hi - inset - end) : 0;
-      const dx = shift(r.left, r.right, box.left, box.right), dy = shift(r.top, r.bottom, box.top, box.bottom);
-      if (dx || dy) { bb.dispatch({ type: 'pan', x: dx, y: dy }); applyViewport(); }
-      revealInPage(card);
+      const card = e.target as HTMLElement;
+      if (binding() && !pressed && !restoring && !suppressFocusReveal && card.classList.contains('ap-map-card')) bringIn(card);
     });
     // The fade clears a side while a focused card is in its strip (updateFade); focus moves repaint nothing.
     viewport.addEventListener('focusin', updateFade);
@@ -559,6 +584,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     card.onclick = e => {
       // The click a browser may still deliver after a finger panned or pinched is not a tap.
       if (binding() && suppressTap && e.detail > 0) { suppressTap = false; speech.pointed(null); return; }
+      if (e.detail > 0) { bringIn(card); chosen = id; }
       activate(); speech.pointed(null);
     };
   }

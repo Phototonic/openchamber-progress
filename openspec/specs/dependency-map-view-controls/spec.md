@@ -77,6 +77,14 @@ With a fine pointer the canvas SHALL take the height left in the frame after the
 - **WHEN** a plan opens on a rail about 1040 by 1290 CSS pixels with a fine pointer
 - **THEN** the canvas and the row under it fill the frame to its footer without a page scroll and without an empty page below
 
+#### Scenario: The board's Needs you list opens above the map
+- **WHEN** the reader opens the Needs you list over the board while a map is shown
+- **THEN** the map moves down the page and keeps its height and its cards
+
+#### Scenario: A press on a card at the edge
+- **WHEN** the reader presses a card that is partly outside the canvas
+- **THEN** nothing moves until the click, which chooses that card and brings it in whole
+
 #### Scenario: A task chosen in a narrow frame
 - **WHEN** a task is selected with a fine pointer in a map frame under 760 CSS pixels wide that has a timeline strip under it
 - **THEN** its details take the strip's place directly under the canvas, in view and without a page scroll, and the strip returns when they close

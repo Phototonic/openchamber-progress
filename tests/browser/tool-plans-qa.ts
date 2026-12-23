@@ -559,12 +559,25 @@ async function details() {
       await page.shot(`${name}-${tool}`);
       await toList();
     }
-    if (at.placement !== 'board') continue;
+    if (at.placement !== 'board') {
+      // With nothing else under the map long details keep the panel's lower edge free too, and bring no scroll bar.
+      state.files = filePlansWorld([filePlanOf('slim', '.slim/plans/two.md', 'Two devices', [item('U1', 'Keep changes on the device', { state: 'unknown', evidence: 'none' }), item('U2', 'Send the kept changes', { state: 'unknown', evidence: 'none', waits: ['U1'], details: [{ name: 'Notes', text: 'Every change waits its turn and is sent once. '.repeat(20) }] })])]);
+      await page.click(hook('tool-plans-refresh')); await page.openPlan('slim', 'Two devices'); await page.exists('.ap-map-card'); await sleep(250);
+      assert.equal(await page.present('.ap-map-strip'), false, `${page.phase}: nothing else stands under this map`);
+      await page.click('.ap-map-card:not([aria-current])', `!!d.querySelector('.ap-map-inspector:not([hidden])')`);
+      await page.guest(`[...d.querySelectorAll('.ap-map-card')].find(n=>n.textContent.includes('Send the kept')).click();return 1`); await sleep(250);
+      const low = await page.guest<{ low: number; page: number; hidden: number }>(`const i=d.querySelector('.ap-map-inspector');return {low:w.innerHeight-i.getBoundingClientRect().bottom,page:d.scrollingElement.scrollHeight-w.innerHeight,hidden:i.scrollHeight-i.clientHeight}`);
+      assert.ok(low.hidden > 20 && low.low >= 14 && low.page <= 0, `${page.phase}: ${JSON.stringify(low)}`);
+      await page.shot(`${name}-alone`);
+      continue;
+    }
     // The plan stands low in the grid: beside it its card would be below the fold of the column.
-    const place = () => page.guest<{ whole: boolean; top: number; page: number; focus: boolean; more: number }>(`const c=d.querySelector('.ap-tool-plans-column'),n=c.querySelector('[data-testid="tool-plans-row"][aria-current="true"]'),r=n.getBoundingClientRect(),b=c.getBoundingClientRect();return {whole:r.top>=Math.max(0,b.top)-1&&r.bottom<=Math.min(b.bottom,w.innerHeight)+1,top:Math.round(c.scrollTop),page:Math.round(d.scrollingElement.scrollTop),focus:n.contains(d.activeElement),more:Math.round(c.scrollHeight-c.clientHeight)}`);
+    const place = () => page.guest<{ whole: boolean; top: number; page: number; focus: boolean; lead: boolean; tall: number; more: number }>(`const c=d.querySelector('.ap-tool-plans-column'),n=c.querySelector('[data-testid="tool-plans-row"][aria-current="true"]'),r=n.getBoundingClientRect(),b=c.getBoundingClientRect();return {whole:r.top>=Math.max(0,b.top)-1&&r.bottom<=Math.min(b.bottom,w.innerHeight)+1,top:Math.round(c.scrollTop),page:Math.round(d.scrollingElement.scrollTop),focus:n.contains(d.activeElement),lead:[...d.querySelectorAll('[data-testid="tool-plans-top"] :is(button,[role="combobox"])')].every(m=>{const q=m.getBoundingClientRect();return q.top>=Math.max(0,b.top)&&q.bottom<=r.top&&m.contains(d.elementFromPoint(q.left+q.width/2,q.top+q.height/2))}),tall:d.scrollingElement.scrollHeight-w.innerHeight,more:Math.round(c.scrollHeight-c.clientHeight)}`);
     await page.openPlan('openspec', 'trim-notes'); await sleep(200);
     const opened = await place();
     assert.ok(opened.whole && opened.top > 0, `${page.phase}: the open plan's card is in view ${JSON.stringify(opened)}`);
+    assert.ok(opened.lead, `${page.phase}: the switch, the folder and Refresh stay above it ${JSON.stringify(opened)}`);
+    assert.ok(opened.tall <= 0, `${page.phase}: the column does not make the page scroll ${JSON.stringify(opened)}`);
     await page.shot(`${name}-column`);
     // The reader scrolls the column: it stays where they put it.
     const [x, y] = await page.guest<[number, number]>(`const f=w.frameElement.getBoundingClientRect(),b=d.querySelector('.ap-tool-plans-column').getBoundingClientRect();return [f.left+b.left+60,f.top+b.top+200]`);
@@ -574,7 +587,7 @@ async function details() {
     // Gone to the agents' plans and back: the page is drawn again with the plan open.
     await page.leave(); await page.chooseEntry(); await page.wait(`!!d.querySelector('.ap-tool-plans-column [aria-current="true"]')`, 'the plan is open again'); await page.settled(); await sleep(300);
     const again = await place();
-    assert.ok(again.whole && !again.focus, `${page.phase}: and its card is in view again, without focus ${JSON.stringify(again)}`);
+    assert.ok(again.whole && again.lead && !again.focus, `${page.phase}: and its card is in view again, without focus ${JSON.stringify(again)}`);
     assert.equal(again.page, 0, `${page.phase}: the page does not scroll`);
   }
   done('the row under the map and the open plan in its column');
