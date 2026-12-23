@@ -295,7 +295,7 @@ function planPages(plan: FilePlan, locale: InterfaceLanguage): PlanPage[] {
   return [...r.documents.filter(at => at !== tasks), ...tasks ? [tasks] : []].map(page);
 }
 function documentBlock(slot: FilePlanSlot): HTMLElement {
-  const { locale, state, calls } = slot, plan = state.plan!, r = plan.reading, box = testid(el('section', 'ap-tp-document'), 'tool-plan-document'), tasks = taskDocument(r);
+  const { locale, state, calls } = slot, plan = state.plan!, r = plan.reading, box = testid(el('section'), 'tool-plan-document'), tasks = taskDocument(r);
   const chosen = r.documents.find(at => at.id === state.document) ?? tasks ?? r.documents[0];
   if (!chosen) { box.append(testid(el('p', 'ap-note', psay('noDocuments', locale)), 'tool-plan-no-documents')); return box; }
   state.document = chosen.id;

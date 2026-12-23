@@ -141,6 +141,14 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
     },
     /** Every tool's list was read, or said why not. */
     settled: () => page.wait(`!d.querySelector('[data-testid="tool-plans-list"] [data-testid="state-loading"],[data-testid="tool-plans-refresh"][aria-busy="true"]')`, 'every list was read'),
+    reads: async () => (await Promise.all(['/v1/beads/', '/v1/openspec/', '/v1/project-plans/'].map(path => page.requests(path)))).flat().length,
+    /** The first cards have their small maps: nothing more is read by itself. Gives how many reads there were. */
+    async drawn(): Promise<number> {
+      for (let last = -1, same = 0; same < 4;) { const now = await page.reads(); same = now === last ? same + 1 : 0; last = now; await new Promise(resolve => setTimeout(resolve, 90)); }
+      return page.reads();
+    },
+    /** Opens the ⓘ of a list or a plan by the corner it stands in. */
+    about: (corner: string) => page.click(`${hook(corner)} .ap-info button`, `!!d.querySelector('[data-testid="${corner}-about"]')?.getClientRects().length`),
     /** A plan's row, by its tool and the start of its title. */
     planRow: (tool: PlanningTool, title: string) => `${hook('tool-plans-row')}[data-focus-key^="${tool}:"][aria-label^=${js(title)}]`,
     async openPlan(tool: PlanningTool, title: string): Promise<void> {
@@ -150,6 +158,8 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
       await page.wait(`!d.querySelector('[data-testid="tool-plans-plan"] [data-testid="state-loading"],[data-testid="openspec-change-loading"]')`, 'the plan was read');
     },
     async openEpic(id: string): Promise<void> {
+      // The only unfinished plan was opened by itself.
+      if (page.placement !== 'board' && await page.present(hook('beads-epic-name'))) { await page.exists(hook('plan-view')); return; }
       await page.click(`${hook('tool-plans-row')}[data-focus-key="beads:${id}"]`, `!!d.querySelector('[data-testid="beads-epic-name"]')`);
       await page.exists(hook('plan-view'));
     },

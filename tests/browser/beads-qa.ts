@@ -42,7 +42,7 @@ const done = (what: string) => { checks.push(`${page.phase}: ${what}`); };
 const idle = () => page.wait(`!d.querySelector('[data-testid$="-refresh"][aria-busy="true"]')`, 'the read is over');
 /** One Refresh on the page: beside the list on the wide board, in the epic's header elsewhere. */
 const again = () => hook(page.placement === 'board' ? 'tool-plans-refresh' : 'beads-epic-refresh');
-async function open(at: Case, epic = EPIC) { await page.fresh(at); await page.openEntry(); await page.openEpic(epic); }
+async function open(at: Case, epic = EPIC) { await page.fresh(at); await page.openEntry(); await page.openEpic(epic); await page.drawn(); }
 
 async function flow() {
   for (const at of [RAIL, BOARD, NARROW]) {
@@ -59,20 +59,24 @@ async function flow() {
     await page.fresh(at);
     assert.equal((await page.requests()).length, 0, `${page.phase}: nothing is read before the entry is chosen`);
     await page.openEntry();
-    assert.deepEqual(await page.texts(hook('tool-plans-row')), ['Offline mode 2 ready 1/13', 'Faster search 1 ready 0/2'], `${page.phase}: epics with what can be picked up`);
-    assert.match(await page.text(hook('beads-loose')) ?? '', /^3 issues outside any epic/, page.phase);
-    await page.click(hook('tool-plans-fold-toggle-beads'), `d.querySelectorAll('[data-testid="tool-plans-row"]').length===3`);
-    await page.click(hook('tool-plans-fold-toggle-beads'), `!d.querySelector('[data-testid="tool-plans-fold-beads"]').open`);
+    await page.drawn();
+    assert.deepEqual(await page.texts(hook('tool-plans-row')), ['Offline mode 1/13 Needs you', 'Faster search 0/2'], `${page.phase}: a card for each epic, and that a person has to do something`);
+    assert.match(await page.guest<string>(`return d.querySelector('[data-testid="tool-plans-row"]').getAttribute('aria-label')`), /1 of 13 done.*Needs you.*2 ready/, page.phase);
+    // The small maps: one read for each, from what the service holds.
+    assert.deepEqual([await page.guest(`return d.querySelectorAll('.ap-tp-thumb svg').length`), (await page.requests('/v1/beads/graph')).length], [2, 2], page.phase);
+    await page.about('tool-plans-corner'); assert.match(await page.text(hook('tool-plans-corner-about')) ?? '', /3 issues outside any epic/, page.phase); await page.press('Escape');
+    await page.click(hook('tool-plans-fold-toggle'), `d.querySelectorAll('[data-testid="tool-plans-row"]').length===3`);
+    await page.click(hook('tool-plans-fold-toggle'), `!d.querySelector('[data-testid="tool-plans-fold"]').open`);
     await page.click(hook('tool-plans-refresh')); await idle();
-    assert.equal(await page.guest(`return d.querySelector('[data-testid="tool-plans-fold-beads"]').open`), false, `${page.phase}: a folded group stays folded`);
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="tool-plans-fold"]').open`), false, `${page.phase}: a folded group stays folded`);
     await page.openEpic(EPIC);
     if (at.placement !== 'board') assert.match((await page.focused()).name, /Offline mode/, `${page.phase}: focus is on the epic`);
-    assert.equal(await page.text(hook('beads-epic-counts')), '2 ready, 1/13 done', page.phase);
+    assert.match(await page.text(hook('beads-epic-counts')) ?? '', /^1\/13/, page.phase);
     assert.equal(await page.present(hook('beads-epic-state')), false, `${page.phase}: a ready epic has no chip`);
 
     // List: groups in order, the reason on each row, the details, and a jump that leads to the named issue.
     await page.view('list');
-    assert.deepEqual(await page.texts('[data-testid="beads-list"] .ap-pgroup-h'), ['Ready · 2', 'In progress · 2', 'Waiting · 7', 'Unknown · 1', 'Outside this epic · 2', 'Done · 1'], page.phase);
+    assert.deepEqual(await page.texts('[data-testid="beads-list"] .ap-pgroup-h'), ['Needs a person · 1', 'Ready · 2', 'In progress · 2', 'Waiting · 7', 'Unknown · 1', 'Outside this epic · 1', 'Done · 1'], page.phase);
     const send = page.row((await page.keyOf(SEND))!), store = page.row((await page.keyOf(STORE))!);
     assert.match(await page.text(send) ?? '', /^Send saved changes Waiting for Store changes made without a connection$/, page.phase);
     assert.match(await page.text(store) ?? '', /Finishing this releases Send saved changes.*Beads: robin/, page.phase);
@@ -107,13 +111,14 @@ async function flow() {
     assert.equal(await page.present(hook('beads-epic-header')), false, `${page.phase}: back on the list`);
 
     // Nothing is read by itself.
-    const sent = (await page.requests()).length;
+    const sent = await page.drawn();
     for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(80); }
     assert.equal((await page.requests()).length, sent, `${page.phase}: no polling`);
 
     // Leaving, and the other reading. Until then the plan's state and progress do not stand over the epic's.
     await page.openEpic(EPIC);
     for (const id of ['state-word', 'plan-progress']) assert.equal(await page.present(hook(id)), false, `${page.phase}: ${id} does not stand over the epic`);
+    if (at.placement === 'rail') await page.click(hook('tool-plans-all'), `!!d.querySelector('[data-testid="tool-plans-row"]')`);
     const back = at.placement === 'rail' ? 'surface-panel-back' : 'tool-plans-back';
     await page.click(`${hook(back)} button`, `!d.querySelector('[data-testid^="beads-"],[data-testid="tool-plans-list"]')`);
     assert.equal((await page.focused()).id, trigger, `${page.phase}: Back returns to the menu`);
@@ -128,7 +133,7 @@ async function flow() {
   await page.click(hook('beads-epic-refresh'), `!!d.querySelector('[data-testid="beads-epic-refresh"][aria-busy="true"]')`);
   await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`);
   await page.exists(hook('tool-plans-row'));
-  assert.equal(await page.evaluate(`qa.release('late')`), 1);
+  assert.ok(await page.evaluate<number>(`qa.release('late')`) >= 1);
   await sleep(200);
   assert.equal(await page.present(hook('beads-epic-header')), false, 'a reply for the folder that was left paints nothing');
   await page.evaluate(`qa.context('session-other')`);
@@ -185,9 +190,9 @@ async function flow() {
 
 /** Gives the frame another width and waits until the map has measured it. */
 async function resize(by: number): Promise<void> {
-  const width = await page.guest<number>(`return d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth`);
+  const width = await page.guest<number>(`return d.querySelector('.ap-map-stage .ap-map-viewport').clientWidth`);
   await page.evaluate(`frame(${js(page.surface)}).style.width='${page.width + by}px'`);
-  await page.wait(`d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth!==${width}`, 'the map has another width');
+  await page.wait(`d.querySelector('.ap-map-stage .ap-map-viewport').clientWidth!==${width}`, 'the map has another width');
   await sleep(150);
 }
 
@@ -229,10 +234,10 @@ async function map() {
     await page.wait(`d.querySelector('[data-testid="map-inspector"]')?.dataset.selected===${js(drawn.cards[STORE]!.key)}`, 'and Map follows List');
     await page.guest(`d.querySelector('.ap-map-card[data-task=${js(drawn.cards[STORE]!.key)}]').focus();return 1`);
     // A Refresh keeps the selected card, focus and the place of the map.
-    const stood = await page.guest<string>(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`);
+    const stood = await page.guest<string>(`return d.querySelector('.ap-map-stage .ap-map-viewport')?.querySelector('[style*="transform"]')?.style.transform??''`);
     await page.guest(`d.querySelector(${js(again())}).click();return 1`); await idle();
     assert.equal((await page.focused()).key, drawn.cards[STORE]!.key, `${page.phase}: focus stays on the card`);
-    assert.equal(await page.guest(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`), stood, `${page.phase}: the map does not move`);
+    assert.equal(await page.guest(`return d.querySelector('.ap-map-stage .ap-map-viewport')?.querySelector('[style*="transform"]')?.style.transform??''`), stood, `${page.phase}: the map does not move`);
     await page.press('Escape');
     await page.gone(hook('map-inspector'));
     assert.ok(await page.present(hook('beads-map')), `${page.phase}: Escape closes the details, not the panel`);
@@ -273,8 +278,6 @@ const PARTS = '.ap-tool-plans, .ap-tool-plans *';
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
 /** Titles that show part of a line: squeezed by the words below them. */
 const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const lines=n.clientHeight/parseFloat(getComputedStyle(n).lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
-/** Items that start a wrapped line and still draw their "·" outside it. */
-const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 /** Draft prompt: exactly one append to the composer for each press, its three answers, and focus that stays. */
@@ -288,7 +291,7 @@ async function draft() {
     say(`draft ${at.placement} ${at.width} ${locale}`);
     state.world = release(); state.answer = null; state.health = { beadsIssues: 1 };
     await open(at); await host('added');
-    const store = (await page.keyOf(STORE))!, send = (await page.keyOf(SEND))!, reads = (await page.requests()).length;
+    const store = (await page.keyOf(STORE))!, send = (await page.keyOf(SEND))!, reads = await page.reads();
     const fitting = async (what: string) => {
       await sleep(150);
       assert.deepEqual(await fits(PARTS), [], `${page.phase}: ${what} fits`);
@@ -315,7 +318,9 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
     await host('refused');
     await page.click(PROMPT, `!!d.querySelector('[data-testid="beads-draft-text"]')`);
     assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]').value`), text, `${page.phase}: the same text to copy`);
+    assert.equal(await page.reads(), reads, `${page.phase}: a draft reads nothing`);
     await page.click(again()); await idle();
+    const after = await page.drawn();
     assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]')?.value??null`), text, `${page.phase}: a Refresh keeps it`);
     await page.guest('w.scrollTo(0,0);return 1'); await fitting('a refused draft'); await page.shot(`${name}-list-refused`);
     assert.equal((await sent()).length, 2, `${page.phase}: nothing is tried again by itself`);
@@ -329,7 +334,7 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
     assert.equal(await page.present(hook('beads-draft')), false, page.phase);
     await page.click(page.row(store), `!!d.querySelector(${js(PROMPT)})`);
     assert.equal(await page.text(NOTICE), '', page.phase);
-    assert.equal((await page.requests()).length, reads + (page.placement === 'board' ? 2 : 1), `${page.phase}: a draft reads nothing; only Refresh did`);
+    assert.equal(await page.reads(), after, `${page.phase}: a draft reads nothing; only Refresh did`);
     done('one append for each press, three answers, focus');
   }
   say('draft, an id a draft cannot carry');
@@ -422,7 +427,6 @@ async function fit() {
     if (title) { await page.click(page.row((await page.keyOf(title))!), `!!d.querySelector('[data-testid="beads-details"]')`); await page.exists(hook('beads-why')); }
     await sleep(200);
     assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
-    assert.deepEqual(await strayDots(), [], `${page.phase}: no separator starts a line`);
     if (name === 'states-not-proven') assert.match((await page.texts(hook('beads-epic-counts')))[0]!, /1\/13/, `${page.phase}: the epic and the list count alike`);
     await page.shot(`state-${name}-${at.placement}-${at.dark ? 'dark' : 'light'}`);
   }

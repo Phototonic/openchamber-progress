@@ -1210,10 +1210,11 @@ test('a card\'s small map is one read of the change alone, kept with the list; t
   assert.equal(f.reading.readCard('openspec', identityId(wt('trim-notes'))), false, 'one at a time');
   assert.equal(f.take('evidence').length, 0, 'agents are not asked about');
   f.choose(wt('trim-notes')); await f.settle();
-  assert.equal(f.take('change').length, 1, 'the change that was opened waits for it');
+  same([f.take('change').length, f.take('evidence').length], [1, 0], 'the change that was opened waits for it, and so does what agents reported on it: the service would refuse either as busy');
   f.take('change')[0]!.resolve(ok(changeReply('add-export')));
   await f.settle();
   same(f.take('change').map(at => (at.request as any).identity.name), ['add-export', 'trim-notes']);
+  assert.equal(f.take('evidence').length, 1);
   same(drawn(), [key]);
   assert.equal(f.reading.readCard('openspec', key), false, 'never twice for one reading of the list');
   f.take('change')[1]!.resolve(ok(changeReply('trim-notes')));

@@ -130,16 +130,20 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
     card.append(place);
   }
   const body = el('span', 'ap-tp-card-body'), top = el('span', 'ap-tp-card-top'), title = el('span', 'ap-tp-card-title', row.title);
-  if (row.full && row.full !== row.title) title.title = row.full;
+  title.title = row.full ?? row.title;
   top.append(title);
   if (row.count) top.append(el('span', 'ap-tp-count', `${row.count.done}/${row.count.total}`));
   body.append(top);
   if (row.count) body.append(blockBar({ ...row.count, ...row.parts }));
-  if (row.person) { const line = el('span', 'ap-tp-person'); line.append(statusMark('blocked', { decorative: true }), el('span', '', psay('needsYou', locale))); body.append(line); }
+  // On the edge of the drawing where there is one: a reading that brings it later moves nothing.
+  const asks = row.person ? el('span', 'ap-tp-person') : null, edge = row.draws && how.place;
+  asks?.append(statusMark('blocked', { decorative: true }), el('span', '', psay('needsYou', locale)));
+  if (asks && !edge) body.append(asks);
   const line = row.shown && row.word ? row.word : row.count ? null : row.noCount;
   if (line) body.append(el('span', 'ap-tp-card-line', line));
   if (how.named) body.append(el('span', 'ap-tp-card-tool', TOOL_NAMES[tool]));
   card.append(body);
+  if (asks && edge) { asks.dataset.edge = ''; card.append(asks); }
   card.addEventListener('click', () => calls.pick(tool, row.key));
   item.append(card);
   return item;
@@ -154,7 +158,7 @@ function foldBlock(sections: readonly ToolSection[], named: boolean, model: Plan
   summary.append(icon('chevron-down'), el('span', '', read ? `${label} · ${cards.length}${folds.some(({ fold }) => fold.openEnded) ? '+' : ''}` : label));
   box.append(summary, ...folds.flatMap(({ fold }) => fold.notes));
   if (cards.length) {
-    const grid = el('ul', 'ap-tp-grid ap-tp-over');
+    const grid = el('ul', 'ap-tp-grid');
     grid.setAttribute('aria-label', label);
     grid.append(...cards.map(card => planCard(card, { small: true, place: false, named }, model, calls, locale)));
     box.append(grid);
@@ -240,7 +244,7 @@ export const PLAN_LIST_CSS = `
 .ap-tool-plans[data-placement="rail"]>.ap-tp-list>.ap-tp-corner{position:absolute;top:6px;inset-inline-end:12px;margin:0}
 .ap-tool-plans ul.ap-tp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:16px;margin:0;padding:0;list-style:none}
 .ap-tp-cell{display:flex;min-width:0}
-.ap-tool-plans button.ap-tp-card{display:flex;flex-direction:column;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:0;border:1px solid var(--oc-border);border-radius:12px;background:var(--oc-elevated,var(--oc-bg));color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden}
+.ap-tool-plans button.ap-tp-card{position:relative;display:flex;flex-direction:column;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:0;border:1px solid var(--oc-border);border-radius:12px;background:var(--oc-elevated,var(--oc-bg));color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden}
 .ap-tool-plans button.ap-tp-card:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var(--oc-bg))}
 .ap-tool-plans button.ap-tp-card:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
 .ap-tool-plans button.ap-tp-card[aria-current="true"]{border-color:var(--oc-primary);box-shadow:0 0 0 1px var(--oc-primary)}
@@ -252,10 +256,12 @@ export const PLAN_LIST_CSS = `
 .ap-tp-count{flex:none;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
 .ap-tp-person{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--oc-warning-text,var(--oc-warning))}
 .ap-tp-person>.ap-mark{width:15px;height:15px}
+.ap-tp-person[data-edge]{position:absolute;top:138px;inset-inline-end:12px;max-width:calc(100% - 24px);box-sizing:border-box;height:22px;padding:0 9px 0 5px;border:1px solid var(--oc-warning);border-radius:11px;background:var(--oc-elevated,var(--oc-bg));white-space:nowrap}
 .ap-tp-card-line{font-size:12px;line-height:1.4;color:var(--oc-muted);overflow-wrap:anywhere}
 .ap-tp-card-tool{margin-top:auto;font-size:11.5px;color:var(--oc-muted)}
 .ap-tool-plans[data-placement="board"] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
 .ap-tool-plans[data-placement="board"] .ap-tp-thumb{height:92px}
+.ap-tool-plans[data-placement="board"] .ap-tp-person[data-edge]{top:82px}
 .ap-tool-plans[data-placement="board"] .ap-tp-card-body{gap:7px;padding:11px 12px}
 .ap-tp-fold>:not(summary){margin-top:10px}
 .ap-tool-plans button.ap-tp-card[data-small]:not([aria-current="true"]){background:none}
@@ -268,6 +274,6 @@ export const PLAN_LIST_CSS = `
 .ap-tp-scope .oc-sdk-select{width:auto;max-width:100%}
 .ap-tp-scope .oc-sdk-trigger{max-width:100%}
 .ap-tp-scope .oc-sdk-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:560px){.ap-tp-thumb{height:112px}}
+@media(max-width:560px){.ap-tp-thumb{height:112px}.ap-tp-person[data-edge]{top:102px}}
 @media(forced-colors:active){.ap-tp-card[data-small] .ap-blocks{opacity:1}.ap-tool-plans button.ap-tp-card[aria-current="true"]{outline:2px solid Highlight;outline-offset:1px}.ap-tp-thumb{background:Canvas}}
 `;

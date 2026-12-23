@@ -416,7 +416,7 @@ export class ToolPlans {
     if (placement !== 'board') return { column: null, detail: detail ?? list() };
     const empty = () => {
       // Nothing to choose, nothing to say: the list beside it says why.
-      const box = part('empty', ...(pending || cards.length ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
+      const box = part('none-open', ...(pending || cards.length ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
       box.classList.add('ap-tp-none-open');
       return box;
     };

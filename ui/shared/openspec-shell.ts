@@ -761,7 +761,8 @@ export class OpenSpecReading implements ToolReading {
     }
     held.evidence = { state: 'loading' };
     const ticket = this.gate.begin(JSON.stringify(['evidence', held.key]));
-    void readOpenSpecEvidence(this.hooks.service(ticket.live), this.hooks.health(), { directory: this.directory, token: held.token, identity: held.identity, storeId: source.storeId, binding: source.binding }).then(result => {
+    const request = { directory: this.directory, token: held.token, identity: held.identity, storeId: source.storeId, binding: source.binding };
+    void this.send(() => readOpenSpecEvidence(this.hooks.service(ticket.live), this.hooks.health(), request)).then(result => {
       if (!this.accept(ticket) || this.change !== held) return;
       held.evidence = result.ok ? { state: 'ready', value: result.reply, at: this.now() } : failedRead(result);
       this.hooks.changed();

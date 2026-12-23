@@ -290,7 +290,7 @@ try {
   await wait('page', stageRead);
   await openRow('page', 'add-export');
   await view('page', 'map');
-  await wait('page', `${has('map-card-apply')}&&${stageRead}`);
+  await wait('page', `!!d.querySelector('.ap-map-card[data-card="part"]')&&${stageRead}`);
   await keep('page', 'board-openspec-map', has('openspec-map'), '.ap-tool-plans-board', { width: 1280, height: 600 });
   await guard('page', hook('openspec-change'), 'board-openspec-map change');
 
