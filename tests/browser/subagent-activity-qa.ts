@@ -83,6 +83,9 @@ try {
   };
   await send('Runtime.enable'); await send('Network.enable'); await send('DOM.enable'); await send('Accessibility.enable');
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  // The page is in a zone where it is about noon, so that what the fixture says began minutes or hours ago is of the same day at any time of night.
+  const zone = 12 - new Date().getUTCHours();
+  await send('Emulation.setTimezoneOverride', { timezoneId: zone ? `Etc/GMT${zone > 0 ? '-' : '+'}${Math.abs(zone)}` : 'Etc/GMT' });
   await send('Page.navigate', { url: `http://127.0.0.1:${fixturePort}/` });
   const guest = <T = any>(s: string, code: string) => evaluate<T>(`(()=>{const d=frame('${s}').contentDocument,w=d.defaultView;${code}})()`);
   // The rail keeps its roster in the footer bar's sheet: a rail wait opens the sheet whenever its
