@@ -276,7 +276,7 @@ export const PLAN_LIST_CSS = `
 .ap-tp-list>p{margin:0}
 .ap-tp-list-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
 .ap-tp-list-head>.ap-reading-switch{order:0;margin-inline-start:0}
-.ap-tool-plans>.ap-reading-switch{align-self:flex-start;margin-inline-start:0}
+.ap-tool-plans>.ap-reading-switch{order:0;align-self:flex-start;margin-inline-start:0}
 .ap-tool-plans ul.ap-tp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:16px;margin:0;padding:0;list-style:none}
 .ap-tp-cell{display:flex;min-width:0}
 /* A card without a picture is as high as its words, also beside one with a picture. */

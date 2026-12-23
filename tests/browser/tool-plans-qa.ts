@@ -499,6 +499,12 @@ async function pictures() {
     await page.fresh({ ...at, dark }); await page.openEntry(); await take('list');
     for (const [tool, title] of [['beads', 'Offline mode'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) {
       await page.openPlan(tool, title); await sleep(250); await take(tool);
+      const row = await page.guest<number | null>(`const n=d.querySelector('.ap-tp-map .ap-map-strip');return n&&Math.max(0,Math.round(n.scrollHeight-n.getBoundingClientRect().height))`);
+      assert.ok(row === null || row <= 4, `${name}: ${title} has room for all that stands under its map (${row} px too low)`);
+      if (at.placement === 'board-narrow') {
+        const top = await page.guest<{ over: number; gap: number }>(`const n=d.querySelector('[data-testid="plans-switch"]').getBoundingClientRect(),plan=d.querySelector('[data-testid="tool-plans-plan"]'),next=plan.lastElementChild.getBoundingClientRect();return {over:Math.round(next.top-n.bottom),gap:Math.round(n.top-plan.getBoundingClientRect().top)}`);
+        assert.ok(top.over >= 0 && top.gap <= 1, `${name}: the switch stands above the open plan ${JSON.stringify(top)}`);
+      }
       if (tool === 'speckit') {
         await page.view('list', 'tool-plan'); await page.click(`${hook('tool-item')}[data-focus-key="T012"]`, `!!d.querySelector('[data-testid="tool-item-details"]')`); await take(`${tool}-list`);
         await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await take(`${tool}-document`);

@@ -164,9 +164,11 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const row = under?.getBoundingClientRect().height ?? 0;
     const gap = under ? under.getBoundingClientRect().top - box.bottom : 0, details = !!under && 'details' in under.dataset;
     const strip = !!under && !('quiet' in under.dataset) && !!under.querySelector(':scope>.ap-map-strip'), wide = region.clientWidth >= MAP_WIDE;
+    // Stacked cards under a supplied map may be higher than a timeline would be: the map keeps its size, and the page scrolls to the rest.
+    const low = 'kind' in region.dataset && region.dataset.pointer !== 'coarse';
     let kept = 0, asked = 0;
     if (strip) {
-      if (!details) { if (wide) underStrip = row; else underNarrow = row; }
+      if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(row, timelineRow(false, innerHeight)) : row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
       kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
       // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.

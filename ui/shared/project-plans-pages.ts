@@ -171,6 +171,8 @@ export const PLAN_PAGES_CSS = `
 .ap-tp-page-row>.ap-link{flex:none;align-self:center}
 .ap-tp-next-bar,.ap-tp-sheet-count{display:flex;align-items:center;gap:12px;min-width:0}
 .ap-tool-plans .ap-map[data-kind="change"][data-compact] .ap-map-card-number{display:none}
+/* Stacked cards are as high as they are: the limit of a narrow frame is a timeline's. */
+.ap-tool-plans .ap-tp-map .ap-map .ap-map-under:not([data-details])>.ap-map-strip{max-height:none}
 /* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
    details take the place of what comes next, or of the cards after the first, and scroll inside it. */
 @container ap-map (min-width:760px){
