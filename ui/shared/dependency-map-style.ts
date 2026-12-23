@@ -55,9 +55,10 @@ export const MAP_CSS = `
   .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
 }
 @container ap-map (min-width:${MAP_WIDE}px){
-  .ap-map-under{height:${MAP_UNDER}}
+  .ap-map-under{--ap-map-row:${MAP_UNDER};height:var(--ap-map-row)}
+  .ap-map[data-pointer="coarse"] .ap-map-under{--ap-map-row:226px}
   .ap-map-under[data-details]:has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
-  .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:${MAP_UNDER};max-height:none;overflow:auto}
+  .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:var(--ap-map-row);max-height:none;overflow:auto}
 }
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
