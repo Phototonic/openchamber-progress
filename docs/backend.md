@@ -549,6 +549,13 @@ the first list or freshness page when asked, and list filters never narrow it.
 - Count-only reads scan no history. Timing for shown rows shares one budget.
 - See [the contract](contracts.md#needs-you-inbox-revision-1-additive-v2-read).
 
+### Plan timeline
+
+`service/plan-timeline.ts` walks a plan's stored revisions newest to oldest and joins equal task states
+into spans. SQLite measures each snapshot before it is loaded, so one reply never holds more than
+8 MiB of snapshot text. The runs beside it come from `timelineRuns` in `shared/run-read.ts`. See
+[the contract](contracts.md#plan-timeline).
+
 ### Plan graph, relations and child plans
 
 - `Store.planGraph` returns the whole recorded graph or fails. It never returns a part of it. See

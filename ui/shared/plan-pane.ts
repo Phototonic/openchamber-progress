@@ -16,6 +16,7 @@ import { listFilterFor } from './plan-header.ts';
 import type { ProgressShell } from './progress-shell.ts';
 import { revisionHistory } from './revision-history-reading.ts';
 import { taskHistoryReading } from './task-history-reading.ts';
+import { historyTimeline, showUpdates } from './timeline-reading.ts';
 
 export interface PlanPane<U> {
   view: DetailView;
@@ -56,7 +57,7 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     if (mode === 'map') map.enter(); else map.leave();
     choose(mode);
   };
-  const retrospective = taskHistoryReading(vc, plan, () => choose('history'), navigation.link);
+  const retrospective = taskHistoryReading(vc, plan, () => { showUpdates(vc.reading); choose('history'); }, navigation.link);
   const viewSwitch = pane.switchable ? shell.switchView(view, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), pending)) : undefined;
   // The map keeps its own header, which holds the switch.
   if (viewSwitch && !mapShown) host.append(viewSwitch);
@@ -72,14 +73,19 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     const article = pane.historyLead ? testid(el('article', 'ap-plan'), `plan-${plan.id}`) : null;
     if (article) article.dataset.source = plan.sourceId;
     const into = article ?? host;
-    if (!vc.history(plan)) vc.requestHistory(plan);
-    const notice = navigation.historyNotice();
-    if (notice) into.append(notice);
-    if (article) pane.historyLead!(article, navigation.link);
-    const current = vc.detail(plan);
-    const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
-    if (task) into.append(task);
-    into.append(revisionHistory(vc, plan, navigation.link));
+    const timeline = historyTimeline(vc, plan, pane.runs?.panel?.read?.revision ?? null);
+    if (timeline) into.append(timeline.choice);
+    if (timeline?.body) into.append(timeline.body);
+    else {
+      if (!vc.history(plan)) vc.requestHistory(plan);
+      const notice = navigation.historyNotice();
+      if (notice) into.append(notice);
+      if (article) pane.historyLead!(article, navigation.link);
+      const current = vc.detail(plan);
+      const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
+      if (task) into.append(task);
+      into.append(revisionHistory(vc, plan, navigation.link));
+    }
     if (article) host.append(article);
   } else {
     // While the default view is undecided only the loading placeholder paints (no complete rows).

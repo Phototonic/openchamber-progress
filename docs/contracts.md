@@ -4261,3 +4261,17 @@ Ready health advertises taskHistory revision 1. Supply source, plan, item and th
 ## Closed-plan insights
 
 Ready health advertises planInsights revision 1. The history route accepts source, plan, through and insights=1 for a closed plan. The response pins the identity and oldest proved revision, and returns reported span and blocked task time in milliseconds. Unknown values are null.
+
+## Plan timeline
+
+Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when each task of one plan was recorded in progress, blocked or in another state, revision by revision, and the sub-agent runs recorded beside it. It is an additive read: it writes nothing, creates no schema object and is never cached. A service without the flag answers 404, and a page without support never asks.
+
+**Request.** `storeId`, `binding` (as on the other pinned reads), `source`, `plan`, `cleanupRev` and `revision`, the revision the reader shows; optional `from` (default `revision`) and `after` (default 1), with `after <= from <= revision`. A store, binding or cleanup mismatch, or a `revision` above the live one, is 409/conflict. A later live revision is not a conflict: stored revisions do not change. A missing or deleted plan is 404/not-found, an unknown field 404, a malformed value 400.
+
+**Reply.** One reply walks from `from` down towards `after` and stops after 128 revisions, 8 MiB of snapshot text or about 256 KiB of output, whichever comes first, but never before its second revision. `oldest` is the last revision it looked at. `next` is the `from` of the next reply, or null once `after` was reached. Neighbouring replies share one revision, so a change between them is never lost.
+
+- `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
+- `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason.
+- `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
+
+The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

@@ -31,6 +31,8 @@ import { CompactionRefusal } from './compact-store.ts';
 import { needsYou } from './needs-you.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../shared/needs-you.ts';
 import { delegationView } from './delegation-view.ts';
+import { parseTimelineRequest, planTimeline } from './plan-timeline.ts';
+import { PLAN_TIMELINE, PLAN_TIMELINE_ROUTE, TIMELINE_LIMITS } from '../shared/plan-timeline.ts';
 import { OPENSPEC_HEALTH_FLAG, OPENSPEC_FLAG_REVISION, OPENSPEC_ROUTES, type OpenSpecDependencies, type RefusalCode } from '../shared/openspec.ts';
 import { createReadingFacade, parseOpenSpecRequest, type FacadeOptions, type OpenSpecRouteName } from './openspec-read.ts';
 import { BEADS_FLAG_REVISION, BEADS_HEALTH_FLAG, BEADS_ROUTES, parseBeadsGraphRequest, parseBeadsRootsRequest } from '../shared/beads.ts';
@@ -296,7 +298,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -323,6 +325,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations','mention','citation');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
+      routes[PLAN_TIMELINE_ROUTE]=['storeId','binding','source','plan','cleanupRev','revision','from','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
       if (activity) routes['/v1/history'] = ['source', 'plan', 'through', 'item', 'older', 'insights'];
       const allowed = routes[url.pathname];
@@ -342,6 +345,11 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const number = (key: string, fallback: number) => { const v = url.searchParams.get(key); if (v === null) return fallback; if (!/^\d{1,9}$/.test(v)) throw new ProgressError('invalid'); return Number(v); };
       const text = (key: string, required = false) => { const v = url.searchParams.get(key) ?? undefined; if (required && !v || v !== undefined && (key === 'directory' ? v.length > 4096 || v.includes('\0') : !identifier(v))) throw new ProgressError('invalid'); return v; };
       if(!currentStore)return answer(503,{error:active.error??'storage'});
+      if(url.pathname===PLAN_TIMELINE_ROUTE) {
+        historyProjection=true;
+        if(Buffer.byteLength(url.search)>TIMELINE_LIMITS.queryBytes)throw new ProgressError('invalid');
+        return answer(200,planTimeline(currentStore,parseTimelineRequest(url.searchParams)));
+      }
       if(url.pathname==='/v1/needs-you') {
         const r:NeedsYouRequest={storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source:text('source',true)!};
         if(url.searchParams.has('cursor'))r.cursor=url.searchParams.get('cursor')!;
