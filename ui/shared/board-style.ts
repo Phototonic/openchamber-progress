@@ -37,6 +37,32 @@ export const BOARD_CSS = `
 :is(.ap-knowledge-text,.ap-knowledge-main>.ap-knowledge-title){font-size:13px}
 .ap-knowledge-count{flex:none;color:var(--oc-muted);font-size:12px;font-variant-numeric:tabular-nums}
 .ap-knowledge-cluster{padding-top:4px}
+.ap-board.ap-today-board{grid-template-columns:minmax(0,1fr)}
+.ap-today .ap-surface-view-switch{flex:none}
+.ap-today .ap-fold-toggle{text-align:start}
+.ap-today-summary{margin:0;font-size:14px;line-height:1.45;color:var(--oc-fg);overflow-wrap:anywhere}
+.ap-today-now{display:flex;flex-direction:column;gap:20px;min-width:0}
+.ap-today :is(h2,h3)>.ap-note{font-weight:400}
+.ap-today-empty{margin:0;font-size:12.5px}
+.ap-today-plan{display:flex;flex-direction:column;align-items:stretch;gap:2px;min-width:0;padding:4px 0 8px}
+.ap-today-plan>.ap-link{align-self:flex-start}
+.ap-today-plan-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-width:0;overflow-wrap:anywhere}
+.ap-today-title{font-size:13px;font-weight:600;text-align:start;overflow-wrap:anywhere}
+.ap-today .ap-knowledge-main>.ap-link{font-size:13px;text-decoration:none}
+.ap-today .ap-knowledge-main>.ap-link:hover{text-decoration:underline}
+.ap-today-closed{font-size:11.5px;color:var(--oc-fg)}
+.ap-today-tag{padding:0 6px;border:1px solid var(--oc-border);border-radius:999px;font-size:11px;color:var(--oc-muted)}
+.ap-today-facts>*{min-width:0;overflow-wrap:anywhere}
+.ap-today-facts .ap-inbox-cat{display:inline;padding:0;background:none;font-size:inherit;color:inherit;vertical-align:baseline}
+.ap-today-reason{margin:0;font-size:12.5px;color:var(--oc-fg);overflow-wrap:anywhere}
+@media(pointer:coarse){
+.ap-today .ap-fold-toggle{min-height:44px}
+/* A target of 44px around the title's own line, so the mark and the time stay level with it. */
+.ap-today .ap-link{position:relative;min-height:44px;margin-block:-13px}
+.ap-today .ap-knowledge-item{padding-block:13px}
+.ap-today .ap-today-plan{padding-block:14px 0}
+.ap-today .ap-today-plan>.ap-link{margin-block:0}
+}
 @media(min-width:820px){
 /* The open menu hangs below the header row; a short list must not clip it or scroll for it. */
 .ap-plan-list:has(.ap-more-popup:not([hidden])){overflow:visible}

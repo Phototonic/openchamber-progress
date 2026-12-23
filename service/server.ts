@@ -30,6 +30,8 @@ import {managedDiagnostic} from '../setup/managed-diagnostic.ts';
 import { CompactionRefusal } from './compact-store.ts';
 import { needsYou } from './needs-you.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../shared/needs-you.ts';
+import { today } from './today.ts';
+import { PLAN_TODAY, TODAY_LIMITS, TODAY_ROUTE, type TodayRequest } from '../shared/today.ts';
 import { delegationView } from './delegation-view.ts';
 import { parseTimelineRequest, planTimeline } from './plan-timeline.ts';
 import { PLAN_TIMELINE, PLAN_TIMELINE_ROUTE, TIMELINE_LIMITS } from '../shared/plan-timeline.ts';
@@ -173,7 +175,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,mentionAddress(body.id as string),alive));
       }
       graphRoute=url.pathname==='/v1/plan-graph';
-      inboxRoute=url.pathname==='/v1/needs-you'||url.searchParams.has('needsYou');
+      inboxRoute=url.pathname==='/v1/needs-you'||url.pathname===TODAY_ROUTE||url.searchParams.has('needsYou');
       if(graphRoute&&req.method!=='GET')return answer(405,{error:'method-not-allowed'});
       runsRoute=['/v1/subagent-runs','/v1/subagent-runs/reconcile','/v1/subagent-runs/dismiss-loss'].includes(url.pathname);
       if(runsRoute) {
@@ -298,7 +300,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,planToday:PLAN_TODAY,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -320,6 +322,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
+      routes[TODAY_ROUTE]=['storeId','binding','source','start','end','cursor','known'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
       routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
       routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations','mention','citation');
@@ -356,6 +359,13 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(url.searchParams.has('limit'))r.limit=number('limit',NEEDS_YOU_LIMITS.rows);
         if(url.searchParams.has('timing')){const value=url.searchParams.get('timing');if(value!=='0'&&value!=='1')throw new ProgressError('invalid');r.timing=value==='1';}
         return answer(200,needsYou(currentStore,r));
+      }
+      if(url.pathname===TODAY_ROUTE) {
+        if(Buffer.byteLength(url.search)>TODAY_LIMITS.queryBytes)throw new ProgressError('invalid');
+        const r:TodayRequest={storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source:text('source',true)!,start:url.searchParams.get('start')??'',end:url.searchParams.get('end')??''};
+        if(url.searchParams.has('cursor'))r.cursor=url.searchParams.get('cursor')!;
+        if(url.searchParams.has('known'))r.known=url.searchParams.get('known')!;
+        return answer(200,today(currentStore,r));
       }
       const summary = (value: {storeId:string;sourceBinding:NeedsYouRequest['binding']}) => {
         if(!url.searchParams.has('needsYou'))return {};

@@ -4276,6 +4276,23 @@ Ready health advertises taskHistory revision 1. Supply source, plan, item and th
 
 Ready health advertises planInsights revision 1. The history route accepts source, plan, through and insights=1 for a closed plan. The response pins the identity and oldest proved revision, and returns reported span and blocked task time in milliseconds. Unknown values are null.
 
+## Today (additive v2 read)
+
+Ready health advertises `planToday` revision 1. Protocol and schema stay 2, and nothing is stored. A service without it answers 404, and a page that does not see it offers no Today.
+
+Authenticated, body-free **GET `/v1/today`** accepts only `storeId`, `binding`, `source`, `start`, `end`, and either `cursor` or `known`. `start` and `end` are exact UTC instants in ISO form with milliseconds, `end` after `start` and at most 48 hours later. The service never guesses a time zone or a day. It reads only the verified bound source: another store, an unverified binding, another source or a cursor of another request is `409 conflict`. A malformed value is `400 invalid`.
+
+`TodayWindow` in `shared/today.ts` holds the plans of that source which finished work in the range, closed in it, or have a task in progress or blocked now, in plan ID order:
+
+- **Finished.** A task counts when its last step to done lies in the range, in revision order. It appears once, with the time of that report. `now` says whether it is still `done`, was reopened (`open`), was `skipped` or was `removed`; only `done` is in `finishedCount`. Tasks a plan was started with as done were recorded as done then. The recorded times decide, also where the computer's clock was set back: a finish with a time outside the range is not the range's, and one inside it is found wherever it stands in the history. `at` is null when the reports of the day could not all be read.
+- **Closed.** `closed` is set when the closing that still holds lies in the range, including when the person cancelled the plan. An earlier closing that a reopening undid is not sent. An archived plan is sent only then, and a deleted plan never.
+- **Working.** The report that last named the task gives `at`, `sessionId` and, for a direct report, `agent`. When a later restructuring could have set the state without naming the task, or no such report is within the last 200, `at` is null and only the plan's own `reportedAt` is known. `sessionId` is then the assigned or last reporting session.
+- **Blocked** only says that the plan has such a task, so that a page can name the project of a [Needs you](#needs-you-inbox-revision-1-additive-v2-read) row. That read alone decides what waits for the person.
+
+A window ends after 5,000 plans, 16 MiB of snapshots, 256 KiB of reply, or the first plan after 250 ms, whichever comes first, and `nextCursor` goes on. One plan reads at most 512 snapshots or 8 MiB for a day, and sends at most 100 finished and 50 working tasks within 96 KiB; `finishedMore` and `workingMore` count the rest. `coverage.complete` is true only at the end of a traversal without gaps. Gaps are `invalid-snapshot`, `oversized-snapshot`, `missing-revision`, `revision-bound` and, beyond 20,000 plans, `plan-bound`. `partial` marks the plan they belong to. `otherSources` says that plans of another source exist and are left out; nothing else about them is sent.
+
+`stamp` changes when any plan of the source gets a report, or is archived, restored or deleted. A request with `known` set to the current stamp is answered with the identity and `unchanged: true` only. Windows are observations, not one atomic census: a page keeps the stamp of the first window, so a change during the traversal is read again on the next refresh.
+
 ## Plan timeline
 
 Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when each task of one plan was recorded in progress, blocked or in another state, revision by revision, and the sub-agent runs recorded beside it. It is an additive read: it writes nothing, creates no schema object and is never cached. A service without the flag answers 404, and a page without support never asks.
