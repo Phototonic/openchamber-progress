@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inboxCopy, compactInboxCopy } from '../../ui/shared/inbox-view.ts';
+import { inboxCopy } from '../../ui/shared/inbox-view.ts';
+import { replyCopy } from '../../ui/shared/needs-you-reply.ts';
 import { tidyCopy } from '../../ui/shared/cleanup.ts';
 import { internalCopy } from './interface-copy.ts';
 
@@ -14,9 +15,12 @@ test('Needs you labels and uncertain counts follow the guide in all three langua
     for (const n of [1, 2, 5, 1000]) {
       assert.deepEqual(internalCopy(c.also(n, false)), []);
     }
-    assert.ok(compactInboxCopy(locale).copied.length > 0);
+    // The answer is added to a message box and never sent: no words may say that it was.
+    const words = Object.values(replyCopy(locale)).map(word => typeof word === 'string' ? word : word('1', '1')).join('\n');
+    assert.doesNotMatch(words.replace(/Unsent|Неотправленный|未发送/g, ''), /\bsent\b|answered|this chat|отправлено|已发送|已回复/i);
   }
-  assert.match(compactInboxCopy('en').copied, /paste.*edit and send/i);
+  assert.match(replyCopy('en').added, /message box.*Press Send there/);
+  assert.match(replyCopy('en').copied, /copied.*Paste it/);
 });
 
 test('Tidy names the confirmed count and does not repeat totals after complete success', () => {

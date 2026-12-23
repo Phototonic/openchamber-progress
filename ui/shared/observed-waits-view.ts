@@ -4,7 +4,8 @@ import { inWorkflow, openSessionName } from './census-view.ts';
 import { el, testid, type Env } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { compactInboxCopy, type ObservedList } from './inbox-view.ts';
+import type { ObservedList } from './inbox-view.ts';
+import { replyCopy } from './needs-you-reply.ts';
 import type { ObservedWaits, WaitingAgent } from './observed-waits.ts';
 import type { Handoff } from './view-context.ts';
 import type { WorkflowRun } from './host-reads.ts';
@@ -52,7 +53,7 @@ function agentRow(agent: WaitingAgent, env: Env, landing: Handoff) {
     more: [task ? c.task(task, others.length) : null, agent.run && inWorkflow(runName(agent.run, env.locale), env.locale)],
   });
   if (env.openSession && agent.openable) {
-    const open = testid(el('button', 'ap-sub-open', compactInboxCopy(env.locale).open), `needs-you-open-agent-${agent.sessionId}`);
+    const open = testid(el('button', 'ap-sub-open', replyCopy(env.locale).open), `needs-you-open-agent-${agent.sessionId}`);
     open.type = 'button';
     open.setAttribute('aria-label', openSessionName(agent, env.locale));
     open.addEventListener('click', () => env.openSession!(agent.sessionId));

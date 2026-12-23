@@ -33,7 +33,7 @@ function controller(ids = ['plan-a', 'plan-b']) {
   const page = surfacePage();
   // Beside the root's painted content: a menu's trigger, and one press target of each kind.
   const picker = page.el('button'); picker.setAttribute('aria-haspopup', 'menu'); picker.setAttribute('aria-expanded', 'false');
-  const targets = { control: page.el('button'), text: page.el('p'), canvas: page.el('div') };
+  const targets = { control: page.el('button'), text: page.el('p'), canvas: page.el('div'), answer: page.el('textarea', 'ap-reply-field') };
   targets.canvas.style.userSelect = 'none';
   let vc!: ViewContext<Ui>, paints = 0, live = 0;
   const spec: ViewSpec<Ui> = {
@@ -149,6 +149,31 @@ test('a text selection holds background paints until it ends, and for a limited 
     assert.equal(c.paints, paints + 3, 'nor hold it again');
     await c.highlight(true); paints = c.paints; await c.live(); // extended: a new selection
     assert.equal(c.paints, paints);
+  } finally { c.stop(); }
+  assert.equal(c.timers(15_000), 0);
+});
+
+test('typing an answer holds background paints for a limited time after the last change; leaving the field ends it', async () => {
+  const c = controller(), { answer } = c.targets;
+  const type = (event = 'input') => { answer.fire(event); };
+  try {
+    await c.ready();
+    let paints = c.paints;
+    answer.focus(); await c.live();
+    assert.equal(c.paints, ++paints, 'focus alone holds nothing');
+    answer.focus(); type(); await c.live(); await c.advance(10_000); type(); await c.live(); await c.advance(10_000);
+    assert.equal(c.paints, paints, 'each change starts the time again');
+    await c.advance(5000);
+    assert.equal(c.paints, ++paints);
+    answer.focus(); type('compositionstart'); await c.live(); await c.advance(15_000);
+    assert.equal(c.paints, ++paints, 'a composition that a phone keyboard leaves open is bounded too');
+    answer.focus(); type(); await c.live(); assert.equal(c.paints, paints);
+    answer.blur(); await settle();
+    assert.equal(c.paints, ++paints, 'the held paint runs once the field is left');
+    answer.focus(); type(); await c.select('plan-b');
+    assert.ok(c.paints > paints, 'an explicit action is not held');
+    answer.focus(); type(); paints = c.paints; await c.session('B');
+    assert.ok(c.paints > paints, 'nor is another chat');
   } finally { c.stop(); }
   assert.equal(c.timers(15_000), 0);
 });

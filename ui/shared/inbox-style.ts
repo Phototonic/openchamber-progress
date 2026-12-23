@@ -15,14 +15,25 @@ export const INBOX_CSS = `
 .ap-inbox-compact .ap-inbox-task{font-size:12.5px;font-weight:500;flex:1}
 .ap-inbox-compact .ap-inbox-plan{max-width:42%;text-align:end}
 .ap-inbox-line-meta{display:inline-flex;gap:6px;align-items:baseline;flex:none;font-size:11.5px;color:var(--oc-muted)}
-.ap-inbox-line-meta .ap-inbox-cat{font-size:inherit;background:none;padding:0}
+.ap-inbox-line-meta .ap-inbox-cat{align-self:baseline;font-size:inherit;background:none;padding:0}
 @media(max-width:480px){.ap-inbox-compact .ap-inbox-open{flex-wrap:wrap}.ap-inbox-compact .ap-inbox-task{flex-basis:55%}.ap-inbox-line-meta{margin-inline-start:auto}.ap-inbox-compact .ap-inbox-plan{max-width:none;text-align:start}}
 .ap-inbox-compact .ap-inbox-facts{padding:6px 8px 10px;border-inline-start:2px solid var(--oc-border);margin-bottom:6px;font-size:12px}
+.ap-inbox-compact .ap-inbox-facts .ap-inbox-plan{max-width:none;text-align:start}
 .ap-inbox-quote{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-inbox-actions{flex-wrap:wrap;gap:6px}
 .ap-inbox-scopes [aria-pressed="true"]{background:var(--oc-hover);color:var(--oc-fg);font-weight:600}
 .ap-inbox-hidden-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;overflow-wrap:anywhere}
-.ap-inbox-compact textarea{box-sizing:border-box;width:100%;min-height:80px;resize:vertical;font:inherit}
+.ap-reply{display:flex;flex-direction:column;gap:4px;box-sizing:border-box;width:100%;max-width:640px;min-width:0;margin-block:4px 2px;padding:7px 6px 6px 10px;border:1px solid var(--oc-border);border-radius:var(--oc-radius,10px);background:var(--oc-bg)}
+.ap-reply:has(.ap-reply-field:focus){outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:-1px}
+.ap-reply-field{--lines:6;display:block;box-sizing:border-box;width:100%;min-height:1.45em;max-height:calc(var(--lines) * 1.45em);margin:0;padding:0;border:0;outline:0;resize:none;overflow-y:auto;overscroll-behavior:contain;field-sizing:content;background:transparent;color:var(--oc-fg);font:inherit;font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+.ap-reply-field::placeholder{color:var(--oc-muted);opacity:1}
+.ap-reply-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px;min-width:0}
+.ap-reply-line{flex:1 1 11rem;min-width:0;margin:0;overflow-wrap:anywhere}
+.ap-reply button[aria-disabled="true"]{opacity:.55;cursor:default}
+.ap-reply-mark{color:var(--oc-warning-text,var(--oc-warning))}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-reply-field{--lines:3;font-size:16px}}
+[data-device-pointer="coarse"] .ap-reply-field{--lines:3;font-size:16px}
+@media(forced-colors:active){.ap-reply{border-color:CanvasText}.ap-reply:has(.ap-reply-field:focus){outline-color:Highlight}}
 @media(pointer:coarse){.ap-inbox-compact :is(.ap-inbox-toggle,.ap-inbox-open,button){min-height:44px}}
 [data-device-pointer="coarse"] .ap-inbox-compact :is(.ap-inbox-toggle,.ap-inbox-open,button){min-height:44px}
 .ap-inbox{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px;border:1px solid var(--oc-border);border-radius:var(--oc-radius,10px);background:color-mix(in srgb,var(--oc-warning) 4%,var(--oc-bg))}

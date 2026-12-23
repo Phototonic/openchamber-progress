@@ -12,6 +12,7 @@ import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { recovers } from '../shared/focus-handoff.ts';
+import { Replies } from '../shared/needs-you-reply.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
@@ -277,6 +278,7 @@ startView<Ui>({
   initialUi: () => ({ selected: null, setup: initialSetupUi(), presentation: 'list' }),
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
+  reply: deps => new Replies(deps),
   prepareUi: (vc) => {
     const restored = restoredChoice; restoredChoice = null;
     if (restored) queueMicrotask(() => { if (restored.generation === selectionGeneration) vc.setUi({ selected: restored.key }); });
@@ -503,7 +505,7 @@ startView<Ui>({
       observed: observedList(waits, 'panel', env, workflows, runActions),
       open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
       state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
-      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
+      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
       focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
       retryFeedback: footerRetry(vc, visit, 'needs-you-toggle', retries), retryProgress: vc.retryInbox,
       hideFeedback: { current: () => footerVisit === visit && vc.currentContext() && !shell.activePanel, handoff: vc.handoff, announce: vc.announce },

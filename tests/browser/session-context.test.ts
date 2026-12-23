@@ -13,6 +13,7 @@ import { contextListScope, contextScope, pageListScope, NO_FILTERS, placeOf } fr
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/view-context.ts';
 import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import { Replies } from '../../ui/shared/needs-you-reply.ts';
 import { HEALTH, SRC, OTHER_SRC, plansPage, planPage, summary, setupRead, envelope, docRef } from './fixtures.ts';
 
 const items = [{ id: 'task', title: 'Reported work', kind: 'task' as const, status: 'done' as const }];
@@ -1054,4 +1055,80 @@ test('actual board controller keeps explicit session filter and archive mode thr
   assert.equal(c.requests.filter(q => q.path === '/v1/plans').length, count);
   assert.equal(c.requests.filter(q => q.path === '/v1/plans').at(-1)?.query?.session, 'C');
   assert.equal(c.requests.filter(q => q.path === '/v1/plans').at(-1)?.query?.archived, 'only'); c.stop();
+});
+
+// ---- An answer from Needs you ----
+
+const ROW_KEY = JSON.stringify([SRC, 'P-A', 'task']);
+const handover = (at = Date.now(), data: object = {}) => ({ providerId: 'agent-progress-probe', id: `reply-${at}`, title: 'Answer', url: 'https://example.invalid/', data: { reply: 1, at, session: 'B', row: ROW_KEY, revision: 1, head: 'Reply:\n\n', answer: 'CSV', ...data } });
+
+test('only this extension’s own whole hand-over is an answer, and it never changes the reading', () => {
+  const item = handover(5);
+  assert.deepEqual(sessionContext.replyItem(item), { id: 'reply-5', at: 5, session: 'B', row: ROW_KEY, revision: 1, head: 'Reply:\n\n', answer: 'CSV' });
+  assert.equal(sessionContext.progressItem(item).kind, 'ordinary');
+  for (const bad of [null, undefined, 'x', { ...item, providerId: 'other-extension' }, { ...item, id: 'reply-6' }, { ...item, data: null },
+    ...[{ reply: 2 }, { reply: true }, { at: '5' }, { at: 5.5 }, { session: '' }, { session: 'x'.repeat(201) }, { row: 1 }, { row: 'x'.repeat(4097) }, { revision: -1 }, { revision: undefined }, { head: '' }, { head: 'x'.repeat(2001) }, { answer: ' \n' }, { answer: 'x'.repeat(14_001) }].map(data => handover(5, data))])
+    assert.equal(sessionContext.replyItem(bad), null, JSON.stringify(bad)?.slice(0, 200));
+});
+
+/** A frame with answers. `visible: false` keeps the host on the chat it shows. */
+function answering(board = false, options: { visible?: boolean; features?: object; refuse?: string } = {}) {
+  const calls: any[] = [], page = surfacePage();
+  let vc!: ViewContext<object>, replies!: Replies;
+  const host = {
+    openSession: async (id: string) => { calls.push(['openSession', id]); if (options.refuse) throw Object.assign(new Error(), { code: options.refuse }); if (options.visible !== false) guest.send('session', { id }); },
+    compose: async (request: { text: string }) => { calls.push(['compose', vc.session?.id, request.text]); }, openSurface: async (id: string) => { calls.push(['openSurface', id]); },
+    toast: async (request: { message: string }) => { calls.push(['toast', request.message]); }, writeClipboard: async () => {}, reportPageDirty: (value: object) => { calls.push(['dirty', value]); },
+    serviceRequest: async (q: GuestRequest) => q.path === '/health' ? response(HEALTH) : q.path === '/v1/setup' ? response(setupRead()) : q.path === '/v1/plans' ? response(plansPage([row])) : response({ error: 'not-found' }, 404),
+  };
+  const spec = { surface: board ? 'page' : 'panel', maxSessionSubscriptions: 2, initialUi: () => ({}), scope: ({ session, directory }: any) => board ? pageListScope(NO_FILTERS) : contextListScope(session?.id, directory), wantProjects: () => [], wantDetails: () => [],
+    reply: deps => replies = new Replies(deps), paint: (_root, value) => { vc = value; } } as ViewSpec<object>;
+  const guest = startGuest(spec, { page, host });
+  return { calls, guest, get vc() { return vc; }, get replies() { return replies; },
+    ready: (id: string, item: unknown = null, account = 'fixture') => guest.ready({ session: { id }, directory: '/fixture/Alpha', connection: { connected: true, account }, item, features: { deviceStorage: false, ...options.features } }) };
+}
+
+test('an answer handed over before or after the first ready, or with it, is added once and keeps the reading', async () => {
+  for (const order of ['before', 'with', 'after']) {
+    const f = answering(), item = handover();
+    try {
+      f.guest.live.set(actionLive());
+      if (order === 'before') { f.guest.send('item', item); await settle(); assert.deepEqual(f.calls, [], 'nothing before the frame knows the chat on screen'); }
+      f.ready('A', order === 'with' ? item : null); await settle();
+      if (order === 'after') f.guest.send('item', item);
+      for (let i = 0; i < 4; i++) f.guest.send('item', item);
+      await settle();
+      assert.deepEqual(f.calls.filter(c => c[0] !== 'dirty'), [['openSession', 'B'], ['compose', 'B', 'Reply:\n\nCSV']], order);
+      assert.equal(f.vc.progressContext, null, order); assert.equal(f.vc.progressAction, false, order); assert.equal(f.vc.mentionReading, undefined, order);
+      f.ready('B', item); await settle();
+      assert.equal(f.calls.filter(c => c[0] === 'compose').length, 1, 'a later ready still carries the item');
+    } finally { f.guest.stop(); }
+  }
+});
+
+test('another account ends the attempt and drops the answer; a board takes none', async () => {
+  const f = answering(false, { visible: false });
+  try {
+    f.ready('A'); await settle(); f.guest.send('item', handover()); await settle();
+    assert.equal(f.replies.busy, true);
+    f.ready('A', null, 'another'); await settle();
+    assert.equal(f.replies.busy, false); assert.equal(f.replies.unsent(ROW_KEY), false);
+    f.guest.send('session', { id: 'B' }); await new Promise(resolve => setTimeout(resolve, 120));
+    assert.deepEqual(f.calls.map(c => c[0]), ['openSession']);
+  } finally { f.guest.stop(); }
+  const board = answering(true);
+  try { board.ready('A'); await settle(); board.guest.send('item', handover()); await settle(); assert.deepEqual(board.calls, []); } finally { board.guest.stop(); }
+});
+
+test('staying on a board with an unsent answer is no failure; every other refusal is said', async () => {
+  const typed = { rowKey: ROW_KEY, task: { id: 'task', title: 'Pick' }, blocker: { state: 'absent' } } as never;
+  for (const [board, guard, code, said] of [[true, true, 'HOST_REJECTED', 0], [true, true, 'NO_SESSION', 1], [true, false, 'HOST_REJECTED', 1], [false, true, 'HOST_REJECTED', 1]] as const) {
+    const f = answering(board, { refuse: code, features: { pageDirtyGuard: guard } });
+    try {
+      f.ready('A'); await settle(); f.replies.type(typed, 'CSV');
+      assert.equal(f.calls.some(c => c[0] === 'dirty'), board && guard);
+      f.vc.env.openSession!('B'); await settle();
+      assert.equal(f.calls.filter(c => c[0] === 'toast').length, said, `${board} ${guard} ${code}`);
+    } finally { f.guest.stop(); }
+  }
 });

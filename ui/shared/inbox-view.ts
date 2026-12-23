@@ -1,13 +1,14 @@
 // Needs you inbox presentation: the board's compact section and the rail's footer entry and sheet.
-// Read-only: no control here changes a task, a plan, the host session or the session-action pin. Only fixed copy is translated, never reported text.
+// No control here changes a task, a plan or the session-action pin. The answer box of an opened item is reply-box.ts. Only fixed copy is translated, never reported text.
 import { ATTENTION_HOOKS, button, el, testid, type Env } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
 import { absoluteTime, clockTime, elapsedText, formatCount } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { needsYouTotal, scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
+import { NEEDS_YOU_SHEET, needsYouTotal, scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
 import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
-import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, type BlockerCategory, type InboxRowView, type PlanView } from './model.ts';
+import { replyCopy } from './needs-you-reply.ts';
+import { replyBox } from './reply-box.ts';
 import type { Handoff, ReadingView } from './view-context.ts';
 import { recovers } from './focus-handoff.ts';
 import { deviceRecoveredNotice, recoveredHeading, recoveredNotice } from './notices.ts';
@@ -103,12 +104,11 @@ export const INBOX_COPY = {
 export const inboxCopy = (locale: string) => INBOX_COPY[resolveLanguage('auto', locale)];
 
 const COMPACT_COPY = {
-  en: { session: 'This session', plan: 'This plan', all: 'All plans', open: 'Open session', unavailable: 'This session is not available here.', copy: 'Copy reply', copied: 'Copied; paste it in the session’s message box, then edit and send.', fallback: 'Copy this reply frame:', hide: 'Hide', undo: 'Undo hide', unhide: 'Show again', savedFailed: 'Could not save this choice on this device.', readFailed: 'Could not read saved choices on this device.', other: (n: string) => `${n} need you in other plans`, hidden: (n: number) => `Hidden items · ${n}`, reply: (task: string, plan: string) => `Reply about “${task}” in “${plan}”:\n\n` },
-  ru: { session: 'Эта сессия', plan: 'Этот план', all: 'Все планы', open: 'Открыть сессию', unavailable: 'Эта сессия здесь недоступна.', copy: 'Скопировать ответ', copied: 'Скопировано; вставьте в поле сообщения сессии, затем измените и отправьте.', fallback: 'Скопируйте шаблон ответа:', hide: 'Скрыть', undo: 'Отменить скрытие', unhide: 'Показать снова', savedFailed: 'Не удалось сохранить выбор на этом устройстве.', readFailed: 'Не удалось прочитать сохранённый выбор на этом устройстве.', other: (n: string) => `Нужно ваше участие в других планах: ${n}`, hidden: (n: number) => `Скрытые задачи · ${n}`, reply: (task: string, plan: string) => `Ответ по задаче «${task}» в плане «${plan}»:\n\n` },
-  'zh-CN': { session: '此会话', plan: '此计划', all: '所有计划', open: '打开会话', unavailable: '此会话在这里不可用。', copy: '复制回复', copied: '已复制，请粘贴到会话输入框，编辑后发送。', fallback: '复制此回复模板：', hide: '隐藏', undo: '撤销隐藏', unhide: '重新显示', savedFailed: '无法在此设备上保存选择。', readFailed: '无法读取此设备上保存的选择。', other: (n: string) => `其他计划中有 ${n} 项需要你处理`, hidden: (n: number) => `已隐藏事项 · ${n}`, reply: (task: string, plan: string) => `关于“${plan}”中“${task}”的回复：\n\n` },
+  en: { session: 'This session', plan: 'This plan', all: 'All plans', hide: 'Hide', undo: 'Undo hide', unhide: 'Show again', savedFailed: 'Could not save this choice on this device.', readFailed: 'Could not read saved choices on this device.', other: (n: string) => `${n} need you in other plans`, hidden: (n: number) => `Hidden items · ${n}` },
+  ru: { session: 'Эта сессия', plan: 'Этот план', all: 'Все планы', hide: 'Скрыть', undo: 'Отменить скрытие', unhide: 'Показать снова', savedFailed: 'Не удалось сохранить выбор на этом устройстве.', readFailed: 'Не удалось прочитать сохранённый выбор на этом устройстве.', other: (n: string) => `Нужно ваше участие в других планах: ${n}`, hidden: (n: number) => `Скрытые задачи · ${n}` },
+  'zh-CN': { session: '此会话', plan: '此计划', all: '所有计划', hide: '隐藏', undo: '撤销隐藏', unhide: '重新显示', savedFailed: '无法在此设备上保存选择。', readFailed: '无法读取此设备上保存的选择。', other: (n: string) => `其他计划中有 ${n} 项需要你处理`, hidden: (n: number) => `已隐藏事项 · ${n}` },
 };
 export const compactInboxCopy = (locale: string) => COMPACT_COPY[resolveLanguage('auto', locale)];
-export const replyFrame = (row: InboxRowView, locale: string) => compactInboxCopy(locale).reply(row.task.title, row.planTitle);
 const hiddenNotice = (locale: string) => ({
   en: 'Hidden on this device until this task changes.',
   ru: 'Скрыто на этом устройстве, пока задача не изменится.',
@@ -128,32 +128,19 @@ export function revealInboxTask(reading: ReadingView | null, plan: PlanView | nu
   });
 }
 
-interface InboxReplyCopy {
-  text: string;
-  result: 'idle' | 'copied' | 'fallback';
-  pending: boolean;
-  preview: HTMLTextAreaElement | null;
-  selection: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number } | null;
-}
-
 /** Every non-device state stays frame-local and is retired on scope/installation change. */
 export class CompactInbox {
   private identity = '';
   private openedRow: string | null = null;
-  private copy: InboxReplyCopy | null = null;
   hideAttempt: { key: string; sheet: object; failed: boolean } | null = null;
   all = false;
   get opened() { return this.openedRow; }
   set opened(row: string | null) {
-    if (row !== this.openedRow) { this.copy = null; this.hideAttempt = null; }
+    if (row !== this.openedRow) this.hideAttempt = null;
     this.openedRow = row;
   }
-  replyCopy(row: string, text: string): InboxReplyCopy | null {
-    if (row !== this.opened) return null;
-    if (!this.copy || this.copy.text !== text) this.copy = { text, result: 'idle', pending: false, preview: null, selection: null };
-    return this.copy;
-  }
-  currentCopy(copy: InboxReplyCopy) { return this.copy === copy; }
+  /** Place of the opened row in the list, for when it leaves the list with an answer in its box. */
+  openedAt = 0;
   showHidden = false;
   undo: string | null = null;
   expanded: boolean | null = null;
@@ -162,6 +149,17 @@ export class CompactInbox {
     if (identity === this.identity) return;
     this.identity = identity; this.all = all; this.opened = null; this.showHidden = false; this.undo = null; this.expanded = null;
   }
+}
+
+/**
+ * Tells the answers which box is open. A row that left the list with an answer in its open box is returned and stays painted;
+ * without one the item closes.
+ */
+function keptRow(state: CompactInbox, m: InboxModel, env: Env, shown: boolean): InboxRowView | null {
+  const at = m.needsYou.findIndex(row => row.rowKey === state.opened);
+  const kept = env.reply?.kept(shown ? state.opened : null) ?? null;
+  if (at >= 0) state.openedAt = at; else if (!kept) state.opened = null;
+  return at < 0 ? kept : null;
 }
 
 /** The compact count statement: exact only for complete coverage, otherwise a known minimum. */
@@ -229,7 +227,6 @@ export interface CompactInboxOptions {
   identity: string;
   changed: () => void;
   focus: (hook: string) => void;
-  plans: PlanView[];
   shownPlan?: string | null;
   retry?: () => void;
   /** Board owns the opener in its top bar, above the one inline reading. */
@@ -238,7 +235,7 @@ export interface CompactInboxOptions {
 const entryHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="needs-you-toggle"]') ?? recoveredHeading(root);
 /**
  * The board's one disclosure (its trigger mounts in the top bar), scoped rows and one in-place
- * reading. The rail uses `railInbox`, its footer entry and sheet. No task or host composer writes.
+ * reading. The rail uses `railInbox`, its footer entry and sheet. No task writes.
  */
 export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxOptions & { triggerMount: HTMLElement }) {
   const { state } = options, device = panel.device, surface = 'page' as const;
@@ -250,9 +247,9 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   const { model: m } = scoped;
   const countModel = !state.all ? scopeInbox(panel.model, null, options.stale === null, device, panel.storeId).model : m;
   const hidden = panel.model.needsYou.filter(isHidden);
-  if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
   if (state.undo && !device?.hidden(state.undo)) state.undo = null;
   const expanded = state.expanded ?? device?.expanded(surface) ?? false;
+  const kept = keptRow(state, m, env, expanded);
   const box = testid(el('section', 'ap-inbox ap-inbox-compact'), ATTENTION_HOOKS.inbox);
   box.dataset.availability = m.availability;
   box.setAttribute('aria-labelledby', 'ap-inbox-h');
@@ -288,7 +285,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   }
   // Recording state belongs to the surface's one non-dismissible recording line.
   const wait = oldestWait();
-  const body = inboxContent({ panel, env, options, state, m, hidden, surface, lead: wait && longestWaitLine(wait, env.locale) });
+  const body = inboxContent({ panel, env, options, state, m, kept, hidden, surface, lead: wait && longestWaitLine(wait, env.locale) });
   body.hidden = !expanded;
   box.append(body);
   if (device?.error) {
@@ -323,9 +320,9 @@ function countNode(m: InboxModel, observed: ObservedList | null, language: Inter
 }
 
 const OBSERVED = {
-  en: { reported: 'Reported in plans', missing: 'Some waits may be missing.', gone: 'That no longer waits for you' },
-  ru: { reported: 'Из отчётов в планах', missing: 'Некоторых ожиданий может не хватать.', gone: 'Это больше не ждёт вас' },
-  'zh-CN': { reported: '计划中报告的', missing: '可能缺少部分等待事项。', gone: '该事项不再等待你处理' },
+  en: { reported: 'Reported in plans', missing: 'Some waits may be missing.' },
+  ru: { reported: 'Из отчётов в планах', missing: 'Некоторых ожиданий может не хватать.' },
+  'zh-CN': { reported: '计划中报告的', missing: '可能缺少部分等待事项。' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 /** The observed waits as their own group: never mixed into the reported tasks, and with no Hide. */
 function observedPart(observed: ObservedList | null, language: InterfaceLanguage): HTMLElement[] {
@@ -334,7 +331,7 @@ function observedPart(observed: ObservedList | null, language: InterfaceLanguage
   const list = testid(el('ul', 'ap-inbox-list'), 'needs-you-observed');
   list.setAttribute('aria-label', observed.heading);
   list.append(...observed.rows({
-    heading: root => root.querySelector<HTMLElement>('[data-testid="needs-you-heading"]') ?? entryHeading(root), notice: (_heading, next = language) => OBSERVED[next].gone,
+    heading: root => root.querySelector<HTMLElement>('[data-testid="needs-you-heading"]') ?? entryHeading(root), notice: (_heading, next = language) => replyCopy(next).gone,
   }));
   return [heading, list];
 }
@@ -342,16 +339,18 @@ function observedPart(observed: ObservedList | null, language: InterfaceLanguage
 interface InboxContent {
   panel: InboxPanel;
   env: Env;
-  options: Pick<CompactInboxOptions, 'open' | 'focus' | 'changed' | 'plans' | 'shownPlan' | 'identity' | 'observed'>;
+  options: Pick<CompactInboxOptions, 'open' | 'focus' | 'changed' | 'shownPlan' | 'identity' | 'observed'>;
   state: CompactInbox;
   m: InboxModel;
+  /** An opened row that is no longer in the list. It is not counted. */
+  kept: InboxRowView | null;
   hidden: InboxRowView[];
   surface: ViewSurface;
   /** Shown right after the scope choice (the board's longest known wait). */
   lead?: Node | null;
 }
 /** The list itself (scope choice, rows with their actions, Undo, hidden items, other blocked work), shared by the board disclosure and the rail sheet. */
-function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: InboxContent) {
+function inboxContent({ panel, env, options, state, m, kept, hidden, surface, lead }: InboxContent) {
   const t = inboxCopy(env.locale), c = compactInboxCopy(env.locale), device = panel.device;
   const body = testid(el('div', 'ap-inbox-content'), 'needs-you-content'); body.id = 'ap-inbox-content';
   const scopes = testid(el('div', 'ap-row ap-inbox-scopes'), 'needs-you-scope');
@@ -364,75 +363,45 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
   body.append(scopes);
   if (lead) body.append(lead);
   const { observed } = options, language = resolveLanguage('auto', env.locale);
-  if (!m.needsYou.length && !observed?.count) body.append(testid(el('p', 'ap-inbox-empty', m.complete && !observed?.partial ? t.none : t.noneYet), 'needs-you-empty'));
-  if (m.needsYou.length && observed?.count) body.append(testid(el('p', 'ap-note ap-inbox-group', OBSERVED[language].reported), 'needs-you-reported-heading'));
+  const rows = [...m.needsYou];
+  if (kept) rows.splice(state.openedAt, 0, kept);
+  if (!rows.length && !observed?.count) body.append(testid(el('p', 'ap-inbox-empty', m.complete && !observed?.partial ? t.none : t.noneYet), 'needs-you-empty'));
+  if (rows.length && observed?.count) body.append(testid(el('p', 'ap-note ap-inbox-group', OBSERVED[language].reported), 'needs-you-reported-heading'));
   const list = el('ul', 'ap-inbox-list'); list.setAttribute('aria-label', t.listLabel); body.append(list);
-  for (const row of m.needsYou) {
+  for (const row of rows) {
+    const opened = state.opened === row.rowKey;
     const hook = `needs-you-open-${row.rowKey}`;
     const li = testid(el('li', 'ap-inbox-row'), 'needs-you-row');
     Object.assign(li.dataset, { row: row.rowKey, task: row.task.id, plan: row.plan, group: 'needs-you', revision: String(row.revision), info: `inbox:${row.rowKey}` });
     const open = testid(el('button', 'ap-inbox-open'), hook); open.type = 'button';
     open.append(el('span', 'ap-inbox-task', row.task.title));
     if (state.all) open.append(el('span', 'ap-inbox-plan', row.planTitle));
-    const meta = el('span', 'ap-inbox-line-meta'); meta.append(categoryTag(row, env.locale), waitLabel(row, m, env)); open.append(meta);
-    open.setAttribute('aria-expanded', String(state.opened === row.rowKey));
+    const meta = el('span', 'ap-inbox-line-meta');
+    meta.append(!opened && env.reply?.unsent(row.rowKey) ? testid(el('span', 'ap-reply-mark', replyCopy(env.locale).mark), 'needs-you-reply-mark') : categoryTag(row, env.locale));
+    if (row !== kept) meta.append(waitLabel(row, m, env));
+    open.append(meta);
+    open.setAttribute('aria-expanded', String(opened));
     const detailsId = `ap-inbox-details-${list.childElementCount}`; open.setAttribute('aria-controls', detailsId);
-    open.addEventListener('click', () => { state.opened = state.opened === row.rowKey ? null : row.rowKey; if (state.opened) options.open(row); options.changed(); });
+    // A kept row goes away as it closes.
+    const landing = row !== kept ? hook : surface === 'panel' ? 'needs-you-heading' : 'needs-you-toggle';
+    open.addEventListener('click', () => { if (opened && row === kept) options.focus(landing); state.opened = state.opened === row.rowKey ? null : row.rowKey; if (state.opened) options.open(row); options.changed(); });
     li.append(open);
-    const facts = el('div', 'ap-inbox-facts'); facts.id = detailsId; facts.hidden = state.opened !== row.rowKey;
-    li.addEventListener('keydown', e => { if (e.key === 'Escape' && state.opened === row.rowKey) { e.preventDefault(); e.stopPropagation(); state.opened = null; options.focus(hook); options.changed(); } });
+    const facts = el('div', 'ap-inbox-facts'); facts.id = detailsId; facts.hidden = !opened;
+    li.addEventListener('keydown', e => { if (e.key === 'Escape' && state.opened === row.rowKey) { e.preventDefault(); e.stopPropagation(); state.opened = null; options.focus(landing); options.changed(); } });
     if (!state.all) facts.append(el('p', 'ap-inbox-plan', row.planTitle));
     if (row.blocker.state === 'reported') {
       for (const [label, value, id] of [[t.reason, row.blocker.reason, 'needs-you-reason'], [t.next, row.blocker.nextAction, 'needs-you-next']] as const) {
         facts.append(el('span', 'ap-muted', label), testid(el('blockquote', 'ap-inbox-quote', value ?? t.unknown), id));
       }
     }
+    const answer = opened ? replyBox(row, env) : null;
+    if (answer) facts.append(answer);
     const actions = el('div', 'ap-row ap-inbox-actions');
-    const directory = options.plans.find(p => p.key === row.planKey)?.directory ?? '';
-    if (env.openSession && canOpen(row.source, env.boundSource, coverageFor(row.coordinatorSessionId, directory, env.live))) {
-      button(actions, 'needs-you-open-session', c.open, () => env.openSession!(row.coordinatorSessionId), 'outline');
-    } else facts.append(testid(el('p', 'ap-note', c.unavailable), 'needs-you-session-unavailable'));
-    const status = testid(el('p', 'ap-note'), 'needs-you-copy-status'); status.setAttribute('role', 'status');
-    const text = replyFrame(row, env.locale), copy = state.replyCopy(row.rowKey, text);
-    if (copy?.result === 'fallback' && copy.preview?.isConnected) {
-      const previous = copy.preview;
-      copy.selection = { start: previous.selectionStart, end: previous.selectionEnd, direction: previous.selectionDirection, top: previous.scrollTop };
-    }
-    status.textContent = copy?.result === 'copied' ? c.copied : copy?.result === 'fallback' ? c.fallback : '';
-    const fallback = testid(el('textarea', 'ap-input'), 'needs-you-copy-fallback'); fallback.readOnly = true; fallback.hidden = copy?.result !== 'fallback'; fallback.value = text; fallback.setAttribute('aria-label', c.fallback);
-    if (copy) {
-      copy.preview = fallback;
-      if (copy.selection) {
-        fallback.setSelectionRange(copy.selection.start, copy.selection.end, copy.selection.direction);
-        fallback.scrollTop = copy.selection.top;
-      }
-    }
-    button(actions, 'needs-you-copy-reply', c.copy, () => {
-      if (!copy || !state.currentCopy(copy) || copy.pending) return;
-      copy.pending = true;
-      options.changed();
-      void (async () => {
-        let copied = false;
-        try { await navigator.clipboard.writeText(text); copied = true; } catch {}
-        // Closing/reopening the item or changing its reply retires the old completion.
-        if (!state.currentCopy(copy)) return;
-        copy.pending = false;
-        copy.result = copied ? 'copied' : 'fallback';
-        if (!copied) {
-          copy.selection = { start: 0, end: text.length, direction: 'none', top: 0 };
-          // A pending request may span several paints; select the latest preview, not
-          // the node captured by the Copy button's original closure.
-          const preview = copy.preview;
-          if (preview?.isConnected) { preview.hidden = false; preview.focus(); preview.select(); }
-        }
-        options.changed();
-      })();
-    }, 'outline', copy?.pending ?? false);
     const rail = surface === 'panel' ? options as RailInboxOptions : null;
     const sheet = rail?.overlay.current();
     const key = device && (sheet || device.canHide) ? hiddenItemKey(panel.storeId ?? '', row) : null;
     const hideAttempt = state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet ? state.hideAttempt : null;
-    if (device?.canHide && key !== null) {
+    if (device?.canHide && key !== null && row !== kept) {
       const control = button(actions, 'needs-you-hide', c.hide, () => {
         if (rail?.hideFeedback && sheet) {
           if (state.hideAttempt?.key === key && state.hideAttempt.sheet === sheet && !state.hideAttempt.failed) return;
@@ -464,7 +433,8 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
       }, 'ghost');
       if (hideAttempt && !hideAttempt.failed) control.querySelector('button')?.setAttribute('aria-disabled', 'true');
     }
-    facts.append(actions, status, fallback); li.append(facts); list.append(li);
+    if (actions.childElementCount) facts.append(actions);
+    li.append(facts); list.append(li);
     if (hideAttempt?.failed) facts.append(testid(warningLine(c.savedFailed, 'warning', 'p'), 'needs-you-hide-error'));
   }
   if (state.undo) {
@@ -473,7 +443,7 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
   }
   body.append(...observedPart(observed, language));
   // "Nothing found yet" already says it for an empty list.
-  if (observed?.partial && (m.needsYou.length || observed.count)) body.append(testid(el('p', 'ap-note', OBSERVED[language].missing), 'needs-you-observed-partial'));
+  if (observed?.partial && (rows.length || observed.count)) body.append(testid(el('p', 'ap-note', OBSERVED[language].missing), 'needs-you-observed-partial'));
   if (hidden.length) {
     const b = button(body, 'needs-you-hidden-count', c.hidden(hidden.length), () => { state.showHidden = !state.showHidden; options.changed(); }, 'ghost');
     b.querySelector('button')!.setAttribute('aria-expanded', String(state.showHidden));
@@ -504,7 +474,6 @@ export interface FooterPart {
   /** Undismissable failed-read and stale lines with their retries, shown at the bar with the sheet closed. */
   alerts: HTMLElement[];
 }
-export const NEEDS_YOU_SHEET = 'needs-you';
 export const FOOTER_CLOSE = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关闭' } satisfies Record<InterfaceLanguage, string>;
 const ENTRY_WAIT = { en: ', longest known wait ', ru: ', самое долгое известное ожидание ', 'zh-CN': '，最长已知等待时间 ' } satisfies Record<InterfaceLanguage, string>;
 const UNAVAILABLE_NOTE = { en: 'Reported tasks aren’t available right now; see the line below.', ru: 'Задачи из отчётов сейчас недоступны; см. строку ниже.', 'zh-CN': '报告的任务暂时不可用；请看下方的说明。' } satisfies Record<InterfaceLanguage, string>;
@@ -531,9 +500,9 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   const isHidden = (row: InboxRowView) => device?.hidden(hiddenItemKey(panel.storeId ?? '', row)) ?? false;
   const { model: m, other } = scopeInbox(panel.model, state.all ? null : options.keys, options.stale === null && (state.all || options.scopeComplete), device, panel.storeId);
   const hidden = panel.model.needsYou.filter(isHidden);
-  if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
+  const kept = keptRow(state, m, env, overlay.isOpen(NEEDS_YOU_SHEET));
   if (state.undo && !device?.hidden(state.undo)) state.undo = null;
-  if (!options.observed?.count && m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) return null;
+  if (!kept && !options.observed?.count && m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) return null;
   const group = testid(el('div', 'ap-footer-part ap-inbox-part'), ATTENTION_HOOKS.inbox);
   group.dataset.availability = m.availability;
   const entry = testid(el('button', 'ap-footer-entry ap-inbox-entry'), 'needs-you-toggle');
@@ -577,7 +546,7 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
         button(wrap, 'needs-you-other-plans', c.other(`${other}${panel.model.complete && options.stale === null ? '' : '+'}`), () => { state.all = true; state.opened = null; options.changed(); }, 'ghost');
         body.push(wrap);
       }
-      body.push(inboxContent({ panel, env, options, state, m, hidden, surface }));
+      body.push(inboxContent({ panel, env, options, state, m, kept, hidden, surface }));
     }
     const sheet = sheetPanel(overlay, {
       id: NEEDS_YOU_SHEET, title: t.heading, closeLabel: FOOTER_CLOSE[language], body, level: 2,

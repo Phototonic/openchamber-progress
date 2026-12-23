@@ -4,6 +4,7 @@ import type { SetupAction } from './adapter.ts';
 import type { SelectionRequest, CleanupPlan, CleanupScan, CleanupState, CleanupTarget } from './cleanup.ts';
 import type { Env } from './components.ts';
 import type { LiveSnapshot } from './live.ts';
+import type { Replies, ReplyDeps } from './needs-you-reply.ts';
 import type { ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import type { DigestPanel } from './change-digest.ts';
@@ -286,6 +287,8 @@ export interface ViewSpec<U> {
    * of each ordinary list read; absent asks for nothing.
    */
   needsYou?: InboxDemand;
+  /** Rail and board only: the answers typed in Needs you. A factory, so that Work Status does not carry them. */
+  reply?: (deps: ReplyDeps) => Replies;
   /** The one session on screen whose native workflow runs are followed; null follows none. */
   workflowSession?: (vc: ViewContext<U>) => string | null;
 }

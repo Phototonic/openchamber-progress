@@ -1,0 +1,345 @@
+// An answer the person types in Needs you: its text, where the button can take it, and what became of it. No DOM (reply-box.ts).
+//
+// Nothing is ever sent. On the rail the waiting session opens and the answer is added to its message box, only once the host itself
+// names that session as the visible one. The board closes when a chat opens, so it hands the answer to the rail, which does the same.
+// A chat of another project or worktree would end the rail too, so there the answer is copied first and pasted by the person.
+// The text lives in this frame's memory only (docs/ui/needs-you.md, Answering).
+import type { HostClient } from '@openchamber/sdk';
+import type { Env } from './components.ts';
+import { PANEL_ID, PANEL_SURFACE_ID } from './config.ts';
+import { composeWhenVisible } from './continue-session.ts';
+import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
+import type { LiveSession, LiveSnapshot } from './live.ts';
+import type { InboxRowView } from './model.ts';
+import { directoryKey } from './path.ts';
+import type { ReplyItem } from './session-context.ts';
+import { SETUP_GUIDE_URL } from './setup.ts';
+
+/** Longest answer, in characters. Escaped and with the longest titles it still fits the host's 16,000 for a draft and for an item. */
+export const ANSWER_MAX = 7000;
+const ITEM_DATA_MAX = 16_000;
+/** The host delivers an item for up to 19 s; an older one belongs to an attempt that has ended. */
+const ITEM_MS = 20_000;
+/** A board that is still open this long after its hand-over did not see the chat open. */
+const CLOSE_MS = 6000;
+/** The host answered, and the item did not reach the rail. */
+const NOT_DELIVERED: readonly unknown[] = ['UNSUPPORTED', 'NO_DIRECTORY', 'HOST_REJECTED'];
+
+const REPLY_COPY = {
+  en: {
+    open: 'Open session', copy: 'Copy reply', unavailable: 'This session is not available here.', gone: 'That no longer waits for you',
+    frame: (task: string, plan: string) => `Reply about “${task}” in “${plan}”:\n\n`,
+    placeholder: 'Your answer', label: (task: string) => `Answer to “${task}”`, add: 'Add to chat', copyOpen: 'Copy and open',
+    sendThere: 'You press Send in the chat.', pasteThere: 'You paste it in the session that asked.',
+    added: 'In the chat’s message box. Press Send there.', again: 'This adds a second message.', unsure: 'Check the chat’s message box first.',
+    copied: 'Answer copied. Paste it in the session that asked.', noCopy: 'Could not copy the answer.', notAdded: 'Your answer is not in the chat.',
+    changed: 'The request changed. Check your answer.', excess: (n: string) => n === '1' ? 'Remove 1 character.' : `Remove ${n} characters.`,
+    mark: 'Unsent answer', guard: (task: string) => `Unsent answer: “${task}”`,
+  },
+  ru: {
+    open: 'Открыть сессию', copy: 'Скопировать ответ', unavailable: 'Эта сессия здесь недоступна.', gone: 'Это больше не ждёт вас',
+    frame: (task: string, plan: string) => `Ответ по задаче «${task}» в плане «${plan}»:\n\n`,
+    placeholder: 'Ваш ответ', label: (task: string) => `Ответ на «${task}»`, add: 'Добавить в чат', copyOpen: 'Скопировать и открыть',
+    sendThere: 'Отправите сами в чате.', pasteThere: 'Вставите сами в сессию, где задан вопрос.',
+    added: 'В поле сообщения чата. Отправьте там.', again: 'Это добавит второе сообщение.', unsure: 'Сначала проверьте поле сообщения чата.',
+    copied: 'Ответ скопирован. Вставьте его в сессию, где задан вопрос.', noCopy: 'Не удалось скопировать ответ.', notAdded: 'Ответа нет в чате.',
+    changed: 'Запрос изменился. Проверьте ответ.', excess: (n: string) => `Лишних символов: ${n}.`,
+    mark: 'Неотправленный ответ', guard: (task: string) => `Неотправленный ответ: «${task}»`,
+  },
+  'zh-CN': {
+    open: '打开会话', copy: '复制回复', unavailable: '此会话在这里不可用。', gone: '该事项不再等待你处理',
+    frame: (task: string, plan: string) => `关于“${plan}”中“${task}”的回复：\n\n`,
+    placeholder: '你的回复', label: (task: string) => `回复“${task}”`, add: '添加到聊天', copyOpen: '复制并打开',
+    sendThere: '由你在聊天中发送。', pasteThere: '由你粘贴到提问的会话中。',
+    added: '已在聊天输入框中，请在那里发送。', again: '这会再添加一条消息。', unsure: '请先检查聊天输入框。',
+    copied: '回复已复制，请粘贴到提问的会话中。', noCopy: '无法复制回复。', notAdded: '回复未添加到聊天。',
+    changed: '请求已更改，请检查你的回复。', excess: (n: string) => `请删去 ${n} 个字符。`,
+    mark: '未发送的回复', guard: (task: string) => `未发送的回复：“${task}”`,
+  },
+} satisfies Record<InterfaceLanguage, Record<string, unknown>>;
+export const replyCopy = (locale: string) => REPLY_COPY[resolveLanguage('auto', locale)];
+
+/** What a title may not bring into one line: control, line-break, zero-width-space and direction characters. The joiners U+200C and U+200D stay. */
+const UNSAFE_TITLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
+const plain = (title: string) => title.replace(UNSAFE_TITLE, ' ');
+/** The line that says what the answer is about: one session can wait for several tasks. */
+export const replyFrame = (row: InboxRowView, locale: string) => replyCopy(locale).frame(plain(row.task.title), plain(row.planTitle));
+/** The person's words, without control characters (line breaks and tabs stay), lone surrogates and outer blank space. */
+const answerOf = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Cs}]/gu, '').trim();
+
+/** `chat`: added to the session's message box. `copy-open`: copied, then the session opens. `copy`: the session is not available here. */
+export type ReplyRoute = 'chat' | 'copy-open' | 'copy';
+export type ReplyState = 'typing' | 'busy' | 'added' | 'unsure' | 'copied' | 'uncopied';
+
+export interface ReplyDeps {
+  host: Pick<HostClient, 'openSession' | 'openSurface' | 'compose' | 'writeClipboard' | 'toast' | 'reportPageDirty'>;
+  surface: 'panel' | 'page';
+  /** The session the host shows now, never one this frame is pinned to. */
+  visibleSession(): string | null;
+  /** The folder of that session. */
+  folder(): string | null;
+  /** The rail is tied to a session, so the host may name that one instead of the visible chat. */
+  tied(): boolean;
+  /** The integration account; another one ends an attempt. */
+  account(): string;
+  /** The host asks before it leaves a page that reports unsaved text. */
+  pageGuard(): boolean;
+  /** Continue in new session is running: both move the visible chat. */
+  otherBusy(): boolean;
+  language(): InterfaceLanguage;
+  announce(text: () => string): void;
+  /** The answer is in the chat's message box: the list may close. */
+  added(): void;
+  /** Paint now. */
+  changed(): void;
+}
+
+export interface ReplyView {
+  text: string;
+  state: ReplyState;
+  route: ReplyRoute;
+  button: string;
+  line: string;
+  /** The button does nothing now: an attempt is running, or the answer is too long. */
+  disabled: boolean;
+  /** Characters over the limit. */
+  excess: number;
+}
+
+interface Answer {
+  /** As last read; null for an answer from the board whose task this rail has not read yet. */
+  row: InboxRowView | null;
+  /** The blocker details the text answers. */
+  revision: number | null;
+  text: string;
+  state: ReplyState;
+  note: 'notAdded' | 'changed' | null;
+  /** It may be in the chat already. */
+  again: boolean;
+  /** Not in the latest read; `gone`: and that read was complete. */
+  missing: boolean;
+  gone: boolean;
+}
+/** `own`: unsent text of this rail that an answer from the board took the place of. */
+interface Attempt { key: string; account: string; route: ReplyRoute; answer: Answer | null; own: string | null }
+type Outcome = 'added' | 'notAdded' | 'unsure' | 'copied' | 'uncopied';
+
+const revisionOf = (row: InboxRowView) => row.blocker.state === 'reported' ? row.blocker.reportedRevision : null;
+const unsent = (a: Answer) => (a.state === 'typing' || a.state === 'uncopied') && !!answerOf(a.text);
+
+/** Like `findSession`, but a session stays listed while the host reloads its list and keeps the rows of the last one. */
+function listedSession(id: string, live: LiveSnapshot): LiveSession | undefined {
+  let found: LiveSession | undefined;
+  for (const entry of live.sessions.values()) {
+    if (entry.state !== 'ready' && !(entry.state === 'loading' && entry.reload)) continue;
+    const hit = entry.records.find(r => r.id === id);
+    if (hit && found && (hit.projectId !== found.projectId || directoryKey(hit.directory) !== directoryKey(found.directory))) return undefined;
+    found = hit ?? found;
+  }
+  return found;
+}
+
+/** The answers of one frame, by task (`rowKey`), and the one attempt that may run. */
+export class Replies {
+  private readonly deps: ReplyDeps;
+  private readonly answers = new Map<string, Answer>();
+  private latest: { rows: Map<string, InboxRowView>; complete: boolean } | null = null;
+  /** The task whose box is open, as of the last paint. */
+  private open: string | null = null;
+  private attempt: Attempt | null = null;
+  private readonly taken = new Set<string>();
+  private reported = false;
+  private disposed = false;
+  /** Set by the painted box: scrolls all of it into view while its field has focus. */
+  onReveal: (() => void) | null = null;
+
+  constructor(deps: ReplyDeps) { this.deps = deps; }
+
+  get busy() { return this.attempt !== null; }
+  /** The page told the host that it holds an unsent answer, so the host asks before it leaves. */
+  get dirty() { return this.reported; }
+
+  private route(row: InboxRowView, env: Env): ReplyRoute {
+    if (this.answers.get(row.rowKey)?.gone || env.boundSource === null || row.source !== env.boundSource) return 'copy';
+    const session = listedSession(row.coordinatorSessionId, env.live), folder = this.deps.folder();
+    if (!session) return 'copy';
+    // A sub-agent chat has no message box: the text would wait there and land in the next chat.
+    return session.parentId === null && folder && directoryKey(session.directory) === directoryKey(folder) && !(this.deps.surface === 'panel' && this.deps.tied()) ? 'chat' : 'copy-open';
+  }
+
+  view(row: InboxRowView, env: Env): ReplyView {
+    const c = replyCopy(env.locale), a = this.answers.get(row.rowKey);
+    const route = a?.state === 'busy' && this.attempt ? this.attempt.route : this.route(row, env);
+    // What was copied for another place can be added here after all.
+    if (a && route === 'chat' && (a.state === 'copied' || a.state === 'uncopied')) { a.state = 'typing'; this.guard(); }
+    const text = a?.text ?? '', state = a?.state ?? 'typing', answer = answerOf(text), chat = route === 'chat';
+    const excess = Math.max(0, [...answer].length - ANSWER_MAX);
+    const note = !a || !answer ? null : a.state === 'typing' || a.state === 'busy' ? a.note ?? (a.again ? 'again' : null) : a.state === 'uncopied' ? 'noCopy' : a.state;
+    return {
+      text, state, route, excess,
+      button: route === 'copy' ? c.copy : !answer || state !== 'typing' && state !== 'busy' ? c.open : chat ? c.add : c.copyOpen,
+      line: excess ? c.excess(excess.toLocaleString(env.locale)) : a?.gone ? c.gone : route === 'copy' ? c.unavailable : note ? c[note] : chat ? c.sendThere : c.pasteThere,
+      disabled: excess > 0 || this.busy || this.deps.otherBusy(),
+    };
+  }
+
+  /** Never repaints: the box updates its own button and line. */
+  type(row: InboxRowView, text: string) {
+    const a = this.answers.get(row.rowKey);
+    if (a?.state === 'busy') return;
+    if (!a) {
+      const next: Answer = { row, revision: revisionOf(row), text, state: 'typing', note: null, again: false, missing: false, gone: false };
+      this.answers.set(row.rowKey, next);
+      this.reconcile(row.rowKey, next);
+    } else {
+      a.text = text; a.state = 'typing';
+      // A change the paint has not shown yet still has to be seen.
+      if (a.revision === revisionOf(row)) a.note = null;
+    }
+    this.guard();
+  }
+
+  /** `shown`: the button's label at the press. It only does what it said. */
+  async press(row: InboxRowView, env: Env, shown: string): Promise<void> {
+    const v = this.view(row, env), a = this.answers.get(row.rowKey), answer = answerOf(v.text);
+    if (v.disabled || this.disposed) return;
+    if (v.button !== shown || a && unsent(a) && a.revision !== revisionOf(row)) { this.deps.changed(); return; }
+    if (v.button === replyCopy(env.locale).open) { env.openSession?.(row.coordinatorSessionId); return; }
+    const head = replyFrame(row, env.locale), message = head + answer, session = row.coordinatorSessionId;
+    const attempt = this.begin(row.rowKey, answer && a ? a : null, v.route);
+    if (v.route === 'chat') {
+      if (this.deps.surface === 'panel') { await this.toChat(attempt, session, message); return; }
+      const at = Date.now(), data = { reply: 1, at, session, row: row.rowKey, revision: revisionOf(row), head, answer };
+      let delivered = JSON.stringify(data).length <= ITEM_DATA_MAX;
+      if (delivered) try {
+        await this.deps.host.openSurface(PANEL_SURFACE_ID, { item: { providerId: PANEL_ID, id: `reply-${at}`, title: 'Answer', url: SETUP_GUIDE_URL, data } });
+      } catch (error) {
+        delivered = !NOT_DELIVERED.includes((error as { code?: unknown } | null)?.code);
+        if (delivered) { this.finish(attempt, 'unsure', message); return; }
+      }
+      if (delivered) {
+        // The rail opens the chat now, which ends this page.
+        await new Promise(resolve => setTimeout(resolve, CLOSE_MS));
+        this.finish(attempt, 'unsure', message); return;
+      }
+    }
+    const copied = this.current(attempt) && await this.deps.host.writeClipboard(message).then(() => true, () => false);
+    if (this.finish(attempt, copied ? 'copied' : 'uncopied', message) && copied && v.route !== 'copy') env.openSession?.(session);
+  }
+
+  /** Rail only: an answer the board handed over. The host delivers it several times. */
+  take(item: ReplyItem) {
+    if (this.disposed || this.taken.has(item.id)) return;
+    this.taken.add(item.id);
+    const message = item.head + item.answer, held = this.answers.get(item.row);
+    if (held?.state === 'busy') { this.tell('notAdded', message); return; }
+    const own = held && unsent(held) && answerOf(held.text) !== item.answer ? held.text : null;
+    const answer: Answer = { row: held?.row ?? null, revision: item.revision, text: item.answer, state: 'typing', note: null, again: false, missing: false, gone: false };
+    this.answers.set(item.row, answer);
+    const age = Date.now() - item.at;
+    // An old item: this frame was reloaded, and the attempt it belongs to has ended. A second of difference between two frames is not the future.
+    if (age > ITEM_MS || age < -1000) { this.close(item.row, answer, 'unsure', own); this.deps.changed(); return; }
+    if (this.busy || this.deps.otherBusy()) { this.close(item.row, answer, 'notAdded', own); this.tell('notAdded', message); this.deps.changed(); return; }
+    void this.toChat(this.begin(item.row, answer, 'chat', own), item.session, message);
+  }
+
+  /** A closed row holds an answer that went nowhere. */
+  unsent(rowKey: string) { const a = this.answers.get(rowKey); return !!a && unsent(a); }
+
+  /** Each paint names the open row, or null. When that row left the list and its answer went nowhere, it is returned and stays painted. */
+  kept(rowKey: string | null): InboxRowView | null {
+    this.open = rowKey;
+    for (const [key, a] of this.answers) if (a.gone && key !== rowKey && a.state !== 'busy') this.answers.delete(key);
+    this.guard();
+    const a = rowKey === null ? undefined : this.answers.get(rowKey);
+    return a?.missing && (a.gone || a.state === 'busy' || unsent(a)) ? a.row : null;
+  }
+
+  /** The inbox read changed. Only a complete one says that a task no longer waits. */
+  settle(rows: readonly InboxRowView[], complete: boolean) {
+    this.latest = { rows: new Map(rows.map(row => [row.rowKey, row])), complete };
+    for (const [key, a] of this.answers) this.reconcile(key, a);
+    this.guard();
+  }
+
+  reveal() { this.onReveal?.(); }
+  /** Another account or store: its answers end here, and so does a running attempt. */
+  retire() { this.attempt = null; this.answers.clear(); this.latest = null; this.guard(); }
+  dispose() { this.disposed = true; this.attempt = null; this.onReveal = null; }
+
+  private reconcile(key: string, a: Answer) {
+    if (!this.latest) return;
+    const row = this.latest.rows.get(key);
+    a.missing = !row; a.row = row ?? a.row;
+    // A running attempt reports its own outcome first.
+    if (a.state === 'busy') return;
+    if (!row) {
+      if (!this.latest.complete) return;
+      if (a.gone || key === this.open && unsent(a)) a.gone = true; else this.answers.delete(key);
+      return;
+    }
+    a.gone = false;
+    if (a.revision === revisionOf(row)) return;
+    a.revision = revisionOf(row); a.again = false;
+    if (!unsent(a)) { this.answers.delete(key); return; }
+    a.state = 'typing'; a.note = 'changed';
+    if (key === this.open) this.deps.announce(() => replyCopy(this.deps.language()).changed);
+  }
+
+  private begin(key: string, answer: Answer | null, route: ReplyRoute, own: string | null = null): Attempt {
+    const attempt: Attempt = { key, account: this.deps.account(), route, answer, own };
+    this.attempt = attempt;
+    if (answer) { answer.state = 'busy'; this.reconcile(key, answer); }
+    this.guard(); this.deps.changed();
+    return attempt;
+  }
+  private current(attempt: Attempt) { return !this.disposed && this.attempt === attempt && this.deps.account() === attempt.account; }
+
+  private async toChat(attempt: Attempt, session: string, message: string) {
+    const { host } = this.deps, current = () => this.current(attempt);
+    // The name may come from a tie this frame cannot see (after a reload). Opening the panel as its rail icon does ends it.
+    if (this.deps.visibleSession() === session) await host.openSurface(PANEL_SURFACE_ID).catch(() => {});
+    // After a failure nothing is written, even if the chat opens late.
+    const opened = current() && await host.openSession(session).then(() => true, () => false);
+    const outcome = opened ? await composeWhenVisible(this.deps, session, message, current) : 'refused';
+    this.finish(attempt, outcome === 'added' ? 'added' : outcome === 'refused' ? 'notAdded' : 'unsure', message);
+  }
+
+  /** False when the attempt ended before: then it says nothing. */
+  private finish(attempt: Attempt, outcome: Outcome, message: string): boolean {
+    if (!this.current(attempt)) { if (this.attempt === attempt) this.retire(); return false; }
+    this.attempt = null;
+    if (attempt.answer) this.close(attempt.key, attempt.answer, outcome, attempt.own);
+    if (outcome === 'added') { this.deps.announce(() => replyCopy(this.deps.language()).added); this.deps.added(); }
+    else this.tell(outcome, message);
+    this.guard(); this.deps.changed();
+    return true;
+  }
+
+  private close(key: string, a: Answer, outcome: Outcome, own: string | null) {
+    a.state = outcome === 'notAdded' ? 'typing' : outcome;
+    a.note = outcome === 'notAdded' ? 'notAdded' : null;
+    if (outcome === 'added' || outcome === 'unsure') a.again = true;
+    // The rail held other unsent words for this task: they come back, before the ones that did not arrive.
+    if (own !== null) { a.text = outcome === 'added' ? own : `${own}\n\n${a.text}`; a.state = 'typing'; }
+    this.reconcile(key, a);
+  }
+
+  private tell(outcome: Exclude<Outcome, 'added'>, text: string) {
+    const c = replyCopy(this.deps.language());
+    const request = outcome === 'copied' ? { kind: 'success' as const, message: c.copied }
+      : { kind: outcome === 'unsure' ? 'info' as const : 'error' as const, message: outcome === 'uncopied' ? c.noCopy : c[outcome], copy: { text } };
+    void this.deps.host.toast(request).catch(() => {});
+  }
+
+  /**
+   * The board's leave guard: while an answer is only typed, the host asks before it closes the page. One that is on its way or was
+   * handed over does not count, so our own button never asks because of the answer it takes.
+   */
+  private guard() {
+    const answer = this.deps.pageGuard() ? [...this.answers.values()].find(a => a.state === 'typing' && unsent(a)) : undefined;
+    if (!answer && !this.reported) return;
+    this.reported = !!answer;
+    this.deps.host.reportPageDirty(answer ? { dirty: true, reason: replyCopy(this.deps.language()).guard(answer.row?.task.title ?? '') } : { dirty: false });
+  }
+}
