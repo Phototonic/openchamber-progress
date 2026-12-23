@@ -128,6 +128,11 @@ try {
     for (const top of [0, 25, 1000]) { await guest(`d.querySelector('.ap-strip-lanes').scrollTop=${top};return true`); await pause(60); assert.deepEqual(await cut(), [], `${height}, scrolled to ${top}`); }
   }
 
+  // Few lanes leave room in the strip: the line of the moment still ends at the time scale.
+  await open('panel', 1040, 1240); await ready(); await pause(200);
+  const [line, scale, spare] = await guest<number[]>(`for(const n of d.querySelectorAll('.ap-strip-lanes>:nth-child(n+3)'))n.style.display='none';const box=q=>d.querySelector(q).getBoundingClientRect();return [box('.ap-strip-line').bottom,box('.ap-strip-axis').top,box('.ap-strip').bottom-box('.ap-strip-axis').bottom]`);
+  assert.ok(Math.abs(line - scale) < 1.5 && spare > 20, `the line ends at the time scale: ${[line, scale, spare]}`);
+
   // Where the map does not show the whole plan, a replay brings each change into view without zooming, and gives the view back.
   const view = () => guest<string>(`return d.querySelector('.ap-map-world').style.transform`);
   const follow = (ms: number, act = '') => evaluate<{ rings: number; hidden: string[]; moves: number }>(`(async()=>{const w=frame('${surface}').contentWindow,d=w.document,start=performance.now(),hidden=new Set(),rings=new Set(),moves=new Set();
