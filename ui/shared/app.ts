@@ -67,6 +67,7 @@ import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts'
 import { createPlanCleanup } from './plan-cleanup.ts';
 import { createContinueSession } from './continue-session.ts';
 import { formatComposerSummary } from '../../shared/summary.ts';
+import { formatPlanSteps } from '../../shared/plan-steps-text.ts';
 import { createPaintHold } from './paint-hold.ts';
 import { createReadingContinuity } from './reading-continuity.ts';
 import { createFocusHandoff } from './focus-handoff.ts';
@@ -316,14 +317,19 @@ export function startView<U>(spec: ViewSpec<U>) {
   /**
    * Rail only: the host closes the board as it opens the new chat. Offered for a plan in the visible chat's folder. It is disabled,
    * not absent, until the plan is read in full: a row that comes later would move the rows of an open menu under the pointer.
+   * An active plan goes on with its handoff; a closed one gives its steps to a new plan.
    */
   function continueSession(p: PlanView): { disabled: boolean; run: () => void } | null {
-    if (spec.surface !== 'panel' || sessionAction() || pinnedPlan() || !hostSession || !currentPreviewBinding() || p.lifecycle !== 'active' ||
+    if (spec.surface !== 'panel' || sessionAction() || pinnedPlan() || !hostSession || !currentPreviewBinding() ||
       !read || read.truncated || !read.binding.verified || p.sourceId !== read.binding.sourceId || !hostDirectory || directoryKey(p.directory) !== directoryKey(hostDirectory)) return null;
     const result = details.settled(p)?.result;
     if (!result?.ok || result.plan.revision !== p.revision) return { disabled: true, run: () => {} };
     const otherPlans = read.plans.length - 1;
-    return { disabled: continuing.busy, run: () => { void continuing.start(p.title, formatComposerSummary(result, 'handoff', language.snapshot().language, { otherPlans, source: 'bound' })); } };
+    return { disabled: continuing.busy, run: () => {
+      const locale = language.snapshot().language;
+      void (p.lifecycle === 'active' ? continuing.start(p.title, formatComposerSummary(result, 'handoff', locale, { otherPlans, source: 'bound' }))
+        : continuing.start(p.title, formatPlanSteps(result, locale), 'steps'));
+    } };
   }
   const memory = new RecentMemory<{ read: StoreRead; sig: string; health: HealthView; at: number }>(RECENT_SCOPES);
   // Authority of a remembered read: this frame's integration account and the service's store + binding.

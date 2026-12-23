@@ -4,7 +4,7 @@ How a plan's text leaves the views, and how host session facts come in. The comp
 
 ## Copy update and Handoff note
 
-Both are rows in the plan's More menu on the rail and board. Each opens a non-modal dialog ([overlays](shared.md#overlays)) for the selected plan. Work Status has neither. They use recorded progress only: no model, new endpoint, document body or transcript, and no report. They cover the whole plan, whatever the filters, and never combine plans.
+Both are rows in the plan's More menu on the rail and board; a closed plan also has [Copy steps](#steps-again). Each opens a non-modal dialog ([overlays](shared.md#overlays)) for the selected plan. Work Status has neither. They use recorded progress only: no model, new endpoint, document body or transcript, and no report. They cover the whole plan, whatever the filters, and never combine plans.
 
 ### Preview and copy
 
@@ -51,6 +51,16 @@ A row after Handoff note in the rail's More menu (`continue-session`). It opens 
 - **One press, one session.** The row is disabled while it works. Nothing is retried. When the host does not answer in time, the message asks to check the session list first.
 - The session is named **Continue: _plan title_**. The host starts a session only from a linked item with an address, so the request links the setup guide, the interface's only fixed address, and removes that link afterwards. If the removal fails, the link stays on the session and does no harm.
 - It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it.
+
+## Steps again
+
+A closed plan (finished, cancelled or failed) can be the start of a new one. Its More menu has two rows; neither is there without a step, and an active plan has neither.
+
+- **Copy steps** (`summary-steps`), on the rail and the board, shows the text in the dialog of [Copy update](#preview-and-copy) and copies it on request.
+- **Use steps in new session** (`steps-session`), on the rail in the place of Continue in new session, opens a new chat with the text as an unsent draft. All its rules are those of [Continue in new session](#continue-in-new-session); the session is named **Again: _plan title_**, and a failed draft points to Copy steps.
+- **The text** asks for a new plan from these steps, to be fitted to the present work first. It holds the plan's title and the step names in recorded order, numbered and under their groups, with the numbers of the steps they come after. A step that was skipped says so. A prerequisite outside the plan is not carried over.
+- It has no progress, ID, session, time, blocker, path or document text, and says that the names are not instructions. `shared/plan-steps-text.ts` holds it. Over 16,000 code units the last steps are left out and counted; no step is cut.
+- **The person chooses the plan.** Nothing looks for a similar plan, compares plans or says that a step was forgotten: tried on recorded plans, matching step names found too few of the same steps to be trusted. Nothing is stored.
 
 ## Native session entry and optional host context
 

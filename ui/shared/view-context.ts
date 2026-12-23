@@ -118,7 +118,7 @@ export interface ViewContext<U> {
    */
   handoff: (h: Handoff) => void;
   summary: (plan: PlanView) => SummaryView | null;
-  /** Rail only: starts a new session with this plan's handoff as an unsent draft; null when it cannot be offered. */
+  /** Rail only: starts a new session with this plan's handoff, or a closed plan's steps, as an unsent draft; null when it cannot be offered. */
   continueSession?: (plan: PlanView) => { disabled: boolean; run: () => void } | null;
   /** Full-page History digest of this plan in the current read; null elsewhere (rail, status). */
   digest: (plan: PlanView) => DigestPanel | null;
@@ -175,7 +175,7 @@ export interface Handoff {
 /** One poll's bounded freshness read in place of the list read; `identity` asks for the list read instead. */
 export type Freshness = (service: ServiceHost) => Promise<FreshnessResult>;
 
-export type SummaryMode = 'progress' | 'handoff';
+export type SummaryMode = 'progress' | 'handoff' | 'steps';
 export interface SummaryView {
   preview: { generation: number; mode: SummaryMode; text: string | null; message: string; canRetry: boolean; canSummaryOnly: boolean; copying: boolean; status: string } | null;
   /** False when this view is stale (its reading moved on): nothing was opened. */

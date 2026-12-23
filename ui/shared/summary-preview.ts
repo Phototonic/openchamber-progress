@@ -1,8 +1,8 @@
-// The summary preview of one frame: progress update or handoff Markdown of the plan being read, bound to the exact
+// The summary preview of one frame: progress update, handoff or steps Markdown of the plan being read, bound to the exact
 // reading, revision and capture state it was made from (docs/ui/summaries-sessions.md, Preview and copy).
 import type { PlanView, StoreRead } from './model.ts';
 import type { DetailResult, DetailSnapshot } from './source.ts';
-import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
+import { describeDetailFailure, formatHandoff, formatPlanSteps, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { FOCUSABLE } from './focus-targets.ts';
 import { matchesSnapshot } from './plan-details.ts';
@@ -21,6 +21,8 @@ const PREVIEW_ZH: typeof PREVIEW_EN = {
   copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
 };
 const PREVIEW_COPY: Record<InterfaceLanguage, typeof PREVIEW_EN> = { en: PREVIEW_EN, ru: PREVIEW_RU, 'zh-CN': PREVIEW_ZH };
+
+const FORMAT = { progress: formatProgressUpdate, handoff: formatHandoff, steps: formatPlanSteps } satisfies Record<SummaryMode, unknown>;
 
 /** `selection`: the reading a preview belongs to. `key`: that reading at one plan revision, detail generation and capture state. */
 export type PreviewBinding = { selection: string; key: string; plan: PlanView };
@@ -80,7 +82,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     if (bound.language !== locale) {
       const r = bound.result;
       const text = bound.summaryOnly && bound.historical && r && !r.ok ? formatSummaryOnly(bound.historical, r.cause, locale)
-        : r?.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, bound.binding.plan) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+        : r?.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, bound.binding.plan) ? FORMAT[bound.mode](r, locale) : null;
       const message = !r ? PREVIEW_COPY[locale].loading : !r.ok ? describeDetailFailure(r.cause, locale) : text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '';
       preview = bound = { ...bound, language: locale, text, message, generation: ++previewGeneration, copying: false, copyState: 'idle' };
     }
@@ -95,7 +97,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     // User actions and binding changes create a fresh preview; a complete read replaces it.
     if (bound.summaryOnly && !r.ok) return;
     const valid = settled.historical && matchesSnapshot(deps.read(), settled.historical, p) ? settled.historical : undefined;
-    const text = r.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+    const text = r.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, p) ? FORMAT[bound.mode](r, locale) : null;
     const refreshed = { result: r, historical: valid, text, summaryOnly: false,
       message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
     // A same-binding poll may replace the detail (e.g. confirm its delegation token)
