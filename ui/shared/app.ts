@@ -34,7 +34,7 @@ import { ReturnSummaryController } from './return-summary.ts';
 import { returnSummaryOutcome } from './return-summary-view.ts';
 import { RunsController, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readList, type DetailResult, type ListScope, type PlanHeadResult, type ReadFailure, type ServiceHost } from './source.ts';
+import { userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readList, type DetailResult, type InboxFirst, type ListScope, type PlanHeadResult, type ReadFailure, type ServiceHost } from './source.ts';
 import { InboxController, NEEDS_YOU_SHEET, type InboxModel } from './inbox.ts';
 import { childAttention } from './child-plan-progress.ts';
 import { DeviceViewState } from './device-view-state.ts';
@@ -151,6 +151,10 @@ export function startView<U>(spec: ViewSpec<U>) {
   let itemBeforeReady = false;
   /** An answer the board handed over before this frame was ready. */
   let earlyReply: ReplyItem | null = null;
+  /** The room the keyboard and the insets last left. */
+  let deviceRoom = '';
+  /** When the inbox read on hand began. */
+  let inboxSince = 0;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
   let read: StoreRead | null = null;
@@ -317,7 +321,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     language: () => language.snapshot().language, changed: () => { versions.ui++; schedule(); },
   });
   const replies = spec.reply?.({
-    host, surface: spec.surface === 'page' ? 'page' : 'panel', visibleSession: () => hostSession?.id ?? null, folder: () => hostDirectory, tied,
+    host, surface: spec.surface === 'page' ? 'page' : 'panel', visibleSession: () => hostSession?.id ?? null, folder: () => hostDirectory, live: () => live.snapshot, tied,
     account: () => ctx?.connection?.account ?? '', pageGuard: () => spec.surface === 'page' && ctx?.features?.pageDirtyGuard === true,
     otherBusy: () => continuing.busy, language: () => language.snapshot().language, announce: text => announceStatus(text),
     added: () => { overlay.close(NEEDS_YOU_SHEET, false); }, changed: () => { versions.ui++; schedule(); },
@@ -325,7 +329,15 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** Told of each changed inbox read at once, not in a paint: a paint can be held while the person types. */
   function settleReplies() {
     const model: InboxModel | null = replies && inbox ? inbox.model() : null;
-    if (model) replies!.settle(model.needsYou, model.availability === 'ready' && model.complete);
+    if (model) replies!.settle(model.needsYou, model.availability === 'ready' && model.complete, inboxSince);
+  }
+  /** The source-wide inbox window of a list read that began at `since`; an unchanged one repaints nothing. */
+  function adoptInbox(first: InboxFirst | undefined, since: number) {
+    if (!inbox) return;
+    const changed = inbox.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), first);
+    if (first) inboxSince = since;
+    if (changed || replies?.fresh) settleReplies();
+    if (changed) versions.data++;
   }
   /**
    * Rail only: the host closes the board as it opens the new chat. Offered for a plan in the visible chat's folder. It is disabled,
@@ -545,6 +557,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
   async function refresh(generation: number) {
+    const began = performance.now();
     // Visibility can arrive before SDK ready. No consumer context or read belongs to that phase;
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
@@ -575,7 +588,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         return;
       }
       if (result.state === 'fresh') {
-        if (inbox?.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), result.inbox)) { settleReplies(); versions.data++; }
+        adoptInbox(result.inbox, began);
         const captureChanged = read && read.captureEnabled !== result.captureEnabled;
         if (read && captureChanged) {
           const withCapture = (value: StoreRead): StoreRead => ({ ...value, captureEnabled: result.captureEnabled,
@@ -675,8 +688,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           }
         }
         identity = nextIdentity;
-        // The source-wide inbox window of this same read; an unchanged one repaints nothing.
-        if (inbox?.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), 'inbox' in result ? result.inbox : undefined)) { settleReplies(); versions.data++; }
+        adoptInbox('inbox' in result ? result.inbox : undefined, began);
       }
       const sig = JSON.stringify([key, nextHealth, nextRead]);
       if (sig !== readSig || failure) {
@@ -1263,8 +1275,9 @@ export function startView<U>(spec: ViewSpec<U>) {
   host.onReady((next) => {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
-    // The keyboard's height may have arrived, and with it a lower sheet.
-    replies?.reveal();
+    // A keyboard that came or went changes the sheet. Any other repeat of this message leaves the reader's scroll alone.
+    const room = JSON.stringify([next.device?.keyboard ?? 0, next.device?.insets ?? null]);
+    if (room !== deviceRoom) { deviceRoom = room; replies?.reveal(); }
     if (!document.getElementById('ap-style')) {
       const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + TIMELINE_CSS + (openspec || beads ? COMPOSE_DRAFT_CSS : '') + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';

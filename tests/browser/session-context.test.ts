@@ -1088,6 +1088,9 @@ function answering(board = false, options: { visible?: boolean; features?: objec
     ready: (id: string, item: unknown = null, account = 'fixture') => guest.ready({ session: { id }, directory: '/fixture/Alpha', connection: { connected: true, account }, item, features: { deviceStorage: false, ...options.features } }) };
 }
 
+/** The host's message box gets a moment before the draft (continue-session.ts). */
+const added = () => new Promise(resolve => setTimeout(resolve, 350));
+
 test('an answer handed over before or after the first ready, or with it, is added once and keeps the reading', async () => {
   for (const order of ['before', 'with', 'after']) {
     const f = answering(), item = handover();
@@ -1097,8 +1100,8 @@ test('an answer handed over before or after the first ready, or with it, is adde
       f.ready('A', order === 'with' ? item : null); await settle();
       if (order === 'after') f.guest.send('item', item);
       for (let i = 0; i < 4; i++) f.guest.send('item', item);
-      await settle();
-      assert.deepEqual(f.calls.filter(c => c[0] !== 'dirty'), [['openSession', 'B'], ['compose', 'B', 'Reply:\n\nCSV']], order);
+      await settle(); await added(); await settle();
+      assert.deepEqual(f.calls.filter(c => c[0] !== 'dirty'), [['openSurface', 'plugin:agent-progress-probe'], ['openSession', 'B'], ['compose', 'B', 'Reply:\n\nCSV']], order);
       assert.equal(f.vc.progressContext, null, order); assert.equal(f.vc.progressAction, false, order); assert.equal(f.vc.mentionReading, undefined, order);
       f.ready('B', item); await settle();
       assert.equal(f.calls.filter(c => c[0] === 'compose').length, 1, 'a later ready still carries the item');
@@ -1113,8 +1116,8 @@ test('another account ends the attempt and drops the answer; a board takes none'
     assert.equal(f.replies.busy, true);
     f.ready('A', null, 'another'); await settle();
     assert.equal(f.replies.busy, false); assert.equal(f.replies.unsent(ROW_KEY), false);
-    f.guest.send('session', { id: 'B' }); await new Promise(resolve => setTimeout(resolve, 120));
-    assert.deepEqual(f.calls.map(c => c[0]), ['openSession']);
+    f.guest.send('session', { id: 'B' }); await added();
+    assert.deepEqual(f.calls.map(c => c[0]), ['openSurface', 'openSession']);
   } finally { f.guest.stop(); }
   const board = answering(true);
   try { board.ready('A'); await settle(); board.guest.send('item', handover()); await settle(); assert.deepEqual(board.calls, []); } finally { board.guest.stop(); }

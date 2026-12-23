@@ -16,7 +16,7 @@ export const INBOX_CSS = `
 .ap-inbox-compact .ap-inbox-plan{max-width:42%;text-align:end}
 .ap-inbox-line-meta{display:inline-flex;gap:6px;align-items:baseline;flex:none;font-size:11.5px;color:var(--oc-muted)}
 .ap-inbox-line-meta .ap-inbox-cat{align-self:baseline;font-size:inherit;background:none;padding:0}
-@media(max-width:480px){.ap-inbox-compact .ap-inbox-open{flex-wrap:wrap}.ap-inbox-compact .ap-inbox-task{flex-basis:55%}.ap-inbox-line-meta{margin-inline-start:auto}.ap-inbox-compact .ap-inbox-plan{max-width:none;text-align:start}}
+@media(max-width:480px){.ap-inbox-compact .ap-inbox-open{flex-wrap:wrap}.ap-inbox-compact .ap-inbox-task{flex-basis:55%}.ap-inbox-line-meta{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%;margin-inline-start:auto}.ap-inbox-compact .ap-inbox-plan{max-width:none;text-align:start}}
 .ap-inbox-compact .ap-inbox-facts{padding:6px 8px 10px;border-inline-start:2px solid var(--oc-border);margin-bottom:6px;font-size:12px}
 .ap-inbox-compact .ap-inbox-facts .ap-inbox-plan{max-width:none;text-align:start}
 .ap-inbox-quote{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -22,6 +22,8 @@ export function replyBox(row: InboxRowView, env: Env): HTMLElement | null {
   line.id = `ap-reply-line-${id}`; field.setAttribute('aria-describedby', line.id);
   let label = '';
   const mounted = mountButton(holder, { label, variant: 'outline', size: 'xs', onClick: () => { void replies.press(row, env, label); } }), button = holder.querySelector('button')!;
+  // Its own hook: the holder's changes with the route, and focus is found again by hook.
+  button.dataset.testid = 'needs-you-reply-press';
   const update = () => {
     const v = replies.view(row, env), busy = v.state === 'busy';
     label = v.button;
@@ -39,12 +41,22 @@ export function replyBox(row: InboxRowView, env: Env): HTMLElement | null {
     // Inside the rail's sheet only the list scrolls: the reading behind it stays where it is.
     const list = box.closest<HTMLElement>('[data-overlay-body]');
     if (!list) { box.scrollIntoView({ block: 'nearest' }); return; }
-    const at = box.getBoundingClientRect(), view = list.getBoundingClientRect();
-    const gap = Math.max(0, Math.min(8, (view.height - at.height) / 2));
-    if (at.bottom + gap > view.bottom) list.scrollTop += at.bottom + gap - view.bottom; else if (at.top - gap < view.top) list.scrollTop -= view.top + gap - at.top;
+    const at = box.getBoundingClientRect(), view = list.getBoundingClientRect(), before = list.scrollTop;
+    if (at.height > view.height) {
+      // No room for all of it (a phone on its side): the last line, where the person types, and as much below it as fits.
+      const last = field.getBoundingClientRect().bottom - parseFloat(getComputedStyle(field).lineHeight);
+      list.scrollTop += Math.min(at.bottom - view.bottom, last - view.top);
+    } else {
+      const gap = Math.min(8, (view.height - at.height) / 2);
+      if (at.bottom + gap > view.bottom) list.scrollTop += at.bottom + gap - view.bottom; else if (at.top - gap < view.top) list.scrollTop -= view.top + gap - at.top;
+    }
+    // The sheet restores the last scroll it was told of. The browser's own event can come after the next paint.
+    if (list.scrollTop !== before) list.dispatchEvent(new Event('scroll'));
   };
   field.addEventListener('input', () => { replies.type(row, field.value); update(); grow(); reveal(); });
   field.addEventListener('focus', reveal);
+  // It looks like one field, so all of it is one. Not while its line is being selected.
+  box.addEventListener('click', e => { if (e.target !== field && !holder.contains(e.target as Node) && !String(getSelection() ?? '')) field.focus({ preventScroll: true }); });
   // Escape closes the item, except while it belongs to an input method; no other key but Tab is anyone else's here.
   box.addEventListener('keydown', e => { if (e.isComposing || e.keyCode === 229 || e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); });
   foot.append(line, holder); box.append(field, foot);

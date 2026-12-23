@@ -67,7 +67,7 @@ else if(m.type==='toast'){qa.toasts.push({f,...m.payload});result()}
 else if(m.type==='page-dirty'){qa.dirty.push(m.payload);if(m.id)result()}
 else if(m.type==='clipboard-write'){if(qa.refuseCopy)send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic clipboard refusal'});else{qa.copied.push(m.payload.text);result()}}
 else if(m.type==='open-session'){result();openChat(m.payload.sessionId)}
-else if(m.type==='open-surface'){result();const item=m.payload.options?.item??m.payload.item;if(item)for(let i=0;i<4;i++)setTimeout(()=>send('panel',{type:'item',payload:{item}}),i*30)}
+else if(m.type==='open-surface'){if(f==='page'&&qa.noPanel){send(f,{type:'result',id:m.id,ok:false,code:'UNSUPPORTED',error:'Synthetic side panel refusal'});return}result();const item=m.payload.options?.item??m.payload.item;if(item)for(let i=0;i<4;i++)setTimeout(()=>send('panel',{type:'item',payload:{item}}),i*30)}
 else if(m.id)result()});
 </script>${['panel','page','status'].map(f => `<section data-frame="${f}"><iframe data-frame="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</html>`;
 const server = createServer(async (req, res) => {
@@ -535,7 +535,7 @@ async function verifyAnswers() {
   check('answer-added-once', await evaluate(`JSON.stringify(qa.composed)===${js(JSON.stringify([{ f: 'panel', session: S.M, text: `${FRAME_A}CSV, please.\nKeep the header row.`, mode: 'append' }]))}`), await evaluate('qa.composed'));
   check('answer-moves-no-focus-back', await guest('panel', `return !d.activeElement?.closest('[data-testid="rail-footer"]')`));
   await sheet(); if (!await box('panel')) await click('panel', open('task-a'));
-  await wait('panel', line('In the chat’s message box. Press Send there.'));
+  await wait('panel', line('Added to the chat. You send it there.'));
   check('answer-added-stays-listed', await guest('panel', `return ${count(2)}`) && (await box('panel')).button === 'Open session');
 
   // Another chat of the project, by keyboard alone; what was typed before is marked on its closed row.
@@ -552,7 +552,7 @@ async function verifyAnswers() {
   await backToM();
 
   // The chat does not come: nothing is written, the words stay.
-  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
   await append(' again'); await clearHost(); await evaluate('qa.stuck=true;true');
   await click('panel', PRESS); await wait('panel', `d.querySelector(${js(PRESS)}).getAttribute('aria-busy')==='true'`);
   await shot('answer-busy');
@@ -564,7 +564,7 @@ async function verifyAnswers() {
   // Another folder: copied first, and nothing opens when the copy is refused.
   await evaluate(`qa.move(${js(S.U)},'/fixture/Beta');qa.stuck=false;qa.refuseCopy=true;true`);
   await wait('panel', `d.querySelector(${js(PRESS)}).textContent==='Copy and open'`);
-  await clearHost(); await click('panel', PRESS); await wait('panel', line('Could not copy the answer.'));
+  await clearHost(); await click('panel', PRESS); await wait('panel', line('Could not copy.'));
   check('answer-refused-copy-opens-nothing', await evaluate(`!qa.messages.some(m=>m.type==='open-session')&&qa.toasts[0].copy.text.endsWith('again')`) && (await box('panel')).button === 'Open session');
   await evaluate('qa.refuseCopy=false;true'); await append('!');
   await clearHost(); await click('panel', PRESS); await wait('panel', `qa.session===${js(S.U)}`);
@@ -573,8 +573,9 @@ async function verifyAnswers() {
 
   // The item leaves while its answer is typed: the row stays, uncounted, and its words can be copied.
   await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
-  await append(' Friday'); real.resolvePlan('plan-beta', true); await wait('panel', count(2));
+  await append(' Friday'); await tabTo('panel', PRESS); await announceLog(); real.resolvePlan('plan-beta', true); await wait('panel', count(2));
   const gone = await box('panel');
+  check('answer-item-left-keeps-focus-and-is-announced', await guest('panel', `return !!${focusAt(PRESS)}&&w.outcomes.filter(t=>t.startsWith('That no longer waits for you')).length===1`), await guest('panel', 'return {at:d.activeElement?.outerHTML.slice(0,200),said:w.outcomes}'));
   check('answer-kept-when-item-left', /Friday/.test(gone.text) && gone.button === 'Copy reply' && gone.line === 'That no longer waits for you' && await guest('panel', `return !d.querySelector('${row('task-d')} [data-testid="needs-you-hide"]')`), gone);
   await shot('answer-item-left');
   await click('panel', open('task-d')); await wait('panel', `!d.querySelector(${js(row('task-d'))})`);
@@ -604,12 +605,33 @@ async function verifyAnswers() {
   check('answer-board-asks-before-leaving', await evaluate(`qa.dirty.at(-1)?.dirty===true&&qa.dirty.at(-1).reason==='Unsent answer: “Approve the window”'`), await evaluate('qa.dirty'));
   for (const darkMode of [false, true]) { await evaluate(`qa.dark=${darkMode};qa.ready();true`); await wait('page', `d.documentElement.dataset.ocTheme===${js(darkMode ? 'dark' : 'light')}`); await shot(`answer-board-${darkMode ? 'dark' : 'light'}`); }
   await evaluate(`qa.dark=false;qa.ready();true`);
+  // The side panel cannot take it and the copy is refused too: the button says what is left to do, and stays under the focus.
+  await evaluate('qa.noPanel=qa.refuseCopy=true;true'); await tabTo('page', PRESS); await key('Enter'); await wait('page', line('Could not copy.'));
+  check('answer-board-without-panel', (await box('page')).button === 'Open session' && await guest('page', `return !!${focusAt(PRESS)}`) && await evaluate('!qa.composed.length&&!qa.dirty.at(-1).dirty'), await box('page'));
+  await evaluate('qa.noPanel=qa.refuseCopy=false;qa.dark=false;qa.ready();true');
+  // The next answer starts anew; this one is copied from here on.
+  await click('page', FIELD); await guest('page', `d.querySelector(${js(FIELD)}).select();return true`); await type('The window is fine.');
+  check('answer-board-no-second-promise', (await box('page')).button === 'Copy and open', await box('page'));
+  await evaluate("qa.reload('page');true"); await wait('page', count(3));
+  if (await guest('page', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false'`)) await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true);
+  await wait('page', `!!d.querySelector(${js(row('task-d'))})`); await click('page', open('task-d')); await wait('page', `!!d.querySelector(${js(FIELD)})`); await clearHost();
+  await click('page', FIELD); await type('The window is fine. Start after nine, and write down what you change.');
   await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
   await new Promise(resolve => setTimeout(resolve, 300)); // The host repeats the item for a while; a second draft would come here.
   check('answer-from-board-added-once-by-rail', await evaluate(`qa.composed.length===1&&qa.composed[0].f==='panel'&&qa.composed[0].session===${js(S.U)}&&qa.composed[0].text===${js(`${FRAME_D}The window is fine. Start after nine, and write down what you change.`)}&&qa.dirty.at(-1).dirty===false&&!qa.messages.some(m=>m.f==='page'&&['compose','open-session'].includes(m.type))`), await evaluate('({composed:qa.composed,dirty:qa.dirty})'));
   await wait('page', count(3)); await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]').hidden`);
   await evaluate(`qa.show('panel',600);true`); await backToM();
-  await sheet(); await click('panel', open('task-a')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  // The rail remembers what it added for the board.
+  await sheet(); await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', count(3)); await reads('panel'); await click('panel', open('task-d')); await wait('panel', line('Added to the chat. You send it there.'));
+  await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2));
+  await click('panel', open('task-a')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+}
+
+/** One finger on the middle of a control of the rail where it is now, without scrolling to it. */
+async function tapHere(selector: string) {
+  const [x, y] = await evaluate<number[]>(`(()=>{const f=frame('panel').getBoundingClientRect(),r=frame('panel').contentDocument.querySelector(${js(selector)}).getBoundingClientRect();return [f.x+r.x+r.width/2,f.y+r.y+r.height/2]})()`);
+  await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await new Promise(resolve => setTimeout(resolve, 60));
+  await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
 /** The box in the sizes and themes a person has it in, with and without a phone's keyboard. */
@@ -633,6 +655,34 @@ async function verifyAnswerSizes() {
     await shot(`answer-${name}`);
     check(`answer-whole-box-visible-${name}`, at.whole && !(at as any).wide, at);
   }
+  // A finger on the button while the keyboard is up: the sheet must not move under it.
+  for (const [name, width, height, keyboard] of [['390', 390, 844, 336], ['360', 360, 740, 300], ['landscape', 844, 390, 170]] as const) {
+    await size(width, height, { phone: true, keyboard });
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.focus({preventScroll:true});n.select();return true`); await type(`CSV ${name}`); await painted(); await clearHost();
+    await tapHere(PRESS); await new Promise(resolve => setTimeout(resolve, 600));
+    check(`answer-touch-with-keyboard-${name}`, await evaluate(`qa.composed.length===1&&qa.composed[0].text.endsWith('CSV ${name}')`) && await guest('panel', `return !d.querySelector('[data-testid="needs-you-sheet"]')`), await evaluate('qa.composed'));
+    await sheet(); if (!await box('panel')) await click('panel', open('task-b')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  }
+  // Very little room: the end of the text stays in view, not only the button below it.
+  await size(844, 390, { phone: true, keyboard: 200 });
+  await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.focus({preventScroll:true});n.select();return true`); await type('One\nTwo\nThree\nFour'); await painted();
+  const tight = await guest('panel', `const f=d.querySelector(${js(FIELD)}).getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();return {field:[f.top,f.bottom],sheet:[s.top,s.bottom],press:d.querySelector(${js(PRESS)}).getBoundingClientRect().top,line:parseFloat(w.getComputedStyle(d.querySelector(${js(FIELD)})).lineHeight)}`);
+  await shot('answer-landscape-little-room');
+  check('answer-text-end-visible-with-little-room', tight.field[1] <= tight.sheet[1] + 1 && tight.field[1] - tight.line >= tight.sheet[0] - 1 && tight.press + 12 < tight.sheet[1], tight);
+  // The whole box is the field for a finger, and a repeated message of the host does not take the reader back to it.
+  await size(390, 844, { phone: true, keyboard: 336 });
+  await guest('panel', `d.activeElement.blur();return true`); await tapHere(LINE); await wait('panel', focusAt(FIELD));
+  await guest('panel', `d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop=0;return true`); await evaluate('qa.ready();true'); await painted(); await painted();
+  check('answer-repeated-ready-keeps-scroll', await guest('panel', `return d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop===0`));
+  // The longest words of the closed row, in the narrowest rail.
+  await size(320, 645, { locale: 'ru' }); await guest('panel', `d.querySelector(${js(FIELD)}).select();return true`); await type('CSV, please. Keep the header row.');
+  await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', `!!d.querySelector('[data-testid="needs-you-reply-mark"]')`);
+  // An unknown wait has the longest words.
+  await guest('panel', `d.querySelector('${row('task-b')} [data-testid="needs-you-wait"]').textContent='Время ожидания неизвестно';return true`);
+  await shot('answer-mark-320-ru');
+  const narrow = await guest('panel', `const s=d.querySelector('[data-testid="needs-you-sheet-body"]');return {scroll:s.scrollWidth,client:s.clientWidth}`);
+  check('answer-mark-fits-narrow-rail', narrow.scroll <= narrow.client, narrow);
+  await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2)); await click('panel', open('task-b')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
   // The keyboard arrives after the focus.
   await size(390, 844, { phone: true }); await guest('panel', `d.querySelector(${js(FIELD)}).focus();return true`);
   await size(390, 844, { phone: true, keyboard: 336 }); check('answer-follows-the-keyboard', (await boxVisible(336)).whole, await boxVisible(336));

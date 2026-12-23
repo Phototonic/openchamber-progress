@@ -34,7 +34,7 @@ function fixture(t: TestContext, surface: 'panel' | 'page' = 'panel', script: Re
       openSession: call('openSession', id => { state.visible = id; }), openSurface: call('openSurface'), compose: call('compose'), writeClipboard: call('writeClipboard'), toast: call('toast'),
       reportPageDirty: (value: unknown) => { calls.push(['dirty', value]); },
     } as unknown as ReplyDeps['host'],
-    surface, visibleSession: () => state.visible, folder: () => state.folder, tied: () => state.tied, account: () => state.account, pageGuard: () => state.guard, otherBusy: () => state.continuing,
+    surface, visibleSession: () => state.visible, folder: () => state.folder, live: () => env.live, tied: () => state.tied, account: () => state.account, pageGuard: () => state.guard, otherBusy: () => state.continuing,
     language: () => 'en', announce: text => { said.push(text()); }, added: () => { state.closed++; }, changed: () => { state.changes++; },
   };
   const replies = new Replies(deps);
@@ -43,8 +43,8 @@ function fixture(t: TestContext, surface: 'panel' | 'page' = 'panel', script: Re
   return {
     calls, said, state, replies, env, view, deps,
     names: () => calls.map(c => c[0]), of: (name: string) => calls.filter(c => c[0] === name),
-    /** Presses the button as painted, and waits for what needs no time. */
-    async press(r = row(), shown = view(r).button) { const done = replies.press(r, env, shown); await flush(); return done; },
+    /** Presses the button as painted, and waits until an ordinary attempt has ended. */
+    async press(r = row(), shown = view(r).button) { const done = replies.press(r, env, shown); await this.pass(300); return done; },
     start(r = row()) { const done = replies.press(r, env, view(r).button); return { done }; },
     async pass(ms: number) { for (let at = 0; at < ms; at += 50) { now += 50; t.mock.timers.tick(50); await flush(); } },
     /** The rail's copy of an answer from the board. */
@@ -90,21 +90,29 @@ test('rail: opens the chat, waits until the host names it, adds the answer once 
   const { done } = f.start(); await flush();
   assert.deepEqual([f.view().state, f.view().button, f.view().line, f.view().disabled], ['busy', en.add, en.sendThere, true]);
   await f.press(); await f.pass(200);
-  assert.deepEqual(f.names(), ['openSession'], 'a second press does nothing, and nothing is written into the chat still on screen');
-  f.state.visible = 'S'; await f.pass(50); await done;
-  assert.deepEqual(f.calls, [['openSession', 'S'], ['compose', { text: `${FRAME}CSV, please.\nKeep the header.`, mode: 'append' }]]);
+  assert.deepEqual(f.names(), ['openSurface', 'openSession'], 'a second press does nothing, and nothing is written into the chat still on screen');
+  f.state.visible = 'S'; await f.pass(300); await done;
+  assert.deepEqual(f.calls, [['openSurface', RAIL], ['openSession', 'S'], ['compose', { text: `${FRAME}CSV, please.\nKeep the header.`, mode: 'append' }]]);
   assert.deepEqual([f.view().state, f.view().button, f.view().line], ['added', en.open, en.added]);
   assert.deepEqual(f.said, [en.added]); assert.equal(f.state.closed, 1);
   f.replies.type(row(), 'And JSON');
   assert.deepEqual([f.view().button, f.view().line], [en.add, en.again], 'a second message is announced as one');
 });
 
-test('rail: a chat that is already named may be a tie this frame cannot see, so the panel is opened as its icon does first', async t => {
-  const f = fixture(t, 'panel', { openSurface: () => { throw failure(); } });
-  f.state.visible = 'S'; f.replies.type(row(), 'CSV');
-  await f.press();
-  assert.deepEqual(f.names(), ['openSurface', 'openSession', 'compose']);
-  assert.deepEqual(f.calls[0], ['openSurface', RAIL]); assert.equal(f.state.closed, 1);
+test('rail: the name of a chat may be a tie this frame cannot see, so the panel is opened as its icon does first', async t => {
+  await t.test('tied to the session that asked; a refusal changes nothing', async s => {
+    const f = fixture(s, 'panel', { openSurface: () => { throw failure(); } });
+    f.state.visible = 'S'; f.replies.type(row(), 'CSV');
+    await f.press();
+    assert.deepEqual(f.names(), ['openSurface', 'openSession', 'compose']); assert.equal(f.state.closed, 1);
+  });
+  await t.test('tied to a third session: the host names the opened chat only once the tie has ended', async s => {
+    let tie: string | null = 'third';
+    const f = fixture(s, 'panel', { openSurface: () => { tie = null; }, openSession: id => { f.state.visible = tie ?? id; } });
+    f.state.visible = tie; f.replies.type(row(), 'CSV');
+    await f.press();
+    assert.deepEqual(f.names(), ['openSurface', 'openSession', 'compose']); assert.equal(f.view().state, 'added');
+  });
 });
 
 test('rail: nothing is written when the chat does not open or is not shown in time, and the words stay', async t => {
@@ -135,7 +143,7 @@ test('another account, another store or a closed frame ends an attempt without a
     f.replies.type(row(), 'CSV');
     const { done } = f.start(); await flush();
     end(f); f.state.visible = 'S'; await f.pass(100); await done;
-    assert.deepEqual(f.names(), ['openSession']); assert.deepEqual(f.said, []);
+    assert.deepEqual(f.names(), ['openSurface', 'openSession']); assert.deepEqual(f.said, []);
     if (name !== 'closed') assert.deepEqual([f.view().text, f.replies.busy], ['', false], 'the answers of the old one are dropped');
   });
 });
@@ -177,6 +185,16 @@ test('board: an item that did not reach the rail is copied instead; an unknown f
     const f = fixture(s, 'page', { openSurface: () => { throw failure(code); } });
     f.replies.type(row(), 'CSV'); await f.press();
     assert.deepEqual(f.names().filter(n => n !== 'dirty'), ['openSurface', 'writeClipboard', 'toast', 'env.openSession']);
+    assert.deepEqual([f.view().state, f.view().button, f.view().line], ['copied', en.open, en.copied]);
+    assert.deepEqual(f.of('dirty').at(-1)[1], { dirty: false }, 'copied words do not count for the leave guard');
+    f.replies.type(row(), 'CSV!'); assert.deepEqual([f.view().button, f.view().line], [en.copyOpen, en.pasteThere], 'no second promise that was refused before');
+  });
+  await t.test('and the copy is refused too', async s => {
+    const f = fixture(s, 'page', { openSurface: () => { throw failure('UNSUPPORTED'); }, writeClipboard: () => { throw failure(); } });
+    f.replies.type(row(), 'CSV'); await f.press();
+    assert.equal(f.names().includes('env.openSession'), false);
+    assert.deepEqual([f.view().text, f.view().state, f.view().button, f.view().line], ['CSV', 'uncopied', en.open, en.noCopy]);
+    await f.press(); assert.equal(f.names().at(-1), 'env.openSession', 'the person can go on');
   });
   for (const code of ['HOST_UNAVAILABLE', 'HOST_TIMEOUT', undefined]) await t.test(String(code), async s => {
     const f = fixture(s, 'page', { openSurface: () => { throw failure(code); } });
@@ -184,6 +202,15 @@ test('board: an item that did not reach the rail is copied instead; an unknown f
     assert.deepEqual(f.names().filter(n => n !== 'dirty'), ['openSurface', 'toast']);
     assert.equal(f.view().state, 'unsure');
   });
+});
+
+test('board: when the person stays because of another unsent answer, the pressed one was not added, and nothing else is claimed', async t => {
+  const f = fixture(t, 'page');
+  f.replies.type(row('other'), 'JSON'); f.replies.type(row(), 'CSV');
+  const { done } = f.start(); await f.pass(6100); await done;
+  assert.deepEqual([f.view().state, f.view().text, f.view().button, f.view().line], ['typing', 'CSV', en.add, en.notAdded]);
+  assert.deepEqual(f.of('toast'), [], 'the rail has said so');
+  f.replies.type(row('other'), ''); assert.deepEqual(f.of('dirty').at(-1)[1], { dirty: true, reason: 'Unsent answer: “Choose task”' }, 'it counts for the leave guard again');
 });
 
 test('another folder: the chat opens only after the copy worked', async t => {
@@ -213,10 +240,47 @@ test('rail: an answer from the board is kept first, then added once however ofte
   const f = fixture(t), item = f.item();
   for (let i = 0; i < 5; i++) f.replies.take(item);
   assert.equal(f.view().text, 'CSV'); assert.equal(f.view().state, 'busy');
-  await flush(); f.replies.take(item); await flush();
-  assert.deepEqual(f.names(), ['openSession', 'compose']);
+  await flush(); f.replies.take(item); await f.pass(300);
+  assert.deepEqual(f.names(), ['openSurface', 'openSession', 'compose']);
   assert.equal(f.of('compose')[0][1].text, `${FRAME}CSV`);
   assert.equal(f.view().state, 'added');
+});
+
+test('rail: a side panel without a loaded session list adds nothing and says so', async t => {
+  // In its own window the panel has no chat: the host names the session and accepts the draft, but never lists a session.
+  await t.test('never listed', async s => {
+    const f = fixture(s); f.env.live = listed({}, { state: 'loading' });
+    f.replies.take(f.item()); await f.pass(5100);
+    assert.deepEqual(f.names(), ['openSurface', 'openSession', 'toast']);
+    assert.deepEqual(f.of('toast')[0][1], { kind: 'error', message: en.notAdded, copy: { text: `${FRAME}CSV` } });
+    assert.equal(f.view().text, 'CSV'); assert.equal(f.replies.unsent(row().rowKey), true, 'its closed row carries the mark');
+  });
+  await t.test('a panel that has just been opened lists it a moment later', async s => {
+    const f = fixture(s); f.env.live = EMPTY_LIVE;
+    f.replies.take(f.item()); await f.pass(300); assert.equal(f.names().includes('compose'), false);
+    f.env.live = listed(); await f.pass(300);
+    assert.equal(f.of('compose').length, 1); assert.equal(f.view().state, 'added');
+  });
+});
+
+test('rail: an inbox read that began before an answer arrived says nothing about it', async t => {
+  const refused = { openSession: () => { throw failure('NO_SESSION'); } };
+  for (const [name, rows] of [['without the task', []], ['with the request before', [row('task', 1)]]] as const) {
+    await t.test(`added, read ${name}`, async s => {
+      const f = fixture(s); f.replies.settle(rows, true); await f.pass(50);
+      f.replies.take(f.item({ revision: 2 })); await f.pass(300);
+      assert.deepEqual([f.view(row('task', 2)).state, f.view(row('task', 2)).text], ['added', 'CSV']);
+      f.replies.settle(rows, true, 0); assert.equal(f.view(row('task', 2)).text, 'CSV', 'a read already on its way is as old');
+      const { changes } = f.state;
+      f.replies.settle([row('task', 2)], true); assert.equal(f.view(row('task', 2)).state, 'added'); assert.equal(f.replies.fresh, false); assert.equal(f.state.changes, changes + 1);
+      f.replies.settle([], true); assert.equal(f.view(row('task', 2)).text, '', 'from the next read on it is judged as any other');
+    });
+    await t.test(`not added, read ${name}`, async s => {
+      const f = fixture(s, 'panel', refused); f.replies.settle(rows, true); await f.pass(50);
+      f.replies.take(f.item({ revision: 2 })); await f.pass(300);
+      assert.deepEqual([f.view(row('task', 2)).text, f.view(row('task', 2)).line], ['CSV', en.notAdded]);
+    });
+  }
 });
 
 test('rail: an old or impossible item is kept and not written', async t => {
@@ -225,7 +289,7 @@ test('rail: an old or impossible item is kept and not written', async t => {
     assert.deepEqual(f.calls, []); assert.deepEqual([f.view().text, f.view().line], ['CSV', en.unsure]);
   });
   await t.test('two clocks that differ a little', async s => {
-    const f = fixture(s); f.replies.take(f.item({ at: Date.now() + 5 })); await flush();
+    const f = fixture(s); f.replies.take(f.item({ at: Date.now() + 5 })); await f.pass(300);
     assert.equal(f.view().state, 'added');
   });
 });
@@ -236,7 +300,7 @@ test('rail: a busy rail offers the board’s answer to copy, and its own words a
     f.replies.type(row(), 'JSON'); const { done } = f.start(); await flush();
     f.replies.take(f.item());
     assert.deepEqual(f.of('toast')[0][1], { kind: 'error', message: en.notAdded, copy: { text: `${FRAME}CSV` } });
-    f.state.visible = 'S'; await f.pass(50); await done;
+    f.state.visible = 'S'; await f.pass(300); await done;
     assert.equal(f.of('compose')[0][1].text, `${FRAME}JSON`); assert.equal(f.of('compose').length, 1);
   });
   await t.test('Continue runs', async s => {
@@ -244,12 +308,12 @@ test('rail: a busy rail offers the board’s answer to copy, and its own words a
     assert.deepEqual(f.names(), ['toast']); assert.deepEqual([f.view().text, f.view().line], ['CSV', en.notAdded]);
   });
   await t.test('other words were typed here', async s => {
-    const f = fixture(s); f.replies.type(row(), 'JSON'); f.replies.take(f.item()); await flush();
+    const f = fixture(s); f.replies.type(row(), 'JSON'); f.replies.take(f.item()); await f.pass(300);
     assert.equal(f.of('compose')[0][1].text, `${FRAME}CSV`);
     assert.deepEqual([f.view().text, f.view().button, f.view().line], ['JSON', en.add, en.again]);
   });
   await t.test('and the board’s did not arrive', async s => {
-    const f = fixture(s, 'panel', { openSession: () => { throw failure(); } }); f.replies.type(row(), 'JSON'); f.replies.take(f.item()); await flush();
+    const f = fixture(s, 'panel', { openSession: () => { throw failure(); } }); f.replies.type(row(), 'JSON'); f.replies.take(f.item()); await f.pass(300);
     assert.equal(f.view().text, 'JSON\n\nCSV');
   });
 });
@@ -281,6 +345,7 @@ test('an item that left stays painted while its open box holds words, and only a
   f.replies.settle([], true);
   assert.equal(f.replies.kept(key)?.rowKey, key);
   assert.deepEqual([f.view().route, f.view().button, f.view().line], ['copy', en.copy, en.gone]);
+  f.replies.settle([], true); assert.deepEqual(f.said, [en.gone], 'said once');
   await f.press(row(), en.add); assert.deepEqual(f.calls, [], 'the old label does not do a new thing');
   await f.press(); assert.deepEqual(f.names(), ['writeClipboard', 'toast']);
   assert.equal(f.replies.kept(key)?.rowKey, key, 'until the person closes it');
@@ -300,7 +365,7 @@ test('an item that leaves during an attempt changes nothing about its outcome', 
   f.replies.settle([row()], true); f.replies.kept(key); f.replies.type(row(), 'CSV');
   const { done } = f.start(); await flush();
   f.replies.settle([], true); assert.equal(f.replies.kept(key)?.rowKey, key); assert.equal(f.view().state, 'busy');
-  f.state.visible = 'S'; await f.pass(50); await done;
+  f.state.visible = 'S'; await f.pass(300); await done;
   assert.equal(f.of('compose').length, 1); assert.equal(f.replies.kept(key), null);
 });
 
@@ -351,7 +416,9 @@ test('the box: one named field, one line and one button that changes in place', 
   box = paint();
   assert.deepEqual([parts().field.value, parts().field.selectionStart, parts().field.selectionEnd, parts().field.selectionDirection], ['CSV', 1, 2, 'backward']);
   assert.notEqual(page.document.activeElement, parts().field, 'the box never takes focus');
+  const pressHook = () => box.querySelector('button').dataset.testid, before = pressHook();
   f.env.live = EMPTY_LIVE; box = paint();
+  assert.equal(pressHook(), before, 'focus is found again by this hook, whatever the button does');
   assert.equal(box.hook('needs-you-copy-reply').textContent, en.copy); assert.equal(box.hook('needs-you-session-unavailable').textContent, en.unavailable);
 });
 

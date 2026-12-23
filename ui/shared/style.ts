@@ -390,9 +390,10 @@ html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
 .ap-footer-label{font-weight:600}
 .ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
 .ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);--ap-sheet-room:calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,calc((100dvh - var(--ap-keyboard-height,0px)) * .5)) - 6px - max(8px,var(--ap-safe-top,0px)));max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),var(--ap-sheet-room))}
-/* On a phone the keyboard leaves little room: while an answer is typed the sheet takes all that is free above the bar. */
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-rail-footer .ap-footer-sheet:has(.ap-reply-field:focus){max-height:var(--ap-sheet-room)}}
-[data-device-pointer="coarse"] .ap-rail-footer .ap-footer-sheet:has(.ap-reply-field:focus){max-height:var(--ap-sheet-room)}
+/* On a phone the keyboard leaves little room: while an answer box is open the sheet may take all that is free above the bar.
+   Not only while its field has focus: a tap on any control takes the focus first, and the control would move away before the click. */
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}}
+[data-device-pointer="coarse"] .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}

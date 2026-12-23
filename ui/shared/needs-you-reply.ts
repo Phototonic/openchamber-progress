@@ -31,8 +31,8 @@ const REPLY_COPY = {
     frame: (task: string, plan: string) => `Reply about “${task}” in “${plan}”:\n\n`,
     placeholder: 'Your answer', label: (task: string) => `Answer to “${task}”`, add: 'Add to chat', copyOpen: 'Copy and open',
     sendThere: 'You press Send in the chat.', pasteThere: 'You paste it in the session that asked.',
-    added: 'In the chat’s message box. Press Send there.', again: 'This adds a second message.', unsure: 'Check the chat’s message box first.',
-    copied: 'Answer copied. Paste it in the session that asked.', noCopy: 'Could not copy the answer.', notAdded: 'Your answer is not in the chat.',
+    added: 'Added to the chat. You send it there.', again: 'This adds a second message.', unsure: 'Check the chat’s message box first.',
+    copied: 'Copied. Paste it in the session that asked.', noCopy: 'Could not copy.', notAdded: 'Your answer is not in the chat.',
     changed: 'The request changed. Check your answer.', excess: (n: string) => n === '1' ? 'Remove 1 character.' : `Remove ${n} characters.`,
     mark: 'Unsent answer', guard: (task: string) => `Unsent answer: “${task}”`,
   },
@@ -41,8 +41,8 @@ const REPLY_COPY = {
     frame: (task: string, plan: string) => `Ответ по задаче «${task}» в плане «${plan}»:\n\n`,
     placeholder: 'Ваш ответ', label: (task: string) => `Ответ на «${task}»`, add: 'Добавить в чат', copyOpen: 'Скопировать и открыть',
     sendThere: 'Отправите сами в чате.', pasteThere: 'Вставите сами в сессию, где задан вопрос.',
-    added: 'В поле сообщения чата. Отправьте там.', again: 'Это добавит второе сообщение.', unsure: 'Сначала проверьте поле сообщения чата.',
-    copied: 'Ответ скопирован. Вставьте его в сессию, где задан вопрос.', noCopy: 'Не удалось скопировать ответ.', notAdded: 'Ответа нет в чате.',
+    added: 'Добавлено в чат. Отправка за вами.', again: 'Это добавит второе сообщение.', unsure: 'Сначала проверьте поле сообщения чата.',
+    copied: 'Скопировано. Вставьте в сессию, где задан вопрос.', noCopy: 'Не удалось скопировать.', notAdded: 'Ответа нет в чате.',
     changed: 'Запрос изменился. Проверьте ответ.', excess: (n: string) => `Лишних символов: ${n}.`,
     mark: 'Неотправленный ответ', guard: (task: string) => `Неотправленный ответ: «${task}»`,
   },
@@ -51,8 +51,8 @@ const REPLY_COPY = {
     frame: (task: string, plan: string) => `关于“${plan}”中“${task}”的回复：\n\n`,
     placeholder: '你的回复', label: (task: string) => `回复“${task}”`, add: '添加到聊天', copyOpen: '复制并打开',
     sendThere: '由你在聊天中发送。', pasteThere: '由你粘贴到提问的会话中。',
-    added: '已在聊天输入框中，请在那里发送。', again: '这会再添加一条消息。', unsure: '请先检查聊天输入框。',
-    copied: '回复已复制，请粘贴到提问的会话中。', noCopy: '无法复制回复。', notAdded: '回复未添加到聊天。',
+    added: '已添加到聊天，由你在那里发送。', again: '这会再添加一条消息。', unsure: '请先检查聊天输入框。',
+    copied: '已复制，请粘贴到提问的会话中。', noCopy: '无法复制。', notAdded: '回复未添加到聊天。',
     changed: '请求已更改，请检查你的回复。', excess: (n: string) => `请删去 ${n} 个字符。`,
     mark: '未发送的回复', guard: (task: string) => `未发送的回复：“${task}”`,
   },
@@ -78,6 +78,8 @@ export interface ReplyDeps {
   visibleSession(): string | null;
   /** The folder of that session. */
   folder(): string | null;
+  /** What the host lists now. */
+  live(): LiveSnapshot;
   /** The rail is tied to a session, so the host may name that one instead of the visible chat. */
   tied(): boolean;
   /** The integration account; another one ends an attempt. */
@@ -119,11 +121,17 @@ interface Answer {
   /** Not in the latest read; `gone`: and that read was complete. */
   missing: boolean;
   gone: boolean;
+  /** Handed over by the board at this time. An inbox read that began before may be older than the board's and says nothing about it. */
+  fresh: number | null;
+  /** The side panel could not take it: copied from here on. */
+  undelivered: boolean;
 }
 /** `own`: unsent text of this rail that an answer from the board took the place of. */
 interface Attempt { key: string; account: string; route: ReplyRoute; answer: Answer | null; own: string | null }
 type Outcome = 'added' | 'notAdded' | 'unsure' | 'copied' | 'uncopied';
 
+const newAnswer = (row: InboxRowView | null, revision: number | null, text: string): Answer =>
+  ({ row, revision, text, state: 'typing', note: null, again: false, missing: false, gone: false, fresh: null, undelivered: false });
 const revisionOf = (row: InboxRowView) => row.blocker.state === 'reported' ? row.blocker.reportedRevision : null;
 const unsent = (a: Answer) => (a.state === 'typing' || a.state === 'uncopied') && !!answerOf(a.text);
 
@@ -143,7 +151,7 @@ function listedSession(id: string, live: LiveSnapshot): LiveSession | undefined 
 export class Replies {
   private readonly deps: ReplyDeps;
   private readonly answers = new Map<string, Answer>();
-  private latest: { rows: Map<string, InboxRowView>; complete: boolean } | null = null;
+  private latest: { rows: Map<string, InboxRowView>; complete: boolean; since: number } | null = null;
   /** The task whose box is open, as of the last paint. */
   private open: string | null = null;
   private attempt: Attempt | null = null;
@@ -158,11 +166,15 @@ export class Replies {
   get busy() { return this.attempt !== null; }
   /** The page told the host that it holds an unsent answer, so the host asks before it leaves. */
   get dirty() { return this.reported; }
+  /** An answer from the board waits for the next inbox read, also for one that changed nothing. */
+  get fresh() { return [...this.answers.values()].some(a => a.fresh !== null); }
 
   private route(row: InboxRowView, env: Env): ReplyRoute {
-    if (this.answers.get(row.rowKey)?.gone || env.boundSource === null || row.source !== env.boundSource) return 'copy';
+    const a = this.answers.get(row.rowKey);
+    if (a?.gone || env.boundSource === null || row.source !== env.boundSource) return 'copy';
     const session = listedSession(row.coordinatorSessionId, env.live), folder = this.deps.folder();
     if (!session) return 'copy';
+    if (a?.undelivered) return 'copy-open';
     // A sub-agent chat has no message box: the text would wait there and land in the next chat.
     return session.parentId === null && folder && directoryKey(session.directory) === directoryKey(folder) && !(this.deps.surface === 'panel' && this.deps.tied()) ? 'chat' : 'copy-open';
   }
@@ -188,7 +200,7 @@ export class Replies {
     const a = this.answers.get(row.rowKey);
     if (a?.state === 'busy') return;
     if (!a) {
-      const next: Answer = { row, revision: revisionOf(row), text, state: 'typing', note: null, again: false, missing: false, gone: false };
+      const next = newAnswer(row, revisionOf(row), text);
       this.answers.set(row.rowKey, next);
       this.reconcile(row.rowKey, next);
     } else {
@@ -220,8 +232,11 @@ export class Replies {
       if (delivered) {
         // The rail opens the chat now, which ends this page.
         await new Promise(resolve => setTimeout(resolve, CLOSE_MS));
-        this.finish(attempt, 'unsure', message); return;
+        // Still here because of another unsent answer: the person chose to stay, so no chat opened, and the rail has said so.
+        if (this.reported) this.finish(attempt, 'notAdded', null); else this.finish(attempt, 'unsure', message);
+        return;
       }
+      if (a) a.undelivered = true;
     }
     const copied = this.current(attempt) && await this.deps.host.writeClipboard(message).then(() => true, () => false);
     if (this.finish(attempt, copied ? 'copied' : 'uncopied', message) && copied && v.route !== 'copy') env.openSession?.(session);
@@ -234,7 +249,8 @@ export class Replies {
     const message = item.head + item.answer, held = this.answers.get(item.row);
     if (held?.state === 'busy') { this.tell('notAdded', message); return; }
     const own = held && unsent(held) && answerOf(held.text) !== item.answer ? held.text : null;
-    const answer: Answer = { row: held?.row ?? null, revision: item.revision, text: item.answer, state: 'typing', note: null, again: false, missing: false, gone: false };
+    const answer = newAnswer(held?.row ?? null, item.revision, item.answer);
+    answer.fresh = performance.now();
     this.answers.set(item.row, answer);
     const age = Date.now() - item.at;
     // An old item: this frame was reloaded, and the attempt it belongs to has ended. A second of difference between two frames is not the future.
@@ -255,11 +271,14 @@ export class Replies {
     return a?.missing && (a.gone || a.state === 'busy' || unsent(a)) ? a.row : null;
   }
 
-  /** The inbox read changed. Only a complete one says that a task no longer waits. */
-  settle(rows: readonly InboxRowView[], complete: boolean) {
-    this.latest = { rows: new Map(rows.map(row => [row.rowKey, row])), complete };
+  /** An inbox read that began at `since`. Only a complete one says that a task no longer waits. */
+  settle(rows: readonly InboxRowView[], complete: boolean, since = performance.now()) {
+    const { fresh } = this;
+    this.latest = { rows: new Map(rows.map(row => [row.rowKey, row])), complete, since };
     for (const [key, a] of this.answers) this.reconcile(key, a);
     this.guard();
+    // The read itself may have changed nothing, and then nobody else paints.
+    if (fresh && !this.fresh) this.deps.changed();
   }
 
   reveal() { this.onReveal?.(); }
@@ -270,12 +289,16 @@ export class Replies {
   private reconcile(key: string, a: Answer) {
     if (!this.latest) return;
     const row = this.latest.rows.get(key);
-    a.missing = !row; a.row = row ?? a.row;
+    a.row = row ?? a.row;
+    if (a.fresh !== null && this.latest.since < a.fresh) return;
+    a.fresh = null; a.missing = !row;
     // A running attempt reports its own outcome first.
     if (a.state === 'busy') return;
     if (!row) {
       if (!this.latest.complete) return;
-      if (a.gone || key === this.open && unsent(a)) a.gone = true; else this.answers.delete(key);
+      if (a.gone) return;
+      if (key !== this.open || !unsent(a)) { this.answers.delete(key); return; }
+      a.gone = true; this.deps.announce(() => replyCopy(this.deps.language()).gone);
       return;
     }
     a.gone = false;
@@ -297,21 +320,25 @@ export class Replies {
 
   private async toChat(attempt: Attempt, session: string, message: string) {
     const { host } = this.deps, current = () => this.current(attempt);
-    // The name may come from a tie this frame cannot see (after a reload). Opening the panel as its rail icon does ends it.
-    if (this.deps.visibleSession() === session) await host.openSurface(PANEL_SURFACE_ID).catch(() => {});
+    // The rail may be tied to a session without knowing it (after a reload). Then the host names that one, whatever chat opens.
+    // Opening the panel as its rail icon does ends the tie.
+    await host.openSurface(PANEL_SURFACE_ID).catch(() => {});
     // After a failure nothing is written, even if the chat opens late.
     const opened = current() && await host.openSession(session).then(() => true, () => false);
-    const outcome = opened ? await composeWhenVisible(this.deps, session, message, current) : 'refused';
+    // A side panel in its own window has no chat, but its host would still report the draft as added. There the session list never
+    // loads, so the chat only counts as visible once this frame lists it. An answer typed here has passed that check already.
+    const visibleSession = () => listedSession(session, this.deps.live()) ? this.deps.visibleSession() : null;
+    const outcome = opened ? await composeWhenVisible({ host, visibleSession }, session, message, current) : 'refused';
     this.finish(attempt, outcome === 'added' ? 'added' : outcome === 'refused' ? 'notAdded' : 'unsure', message);
   }
 
-  /** False when the attempt ended before: then it says nothing. */
-  private finish(attempt: Attempt, outcome: Outcome, message: string): boolean {
+  /** Without a `message` there is no notice. False when the attempt ended before: then it says nothing. */
+  private finish(attempt: Attempt, outcome: Outcome, message: string | null): boolean {
     if (!this.current(attempt)) { if (this.attempt === attempt) this.retire(); return false; }
     this.attempt = null;
     if (attempt.answer) this.close(attempt.key, attempt.answer, outcome, attempt.own);
     if (outcome === 'added') { this.deps.announce(() => replyCopy(this.deps.language()).added); this.deps.added(); }
-    else this.tell(outcome, message);
+    else if (message !== null) this.tell(outcome, message);
     this.guard(); this.deps.changed();
     return true;
   }

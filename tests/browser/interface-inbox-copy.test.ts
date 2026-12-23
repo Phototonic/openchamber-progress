@@ -19,8 +19,8 @@ test('Needs you labels and uncertain counts follow the guide in all three langua
     const words = Object.values(replyCopy(locale)).map(word => typeof word === 'string' ? word : word('1', '1')).join('\n');
     assert.doesNotMatch(words.replace(/Unsent|Неотправленный|未发送/g, ''), /\bsent\b|answered|this chat|отправлено|已发送|已回复/i);
   }
-  assert.match(replyCopy('en').added, /message box.*Press Send there/);
-  assert.match(replyCopy('en').copied, /copied.*Paste it/);
+  assert.match(replyCopy('en').added, /Added.*You send it there/);
+  assert.match(replyCopy('en').copied, /^Copied.*Paste it/);
 });
 
 test('Tidy names the confirmed count and does not repeat totals after complete success', () => {
