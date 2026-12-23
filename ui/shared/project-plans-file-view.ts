@@ -17,7 +17,7 @@ import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
 import { cleanName, documentName, fullName, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
 import type { NextCard } from './next-cards.ts';
 import { documentPages, planStrip, taskSheet, type PlanPage } from './project-plans-pages.ts';
-import { busyLine, documentText, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
+import { busyLine, documentText, escapeCloses, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
 import { groupMark, taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
 
 let renderer: SuppliedMapRenderer | null = null;
@@ -247,18 +247,18 @@ function strip(slot: FilePlanSlot): HTMLElement | null {
       if (draft && 'text' in draft) row.render(box, key, locale, calls, [{ id: `tool-next-draft-${i + 1}-prompt`, label: psay('draftTask', locale), text: draft.text, main: i === 0 }], result); else row.forget();
       return {
         key: item.key, heading: psay(i === 0 ? 'next' : 'stateOpen', locale), mark: itemMark(item), title: fullName(item), full: fullName(item),
-        lines: stepLines(item, locale), more: item.stepsTotal - item.steps.length, bar: stepsBar(item), note: waitsLine(item, plan, locale), draft: draft && 'text' in draft ? { button: box, result } : null, open: () => calls.select(item.key),
+        lines: stepLines(item, locale), more: item.stepsTotal - item.steps.length, bar: stepsBar(item), note: waitsLine(item, plan, locale), draft: draft && 'text' in draft ? { button: box, result } : null, open: () => { if (!renderer?.open(state.cards.get(item.key)!)) calls.select(item.key); },
       };
     }),
   }, locale);
 }
-function mapBlock(slot: FilePlanSlot): HTMLElement {
+function mapBlock(slot: FilePlanSlot, viewSwitch: HTMLElement): HTMLElement {
   const { locale, state, calls } = slot, plan = state.plan!, box = testid(el('section', 'ap-tp-map'), 'tool-plan-map');
-  if (!plan.reading.items.length) { box.append(testid(el('p', 'ap-note', psay('noItems', locale)), 'tool-plan-no-items')); return box; }
-  const drawn = renderer?.draw(filePlanMap(slot));
+  if (!plan.reading.items.length) { box.append(viewSwitch, testid(el('p', 'ap-note', psay('noItems', locale)), 'tool-plan-no-items')); return box; }
+  const drawn = renderer?.draw({ ...filePlanMap(slot), viewSwitch });
   if (drawn) box.append(drawn);
   else {
-    box.append(testid(el('p', 'ap-note', psay('circle', locale)), 'tool-plan-circle'));
+    box.append(viewSwitch, testid(el('p', 'ap-note', psay('circle', locale)), 'tool-plan-circle'));
     button(box, 'tool-plan-open-list', psay('openList', locale), () => calls.setView('list'), 'outline');
   }
   const missing = plan.reading.counts.total - plan.reading.items.length;
@@ -328,10 +328,11 @@ export const filePlanView = {
     box.append(header(slot));
     if (!state.plan) return box;
     const filter = state.plan.reading.items.length ? { unfinished: state.unfinished, set: calls.setUnfinished } : undefined;
-    box.append(surfaceViewSwitch(view, next => { if ((VIEWS as readonly string[]).includes(next)) calls.setView(next as FilePlanView); }, locale, false, filter, { modes: VIEWS, label: psay('planView', locale) }));
+    const viewSwitch = surfaceViewSwitch(view, next => { if ((VIEWS as readonly string[]).includes(next)) calls.setView(next as FilePlanView); }, locale, false, filter, { modes: VIEWS, label: psay('planView', locale) });
     if (state.selected === null || view === 'document') itemRow.unmount();
     if (view !== 'map') for (const row of nextRows) row.unmount();
-    box.append(view === 'map' ? mapBlock(slot) : view === 'list' ? listBlock(slot) : documentBlock(slot));
+    if (view === 'map') { box.append(mapBlock(slot, viewSwitch)); escapeCloses(box, () => renderer?.close()); }
+    else box.append(viewSwitch, view === 'list' ? listBlock(slot) : documentBlock(slot));
     return box;
   },
   /** Runs before every paint, with the open plan. */

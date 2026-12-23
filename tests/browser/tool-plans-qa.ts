@@ -63,7 +63,40 @@ const places = () => page.guest<number[]>(`return [w.scrollY,...[...d.querySelec
 const listedTools = () => page.guest<string[]>(`return [...new Set([...d.querySelectorAll('[data-testid="tool-plans-row"]')].map(n=>n.dataset.tool))]`).then(found => TOOLS_BY_NAME.filter(tool => found.includes(tool)));
 const names = (tools: readonly PlanningTool[]) => tools.map(tool => TOOL_NAMES[tool]);
 
+/** The rail beside a chat, with a mouse. */
+async function beside() {
+  say('beside a chat');
+  everything();
+  await page.fresh({ placement: 'rail', width: 592, height: 850 });
+  await page.openEntry();
+  for (const [tool, title] of [['speckit', 'Share an album'], ['openspec', 'add-export'], ['beads', 'Offline mode']] as const) {
+    await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(200);
+    const about = `${page.phase}: ${title}`;
+    const row = await page.guest<number[]>(`const mid=s=>{const r=d.querySelector(s).getBoundingClientRect();return Math.round((r.top+r.bottom)/2)};return [mid('[data-testid="plan-view"]'),mid('[data-testid="map-fit-all"]')]`);
+    assert.ok(Math.abs(row[0]! - row[1]!) <= 2, `${about}: the views and the tools of the map share a row: ${row}`);
+    // Pages, the next card and what holds them: nothing is cut and nothing hangs out of the panel.
+    const out = await page.guest<string[]>(`const strip=d.querySelector('[data-testid="tool-plan-strip"]'),end=d.querySelector('.ap-tool-plans').getBoundingClientRect().bottom+1,pages=strip.querySelector('.ap-tp-page-row');
+      return [...(pages&&pages.scrollWidth>pages.clientWidth+1?['pages scroll']:[]),...[...strip.querySelectorAll('.ap-tp-page,.ap-tp-next')].filter(n=>n.getBoundingClientRect().bottom>end||n.matches('.ap-tp-next')&&n.scrollHeight>n.clientHeight+1).map(n=>n.className)]`);
+    assert.deepEqual(out, [], `${about}: the row under the map is whole`);
+    if (await page.guest(`return d.querySelectorAll('.ap-map-card').length<=8`)) assert.deepEqual(await page.guest(`const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom}).map(n=>n.innerText)`), [], `${about}: a small plan opens whole`);
+    // What comes next opens on the map, with focus on its card. Escape closes the details from anywhere in the plan, then leaves.
+    const open = `!!d.querySelector('.ap-map-inspector:not([hidden])')`;
+    await page.click(hook('tool-next-open'), open);
+    await page.wait(`d.activeElement?.matches('.ap-map-card[aria-current="true"]')`, `${about}: focus is on the card`);
+    const [top, bottom, foot] = await page.guest<number[]>(`const r=d.querySelector('.ap-map-inspector').getBoundingClientRect();return [r.top,Math.min(r.bottom,r.top+100),w.innerHeight].map(Math.round)`);
+    assert.ok(top! < foot! && bottom! <= foot!, `${about}: the details are in view: ${[top, bottom, foot]}`);
+    for (const from of ['.ap-map-inspector', '[data-testid="plan-view-map"] button', '[data-testid="tool-plans-all"]']) {
+      if (!await page.present('.ap-map-inspector:not([hidden])')) await page.click(hook('tool-next-open'), open);
+      await page.guest(`d.querySelector(${js(from)}).focus();return 1`);
+      await page.press('Escape'); await page.wait(`!d.querySelector('.ap-map-inspector:not([hidden])')`, `${about}: Escape on ${from} closes the details`);
+      assert.equal(await page.present('.ap-map-card'), true, `${about}: and stays in the plan`);
+    }
+    await toList();
+  }
+  done('one row of tools, whole pages, details in view, Escape');
+}
 async function flow() {
+  await beside();
   for (const at of [RAIL, BOARD, NARROW]) {
     say(`flow ${at.placement}`);
     everything();

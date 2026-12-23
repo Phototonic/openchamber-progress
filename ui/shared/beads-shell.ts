@@ -17,7 +17,7 @@ import type { RetireReason } from './openspec.ts';
 import { surfaceViewSwitch } from './plan-header.ts';
 import type { PlanningTool } from './planning-tools.ts';
 import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
-import type { PlanFrame } from './project-plans-parts.ts';
+import { escapeCloses, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
 import { readBeadsGraph, readBeadsRoots, type BeadsRead, type ServiceHost } from './source.ts';
@@ -55,6 +55,8 @@ export interface EpicSlot {
   readonly calls: BeadsCalls;
   readonly epics: Held<BeadsRootsReply>;
   readonly epic: EpicReading;
+  /** The switch of its views, for the view to place. */
+  readonly viewSwitch: HTMLElement;
 }
 /** What a view may hold between paints. `sync` runs before every paint, with the epic when this view shows it. */
 export interface BeadsViewModule {
@@ -62,6 +64,8 @@ export interface BeadsViewModule {
   sync?(epic: EpicReading | null): void;
   refreshed?(): void;
   retire?(): void;
+  /** Closes the details open on its map. False when none are. */
+  close?(): boolean;
 }
 
 export interface BeadsHooks {
@@ -330,6 +334,7 @@ export class BeadsReading implements ToolReading {
     const state = this.epic!, epic: EpicReading = { ...state, view: this.view };
     const slot: EpicSlot = {
       locale, frame, epics: this.roots, epic,
+      viewSwitch: surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) }),
       calls: {
         announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
         copyText: text => this.hooks.copyText(text),
@@ -342,9 +347,8 @@ export class BeadsReading implements ToolReading {
     box.className = 'ap-tp-plan';
     box.dataset.testid = 'beads-epic';
     box.append(renderEpicHeader(slot));
-    if (epic.tree) box.append(
-      surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) }),
-      (epic.view === 'map' ? mapView : listView).render(slot));
+    if (epic.tree) { if (epic.view === 'map') box.append(mapView.render(slot)); else box.append(slot.viewSwitch, listView.render(slot)); }
+    escapeCloses(box, () => epic.view === 'map' && mapView.close?.());
     return box;
   }
   beforePaint(): void {

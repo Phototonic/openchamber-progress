@@ -82,11 +82,17 @@ export interface SuppliedMapModel {
   selection?: SuppliedSelection;
   /** Drawn under the canvas, with the selected card's details beside it (or in its place, in a narrow frame). */
   strip?: HTMLElement | null;
+  /** The owner's switch of views, first in the toolbar. */
+  viewSwitch?: HTMLElement;
 }
 /** The map a surface draws, and what it holds between paints (pan, zoom, selection, focus). */
 export interface SuppliedMapRenderer {
   /** Draws the map, or returns null when the graph cannot be laid out (a circle, or a card it does not know). */
   draw(model: SuppliedMapModel): HTMLElement | null;
+  /** Selects a card of the map on screen from outside its canvas and moves focus to it. False when there is no such map or card. */
+  open(id: string): boolean;
+  /** Closes the selected card's details; focus goes to its card. False when none are open. */
+  close(): boolean;
   /** The map is no longer shown: it leaves, keeping its pan, zoom and selection. */
   hide(): void;
   /** The reading ended or was retired: everything held is forgotten. */
@@ -151,7 +157,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   if (st.dragging !== null) viewport.dataset.dragging = '';
 
   const { help, body: helpBody } = helpDisclosure(copy.helpTitle, st.identity ?? model.key);
-  const toolbar = mapToolbar({ fit: copy.fit, help });
+  const toolbar = mapToolbar({ fit: copy.fit, viewSwitch: model.viewSwitch, help });
   // The states shown, in the owner's words. One mark can stand for two of them.
   const words = new Map<Mark | 'unknown', Set<string>>();
   for (const card of model.cards) { const said = words.get(card.mark); if (said) said.add(card.keyWord); else words.set(card.mark, new Set([card.keyWord])); }

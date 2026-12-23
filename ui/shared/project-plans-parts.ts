@@ -187,6 +187,12 @@ export function linkSection(id: string, title: string, lines: readonly LinkLine[
   part.append(list);
   return part;
 }
+/** Escape inside an open plan closes the selected card's details first, wherever focus is. Only then does it lead out of the plan. */
+export function escapeCloses(box: HTMLElement, close: () => boolean | undefined): void {
+  box.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element).closest('[role="menu"],[role="listbox"],.ap-info[data-open]') && close()) event.preventDefault();
+  });
+}
 export function factList(facts: readonly (readonly [string, string | HTMLElement | null])[]): HTMLElement {
   const list = el('dl', 'ap-tp-facts');
   for (const [name, value] of facts) {

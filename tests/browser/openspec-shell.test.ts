@@ -462,6 +462,31 @@ test('Refresh retires the read in flight; only the newest reply is used', async 
   same(f.slots.stage!.at(-1).stage.active.value.changes.map((c: any) => c.identity.name), ['newer']);
 });
 
+test('the lists of one folder are read one after another: beside the first the service would refuse the second as busy', async () => {
+  const f = shellFixture();
+  f.reading.show(DIR);
+  f.reading.openFold();
+  same(f.take('changes').map(at => at.request), [{ directory: DIR }], 'Finished waits for the list');
+  f.take('changes')[0]!.resolve(ok(listReply(['add-export']))); await f.settle();
+  same(f.take('changes')[1]!.request, { directory: DIR, archived: true });
+  f.take('changes')[1]!.resolve(ok(listReply(['old']))); await f.settle();
+  f.reading.refreshList();
+  same(f.take('changes').slice(2).map(at => at.request), [{ directory: DIR }]);
+  f.take('changes')[2]!.resolve(ok(listReply(['add-export', 'trim-notes']))); await f.settle();
+  same(f.take('changes').slice(3).map(at => at.request), [{ directory: DIR, archived: true }]);
+  // What the reader opens meanwhile waits as well.
+  f.choose(wt('add-export')); await f.settle();
+  assert.equal(f.take('change').length, 0);
+  f.take('changes')[3]!.resolve(failed('failed')); await f.settle();
+  assert.equal(f.take('change').length, 1, 'whatever came of the list');
+  f.reading.leave(); f.reading.refreshList();
+  f.take('changes')[4]!.resolve(ok(listReply(['add-export']))); await f.settle();
+  f.take('changes')[5]!.resolve(ok(listReply(['old']))); await f.settle();
+  f.paint();
+  const { stage } = f.slots.stage!.at(-1);
+  same([stage.active.state, stage.archived.state], ['ready', 'ready']);
+});
+
 test('a directory-only change on the rail retires the reading and reads the new folder', async () => {
   const f = shellFixture();
   f.reading.show(DIR);
@@ -743,7 +768,7 @@ test('every slot gets the same callbacks and nothing else that reads or writes',
     for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'backToPlan', 'composeDraft', 'copyText', 'openPlan', 'openUrl', 'refresh', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
-  same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
+  same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement', 'viewSwitch']);
   same(keys(f.slots.header!.at(-1)), ['actions', 'calls', 'change', 'frame', 'fromPlan', 'locale', 'placement', 'scope', 'stage']);
   same(keys(f.slots.stage!.at(-1)), ['drafts', 'drawings', 'locale', 'stage']);
   same(keys(f.slots.drafts!.at(-1)), ['calls', 'change', 'locale', 'placement', 'scope']);
@@ -1300,11 +1325,11 @@ for (const origin of ['change', 'document'] as const) test(`a list page still on
   await f.settle();
   f.choose(wt('add-export'));
   f.paint();
+  if (origin === 'document') f.slots.map!.at(-1).change.documents.request('proposal');
   // The wide board keeps the list beside the change: the reader asks for its next page while the change is open.
   f.slots.stage!.at(-1).stage.more(false);
   const page = f.take('changes')[1]!;
   same(page.request, { directory: DIR, cursor: 'cursor-2' });
-  if (origin === 'document') f.slots.map!.at(-1).change.documents.request('proposal');
   const conflict = { ...failed('conflict'), list: ok(listReply(['only-one'], 'root-2')) };
   f.take(origin)[0]!.resolve(conflict);
   await f.settle();

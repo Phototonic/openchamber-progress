@@ -272,7 +272,7 @@ function details(id: string, map: KnownMap, slot: MapSlot, reading: ChangeReadin
 }
 /** The documents as pages, and the next thing by what the schema records and the order of the task file: a document to write, else the first group that is not done. */
 function strip(map: KnownMap, slot: MapSlot, reading: ChangeReading): HTMLElement | null {
-  const { locale } = slot, { projection, parts } = map, next: NextCard[] = [], open = (key: string) => () => slot.change.select(key);
+  const { locale } = slot, { projection, parts } = map, next: NextCard[] = [], open = (key: string) => () => { if (!renderer?.open(map.keys.get(key)!)) slot.change.select(key); };
   const part = projection.apply.state === 'ready' ? parts?.find(at => !isPartDone(at)) : undefined, artifact = projection.writableNow[0];
   // An archived change has nothing left to be done.
   if (reading.identity.archive === null) {
@@ -296,19 +296,20 @@ export const mapView: MapViewModule = {
   sync(change) { if (!change) renderer?.hide(); },
   refreshed() { renderer?.refreshed(); },
   retire() { cardIds = null; renderer?.forget(); },
+  close: () => renderer?.close() ?? false,
   drawing,
   renderMap(slot: MapSlot) {
     const { locale } = slot;
     const section = testid(el('section', 'ap-tp-map'), 'openspec-map');
-    const note = (text: string) => { section.append(testid(el('p', 'ap-note', text), 'openspec-map-unknown')); return section; };
+    const note = (text: string) => { section.append(slot.viewSwitch, testid(el('p', 'ap-note', text), 'openspec-map-unknown')); return section; };
     const read = slot.change.change;
-    if (read.state === 'loading') { section.append(loadingBlock(locale)); return section; }
+    if (read.state === 'loading') { section.append(slot.viewSwitch, loadingBlock(locale)); return section; }
     if (read.state === 'failed') { note(unknownText(null, locale)); recovers(button(section, 'openspec-map-retry', say('tryAgain', locale), slot.calls.refresh, 'ghost'), openSpecRecovery('[data-testid="openspec-map"] [data-testid="state-loading"]', 'openspec-change-name')); return section; }
     const map = changeMap(read.value.reading, read.value.completeness, locale, slot.placement, slot.change.scopeKey, cardIdsFor(slot.change.scopeKey));
     if (!map.known) return note(map.text);
     const { reading } = read.value, { change } = slot, keyOf = (id: string) => [...map.keys].find(([, at]) => at === id)?.[0] ?? null;
     const drawn = renderer?.draw({
-      ...map.model, strip: strip(map, slot, reading),
+      ...map.model, viewSwitch: slot.viewSwitch, strip: strip(map, slot, reading),
       selection: {
         id: change.selected === null ? null : map.keys.get(change.selected) ?? null, changed: id => change.select(id === null ? null : keyOf(id), true),
         title: say('selected', locale), close: say('close', locale), body: (id, jump) => details(id, map, slot, reading, jump),
