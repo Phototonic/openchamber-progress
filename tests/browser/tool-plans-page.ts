@@ -87,7 +87,8 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
     async click(selector: string, until?: string): Promise<void> {
       for (let attempt = 0; attempt < (until ? 4 : 1); attempt++) {
         await page.exists(selector);
-        const place = await page.guest<[number, number] | null>(`const n=d.querySelector(${js(selector)});if(!n)return null;n.scrollIntoView({block:'center',inline:'center'});const r=n.getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();return [o.x+r.x+r.width/2,o.y+r.y+r.height/2]`);
+        // Two frames on, a scroll it caused is over: it would close a picker that the press opens.
+        const place = await page.guest<[number, number] | null>(`const n=d.querySelector(${js(selector)});if(!n)return null;n.scrollIntoView({block:'center',inline:'center'});return new Promise(done=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>{const r=n.getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();done(n.isConnected?[o.x+r.x+r.width/2,o.y+r.y+r.height/2]:null)})))`);
         // Taken away by a repaint since it was found.
         if (!place) { attempt--; continue; }
         const [x, y] = place;
