@@ -184,6 +184,14 @@ test('handoff waits for current matching picture, cancels pending focus, and nev
   c.reconcile({ ...input, identity: 'new' }); assert.equal(c.value.selected, null);
 });
 
+test('a map that opens on a waiting target is framed as it always opens', () => {
+  const { c: usual, input } = setup(900), wide = { ...input, viewport: { width: 900, height: 700 } };
+  const opened = (target: string | null) => { const c = new DependencyMapInteraction(() => {}); c.identify(input.identity); if (target) c.listTarget(target); c.enter(true); c.reconcile(wide); return c.value; };
+  assert.equal(usual.value.initialFramingDone, true);
+  const plain = opened(null), at = opened('C');
+  assert.equal(at.selected, 'C'); assert.deepEqual(at.transform, plain.transform); assert.ok(at.transform.x > 8 || at.transform.y > 8);
+});
+
 test('relation reveal keeps an unrelated group filter and clears only hiding predicates', () => {
   const { c, input, cache, update } = setup();
   const grouped = [{ id: 'G', title: 'Group', kind: 'group' as const, status: 'pending' as const }, ...items.map(i => ({ ...i, parentId: 'G' }))];

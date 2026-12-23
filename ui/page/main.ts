@@ -62,8 +62,9 @@ let pendingDetailReveal: { token: number; owner: string; top: number; focus: Ele
  * History) for complete current detail of the same plan at the listed revision; a task no longer in
  * it is announced there, keeping the recorded context. `search`: wait on Progress for complete
  * current detail of the hit's plan (same run, identity and archive mode). `reveal`: on Progress,
- * reveal its canonical row once complete detail is painted. `open`: a plan opened from Today, which
- * goes on to `reveal` as soon as the plan is the selection and its List is chosen.
+ * reveal its canonical row once complete detail is painted; on Map, choose its card once the map is
+ * read. `open`: a plan opened from Today, which goes on to `reveal` as soon as the plan is the
+ * selection and the view it opens on by itself is known.
  */
 let pendingTask: { key: string; item: string; title: string; stage: 'open' | 'detail' | 'reveal' | 'search'; run?: number; origin: 'search' | 'history' | 'today' } | null = null;
 let shownDigest: DigestPanel | null = null;
@@ -258,11 +259,8 @@ startView<Ui>({
     const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
     const settling = plan ? viewChoice.identify(viewReadingKey(vc, readingScope(vc), plan)).pending : false;
     let decision = resolveDefaultView(viewChoice, vc, readingScope(vc), plan);
-    if (plan && pendingTask?.stage === 'open' && pendingTask.key === plan.key) {
-      decision = viewChoice.choose(viewReadingKey(vc, readingScope(vc), plan), 'list');
-      pendingTask = { ...pendingTask, stage: 'reveal' };
-    }
     if (plan && settling && !decision.pending && !decision.explicit && decision.view === 'map' && narrowSurface()) decision = viewChoice.choose(viewReadingKey(vc, readingScope(vc), plan), 'list');
+    if (plan && pendingTask?.stage === 'open' && pendingTask.key === plan.key && !decision.pending) pendingTask = { ...pendingTask, stage: 'reveal' };
     const tab = decision.view === 'list' ? 'progress' : decision.view;
     return vc.ui.tab === tab ? null : { tab };
   },
@@ -1009,14 +1007,14 @@ function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: 
   const epoch = vc.toolPlans?.epoch, held = () => { const now = (frame ?? vc).toolPlans; return !!now?.checked && now.epoch === epoch; };
   return openLinkedPlan(vc, ref, { held });
 }
-/** `held`: whether what the plan is opened from still stands. `leave` runs right before the board moves; `task` is then revealed in the plan's List. */
+/** `held`: whether what the plan is opened from still stands. `leave` runs right before the board moves; `task` is then chosen on the plan's Map, or revealed in its List when that is what the plan opens on. */
 interface LinkedOpening { held: () => boolean; leave?: () => void; task?: { id: string; title: string } | null }
 function openLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, from: LinkedOpening): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const key = `${ref.source}/${ref.plan}`;
   const turn = ++linkTurn;
   const v = searching(vc);
   const hit = v?.page.hits.find(h => h.plan.key === key);
-  if (v && hit) { linked = null; from.leave?.(); openHit(vc, v, hit, from.task ?? null); return 'opened'; }
+  if (v && hit) { linked = null; from.leave?.(); openHit(vc, v, hit, null); awaitTask(key, from.task); return 'opened'; }
   if (vc.read && derivedBoard(vc).plans.some(p => p.key === key)) {
     linked = null; from.leave?.();
     if (v) endSearch();
@@ -1027,7 +1025,11 @@ function openLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string
   }
   return resolveLinkedPlan(vc, ref, key, turn, from);
 }
-function awaitTask(key: string, task: LinkedOpening['task']) { if (task) pendingTask = { key, item: task.id, title: task.title, stage: 'open', origin: 'today' }; }
+function awaitTask(key: string, task: LinkedOpening['task']) {
+  if (!task) return;
+  pendingTask = { key, item: task.id, title: task.title, stage: 'open', origin: 'today' };
+  viewChoice.reset(); // also a plan already on screen opens on its own view, not on the one that was left
+}
 
 function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number, from: LinkedOpening): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const read = vc.read;
@@ -1180,6 +1182,7 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
     chooseTab(vc, 'progress');
     return;
   }
+  if (vc.ui.tab === 'map' && intent.origin === 'today') { if (boardMap.revealTask(intent.item, true)) pendingTask = null; return; }
   if (vc.ui.tab !== 'progress') { pendingTask = null; return; }
   const article = [...root.querySelectorAll<HTMLElement>('article.ap-plan[data-reading]')].find((a) => a.dataset.testid === `plan-${plan.id}` && a.dataset.source === plan.sourceId);
   if (!article?.querySelector('.ap-tasks[data-complete]')) return;

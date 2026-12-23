@@ -499,10 +499,11 @@ export class DependencyMapInteraction {
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
-    this.consumeTarget();
+    // Framed as it always opens, and then moved no further than a waiting target needs.
     if (this.state.active && !this.state.initialFramingDone && next.viewport.width > 0 && next.viewport.height > 0) {
       this.current(); this.state = { ...this.state, initialFramingDone: true };
     }
+    this.consumeTarget();
     this.followWorking();
     this.rove();
   }

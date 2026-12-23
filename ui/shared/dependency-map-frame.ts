@@ -65,8 +65,8 @@ export interface MapFrame<U> {
   leave: (reveal?: boolean) => void;
   /** Explicit list task focus/reveal or pointer selection in this frame's canonical list. */
   listTargets: (article: HTMLElement) => void;
-  /** Explicit task reveal from another control in this reading, without moving keyboard focus. */
-  revealTask: (id: string) => boolean;
+  /** Explicit task reveal from another control in this reading. `focus`: its card takes the keyboard focus too. */
+  revealTask: (id: string, focus?: boolean) => boolean;
   paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
   /** Shows the painted plan at an earlier time, or as it is now (null), in place. False: nothing painted to change. */
   showMoment: (moment: MapMoment | null) => boolean;
@@ -257,10 +257,10 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       interaction.enter(document.hasFocus());
     },
     leave(revealTarget = false) { cancelListTransition(); reveal = null; view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); interaction.leave(revealTarget); },
-    revealTask(id) {
+    revealTask(id, focus = false) {
       if (!shown || !latest || !map.value.current) return false;
       interaction.listTarget(id);
-      interaction.enter(false);
+      interaction.enter(focus && document.hasFocus());
       latest.setUi({});
       return true;
     },
