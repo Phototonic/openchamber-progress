@@ -1893,7 +1893,8 @@ reads the document once more from its start.
   `gaps`.
 - **Hostile text.** The files are parsed on the service's own thread, which no
   deadline can interrupt. The work on a file therefore grows with its length alone,
-  whatever it holds, here and in the OpenSpec and Beads readers.
+  whatever it holds, here and in the OpenSpec and Beads readers. A path a tool wrote
+  down that is longer than 4,096 characters names nothing and is not resolved.
 - Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
   `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 

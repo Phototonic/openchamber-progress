@@ -147,13 +147,17 @@ test('the pages of a document are of one text: a file that changes in between is
 });
 
 test('a path that a tool wrote down is judged quickly, whatever it is', { skip: skipWindows }, async () => {
-  const slashes = `a${'\\'.repeat(120_000)}b`, dir = folder({
-    '.specify/feature.json': JSON.stringify({ feature_directory: slashes }), 'specs/001-a/tasks.md': '- [ ] T001 a',
-    'docs/superpowers/plans/a.md': `**Spec:** ${slashes}.md\n### Task 1: a\n- [ ] b\n`, '.omo/plans/a.md': '- [ ] a', '.omo/boulder.json': JSON.stringify({ active_plan: '.omo/plans/a.md', worktree_path: slashes }),
-    '.planning/phases/01-a/01-01-PLAN.md': `---\nphase: a${' '.repeat(250_000)}b\n---\n`,
-  }), started = performance.now(), reply = await list(dir);
-  assert.deepEqual([reply.plans.length, reply.gaps], [4, []]);
-  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`);
+  const slashes = `a${'\\'.repeat(120_000)}b`, up = '../'.repeat(83_000), back = `${'b'.repeat(125_000)}${'/b/..'.repeat(25_000)}`;
+  for (const [shape, hostile] of Object.entries({ slashes, up, back })) {
+    const dir = folder({
+      '.specify/feature.json': JSON.stringify({ feature_directory: hostile }), 'specs/001-a/tasks.md': '- [ ] T001 a',
+      'docs/superpowers/plans/a.md': `**Spec:** ${hostile}.md\n### Task 1: a\n- [ ] b\n`, '.omo/plans/a.md': '- [ ] a',
+      '.omo/boulder.json': JSON.stringify({ active_plan: '.omo/plans/a.md', worktree_path: hostile }), '.sisyphus/boulder.json': JSON.stringify({ active_plan: hostile }),
+      '.planning/phases/01-a/01-01-PLAN.md': `---\nphase: a${' '.repeat(250_000)}b\n---\n`,
+    }), started = performance.now(), reply = await list(dir), ms = Math.round(performance.now() - started);
+    assert.deepEqual([reply.plans.length, reply.gaps], [4, []], shape);
+    assert.ok(ms < 1000, `${shape}: ${ms} ms`);
+  }
 });
 
 test('in the folder other tools use too, a file that cannot be read is a gap and not a plan', { skip: skipWindows }, async () => {

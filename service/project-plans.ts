@@ -96,8 +96,9 @@ class Reading {
     for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
     return at || null;
   }
-  /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere. */
+  /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere, or is longer than any folder's may be: normalising takes more than its length. */
   below(text: string): string | null {
+    if (text.length > L.directoryChars) return null;
     const P = pathOf(this.d.flavor), full = trimTail(P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)), '\\/');
     for (const root of [this.base, trimTail(P.normalize(this.asked), '\\/')]) {
       if (full.length > root.length + 1 && samePath(this.d.flavor, full.slice(0, root.length), root) && full[root.length] === P.sep) {
@@ -108,6 +109,7 @@ class Reading {
     return null;
   }
   isBase(text: string): boolean {
+    if (text.length > L.directoryChars) return false;
     const P = pathOf(this.d.flavor), full = trimTail(P.normalize(text), '\\/');
     return samePath(this.d.flavor, full, this.base) || samePath(this.d.flavor, full, trimTail(P.normalize(this.asked), '\\/'));
   }
