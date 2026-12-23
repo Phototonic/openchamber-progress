@@ -324,6 +324,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         },
         latest: latestOf,
         answer: id => waiting && waiting.task.id === id ? replyBox(waiting, vc.env) : null,
+        answeredElsewhere: id => !!input.answering && !!vc.env.reply && !!vc.inbox?.model.needsYou.some(row => row.rowKey === input.answering && row.planKey === input.plan.key && row.task.id === id),
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;

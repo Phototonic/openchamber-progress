@@ -145,6 +145,11 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
 - **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
+#### Scenario: A long request in the rail's sheet
+- **WHEN** the reader opens an item whose request is longer than the sheet, in a frame at least 560 CSS pixels high
+- **THEN** the answer field and its button are in view at once and the request scrolls behind them
+- **AND** the page behind the sheet does not become longer, and nothing of it shows between the sheet and the footer bar
+
 #### Scenario: Answer on the map
 - **WHEN** the reader selects a task on the map that is in Needs you, while its item there is closed
 - **THEN** its details show the same answer field and button beside the request, with the words typed for it on this surface, and no second button that opens the session

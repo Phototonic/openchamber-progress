@@ -396,6 +396,8 @@ html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
    Not only while its field has focus: a tap on any control takes the focus first, and the control would move away before the click. */
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}}
 [data-device-pointer="coarse"] .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}
+/* The page behind an open sheet ends at the sheet: no line of it shows between the sheet and the bar. */
+.ap-rail-footer:has(.ap-footer-sheet)::before{content:'';position:absolute;z-index:-1;inset-inline:0;bottom:calc(100% + 1px);height:18px;background:var(--oc-bg)}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}

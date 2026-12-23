@@ -61,6 +61,8 @@ export interface DependencyMapViewInput extends MapSnapshot {
   latest?: (id: string) => HTMLElement | null;
   /** The selected task's answer box while it waits for the person here, or null (reply-box.ts). */
   answer?: (id: string) => HTMLElement | null;
+  /** The task's answer box is open elsewhere on this surface: its details keep the room they have with it. */
+  answeredElsewhere?: (id: string) => boolean;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */

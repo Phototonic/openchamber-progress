@@ -784,6 +784,11 @@ async function verifyMapAnswers() {
   }
   // The board: beside the timeline or alone, and handed to the rail.
   await size('page', 1200, 900); await wait('page', count(3)); await click('page', '[data-testid="plan-row-plan-alpha"]', false, undefined, true); await openMap('page');
+  // Its open list moves the map down the page and takes no height from it.
+  const canvas = () => guest<{ top: number; height: number }>('page', `const r=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {top:r.top+w.scrollY,height:r.height}`), closed = await canvas();
+  const toggle = async (show: boolean) => { await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]').hidden===${!show}`); await painted(); await painted(); };
+  await toggle(true); const listOpen = await canvas(); await shot('map-under-open-list'); await toggle(false);
+  check('board-open-list-leaves-the-map-its-height', listOpen.height === closed.height && listOpen.top > closed.top + 60 && JSON.stringify(await canvas()) === JSON.stringify(closed), { closed, listOpen });
   await select('page', 'task-a'); await clearHost(); await click('page', FIELD); await type('JSON is fine too.');
   for (const [name, width, dark] of [['light', 1200, false], ['dark', 1200, true], ['wide', 1700, false]] as const) { await size('page', width, 900, { dark }); const at = await whole('page'); await shot(`map-answer-board-${name}`); check(`map-answer-whole-board-${name}`, at.whole, at); }
   await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
@@ -807,6 +812,23 @@ async function verifyMapAnswers() {
       i.scrollTop=i.scrollHeight;const e=t.getBoundingClientRect(),r=b();return{seen:e.bottom<=r.top+1||e.right<=r.left+1&&e.bottom<=i.getBoundingClientRect().bottom+1,end:e.bottom,box:r.top}`);
     check(`map-answer-long-${name}`, before.whole && read.seen, { before, read });
   }
+  // The same request in the rail's sheet: the box is at its lower edge at once, the request scrolls behind it, and the map's details keep
+  // their height underneath, so the page grows no scroll bar. Nothing of them shows between the sheet and the bar.
+  for (const [name, width, height, options] of [['600', 600, 811, {}], ['420-dark', 420, 811, { dark: true }], ['320-ru', 320, 740, { locale: 'ru' }]] as const) {
+    await size('panel', width, height, options); await sheet(false); await select('panel', 'task-a'); await painted();
+    const measured = () => guest<{ page: number; details: number; map: number }>('panel', `const h=s=>d.querySelector(s).getBoundingClientRect().height;return {page:d.scrollingElement.scrollHeight,details:h('[data-testid="map-inspector"]'),map:h('[data-testid="map-viewport"]')}`), before = await measured();
+    await sheet(); if (!await guest('panel', `return !!d.querySelector('${row('task-a')} ${FIELD}')`)) await click('panel', open('task-a'));
+    await wait('panel', `!!d.querySelector('${row('task-a')} ${FIELD}')`); await guest('panel', `d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop=0;return true`); await painted();
+    const after = await measured();
+    const seen = await guest<{ box: number[]; body: number[]; gap: boolean; end: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-sheet-body"]'),r=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=b.getBoundingClientRect(),f=d.querySelector('[data-testid="rail-footer"]').getBoundingClientRect();
+      const gap=[12,w.innerWidth/2,w.innerWidth-12].every(x=>d.elementFromPoint(x,f.top-3)?.dataset.testid==='rail-footer');
+      b.scrollTop=b.scrollHeight;const q=d.querySelector('${row('task-a')} [data-testid="needs-you-next"]').getBoundingClientRect(),e=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect();
+      const end=q.bottom<=e.top+1;b.scrollTop=0;return {box:[r.top,r.bottom],body:[s.top,s.bottom],gap,end}`);
+    await shot(`sheet-long-${name}`);
+    check(`sheet-long-request-${name}`, seen.box[0] >= seen.body[0] && seen.box[1] <= seen.body[1] && seen.gap && seen.end, seen);
+    check(`sheet-leaves-the-page-behind-${name}`, JSON.stringify(before) === JSON.stringify(after), { before, after });
+  }
+  await sheet(false);
   check('map-answer-reports-nothing', await evaluate(`qa.requests.every(q=>q.method==='GET')`));
 }
 

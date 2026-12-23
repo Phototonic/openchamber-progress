@@ -84,7 +84,7 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
         for (const [label, part] of [[c.reason, 'reason'], [c.next, 'nextAction']] as const) {
           const row = el('div'); row.append(el('dt', '', label), el('dd', '', blockerPart(selected.reportedBlocker, part, language))); facts.append(row);
         }
-        if (answer) { const ask = testid(el('div', 'ap-map-ask'), 'map-ask'); ask.append(facts, answer); inspector.append(ask); } else inspector.append(facts);
+        if (answer || v.answeredElsewhere?.(id)) { const ask = el('div', 'ap-map-ask'); ask.append(facts); if (answer) testid(ask, 'map-ask').append(answer); inspector.append(ask); } else inspector.append(facts);
       } else if (answer) inspector.append(answer);
       // Only proven session activity belongs in this summary. Full assignment and report provenance is in
       // Troubleshooting → Advanced details; a missing projection is never “unassigned”.
