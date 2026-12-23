@@ -1,12 +1,13 @@
 // Draws a plan's map: the state line, filters, task cards, arrows, the completion preview, the inspector and group
 // context, all from one consistent picture. With an interaction binding it draws on the shared canvas; without one it
 // stays the read-only, natively scrolled view, whose scroll position and pending focus it keeps.
+import type { InterfaceLanguage } from './i18n.ts';
 import { canAssumeCompletion } from './completion-preview.ts';
 import { appendCompletionResults } from './completion-view.ts';
 import { button, el, testid } from './components.ts';
 import { underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
 import { COPY, EN, mapCount, mapNumber, SHORT_TEXT } from './dependency-map-copy.ts';
-import { arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, KEY_ORDER, mapKey, mark, PAD, SVG, whoBadge, type ArrowCue } from './dependency-map-drawing.ts';
+import { MAP_MOTION_LIMITS, arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, KEY_ORDER, mapKey, mark, PAD, SVG, whoBadge, type ArrowCue } from './dependency-map-drawing.ts';
 import { planInspector } from './dependency-map-inspector.ts';
 import { readPlanMap, type DependencyMapViewInput, type MapMoment } from './dependency-map-reading.ts';
 import { recovers } from './focus-handoff.ts';
@@ -16,6 +17,9 @@ import { partRecovery } from './notices.ts';
 /** Only a current map is a recovery: while it updates, or once it is unavailable, there is nothing to announce. */
 const MAP_RECOVERY = { ...partRecovery, waiting: (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="map-state"][data-state="loading"]'),
   heading: (root: HTMLElement) => root.querySelector('[data-testid="map-region"][data-current="true"]') ? partRecovery.heading!(root) : null };
+
+/** A card's line has no room for a badge and how many tasks it waits for: the details say the number. */
+const besideBadge = (kind: string, short: string, badge: boolean, language: InterfaceLanguage) => badge && kind === 'waiting' ? SHORT_TEXT[language].waiting : short;
 
 /** One frame's plan drawing on its canvas. */
 export function createPlanPaint(canvas: MapCanvas) {
@@ -105,7 +109,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     // ── Picture facts (all from one consistent picture)
     const read = readPlanMap(v, p, layout);
     const {
-      plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible, whoOf, shownState,
+      plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible, whoOf, shownState, shownFacts,
       edges, shownEdges, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
       outcomes, newlyReady, remaining, previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents,
       hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
@@ -326,8 +330,9 @@ export function createPlanPaint(canvas: MapCanvas) {
         if (badge) { badge.title = who.text; card.dataset.who = ''; }
         const time = state.needs || i.status === 'blocked' ? null : v.time?.(id) ?? null;
         if (time) { time.classList.add('ap-map-card-time'); time.dataset.testid = `map-card-time-${id}`; }
-        const word = el('span', 'ap-map-card-word', state.short);
-        if (state.short !== state.word) word.title = state.word;
+        const word = el('span', 'ap-map-card-word', besideBadge(kind, state.short, !!badge, language));
+        if (badge) foot.dataset.who = '';
+        if (word.textContent !== state.word) word.title = state.word;
         // Someone else's turn reads first; otherwise who does it does.
         foot.append(...(state.needs || i.status === 'blocked' || !badge ? [time ?? word, badge] : [badge, time ?? word]).filter(part => part !== null));
         if (child) {
@@ -445,25 +450,44 @@ export function createPlanPaint(canvas: MapCanvas) {
       });
       const arrows = [...world.querySelectorAll<SVGPathElement>('.ap-map-edge')].map(node => ({ node, tone: node.dataset.tone!, arrow: node.dataset.arrow, skipped: 'skipped' in node.dataset, marker: node.getAttribute('marker-end')! }));
       const key = (kinds: Iterable<string>) => { const shown = new Set(kinds); toolbar?.querySelector('.ap-map-key')?.replaceWith(mapKey(KEY_ORDER.flatMap(kind => kind !== 'unknown' && shown.has(kind) ? [[kind, kind === 'blocked' && asking ? SHORT_TEXT[language].needsYou : SHORT_TEXT[language][kind]] as const] : []))); };
-      const blocked = tasks.filter(i => i.status === 'blocked'), asking = blocked.length > 0 && blocked.every(i => needsYou(i));
+      const blocked = tasks.filter(i => i.status === 'blocked'), askingNow = blocked.length > 0 && blocked.every(i => needsYou(i));
+      let asking = askingNow;
       const live = new Set(cards.map(card => card.live.mark));
       key(live);
-      let keyed = [...live].sort().join(), detailed = '';
+      let keyed = `${[...live].sort()} ${asking}`, detailed = '';
       /** The selected task and its direct links: what the details say about a time. */
       const near = selected ? [selected.id, ...edges.flatMap(([from, to]) => from === selected.id ? [to] : to === selected.id ? [from] : [])] : [];
+      /** One ring on each card that changed and one light along the arrows a finished task opens. A second change starts them again. */
+      const point = (changed: MapMoment['changed'], moment: MapMoment | null) => {
+        if (!moment || changed) for (const light of world!.querySelectorAll('.ap-map-light')) light.remove();
+        if (!moment) for (const { node } of cards) delete node.dataset.changed;
+        if (!changed || changed.ids.length > MAP_MOTION_LIMITS.flows) return;
+        const ids = new Set(changed.ids), done = new Set(changed.done);
+        for (const { node, item } of cards) if (ids.has(item.id)) node.dataset.changed = node.dataset.changed === '1' ? '2' : '1';
+        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
+        if (opened.length <= MAP_MOTION_LIMITS.flows) for (const { node } of opened) {
+          const light = document.createElementNS(SVG, 'path');
+          light.setAttribute('class', 'ap-map-light'); light.setAttribute('d', node.getAttribute('d')!); light.setAttribute('pathLength', '100');
+          light.addEventListener('animationend', () => light.remove());
+          node.parentNode!.append(light);
+        }
+      };
       patch = moment => {
         region.toggleAttribute('data-moment', !!moment);
         if (moment) canvas.revokeMotion();
         for (const { node, item, parts, live } of cards) {
-          const state = moment && shownState(item, moment), at = state ? `${state.kind} ${state.short}` : undefined;
+          const state = moment && shownState(item, moment), facts = moment && shownFacts(item.id, moment), at = state ? [state.kind, state.short, facts!.who?.name, facts!.time].join() : undefined;
           node.toggleAttribute('data-absent', !!moment && !moment.statusOf(item.id));
           if (node.dataset.at === at) continue;
           if (!state) { delete node.dataset.at; node.dataset.mark = live.mark; node.replaceChildren(...parts); node.setAttribute('aria-label', live.label); continue; }
           node.dataset.at = at; node.dataset.mark = state.kind;
           const foot = el('span', 'ap-map-card-status');
-          foot.append(el('span', 'ap-map-card-word', state.short));
+          // The same line as now: whose turn it is first, then who and how long.
+          const { who, time } = facts!, badge = who && whoBadge(who.name), says = el('span', time && state.kind !== 'blocked' ? 'ap-map-card-time' : 'ap-map-card-word', state.kind !== 'blocked' && time || besideBadge(state.kind, state.short, !!who, language));
+          if (badge) { badge.title = who.text; foot.dataset.who = ''; }
+          foot.append(...(state.kind === 'blocked' || !badge ? [says, badge] : [badge, says]).filter(part => part !== null));
           node.replaceChildren(mark(state.kind), parts[1]!, foot);
-          node.setAttribute('aria-label', [item.title, state.word, moment!.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
+          node.setAttribute('aria-label', [item.title, state.word, who?.text, moment!.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
         }
         for (const { node, tone, arrow, skipped, marker } of arrows) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
@@ -474,9 +498,11 @@ export function createPlanPaint(canvas: MapCanvas) {
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;
           node.setAttribute('marker-end', moment ? arrowHead(cue as ArrowCue, node.dataset.tone, !!node.dataset.path) : marker);
         }
-        const kinds = [...new Set(cards.filter(card => !card.node.hasAttribute('data-absent')).map(card => card.node.dataset.mark!))].sort(), now = kinds.join();
+        point(moment?.changed, moment);
+        asking = moment ? tasks.every(i => moment.statusOf(i.id) !== 'blocked' || shownState(i, moment).needs) : askingNow;
+        const kinds = [...new Set(cards.filter(card => !card.node.hasAttribute('data-absent')).map(card => card.node.dataset.mark!))].sort(), now = `${kinds} ${asking}`;
         if (now !== keyed) { keyed = now; key(kinds); }
-        const said = moment ? near.map(id => moment.statusOf(id) ?? '-').join() : '';
+        const said = moment ? near.map(id => `${moment.statusOf(id) ?? '-'} ${id === selected!.id ? JSON.stringify(moment.task?.(id) ?? null) : ''}`).join() : '';
         if (selected && said !== detailed) {
           detailed = said;
           // The details follow; a control in them that has focus keeps it.

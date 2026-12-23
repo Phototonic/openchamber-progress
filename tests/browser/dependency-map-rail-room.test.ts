@@ -37,14 +37,14 @@ test('at scroll 0 a rail canvas ends at or above the footer bar on a short frame
     assert.ok(f.top + height <= f.h - f.bar, `${f.name}: canvas bottom ${f.top + height} is below the bar top ${f.h - f.bar}`);
     assert.ok(height >= 96, `${f.name}: the canvas stays usable (${height})`);
   }
-  // Too short for both: the canvas keeps 280 px and the row under it is a scroll away.
-  assert.equal(size('rail', false, 640, { '--ap-map-top': 184, '--ap-map-below': 230, '--ap-rail-footer-height': 49 }), 280);
+  // Too short for both: the canvas keeps 180 px and the row under it is a scroll away.
+  assert.equal(size('rail', false, 640, { '--ap-map-top': 184, '--ap-map-below': 230, '--ap-rail-footer-height': 49 }), 180);
 });
 
 test('with the keyboard up the canvas ends above the raised bar, never below 96 px', () => {
   // The bar rides on the keyboard (sticky at the keyboard edge), so its top is h - keyboard - bar.
   for (const f of [
-    { name: '390x844 keyboard 300', coarse: false, h: 844, top: 184, bar: 49, kb: 300, is: 280 },
+    { name: '390x844 keyboard 300', coarse: false, h: 844, top: 184, bar: 49, kb: 300, is: 180 },
     { name: '390x844 touch keyboard 300', coarse: true, h: 844, top: 227, bar: 61, kb: 300, is: 256 },
     { name: '844x390 touch keyboard 200', coarse: true, h: 390, top: 227, bar: 61, kb: 200, is: 96 },
   ]) {
@@ -58,6 +58,10 @@ test('a touch canvas keeps page around it to scroll by, and is no taller than it
   assert.equal(Math.round(size('rail', true, 780, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 })), 437);
   assert.equal(size('rail', true, 1200, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 }), 480);
   assert.equal(size('rail', true, 1200, { '--ap-map-top': 228, '--ap-rail-footer-height': 61 }, 150), 246);
+  // The strip's play bar and handle are in view under the canvas; a frame too short for that keeps the map usable.
+  const bar = { '--ap-map-top': 228, '--ap-rail-footer-height': 61, '--ap-map-bar': 100 };
+  assert.equal(size('rail', true, 780, bar), 780 - 228 - 61 - 100);
+  assert.equal(size('rail', true, 560, bar), 200);
   assert.equal(size('board', true, 1200, { '--ap-map-top': 900 }), 480, 'the board scrolls, so what stands above does not bound it');
 });
 

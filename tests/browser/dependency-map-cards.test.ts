@@ -139,6 +139,28 @@ test('an earlier moment changes the cards in place and gives everything back', a
   await settled();
 });
 
+test('an earlier moment shows who and how long as its report proves it, and points once at what changed', async t => {
+  const m = planMap(t, ITEMS, { sessionAgent: id => id === 's1' ? { text: 'Assigned to writer', agent: 'writer' } : null });
+  const region = m.get('map-region'), before = drawn(region), foot = (id: string) => m.card(id).querySelector('.ap-map-card-status')!;
+  const at = (statuses: Record<string, ItemView['status']>, facts: Record<string, Partial<{ asks: boolean; session: string; ms: number }>>, changed?: MapMoment['changed']): MapMoment =>
+    ({ statusOf: id => statuses[id], label: 'Earlier', task: id => ({ asks: false, session: null, ms: null, ...facts[id] }), changed });
+  m.view.showMoment(at({ a: 'done', b: 'working', c: 'pending', d: 'blocked', e: 'pending' }, { a: { ms: 600_000 }, b: { session: 's1', ms: 0 }, e: { session: 's1' }, d: { session: 'unknown', asks: true } }, { ids: ['a', 'b'], done: ['a'] }));
+  assert.deepEqual(['a', 'b', 'd'].map(id => foot(id).textContent), ['10 min', 'W<1 min', 'Needs you'], 'an agent no one can name has no badge');
+  assert.equal(foot('e').textContent, 'WWaiting', 'beside a badge there is no room for how many');
+  assert.match(m.card('b').getAttribute('aria-label')!, /Assigned to writer/);
+  const rings = () => ['a', 'b', 'c', 'd'].map(id => m.card(id).dataset.changed ?? null), lights = () => region.querySelectorAll('.ap-map-light').length;
+  assert.deepEqual(rings(), ['1', '1', null, null]);
+  assert.equal(lights(), region.querySelectorAll('.ap-map-edge[data-from="a"]').length, 'along the arrows the finished task opens');
+  m.view.showMoment(at({ a: 'done', b: 'working', c: 'pending', d: 'blocked', e: 'pending' }, {}));
+  assert.ok(lights() > 0, 'a report that changed nothing does not cut the light short');
+  m.view.showMoment(at({ a: 'done', b: 'done', c: 'pending', d: 'blocked', e: 'pending' }, {}, { ids: ['b'], done: [] }));
+  assert.deepEqual([rings(), lights()], [['1', '2', null, null], 0], 'a second change starts the ring again');
+  assert.equal(foot('d').textContent, 'Blocked', 'not proven: the plain word');
+  m.view.showMoment(null);
+  assert.deepEqual(drawn(region), before);
+  await settled();
+});
+
 test('an outline is the canvas without its cards and arrows, and the next paint draws them all', async t => {
   const m = planMap(t), cards = () => m.root.querySelectorAll('.ap-map-card').length, arrows = () => m.root.querySelectorAll('path[data-from]').length;
   const whole = [cards(), arrows()], canvas = m.get('map-viewport').getAttribute('aria-label');

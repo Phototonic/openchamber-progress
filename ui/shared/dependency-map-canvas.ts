@@ -9,7 +9,7 @@ import { arrowMotionFallback, mapKey, mapTool, PAD } from './dependency-map-draw
 import { MAP_TOUCH, MAP_ZOOM, mapFade, type MapExtent, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import { createMapSpeech, restoreCardSpeech, type MapSpeechSource } from './dependency-map-speech.ts';
-import { MAP_UNDER, MAP_WIDE } from './dependency-map-style.ts';
+import { MAP_WIDE } from './dependency-map-style.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
 export interface MapInteractionBinding {
@@ -28,23 +28,23 @@ export const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 
 };
 /** Controls on the canvas: a press on one is never a background press. */
 const MAP_CONTROL = 'button,a,select,input,textarea,summary';
-/** What a narrow frame keeps free under the canvas for the selected card's details: a fifth of a tall frame, never less than this. */
+/** What a narrow frame keeps free under the canvas for the selected card's details: a fifth of a tall frame, and this unless it is short. */
 const MAP_UNDER_NARROW = 190;
 /** At most this much of what follows the map on the page is shown with it; the rest is a scroll away. */
 const MAP_TRAILING = 72;
 /**
  * The height left for the canvas (CSS length): the frame, less what stands above it (`--ap-map-top`), what the reader should
  * see under it (`--ap-map-below`), the rail's footer bar and the keyboard. The first two are measured after each paint, so
- * the canvas fills the page without a page scroll. A short frame keeps a usable canvas and scrolls instead, but one that ends
+ * the canvas fills the page without a page scroll. A very short frame keeps a usable canvas and scrolls instead, but one that ends
  * above the footer bar, and never one that leaves no page around it to scroll by. A coarse pointer keeps about half the
- * frame: the page's scroll handles.
+ * frame, the page's scroll handles, and leaves the strip's play bar (`--ap-map-bar`) in view under the canvas.
  */
 export function mapRoomHeight(frame: 'board' | 'rail', coarse: boolean): string {
   const taken = frame === 'rail' ? ' - var(--ap-rail-footer-height, 0px) - var(--ap-keyboard-height, 0px)' : '';
   const clear = frame === 'rail' ? `100dvh - var(--ap-map-top, 30dvh)${taken}` : '100dvh - 88px';
-  return coarse ? `max(96px, min(56dvh, 480px, ${clear}))`
+  return coarse ? `max(96px, min(200px, ${clear}), min(56dvh, 480px, ${clear} - var(--ap-map-bar, 0px)))`
     // The bar's place is kept while there is none: a task that starts or blocks brings it, and that must not move the plan.
-    : `max(96px, min(280px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 49px)')})`;
+    : `max(96px, min(180px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 49px)')})`;
 }
 /**
  * The canvas's own height. With a mouse it is all the room, whatever the plan's size, so the row under it never moves. A
@@ -123,10 +123,10 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   let pendingFocus: { id: string | null; generation: number; reveal?: boolean } | null = null;
   let painted = { key: '', viewport: null as HTMLElement | null };
   // What stands above and below the canvas, kept across root replacement so a repaint starts at the right height.
-  let around: { top: number; below: number } | null = null, underNarrow = 0, underStrip = 0;
+  let around: { top: number; below: number; bar: number } | null = null, underNarrow = 0, underStrip = 0, bar = 0;
   const useAround = (node: HTMLElement) => {
     if (!around) return;
-    node.style.setProperty('--ap-map-top', `${around.top}px`); node.style.setProperty('--ap-map-below', `${around.below}px`);
+    node.style.setProperty('--ap-map-top', `${around.top}px`); node.style.setProperty('--ap-map-below', `${around.below}px`); node.style.setProperty('--ap-map-bar', `${around.bar}px`);
   };
   /** Measures both. The row under the canvas counts as it is without a selection, so selecting never resizes the canvas. */
   function measureAround(node: HTMLElement) {
@@ -139,7 +139,10 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       const wide = region.clientWidth >= MAP_WIDE, strip = !!under.querySelector(':scope>.ap-map-strip');
       if (!('details' in under.dataset)) { if (!wide) underNarrow = row; else if (strip) underStrip = row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
-      kept = wide ? strip ? underStrip || row : MAP_UNDER : Math.max(MAP_UNDER_NARROW, Math.round(innerHeight * .22), underNarrow);
+      kept = wide ? strip ? underStrip || row : row : strip ? underNarrow || Math.round(innerHeight * .19) : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), underNarrow);
+      // The strip down to its handle: its lanes begin there.
+      const lanes = under.querySelector('.ap-strip-lanes');
+      if (lanes) { if (lanes.getClientRects().length) bar = Math.round(lanes.getBoundingClientRect().top - box.bottom + 6); } else if (strip) bar ||= 96; else bar = 0;
     }
     let end = box.bottom, pad = 0;
     for (let at: HTMLElement = node; at !== surface && at.parentElement; at = at.parentElement) {
@@ -154,7 +157,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const gap = under ? under.getBoundingClientRect().top - box.bottom : 0;
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
     const top = Math.round(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0)), below = Math.round(gap + kept + Math.min(MAP_TRAILING, after));
-    if (around?.top !== top || around.below !== below) around = { top, below };
+    if (around?.top !== top || around.below !== below || around.bar !== bar) around = { top, below, bar };
     useAround(node);
   }
   /** The painted canvas and the height left for it, or null while it is not on screen. */

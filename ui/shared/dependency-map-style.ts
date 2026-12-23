@@ -1,11 +1,11 @@
 // Map-only guest CSS, injected by dependency-map-view.ts once per document. Kept out of the shared
 // stylesheet so Work Status, which never mounts the map, ships no map code.
 // Colours come only from host tokens; the shared stylesheet's reduced-motion and hidden-frame rules
-// (!important, style.ts) still stop the one map animation, so it never sets !important itself.
+// (!important, style.ts) still stop every map animation, so it never sets !important itself.
 /** Container width from which the details sit beside the strip, and selecting never moves anything. */
 export const MAP_WIDE = 760;
-/** Height of the row under a wide canvas. */
-export const MAP_UNDER = 226;
+/** Height of the row under the canvas: fixed in a wide frame, the most in a narrow one. A short frame gives the map its share. */
+const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)';
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). A card's and an arrow's colours, borders and strength cross over
    when its state or the selection changes, so a plan played back over time reads calmly; panning, zooming, layout and
@@ -48,11 +48,16 @@ export const MAP_CSS = `
    selecting never moves anything. In a narrow frame the details take the strip's place. */
 .ap-map-under{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
 .ap-map-strip{min-width:0;box-sizing:border-box}
-@container ap-map (max-width:${MAP_WIDE-1}px){.ap-map-under[data-details]>.ap-map-strip{display:none}}
+@container ap-map (max-width:${MAP_WIDE-1}px){
+  .ap-map-under[data-details]>.ap-map-strip{display:none}
+  /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
+  .ap-map:not([data-pointer="coarse"]) .ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
+  .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
+}
 @container ap-map (min-width:${MAP_WIDE}px){
-  .ap-map-under{height:${MAP_UNDER}px}
+  .ap-map-under{height:${MAP_UNDER}}
   .ap-map-under[data-details]:has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
-  .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:${MAP_UNDER}px;max-height:none;overflow:auto}
+  .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:${MAP_UNDER};max-height:none;overflow:auto}
 }
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
@@ -214,6 +219,14 @@ export const MAP_CSS = `
 /* At an earlier time nothing moves: the arrow into the work of that time is a whole blue line. */
 .ap-map[data-moment] .ap-map-bead{display:none}
 .ap-map-edge[data-absent]{opacity:.22}
+/* While a replay plays, each change is pointed at once: a ring that opens and fades on the card, and a light along the arrows
+   a finished task opens. Two names for one ring, so that a card that changes twice in a row starts again. */
+.ap-map-card[data-changed="1"]{animation:ap-map-ring .6s ease-out}
+.ap-map-card[data-changed="2"]{animation:ap-map-ring-again .6s ease-out}
+@keyframes ap-map-ring{from{outline:2px solid var(--ap-map-tone);outline-offset:0}to{outline:2px solid transparent;outline-offset:9px}}
+@keyframes ap-map-ring-again{from{outline:2px solid var(--ap-map-tone);outline-offset:0}to{outline:2px solid transparent;outline-offset:9px}}
+.ap-map-light{fill:none;stroke:var(--oc-success);stroke-width:4;stroke-linecap:round;stroke-dasharray:18 200;stroke-dashoffset:18;opacity:0;animation:ap-map-light .7s ease-in-out;pointer-events:none}
+@keyframes ap-map-light{0%{stroke-dashoffset:18;opacity:0}15%,80%{opacity:.9}100%{stroke-dashoffset:-100;opacity:0}}
 .ap-map[data-moment] .ap-map-edge[data-arrow="working"]:not([data-path]){stroke:var(--oc-info)}
 .ap-map[data-moment] .ap-map-edge[data-arrow="working"][data-path]{stroke:var(--oc-primary)}
 /* Motion, only under the region's [data-motion="on"] (permission + cost bounds, dependency-map-canvas.ts applyMotion) and on
@@ -232,6 +245,9 @@ export const MAP_CSS = `
 :is(.ap-map-card,.ap-map-card-status)[data-mark="blocked"] .ap-map-card-word{color:var(--oc-warning-text,var(--oc-warning));font-weight:600}
 .ap-map-card-time.ap-map-card-time{flex:none;font-size:inherit;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-variant-numeric:tabular-nums;white-space:nowrap}
 .ap-map-card[data-mark="blocked"] .ap-map-card-status>.ap-map-who-badge{margin-left:auto}
+/* A mark, a badge and a word on one line: tight enough that "Needs you" is never cut. */
+.ap-map-card .ap-map-card-status[data-who]{gap:4px;margin-inline:-3px;letter-spacing:-.015em}
+.ap-map[data-compact] .ap-map-card .ap-map-card-status[data-who]{gap:3px;margin-inline:-2px -4px;letter-spacing:-.025em}
 .ap-map-card[data-wraps] .ap-map-card-word{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:2lh;line-height:15px;white-space:normal;overflow-wrap:anywhere}
 .ap-map-card-child{min-width:0;margin-left:auto;padding:0 7px;border-radius:999px;background:color-mix(in srgb,var(--oc-fg) 9%,transparent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:17px;font-variant-numeric:tabular-nums}
 .ap-map-card-prerequisite{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-size:11px;line-height:15px}

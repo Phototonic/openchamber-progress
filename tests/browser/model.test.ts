@@ -586,14 +586,17 @@ test('the edge fade never restyles the cards: its widths are registered as not i
 test('map motion CSS: the arrow dashes and the working ring, gated, on the shared period, never overriding the global stops', () => {
   const css = MAP_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = css.split('}').map((r) => r.trim());
-  const animated = rules.filter((x) => /(^|[;{])animation(-name)?:(?!none)/.test(x));
+  const moving = rules.filter((x) => /(^|[;{])animation(-name)?:(?!none)/.test(x)), animated = moving.filter((x) => /infinite/.test(x)), once = moving.filter((x) => !/infinite/.test(x));
   // Two animated rules, both under the region's own reported-work gate: the separate layer of working arrows and the mark of a card in progress.
   assert.equal(animated.length, 2, animated.join(' | '));
   assert.match(animated[0], /^\[data-motion="on"\] \.ap-map-flows \.ap-map-bead\{animation:ap-map-flow 2\.4s linear infinite$/);
   assert.match(animated[1], /^\[data-motion="on"\] \.ap-map-card>\.ap-map-mark\[data-mark="working"\] circle:first-child\{animation:ap-map-turn 2\.4s linear infinite$/);
   // One moves only the dash offset, by whole dash lengths; the other makes whole turns. Both loops are seamless.
-  const frames = css.match(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})+\}/g) ?? [];
+  const all = css.match(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})+\}/g) ?? [], frames = all.filter((x) => /-(flow|turn)\{/.test(x));
   assert.equal(frames.length, 2);
+  // What a replay points at runs once and briefly, and changes only what is drawn around or over the plan: no card moves or resizes.
+  assert.deepEqual(once.map((x) => /animation:(ap-map-[a-z-]+) (\.\d)s [a-z-]+$|animation:(ap-map-[a-z-]+) (\.\d)s [a-z-]+;/.exec(x)?.filter(Boolean).slice(1)), [['ap-map-ring', '.6'], ['ap-map-ring-again', '.6'], ['ap-map-light', '.7']]);
+  for (const x of all.filter((x) => !frames.includes(x))) for (const [, prop] of x.matchAll(/[{;]([a-z-]+):/g)) assert.match(prop, /^(outline|outline-offset|stroke-dashoffset|opacity)$/, x);
   assert.match(frames[0], /^@keyframes ap-map-flow\{/);
   for (const [, prop] of frames[0].matchAll(/[{;]([a-z-]+):/g)) assert.equal(prop, 'stroke-dashoffset', frames[0]);
   const dash = /\.ap-map-bead\{[^}]*stroke-dasharray:(\d+) (\d+)/.exec(css), length = Number(dash?.[1]) + Number(dash?.[2]), travel = Number(/to\{stroke-dashoffset:-(\d+)\}/.exec(frames[0])?.[1]);

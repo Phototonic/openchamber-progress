@@ -101,18 +101,20 @@ export const RETRY_MS = 8000;
 export const RECENT_SCOPES = 8;
 /** Cadence of the one in-place label ticker (ages and whole-minute elapsed times). */
 const LABEL_TICK_MS = 30_000;
+/** An animation that runs once, like the ring on a card that changed, begins when it begins. */
+const repeats = (a: Animation) => a.effect?.getTiming().iterations === Infinity;
 // A repaint replaces the root, which would restart each reported-progress animation. Starting them
 // at the document timeline's origin keeps one shared phase (they share one period, style.ts), so a
 // repaint or a return from hidden shows no jump. Views without motion skip the style read.
 function alignMotion(root: Element | null) {
   if (!root?.querySelector('[data-motion="on"]')) return;
-  for (const a of root.getAnimations({ subtree: true })) a.startTime = 0;
+  for (const a of root.getAnimations({ subtree: true })) if (repeats(a)) a.startTime = 0;
 }
 // The browser also restarts animations without a repaint, e.g. when the host shows a hidden frame
 // again; those join the shared phase as they start.
 document.addEventListener('animationstart', (event) => {
   if (!event.animationName.startsWith('ap-') || !(event.target instanceof Element)) return;
-  for (const a of event.target.getAnimations({ subtree: true })) if (a.startTime !== 0) a.startTime = 0;
+  for (const a of event.target.getAnimations({ subtree: true })) if (a.startTime !== 0 && repeats(a)) a.startTime = 0;
 });
 
 /** Setting `lang` restyles the whole document, even to the value it has, so an ordinary paint leaves it alone. */

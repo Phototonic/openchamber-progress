@@ -10,6 +10,7 @@ import { COPY, INCOMPLETE_PREREQUISITES, MARK_TEXT, mapNumber, PREVIEW_COPY, SHO
 import { markOf } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { MapPicture, MapSnapshot } from './dependency-map.ts';
+import { elapsedText } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { EMPTY_LIVE, sessionLabel, type SessionLabel } from './live.ts';
 import { itemNeedsYou, statusMatch, type ItemView, type StatusFilter } from './model.ts';
@@ -22,6 +23,10 @@ export interface MapMoment {
   statusOf(id: string): ItemView['status'] | undefined;
   /** The time, in the reader's language. */
   label: string;
+  /** What else the reports prove about a task then; what is absent or null is left out of its card. */
+  task?(id: string): { asks: boolean; session: string | null; ms: number | null };
+  /** While a replay plays: the tasks that change with this moment, marked once, and those of them that were finished. */
+  changed?: { ids: readonly string[]; done: readonly string[] };
 }
 
 export interface DependencyMapViewInput extends MapSnapshot {
@@ -33,6 +38,8 @@ export interface DependencyMapViewInput extends MapSnapshot {
   moment?: MapMoment | null;
   reading?: ReadingView;
   assignmentLine?: (id: string) => Pick<AssignmentLine, 'text' | 'agent'> | null;
+  /** The agent of a session a task was assigned to at an earlier time. */
+  sessionAgent?: (session: string) => Pick<AssignmentLine, 'text' | 'agent'> | null;
   /** How long a working task has been reported in progress, or a done one took, where the store can prove it. */
   time?: (id: string) => HTMLElement | null;
   /** The selected task's proven running session: its latest tool call, or null. Only the details show it, never a card. */
@@ -92,7 +99,8 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
   const byId = new Map(items.map(i => [i.id, i]));
   const tasks = items.filter(i => i.kind === 'task'), groups = items.filter(i => i.kind === 'group');
   const bound = p.detail.snapshot?.identity.binding;
-  const needsYou = (item: ItemView) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item);
+  const own = v.current && !!bound?.verified && bound.sourceId === plan.sourceId;
+  const needsYou = (item: ItemView) => plan.lifecycle === 'active' && own && itemNeedsYou(plan, item);
   const stateWord = (item: ItemView, kind: Mark) => needsYou(item) ? c.needsYou : marks[kind];
   const facts = v.facts?.tasks;
   const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
@@ -190,10 +198,16 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
       return { kind, word, needs: !!needsYou(item), short: needsYou(item) ? SHORT_TEXT[language].needsYou : kind === 'waiting' || kind === 'waiting-skipped' ? wait(waitsFor(item.id, id => byId.get(id)?.status)) ?? SHORT_TEXT[language].waiting : SHORT_TEXT[language][kind] };
     }
     const status = moment.statusOf(item.id);
+    if (status === 'blocked' && own && moment.task?.(item.id).asks) return { kind: status, word: c.needsYou, needs: true, short: SHORT_TEXT[language].needsYou };
     if (status !== 'pending') return { kind: status ?? 'pending' as Mark, word: status ? marks[status] : '', needs: false, short: status ? SHORT_TEXT[language][status] : '' };
     const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && !ancestors(item.id).some(group => group.dependencies?.length);
     const left = proven ? waitsFor(item.id, id => moment.statusOf(id)) : null, kind: Mark = left === null ? 'pending' : left ? 'waiting' : 'ready';
     return { kind, word: marks[kind], needs: false, short: (kind === 'waiting' ? wait(left) : null) ?? SHORT_TEXT[language][kind] };
+  };
+  /** Who a task was assigned to and its time at an earlier moment, where the reports prove them. */
+  const shownFacts = (id: string, moment: MapMoment) => {
+    const past = moment.statusOf(id) ? moment.task?.(id) : null, named = past?.session && v.current ? v.sessionAgent?.(past.session) ?? null : null;
+    return { who: named && { name: named.agent, text: named.text }, time: past && past.ms !== null ? elapsedText(past.ms, language) : null };
   };
   // Upstream/downstream emphasis: fresh on-demand closure walks for the selection only.
   const upstreamSet = !assumed && selected && layout ? v.facts?.upstream(selected.id) ?? null : null;
@@ -206,7 +220,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     outCount, hiddenRelCount, relations, reading, previewAvailable, assumed, outcomes, newlyReady, remaining,
     previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents, hasExternal, unknownLabel,
     incompleteLabel, externalKey, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
-    whoOf, shownState, selected, upstreamSet, downstreamSet, related, highlight,
+    whoOf, shownState, shownFacts, selected, upstreamSet, downstreamSet, related, highlight,
   };
 }
 export type PlanMapReading = ReturnType<typeof readPlanMap>;

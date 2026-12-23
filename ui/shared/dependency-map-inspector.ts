@@ -12,7 +12,7 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
   const {
     v, layout, language, c, marks, plan, byId, tasks, facts, childProgress, guidance, ancestors, inGroup,
     match, visible, edges, previewAvailable, assumed, previewCopy, setAssumed, externalPrereqs, externalDependents,
-    unknownLabel, externalKey, unlocking, externalUnlocking, titleOf, attributionOf, whoOf, shownState, selected,
+    unknownLabel, externalKey, unlocking, externalUnlocking, titleOf, attributionOf, whoOf, shownState, shownFacts, selected,
   } = read;
   const { uid, binding } = canvas, b = v.interaction ?? null, st = b?.state() ?? null;
   // Literal text only; relationships are explicit records, never inferred.
@@ -68,6 +68,11 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
       }
       if (time) { time.dataset.testid = 'map-detail-time'; line.append(time); }
       if (child) line.append(testid(el('span', '', `${child.label}: ${child.value}`), `map-child-fact-${id}`));
+    }
+    if (moment) {
+      const past = shownFacts(id, moment);
+      if (past.who) { const name = el('span', 'ap-map-inspector-who'); name.append(whoBadge(past.who.name), past.who.text); line.append(name); }
+      if (past.time) line.append(el('span', '', past.time));
     }
     if (!visible.has(id)) line.append(el('span', 'ap-map-tag', c.hidden));
     inspector.append(line);

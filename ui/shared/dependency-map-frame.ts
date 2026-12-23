@@ -2,7 +2,7 @@
 // controller and the view, and measures the attached canvas.
 import type { RunRequest } from '../../shared/subagent-runs.ts';
 import type { ViewContext } from './view-context.ts';
-import { assignmentStates } from './assignment-state.ts';
+import { assignmentStates, sessionAgents } from './assignment-state.ts';
 import type { Census } from './census.ts';
 import { el, elapsedLabel, recordedLabel, testid } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
@@ -252,10 +252,12 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       // The tasks with a time the store can prove, found once for all cards.
       const timed = snapshot.current ? snapshot.picture?.detail.detail : null;
       const known = timed && new Map(timed.items.filter(i => i.status === 'working' ? !!timed.timing?.[i.id] : i.status === 'done' && timed.reportedDurations?.doneMs.has(i.id)).map(i => [i.id, i]));
+      const agents = snapshot.current && snapshot.picture ? sessionAgents(input.plan, snapshot.picture.detail.detail, vc.env) : null;
       host.dataset.canvasWidth = String(measured.width);
       view.render(host, {
         reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
         assignmentLine: id => assignmentLines?.get(id) ?? null,
+        sessionAgent: session => agents?.get(session) ?? null,
         // Only a time the store can prove: no "unknown" on a card.
         time: id => {
           const ready = snapshot.current ? snapshot.picture?.detail : null, item = known?.get(id);
