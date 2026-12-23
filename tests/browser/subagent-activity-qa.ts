@@ -605,9 +605,19 @@ try {
   await settle(1200);
   check('steady Work Status: no further height requests', (await evaluate<number>(`qa.resizes.length`)) === quiet);
   const fits = `(()=>{const f=frame('status'),m=f.contentDocument.querySelector('main');return !!m&&f.clientHeight===Math.ceil(m.getBoundingClientRect().height)})()`;
+  // A card painted while its section is closed has no size to report: it does so when the section opens, without another paint.
+  for (const recording of [false, true]) {
+    await show('panel'); await evaluate(`qa.resizes=[];qa.capture=${recording};qa.bump();true`);
+    await wait('status', `!d.querySelector('[data-testid="capture-off"]')===${recording}`, 'painted without a size');
+    const asked = await evaluate<unknown[]>(`qa.resizes`);
+    await show('status', 280); await settle(700);
+    check(`Work Status painted while closed: the frame fits when it opens (${recording ? 'shorter' : 'taller'})`, asked.length === 0 && await evaluate<boolean>(fits), { asked, height: await evaluate(`frame('status').clientHeight`) });
+  }
   await evaluate(`qa.context('A');true`);
   await wait('status', `d.querySelector('[data-testid="plan-plan-alpha"]')&&!d.querySelector('[data-testid="status-stale-time"]')`, 'fresh status before recording change');
-  await evaluate(`(async()=>{let n=-1;for(let i=0;i<40;i++){if(qa.resizes.length===n)return true;n=qa.resizes.length;await new Promise(r=>setTimeout(r,250))}return false})()`);
+  // Steady means: no request for a while, and the frame has the height of the card as it is now, not of a line that has just gone.
+  await evaluate(`(async()=>{let n=-1;for(let i=0;i<40;i++){if(qa.resizes.length===n&&${fits})return true;n=qa.resizes.length;await new Promise(r=>setTimeout(r,250))}return false})()`);
+  const cardBefore = await guest<string>('status', `return d.querySelector('main').innerText`);
   const beforeResize = await evaluate<number>(`frame('status').clientHeight`);
   // Recording-off changes the real five-line card. Its qualification and activity
   // counts can change wrapping in either direction; recovery must fit the new size,
@@ -621,7 +631,7 @@ try {
   await guest('status', `return new Promise(resolve=>{let frames=48;const tick=()=>--frames? w.requestAnimationFrame(tick):resolve(true);w.requestAnimationFrame(tick)})`);
   const resizes = await evaluate<{ h: number; dropped: boolean }[]>(`qa.resizes`);
   const dropped = resizes.find((x) => x.dropped);
-  check('dropped Work Status height: changed size recovers with bounded requests', recovered && !!dropped && dropped.h !== beforeResize && resizes.some(x => x.h === dropped.h && !x.dropped) && resizes.length <= 4, { beforeResize, recovered, resizes: resizes.map((x) => `${x.h}${x.dropped ? '(dropped)' : ''}`) });
+  check('dropped Work Status height: changed size recovers with bounded requests', recovered && !!dropped && dropped.h !== beforeResize && resizes.some(x => x.h === dropped.h && !x.dropped) && resizes.length <= 4, { beforeResize, cardBefore, recovered, resizes: resizes.map((x) => `${x.h}${x.dropped ? '(dropped)' : ''}`) });
   await evaluate(`qa.capture=true;qa.bump();true`);
   await wait('status', `!d.querySelector('[data-testid="capture-off"]')`, 'recording restored');
   await evaluate(`qa.context('A');true`);
