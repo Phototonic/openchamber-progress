@@ -109,6 +109,10 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 
 For a change, Map SHALL draw one card per artifact with an arrow from each prerequisite, and one card for each group of tasks with its ticks. Arrows to a group SHALL come only from the artifacts the schema requires before the tasks; no order between groups SHALL be drawn or stated. An artifact that is not written SHALL look unwritten. Each card SHALL state its status in words. While no card is selected, the space under the map SHALL show the change's documents as pages that open Document, and what comes next: the first group with unchecked tasks once tasks can be worked on, otherwise the artifact that can be written now and what writing it unlocks. Card text SHALL fit its card at rail and phone widths, with the full text in the accessible name.
 
+#### Scenario: An archived change
+- **WHEN** Map shows an archived change that has no file for one of its artifacts
+- **THEN** that artifact's card says Not written, and neither the card nor the space under the map says that it can be written or waits
+
 #### Scenario: Proposal only
 - **WHEN** a default-schema change holds only a proposal
 - **THEN** Map shows proposal as written, specs and design as able to be written now, and tasks as waiting

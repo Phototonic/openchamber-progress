@@ -72,6 +72,10 @@ With a fine pointer the canvas SHALL take the height left in the frame after the
 - **WHEN** a plan opens on a rail about 1040 by 1290 CSS pixels with a fine pointer
 - **THEN** the canvas and the row under it fill the frame to its footer without a page scroll and without an empty page below
 
+#### Scenario: A task chosen in a narrow frame
+- **WHEN** a task is selected with a fine pointer in a map frame under 760 CSS pixels wide that has a timeline strip under it
+- **THEN** its details take the strip's place directly under the canvas, in view and without a page scroll, and the strip returns when they close
+
 #### Scenario: Short frame
 - **WHEN** less than 180 CSS pixels would be left
 - **THEN** the canvas keeps 180 CSS pixels and the page scrolls, except where the rail's footer bar limits it
