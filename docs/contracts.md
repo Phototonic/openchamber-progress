@@ -1407,8 +1407,12 @@ turn the refusal into a version-check failure or a coverage gap.
   `~`; for the archived list `a:` plus base64url of the last entry name. The
   command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
-  file listing shown because the root's files were refused continues in the
-  command's form, and the next page makes the check again. A
+  file listing shown because the root's files were refused, or because the command
+  failed, continues in the command's form, and the next page makes the check and
+  tries the command again. So every change stays reachable while the command keeps
+  failing, each page says so by its reason, and the command takes over once it
+  works. A page whose command fails or becomes unusable starts where that page was
+  to start, never at the first change. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
