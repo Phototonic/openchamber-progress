@@ -3,6 +3,8 @@ import { itemTree, participantIndex, taskMatch, type ItemNode, type ItemView, ty
 import { readiness, type Readiness } from './readiness.ts';
 
 export type ProgressSection = 'now' | 'needs-you' | 'up-next' | 'done' | 'skipped';
+/** A plan of up to this many tasks fits a screen whole, so nothing of it starts folded. */
+export const SMALL_PLAN = 20;
 export interface ProgressRow {
   item: ItemView;
   state: ProgressState | null;
@@ -69,9 +71,10 @@ export function progressProjection(plan: PlanView, detail: PlanDetail | null, re
   const tree = itemTree(detail.items);
   hidden = [...rows.values()].filter(r => r.item.kind === 'task' && r.visibility === 'hidden').length;
   const context = [...rows.values()].filter(r => r.item.kind === 'task' && r.visibility === 'context').length;
+  const small = detail.items.filter(i => i.kind === 'task').length <= SMALL_PLAN;
   const groups: ProgressGroup[] = (['now', 'needs-you', 'up-next', 'done', 'skipped'] as const).map(id => ({
     id, rows: [...rows.values()].filter(r => r.section === id),
-    folded: id === 'done' ? !reading.doneOpen && stateFilter !== 'done' : id === 'skipped' ? !reading.skippedOpen && stateFilter !== 'skipped' : false,
+    folded: id === 'done' ? !(reading.doneOpen ?? small) && stateFilter !== 'done' : id === 'skipped' ? !(reading.skippedOpen ?? small) && stateFilter !== 'skipped' : false,
   }));
   const order: ItemView[] = [];
   const visit = (node: ItemNode) => { order.push(node.item); node.children.forEach(visit); };

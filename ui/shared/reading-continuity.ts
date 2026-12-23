@@ -146,7 +146,7 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
         sameReading = reading !== null && reading.key === (target?.key ?? null);
         if (sameReading) return false;
         if (reading || target) retireReadingUi();
-        reading = target ? { key: target.key, plan: target.plan, state: { status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, state: null, order: 'attention', doneOpen: false, skippedOpen: false }, open: new Map(), anchor: null, parked: null, parkedControl: null, then: [] } : null;
+        reading = target ? { key: target.key, plan: target.plan, state: { status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, state: null, order: 'attention' }, open: new Map(), anchor: null, parked: null, parkedControl: null, then: [] } : null;
         return true;
       },
       /** `positionId`: what the page offsets belong to within a reading; another capture or archive state starts at the top. */
@@ -166,7 +166,8 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
         list = article?.querySelector<HTMLElement>('ul.ap-items') ?? null;
         complete = !!article?.querySelector(COMPLETE_TASKS);
         nextMode = painted.dataset.readingMode ?? painted.querySelector<HTMLElement>('[data-reading-mode]')?.dataset.readingMode;
-        for (const d of painted.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) {
+        // Twice: opening a task's row builds the disclosure inside it.
+        for (let pass = 0; pass < 2; pass++) for (const d of painted.querySelectorAll<HTMLDetailsElement>('details[data-testid]')) {
           const was = d.closest(READING) ? reading?.open.get(d.dataset.testid!) : open.get(d.dataset.testid!);
           if (was !== undefined && was !== d.open) {
             if (translating && d.classList.contains('ap-doc')) d.dataset.languageRestore = 'true';
@@ -178,7 +179,7 @@ export function createReadingContinuity(deps: ReadingContinuityDeps) {
           const present = new Set([...article!.querySelectorAll<HTMLElement>('details[data-testid]')].map((d) => d.dataset.testid!));
           for (const id of reading.open.keys()) if (!present.has(id)) reading.open.delete(id);
           // Done and Skipped folds use reading state, not the ID-keyed disclosure cache.
-          if (!list) reading.state = { ...reading.state, doneOpen: false, skippedOpen: false };
+          if (!list) reading.state = { ...reading.state, doneOpen: undefined, skippedOpen: undefined };
         }
         for (const n of painted.querySelectorAll<HTMLInputElement>('input[data-keep]')) {
           const v = values.get(n.dataset.keep!);

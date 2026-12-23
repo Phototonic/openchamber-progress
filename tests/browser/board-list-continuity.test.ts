@@ -154,7 +154,7 @@ test('recent-first reorder retains the selected board option, updates decoration
   assert.equal(listbox.getAttribute('aria-activedescendant'), option.id);
   assert.equal(name(option!), priorName);
   assert.equal(option.dataset.revision, '2');
-  assert.equal(option.querySelector('.ap-mini-bar [data-k="working"]')?.style.width, '40%', 'two of five tasks in progress');
+  assert.deepEqual(option.querySelector('.ap-mini-bar')?.children.map(n => n.dataset.k), ['done', 'working', 'working', 'pending', 'pending'], 'a block per task, two of five in progress');
   assert.equal(mounted, 1, 'refresh does not mount a competing selected option even temporarily');
   assert.deepEqual(moves, [otherOption], 'reordering only moves the other option, not the selected row');
 

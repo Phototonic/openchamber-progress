@@ -12,7 +12,7 @@ import { loadUi } from './ui-modules.ts';
 const plan = { ...parsePlansPage(JSON.stringify(plansPage([P1]))).data[0], revision: 2 };
 const settle = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
-/** History of one plan whose every change repaints at once, also while hidden: harsher than the frame, which skips hidden background paints. */
+/** The timeline of one plan whose every change repaints at once, also while hidden: harsher than the frame, which skips hidden background paints. */
 function frame() {
   const ui = loadUi('ui/shared/timeline-reading.ts'), { page } = ui, view = ui.exports as typeof timeline;
   const binding = { sourceId: plan.sourceId, verified: true };
@@ -20,7 +20,6 @@ function frame() {
   const f = {
     page, asked: [] as Record<string, string>[], hold: null as Promise<void> | null,
     get paints() { return paints; }, get state() { return state.timeline!; },
-    block: () => page.document.querySelector('[data-testid="history-timeline-view"]') as FakeElement | null,
     /** Another view of the plan is on screen. */
     leave() { shown = false; f.paint(); }, back() { shown = true; f.paint(); },
     paint() {
@@ -28,7 +27,7 @@ function frame() {
       page.body.replaceChildren();
       if (!shown) return;
       const reading = { ...state, current: () => state, remember: (p: object) => { state = { ...state, ...p }; }, set: (p: object) => { state = { ...state, ...p }; f.paint(); } };
-      const got = view.historyTimeline(viewContext({
+      const got = view.planTimeline(viewContext({
         reading, read: { storeId: 'store', binding }, health: { planTimeline: 1 }, invalidate: () => f.paint(),
         service: (current: () => boolean) => ({ serviceRequest: async (request: { query: Record<string, string> }) => {
           if (!current()) throw Error('Retired read');
@@ -38,26 +37,24 @@ function frame() {
           return { status: 200, body: JSON.stringify(reply) };
         } }),
       }), plan, null)!;
-      for (const part of [got.choice, got.body]) if (part) page.body.append(part as unknown as FakeElement);
+      const block = page.el('section'); block.dataset.testid = 'timeline'; block.dataset.timeline = ''; block.dataset.loading = String(got.loading);
+      page.body.append(block);
     },
-    choose() { (page.document.querySelector('[data-testid="history-timeline"] button') as unknown as FakeElement).click(); },
   };
   return f;
 }
 
-test('choosing the timeline reads it once and later repaints read nothing', async () => {
-  const f = frame(); f.paint();
-  assert.equal(f.block(), null); assert.equal(f.asked.length, 0);
-  f.choose(); await settle();
+test('showing the timeline reads it once and later repaints read nothing', async () => {
+  const f = frame(); f.paint(); await settle();
   assert.equal(f.asked.length, 1); assert.equal(f.state.data?.revision, 2);
   f.paint(); await settle();
   assert.equal(f.asked.length, 1);
 });
 
 test('a hidden frame never repeats its read, however often it is repainted, and reads once when it is visible again', async () => {
-  const f = frame(); f.paint();
+  const f = frame();
   f.page.show(false);
-  f.choose(); await settle();
+  f.paint(); await settle();
   const paints = f.paints;
   await settle();
   assert.equal(f.paints, paints, 'a dropped read asks for no repaint while hidden');
@@ -69,9 +66,9 @@ test('a hidden frame never repeats its read, however often it is repainted, and 
 });
 
 test('a reply that lands while the frame is hidden is dropped and asked again once', async () => {
-  const f = frame(); f.paint();
+  const f = frame();
   let release = () => {}; f.hold = new Promise(r => { release = r; });
-  f.choose(); await settle();
+  f.paint(); await settle();
   assert.equal(f.asked.length, 1);
   f.page.show(false); release(); await settle();
   assert.deepEqual([f.state.data, f.asked.length], [null, 1]);
@@ -80,9 +77,9 @@ test('a reply that lands while the frame is hidden is dropped and asked again on
 });
 
 test('leaving the timeline drops its read without a loop, and coming back reads again', async () => {
-  const f = frame(); f.paint();
+  const f = frame();
   let release = () => {}; f.hold = new Promise(r => { release = r; });
-  f.choose(); await settle();
+  f.paint(); await settle();
   f.leave(); release(); await settle();
   const paints = f.paints;
   await settle();

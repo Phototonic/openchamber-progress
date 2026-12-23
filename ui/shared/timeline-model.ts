@@ -68,9 +68,9 @@ export interface TimelineData {
   runs: TimelineRuns | null;
 }
 
-/** The Timeline choice of one plan's reading and what was read for it (timeline-reading.ts). */
+/** What was read for the timeline of one plan's reading (timeline-reading.ts): the map's strip and History share it. */
 export interface TimelineVisit {
-  scope: string; chosen: boolean;
+  scope: string;
   data: TimelineData | null;
   /** The one read under way; a reply under any other claim is dropped. */
   loading: object | null;
@@ -87,6 +87,21 @@ const joinSpans = (newer: readonly TimelineSpan[], older: readonly TimelineSpan[
     : [...newer, ...older];
 };
 
+/**
+ * A reply leaves out a task that kept one state in all of it. The revision both sides looked at says which state that was, so
+ * the task is not mistaken for one the plan did not hold.
+ */
+function steadySide(tasks: Map<string, TimelineTask>, has: ReadonlySet<string>, shared: number, from: number, to: number, side: 'newer' | 'older') {
+  if (to < from) return;
+  for (const [id, task] of tasks) {
+    if (has.has(id)) continue;
+    const at = task.spans.find(s => s[0] <= shared && shared <= s[1]);
+    if (!at) continue;
+    const span: TimelineSpan = [from, to, at[2], null];
+    tasks.set(id, { ...task, spans: side === 'newer' ? [span, ...task.spans] : [...task.spans, span] });
+  }
+}
+
 /** Adds the reply below what is known. `newer` null starts a timeline. */
 export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'runs'>): TimelineData {
   if (!newer) return older;
@@ -97,6 +112,8 @@ export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineDat
     const known = tasks.get(id);
     tasks.set(id, known ? { ...known, spans: joinSpans(known.spans, task.spans) } : task);
   }
+  steadySide(tasks, new Set(newer.tasks.keys()), newer.oldest, newer.oldest + 1, newer.revision, 'newer');
+  steadySide(tasks, new Set(older.tasks.keys()), newer.oldest, older.oldest, newer.oldest - 1, 'older');
   return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...reports], tasks, runs: newer.runs };
 }
 export const pageData = (p: TimelinePage): TimelineData => ({ revision: p.revision, oldest: p.oldest, reports: p.reports, tasks: new Map(p.tasks.map(t => [t.id, t])), runs: p.runs });
@@ -123,7 +140,12 @@ export interface Stretch { kind: StretchKind; from: number; to: number; end: Str
 /** Time no report covers, or a closed plan. `folded` parts are drawn at a fixed small width. */
 export interface Silence { from: number; to: number; why: 'silence' | 'gap' | 'closed'; /** The whole plan counts as blocked meanwhile. */ blocked: boolean }
 export interface RunBar { run: TimelineRun; from: number; to: number; /** Its end was not recorded, so it stops at its last record. */ open: boolean; lane: number }
-export interface TimelineRow { id: string; title: string; stretches: Stretch[]; working: number; blocked: number; runs: RunBar[]; first: number }
+export interface TimelineRow {
+  id: string; title: string; stretches: Stretch[]; working: number; blocked: number; runs: RunBar[];
+  /** The report that made the task done, where these reports say so and none changed it later. */
+  done: number | null;
+  first: number;
+}
 export interface TimelineView {
   from: number; to: number;
   reports: { at: number; user: boolean }[];
@@ -159,7 +181,7 @@ export function timelineView(d: TimelineData): TimelineView | null {
   for (const task of d.tasks.values()) {
     const states = new Array<TimelineSpan | null>(last + 1).fill(null);
     for (const span of task.spans) for (let revision = span[0]; revision <= span[1]; revision++) { const i = index.get(revision); if (i !== undefined) states[i] = span; }
-    const row: TimelineRow = { id: task.id, title: task.title, stretches: [], working: 0, blocked: 0, runs: [], first: Infinity };
+    const row: TimelineRow = { id: task.id, title: task.title, stretches: [], working: 0, blocked: 0, runs: [], done: null, first: Infinity };
     let open: Stretch | null = null;
     const close = (to: number, end: StretchEnd) => {
       if (!open) return;
@@ -187,7 +209,10 @@ export function timelineView(d: TimelineData): TimelineView | null {
       list.push({ row, from: at[from], to: to === last ? Infinity : at[to + 1], open: status !== 'done' && status !== 'skipped' });
       assigned.set(session!, list);
     }
-    row.first = row.stretches[0]?.from ?? Infinity;
+    let finished = last;
+    while (finished >= 0 && states[finished]?.[2] === 'done') finished--;
+    if (finished < last && finished >= 0) row.done = at[finished + 1];
+    row.first = Math.min(row.stretches[0]?.from ?? Infinity, row.done ?? Infinity);
     rows.push(row);
   }
 
@@ -241,7 +266,7 @@ export function timelineView(d: TimelineData): TimelineView | null {
     return parts.filter(p => p.to - p.from > SILENCE_MS);
   });
   return { from, to, reports: at.map((time, i) => ({ at: time, user: reports[i].user === true })), plan, totals, silences, folds,
-    rows: rows.filter(r => r.stretches.length || r.runs.length).sort((a, b) => a.first - b.first), loose, ...scale(from, to, folds) };
+    rows: rows.filter(r => r.stretches.length || r.runs.length || r.done !== null).sort((a, b) => a.first - b.first), loose, ...scale(from, to, folds) };
 }
 
 function scale(from: number, to: number, folds: readonly { from: number; to: number }[]): Pick<TimelineView, 'at' | 'time'> {
@@ -257,4 +282,70 @@ function scale(from: number, to: number, folds: readonly { from: number; to: num
     at: value => { const p = parts.find(p => value <= p.to); return !p ? (parts.length ? 1 : 0) : Math.min(1, p.start + Math.max(0, value - p.from) / (p.to - p.from) * (p.end - p.start)); },
     time: position => { const p = parts.find(p => position <= p.end + 1e-9); return !p || p.folded ? null : p.from + (position - p.start) / (p.end - p.start) * (p.to - p.from); },
   };
+}
+
+/** Every task's state in each report of a timeline: what the map is wound back to, and what the updates of History changed. */
+export interface TimelineMoments {
+  /** Readable reports, oldest first. */
+  reports: readonly { revision: number; at: number; lifecycle: TimelineReport['lifecycle']; user: boolean }[];
+  /** The states one report gave. A task it did not hold is absent. */
+  states(index: number): ReadonlyMap<string, Status>;
+}
+
+/**
+ * `steady`: the tasks the replies left out because they kept one state in every report, with that state. Null while it is not
+ * known: a moment without them would call them absent.
+ */
+export function timelineMoments(d: TimelineData, steady: ReadonlyMap<string, Status>): TimelineMoments {
+  const reports = [...d.reports].reverse().map(r => ({ revision: r.revision, at: Date.parse(r.reportedAt), lifecycle: r.lifecycle, user: r.user === true }));
+  let last: { index: number; map: ReadonlyMap<string, Status> } | null = null;
+  return {
+    reports,
+    states(index) {
+      if (last?.index === index) return last.map;
+      const revision = reports[index]?.revision, map = new Map(steady);
+      if (revision !== undefined) for (const task of d.tasks.values()) {
+        const span = task.spans.find(s => s[0] <= revision && revision <= s[1]);
+        if (span) map.set(task.id, span[2]); else map.delete(task.id);
+      }
+      last = { index, map };
+      return map;
+    },
+  };
+}
+
+/** One task's change in one report. `before` null: the plan did not hold the task before. */
+export interface TimelineChange { id: string; status: Status; before: Status | null }
+/** What one report changed, for the updates of History. A report that changed nothing here has no entry. */
+export interface TimelineUpdate {
+  revision: number; at: number; changes: TimelineChange[]; added: number; removed: number;
+  /** Tasks of the plan's first report, where the timeline reaches it. */
+  started: number | null;
+  closed: Exclude<TimelineReport['lifecycle'], 'active'> | null;
+  reopened: boolean; user: boolean;
+}
+const RANK: Record<Status, number> = { done: 0, blocked: 1, working: 2, skipped: 3, pending: 4 };
+/** Newest first. Without the plan's first report nothing is said about how the oldest one shown came to be. */
+export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
+  const out: TimelineUpdate[] = [];
+  let before: ReadonlyMap<string, Status> = new Map(), was: TimelineReport['lifecycle'] = 'active';
+  for (const [i, report] of m.reports.entries()) {
+    const now = m.states(i), initial = i === 0;
+    const known = !initial || report.revision === 1;
+    const update: TimelineUpdate = { revision: report.revision, at: report.at, changes: [], added: 0, removed: 0, started: initial && known ? now.size : null,
+      closed: known && report.lifecycle !== 'active' && was === 'active' ? report.lifecycle : null, reopened: !initial && was !== 'active' && report.lifecycle === 'active', user: report.user };
+    if (known) {
+      for (const [id, status] of now) {
+        const previous = before.get(id) ?? null;
+        if (previous === status) continue;
+        if (previous === null && !initial) update.added++;
+        if (previous !== null || status !== 'pending') update.changes.push({ id, status, before: previous });
+      }
+      for (const id of before.keys()) if (!now.has(id)) update.removed++;
+      update.changes.sort((a, b) => RANK[a.status] - RANK[b.status]);
+    }
+    if (update.changes.length || update.added || update.removed || update.started !== null || update.closed || update.reopened) out.push(update);
+    before = now; was = report.lifecycle;
+  }
+  return out.reverse();
 }

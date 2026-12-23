@@ -2,11 +2,12 @@
 import type { Handoff, SummaryMode, SummaryView, ViewContext } from './view-context.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { coverageFor } from './live.ts';
-import { participants, summarize, type PlanView } from './model.ts';
+import { participants, showsLiveness, summarize, type PlanView } from './model.ts';
 import { dialogPanel, type OverlayOwner } from './overlay.ts';
 import { moreMenu, warningBadge, type MoreMenuItem, type MoreRow } from './primitives.ts';
 import { CheckpointStore } from './change-digest-checkpoint.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
+import { cleanupActions, cleanupConfirmation } from './cleanup-view.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatus } from './plan-status.ts';
 import { planSpanLabel } from './reported-durations-view.ts';
@@ -15,7 +16,8 @@ import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } fr
 import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { quietAbout } from './notices.ts';
-import { planHeader, planLocation, planStatusLine, progressBlock, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
+import { planHeader, planLocation, planStatusLine, progressLine, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter, type ProgressFacts, type ProgressLine } from './plan-header.ts';
+import { PlanReplay } from './plan-replay.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
 import { PLANNING_TOOLS, type PlanningTool, planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
@@ -105,6 +107,12 @@ export class ProgressShell {
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
+  /** The timeline strip under this frame's map and its replay (docs/ui/map.md). */
+  readonly replay = new PlanReplay();
+  /** This paint's progress line, with the facts of the report on screen. */
+  progress: { line: ProgressLine; facts: ProgressFacts } | null = null;
+  /** Shows a task the reader chose in the progress line; set by the view painted below it. */
+  pickTask: ((id: string) => void) | null = null;
   reset(keepSetup = false, keepReading = false, keepPanel = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
@@ -116,9 +124,9 @@ export class ProgressShell {
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
     this.review = null; this.newHistory = false; if (!keepPanel) this.focus = null; this.previousView = 'list'; this.go = null;
   }
+  /** The board's History has updates the reader has not looked through. */
+  get unseenHistory() { return this.newHistory; }
   get activePanel() { return this.panel; }
-  /** Whether a closed plan's Archive and Delete stand under the open panel: not under another subject, unless one of them asks. */
-  ownsPlanActions<U>(vc: ViewContext<U>) { return !ownSubject(this.panel) || !!vc.cleanup.target || vc.cleanup.pending; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
   panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
     const key = this.key, from = this.board ? 'settings' : 'more';
@@ -151,15 +159,16 @@ export class ProgressShell {
   documentBack(change: (view: DetailView) => void) {
     return () => { this.focus = 'document'; change(this.previousView); };
   }
-  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter) {
+  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter, document = true) {
     const key = this.key;
     const go = (next: DetailView) => { if (this.key === key) { this.visit(view, next); change(next); } };
     this.go = go;
-    return surfaceViewSwitch(view, go, locale, this.newHistory, filter);
+    return surfaceViewSwitch(view, go, locale, this.newHistory, filter, { document });
   }
   reviewedThrough(revision: number | null) { if (this.review && revision !== null) this.review.revision = revision; }
   /** Called after root replacement, not before (focus must land on a connected control). */
   afterPaint(root: HTMLElement) {
+    this.replay.endPaint();
     if (this.menu && !root.contains(this.menu.root)) { this.menu.dispose(); this.menu = null; }
     if (this.settings && !root.contains(this.settings.root)) { this.settings.dispose(); this.settings = null; }
     this.menu?.refresh();
@@ -173,7 +182,8 @@ export class ProgressShell {
       document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
     }[this.focus];
     this.focus = null;
-    if (target) root.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+    // Document has no segment once the plan has no document: the view that is shown takes the focus.
+    if (target) (root.querySelector<HTMLElement>(target) ?? (target.includes('plan-view-document') ? root.querySelector<HTMLElement>('[data-testid="plan-view"] button[aria-pressed="true"]') : null))?.focus({ preventScroll: true });
   }
   private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel: ((kind: SurfacePanel) => void) | undefined, from: 'more' | 'settings') {
     if (this.key !== key) return;
@@ -302,6 +312,7 @@ export class ProgressShell {
   }) {
     this.reconcile(vc, plan, options);
     this.closePanel = options.closePanel;
+    this.replay.beginPaint(); this.progress = null; this.pickTask = null;
     const key = this.key;
     const t = shellCopy(vc.env.locale);
     // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
@@ -348,6 +359,10 @@ export class ProgressShell {
       items.push({ id: 'settings', label: t.settings, items: settingsRows(vc, runs) });
     }
     if (cancellation?.eligible && !cancellation.confirmation) { if (rail) separate(); add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open); }
+    // A closed plan's Archive and Delete: the plan's own actions, last, and absent while another subject is open under its title.
+    const cleanup = plan && planRows && !ownSubject(this.panel) ? cleanupActions(vc, plan) : [];
+    if (cleanup.length) separate();
+    for (const { id, label, run, ...extra } of cleanup) add(id, label, run, { testId: id, ...extra });
     const reviewKey = options.board && plan && vc.read && vc.ctx.features?.deviceStorage === true ? JSON.stringify([key, vc.read.storeId, vc.read.binding, vc.refreshSerial]) : null;
     if (reviewKey && this.review?.key !== reviewKey) {
       this.review = { key: reviewKey, revision: this.review?.revision ?? null };
@@ -388,7 +403,7 @@ export class ProgressShell {
       });
       // Rail: the linked chips share the headline line (label, count, chips); board: the meta line.
       const linked = linkedWorkChips(plan, vc.env);
-      const lead = status ? planStatusLine(status, s, language, options.railActions ? linked : null) : null;
+      const lead = status ? planStatusLine(status, language, options.railActions ? linked : null) : null;
       const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null });
       head.dataset.testid = 'surface-header';
       // Rail has no location row. Board keeps location and the gated main-session action.
@@ -417,12 +432,14 @@ export class ProgressShell {
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
       root.append(head);
-      // With a headline, the bar stands alone: the header's count is its only fraction. No counts
-      // line follows it; the bar's name states every per-state count (not started once detail is
-      // known; the progress denominator already excludes skipped tasks).
-      const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
-      const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
-      if (progress.childElementCount) root.append(progress);
+      // The header's only count, and the bar beside it. The bar's name states every per-state count (not started once
+      // detail is known; the progress denominator already excludes skipped tasks).
+      const facts: ProgressFacts = { summary: s, pending: ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null,
+        tasks: ready ? ready.items.filter(i => i.kind === 'task').map(({ id, title, status }) => ({ id, title, status })) : null };
+      const line = progressLine(facts, language, this.panel ? null : id => this.pickTask?.(id));
+      if (showsLiveness(plan.lifecycle, s, vc.env.view)) line.root.dataset.motion = 'on';
+      this.progress = { line, facts };
+      root.append(testid(line.root, 'plan-progress'));
     }
     // With a panel open none is painted, and the one still held is retired here.
     const dialog = plan && this.summaryDialog(vc, summary, t);
@@ -448,6 +465,8 @@ export class ProgressShell {
       });
       root.append(box);
     }
+    const deletion = plan && cleanupConfirmation(vc, plan);
+    if (deletion) root.append(deletion);
     if (!this.panel) return false;
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);

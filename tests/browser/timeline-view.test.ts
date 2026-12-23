@@ -40,12 +40,3 @@ test('a failed first read offers the read again; a failed refresh keeps the time
   later.hook('timeline-stale')!.querySelector('button')!.click();
   assert.equal(asked, 1);
 });
-
-test('the choice names what is shown and asks only for the other', () => {
-  const chosen: boolean[] = [];
-  const box = view.timelineChoice(false, on => chosen.push(on), 'en') as unknown as FakeElement;
-  const [updates, line] = ['history-updates', 'history-timeline'].map(id => box.hook(id)!.querySelector('button')!);
-  assert.deepEqual([updates.getAttribute('aria-pressed'), line.getAttribute('aria-pressed')], ['true', 'false']);
-  updates.click(); line.click();
-  assert.deepEqual(chosen, [true]);
-});

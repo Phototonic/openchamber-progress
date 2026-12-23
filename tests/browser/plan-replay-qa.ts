@@ -1,0 +1,172 @@
+// Rendered plan views around the map, against the real service and store in the synthetic SDK shell: the progress bar, the
+// timeline strip with its replay, List, History and the plan's own actions in More.
+// Usage: node --experimental-strip-types tests/browser/plan-replay-qa.ts --chromium <binary> --artifacts <dir> [--source]
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { createProgressServer } from '../../service/server.ts';
+import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { replayStory } from '../fixtures/plan-timeline.ts';
+import { internalCopy } from './interface-copy.ts';
+import { startLanguageFixture } from './interface-language-fixture.ts';
+import { chromiumPath, launchChromium } from './phone-cdp.ts';
+
+const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
+const artifacts = arg('--artifacts');
+if (!artifacts) throw Error('Pass --artifacts <dir>');
+mkdirSync(artifacts, { recursive: true });
+
+const f = replayStory(), service = createProgressServer(f.store, 'fixture-only');
+service.listen(0, '127.0.0.1'); await once(service, 'listening');
+const base = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
+let oldService = false, refused = 0;
+const asked: Record<string, string>[] = [];
+const fixture = await startLanguageFixture({ source: process.argv.includes('--source'), service: async r => {
+  if (r.path === '/v1/plan-timeline') { asked.push(r.query!); if (refused > 0) { refused--; return { status: 503, body: '{"error":"storage"}' }; } }
+  const reply = await fetch(`${base}${r.path}?${new URLSearchParams(r.query)}`, { method: r.method, headers: { authorization: 'Bearer fixture-only', ...(r.body ? { 'content-type': 'application/json' } : {}) }, ...(r.body ? { body: r.body } : {}) });
+  let body = await reply.text();
+  if (r.path === '/health' && oldService) { const { planTimeline: _, ...health } = JSON.parse(body); body = JSON.stringify(health); }
+  return { status: reply.status, body };
+} });
+let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
+try {
+  browser = await launchChromium(chromiumPath(arg('--chromium')));
+  const c = browser.page;
+  await c.send('Runtime.enable'); await c.send('Page.enable');
+  await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  let surface: 'page' | 'panel' = 'page';
+  const evaluate = async <T = any>(expression: string): Promise<T> => {
+    const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value as T;
+  };
+  const guest = <T = any>(code: string) => evaluate<T>(`(()=>{const w=frame('${surface}').contentWindow,d=w.document,at=id=>d.querySelector('[data-testid="'+id+'"]');${code}})()`);
+  const wait = async (condition: string) => {
+    const ok = await evaluate(`(async()=>{const end=performance.now()+10000;while(performance.now()<end){try{const w=frame('${surface}').contentWindow,d=w.document,at=id=>d.querySelector('[data-testid="'+id+'"]');if(${condition})return true}catch{}await new Promise(r=>requestAnimationFrame(r))}return false})()`);
+    assert.ok(ok, `${surface}: ${condition}\n${await guest('return d.body.innerText.slice(0,1500)').catch(() => '')}`);
+  };
+  /** The ordinary refresh, once its timer is set. */
+  const refresh = () => evaluate(`(async()=>{for(let i=0;i<200;i++){if(qa.tick('${surface}')[0])return true;await new Promise(r=>setTimeout(r,20))}throw Error('no refresh was scheduled')})()`);
+  const click = async (id: string) => { await wait(`!!at(${js(id)})`); return guest(`const n=at(${js(id)}),b=n.matches('button,summary')?n:n.querySelector('button,summary');b.focus({preventScroll:true});b.click();return true`); };
+  const CODES: Record<string, number> = { Enter: 13, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, Escape: 27, PageUp: 33, PageDown: 34 };
+  const key = async (name: keyof typeof CODES) => { for (const type of ['keyDown', 'keyUp']) await c.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: CODES[name], ...(type === 'keyDown' && name === 'Enter' ? { text: '\r' } : {}) }); };
+  const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); };
+  const fits = async () => assert.equal(await guest('return d.documentElement.scrollWidth>d.documentElement.clientWidth+1'), false, 'no sideways scroll');
+  const open = async (on: typeof surface, width: number, height: number, o: { locale?: string; mobile?: boolean } = {}) => {
+    surface = on;
+    const { locale = 'en', mobile = false } = o;
+    await c.send('Emulation.setDeviceMetricsOverride', { width: Math.max(width + 24, 344), height: height + 40, deviceScaleFactor: 1, mobile });
+    const url = await evaluate<string>(`qa.ctx.locale=${js(locale)};qa.show('${on}',${width});frame('${on}').style.height='${height}px';qa.reload('${on}');frame('${on}').src`);
+    await wait(`w.location.href===${js(url)}&&d.documentElement.lang===${js(locale)}&&!!at('plan-view-history')`);
+  };
+  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await evaluate(`const meta=document.createElement('meta');meta.name='viewport';meta.content='width=device-width, initial-scale=1';document.head.append(meta);qa.context('M');const day=structuredClone(theme);qa.light=()=>{theme.mode='light';Object.assign(theme.tokens,day.tokens);qa.ready()};true`);
+
+  const pause = (ms: number) => evaluate(`new Promise(r=>setTimeout(()=>r(true),${ms}))`);
+  const media = (...features: { name: string; value: string }[]) => c.send('Emulation.setEmulatedMedia', { features });
+  const ready = () => wait(`!!at('replay-play')&&!at('replay-play').disabled`);
+  const wind = (value: number) => guest(`const r=at('replay-range');r.focus({preventScroll:true});r.value='${value}';r.dispatchEvent(new w.Event('input',{bubbles:true}));return true`);
+  /** What the header, the strip and the lanes say. */
+  const facts = () => guest<{ done: string; at: string; count: string; past: boolean; lanes: Record<string, string>; bar: string[] }>(`return {done:at('counts').querySelector('strong').textContent,at:at('replay-title').textContent,count:at('replay-count').textContent,past:at('plan-strip').hasAttribute('data-moment'),
+    lanes:Object.fromEntries([...d.querySelectorAll('[data-testid^="strip-lane-"]')].map(n=>[n.dataset.testid.slice(11),n.dataset.state])),bar:[...at('progress-bar').children].map(n=>n.dataset.k)}`);
+  const NOW: Record<string, string> = { format: 'done', banner: 'done', save: 'done', queue: 'working', show: 'done', conflict: 'blocked' };
+
+  // The bar, the map and the strip say the same.
+  await open('panel', 1040, 1240); await evaluate('qa.dark();true'); await ready();
+  assert.deepEqual(await facts(), { done: '4', at: 'How it’s going', count: '', past: false, lanes: NOW, bar: ['done', 'done', 'done', 'done', 'working', 'blocked', 'pending', 'pending', 'pending', 'pending'] });
+  const read = asked.length; await refresh(); await pause(200);
+  assert.equal(asked.length, read, 'a refresh without a new report reads nothing');
+  assert.equal(await guest(`return [...at('progress-bar').querySelectorAll('button')].filter(n=>n.tabIndex===0).length`), 1, 'the bar is one Tab stop');
+  await fits(); await pause(500); await shot('map-rail-dark');
+
+  // A block and a lane choose their task.
+  await guest(`at('progress-block-queue').click();return true`);
+  await wait(`at('strip-lane-queue')?.getAttribute('aria-pressed')==='true'||!at('plan-strip')`);
+  await shot('selected-rail-dark');
+  await key('Escape');
+
+  // The handle: the last report at or before it, everywhere.
+  await open('panel', 1040, 1240); await ready(); await wind(560);
+  const past = await facts();
+  assert.deepEqual([past.done, past.count, past.past, past.lanes.show, past.lanes.conflict], ['3', 'update 6 of 12', true, 'working', 'pending']);
+  assert.match(past.at, /^As it was at /);
+  await pause(200); await shot('rewound-rail-dark');
+  for (const [name, words] of [['ArrowRight', 'update 7 of 12'], ['ArrowLeft', 'update 6 of 12'], ['Home', 'update 1 of 12'], ['End', '']] as const) { await key(name); assert.equal((await facts()).count, words, name); }
+  assert.equal((await facts()).past, false, 'the right end is now');
+
+  // A report that arrives meanwhile leaves the reader where they are and is there on the way back.
+  await wind(560); f.change(.5, { id: 'conflict', status: 'working' }); await refresh();
+  await wait(`at('replay-count').textContent==='update 6 of 13'`);
+  assert.deepEqual([(await facts()).done, (await facts()).past, await guest(`return d.activeElement.dataset.testid`)], ['3', true, 'replay-range']);
+  await click('replay-now');
+  assert.deepEqual([(await facts()).lanes.conflict, (await facts()).past], ['working', false]);
+
+  // Playing: about seven seconds from the first report to now, smooth, with nothing left behind.
+  await click('replay-play');
+  const run = await evaluate<{ ms: number; seen: string[]; frames: number; slow: number }>(`(async()=>{const d=frame('${surface}').contentWindow.document,at=id=>d.querySelector('[data-testid="'+id+'"]'),seen=[],start=performance.now();let last=start,frames=0,slow=0;
+    while(performance.now()-start<10000){await new Promise(r=>requestAnimationFrame(r));const now=performance.now();frames++;if(now-last>100)slow++;last=now;const n=at('replay-count').textContent;if(n&&seen.at(-1)!==n)seen.push(n);if(!at('plan-strip').hasAttribute('data-moment')&&seen.length)break}
+    return{ms:performance.now()-start,seen,frames,slow}})()`);
+  assert.ok(run.ms > 6000 && run.ms < 8500, `played for ${run.ms} ms`);
+  assert.ok(run.seen.length >= 8 && run.seen[0] === 'update 1 of 13', run.seen.join());
+  assert.equal((await facts()).past, false);
+
+  // Another view, or a hidden frame, ends it.
+  await click('replay-play'); await pause(600); await click('plan-view-list'); await wait(`!!at('item-toggle-queue')`);
+  assert.equal(await guest(`return at('counts').querySelector('strong').textContent`), '4');
+  await click('plan-view-map'); await ready(); assert.equal((await facts()).past, false);
+  await wind(300); await evaluate(`qa.visible('panel',false);true`); await pause(100); await evaluate(`qa.visible('panel',true);true`); await ready();
+  assert.equal((await facts()).past, false);
+
+  // List: one row a task; what is about the report itself stays folded.
+  await click('plan-view-list'); await wait(`!!at('item-toggle-queue')`);
+  assert.equal(await guest(`return Math.max(...[...d.querySelectorAll('.ap-tasks .ap-trow-line,.ap-tasks summary')].filter(n=>n.closest('[data-testid^="item-toggle-"]')&&!n.closest('[data-testid^="task-report-"]')).map(n=>Math.round(n.getBoundingClientRect().height)))<=48`), true, 'a closed row is one line');
+  assert.doesNotMatch(await guest(`return [...d.querySelectorAll('.ap-tasks summary')].map(n=>n.innerText).join(' | ')`), /No prerequisites recorded|Reported by/);
+  await click('item-toggle-queue'); await pause(200); await shot('list-rail-dark');
+  await click('task-report-queue'); assert.match(await guest(`return at('task-report-queue').innerText`), /Reported by/);
+
+  // History: the timeline, then the updates; an update opens the map at that report.
+  await click('plan-view-history'); await wait(`!!at('history-updates')&&!!at('timeline-plan')`);
+  assert.equal(await guest(`return !!(at('history-timeline-view').compareDocumentPosition(at('history-updates'))&4)`), true);
+  assert.equal(await guest(`return at('history-more').querySelector('.ap-history-row')!==null`), false, 'the full record is one step away');
+  await pause(200); await shot('history-rail-dark');
+  await guest(`at('update-6').querySelector('button').click();return true`); await wait(`at('replay-count')?.textContent==='update 6 of 13'`);
+  assert.equal((await facts()).done, '3');
+  await pause(300); await shot('update-on-map-rail-dark');
+
+  // Reduced motion: no animation; play goes report by report.
+  await media({ name: 'prefers-reduced-motion', value: 'reduce' });
+  await open('panel', 1040, 1240); await ready();
+  assert.equal(await guest(`return at('replay-play').getAttribute('aria-label')`), 'Next update');
+  await click('replay-play'); await pause(400); assert.equal((await facts()).count, 'update 1 of 13'); await click('replay-play'); assert.equal((await facts()).count, 'update 2 of 13');
+  await media({ name: 'forced-colors', value: 'active' }); await pause(200); await shot('rewound-rail-forced'); await media();
+
+  // Every size, theme and language: nothing sideways, nothing cut, no internal words.
+  for (const [name, on, width, height, theme, locale, mobile] of [
+    ['rail-light', 'panel', 1040, 1240, 'light', 'en', false], ['narrow-dark', 'panel', 430, 860, 'dark', 'en', false], ['phone-dark', 'panel', 390, 780, 'dark', 'en', true],
+    ['phone-ru', 'panel', 390, 780, 'light', 'ru', true], ['narrow-zh', 'panel', 430, 860, 'dark', 'zh-CN', false], ['board-dark', 'page', 1440, 900, 'dark', 'en', false], ['board-ru', 'page', 1440, 900, 'light', 'ru', false],
+  ] as const) {
+    await open(on, width, height, { locale, mobile }); await evaluate(`qa.${theme}();true`); await ready(); await wind(560); await pause(250);
+    await fits(); assert.deepEqual(internalCopy(await guest(`return at('plan-strip').textContent`)), []);
+    await shot(`map-${name}`);
+    for (const view of ['list', 'history']) { await click(`plan-view-${view}`); await wait(view === 'list' ? `!!at('item-toggle-queue')` : `!!at('history-updates')`); await pause(200); await fits(); await shot(`${view}-${name}`); }
+  }
+
+  // An older service: no strip, no error, and History as it was.
+  oldService = true;
+  await open('panel', 1040, 1240); await pause(500);
+  assert.equal(await guest(`return !!at('plan-strip')`), false); await shot('map-old-service');
+  await click('plan-view-history'); await wait(`!!d.querySelector('.ap-history-row')`);
+  assert.equal(await guest(`return !!at('history-timeline-view')||!!at('history-updates')||!!at('history-more')`), false);
+  oldService = false;
+  // An unreadable timeline leaves the map alone.
+  refused = 9; await open('panel', 1040, 1240); await wait(`!at('plan-strip')&&!!at('plan-view-map')`); refused = 0;
+
+  // A closed plan is archived or deleted from More, not at the end of every view.
+  f.report(.2, { op: 'finish', outcome: 'cancelled' });
+  await open('panel', 1040, 1240); await pause(400);
+  await click('more-trigger'); await pause(200); await shot('more-closed-rail');
+  assert.deepEqual(c.errors, []);
+  writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ pass: true, browser: browser.version, source: process.argv.includes('--source'), reads: asked.length, consoleErrors: c.errors }, null, 2));
+} finally { await browser?.stop(); await fixture.stop(); service.close(); service.closeAllConnections(); f.cleanup(); }

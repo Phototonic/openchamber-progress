@@ -88,16 +88,16 @@ button{font:inherit}
 .ap-fraction{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .ap-fraction strong{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1}
 .ap-fraction span{color:var(--oc-muted)}
-/* The kit progress look (SDK mountProgress): a 6px pill groove 6% of the text colour, pill fills.
-   Ours keeps three static segments with 2px gaps; done is the kit's finished green. */
-.ap-seg{display:flex;height:6px;border-radius:9999px;overflow:hidden;background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 6%,transparent))}
-.ap-seg>i{display:block;height:100%;min-width:3px;border-radius:9999px}
-.ap-seg>i+i{margin-left:2px}
-.ap-seg [data-k="done"]{background:var(--oc-success)}
-.ap-seg [data-k="working"]{background:var(--oc-info)}
-.ap-seg [data-k="blocked"]{background:var(--oc-warning)}
-/* Forced colours: three distinct fills (solid, highlight, hatched) on an outlined track */
-@media(forced-colors:active){.ap-seg{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas}.ap-seg [data-k="done"]{background:CanvasText}.ap-seg [data-k="working"]{background:Highlight}.ap-seg [data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}}
+/* The plan as blocks (progress-bar.ts): one per task, or one part per status where blocks would be too small. Solid fills
+   are what was reported; the rest is a faint block and a skipped task a hollow one, so neither reads as done. */
+.ap-seg{display:flex;gap:2px;height:6px;min-width:0}
+.ap-seg>*{display:block;box-sizing:border-box;flex:1 1 0;min-width:3px;height:100%;margin:0;padding:0;border:0;border-radius:var(--ap-seg-radius,2px);background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 15%,transparent))}
+.ap-seg>[data-k="done"]{background:var(--oc-success)}
+.ap-seg>[data-k="working"]{background:var(--oc-info)}
+.ap-seg>[data-k="blocked"]{background:var(--oc-warning)}
+.ap-seg>[data-k="skipped"]{background:none;border:1px dashed color-mix(in srgb,var(--oc-muted) 75%,transparent)}
+/* Forced colours: solid, highlight, hatched, outlined and dashed */
+@media(forced-colors:active){.ap-seg{forced-color-adjust:none}.ap-seg>*{border:1px solid CanvasText;background:Canvas}.ap-seg>[data-k="done"]{background:CanvasText}.ap-seg>[data-k="working"]{background:Highlight}.ap-seg>[data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}.ap-seg>[data-k="skipped"]{border-style:dashed;border-color:GrayText;background:Canvas}}
 
 /* Reported in-progress work: readable blue status text. Motion only under [data-motion="on"]
    (active plan, working tasks, fresh read, capture on), on one shared 2.4 s phase (app.ts alignMotion).
@@ -107,8 +107,8 @@ button{font:inherit}
 .ap-working-text{color:var(--oc-info-text)}
 [data-motion="on"] .ap-working-text{position:relative;display:inline-block;white-space:nowrap}
 [data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
-[data-motion="on"] .ap-seg [data-k="working"]{position:relative;overflow:hidden}
-[data-motion="on"] .ap-seg [data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
+[data-motion="on"]:not([data-moment]) .ap-seg>[data-k="working"]{position:relative;overflow:hidden}
+[data-motion="on"]:not([data-moment]) .ap-seg>[data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
 [data-motion="on"] :is([data-testid="progress-group-now"],[data-testid="current-work"]) .ap-mark[data-status="working"] .ap-mark-core{transform-box:fill-box;transform-origin:center;animation:ap-dot-pulse 2.4s ease-in-out infinite}
 @keyframes ap-text-pulse{0%,100%{opacity:0}50%{opacity:.9}}
 @keyframes ap-sheen{0%{transform:translateX(-100%)}65%,100%{transform:translateX(100%)}}
@@ -689,27 +689,27 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-title-picker .oc-sdk-popup{width:min(22rem,calc(100vw - 16px));max-height:min(320px,calc(100vh - 40px))}
 .ap-title-picker .oc-sdk-option-label{white-space:normal;overflow-wrap:anywhere}
 .ap-title-picker .oc-sdk-option-hint{flex:0 1 auto;max-width:45%;white-space:normal}
-/* done/total and the bar on one line */
-.ap-progress-line{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
-.ap-progress-line .ap-fraction{flex:none;align-items:baseline;gap:0}
-.ap-progress-line .ap-fraction strong{font-size:20px}
-.ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
-.ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
-/* The selected plan's headline: the state as a text pill (a quiet tint behind words that read
-   without it), then the whole-plan count at the fraction's 13px step. On the rail the linked chips
-   follow in reading order and the count is drawn at the line's end; the chips give way to their
-   "more" control before anything else is clipped, and drop to a line of their own only when even
-   that control has no room. The fraction never shortens or splits. Work Status keeps its own word. */
+/* The count and the bar on one line: the header's one figure, large enough to read at a glance */
+.ap-progress-line{flex-direction:row;flex-wrap:nowrap;align-items:center;gap:14px}
+.ap-progress-line .ap-fraction{flex:none;align-items:baseline;gap:0;white-space:nowrap}
+.ap-progress-line .ap-fraction strong{font-size:26px;font-weight:700}
+.ap-fraction-total{color:var(--oc-muted);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.ap-progress-line .ap-seg{--ap-seg-radius:4px;flex:1 1 48px;gap:3px;height:16px}
+.ap-progress-line .ap-seg[role="group"]{height:32px;margin-block:-8px;padding-block:8px;box-sizing:border-box;cursor:pointer}
+.ap-seg>button{cursor:pointer;transition:transform .12s}
+.ap-seg>button:is(:hover,[aria-pressed="true"]){transform:scaleY(1.35)}
+.ap-seg>button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-progress-line .ap-seg[role="group"]{height:44px;margin-block:-14px;padding-block:14px}}
+@media(prefers-reduced-motion:reduce){.ap-seg>button{transition:none}}
+/* The selected plan's state as a text pill (a quiet tint behind words that read without it). On the rail the linked
+   chips follow it; they give way to their "more" control before anything else is clipped, and drop to a line of their
+   own only when even that control has no room. Work Status keeps its own word. */
 .ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
 .ap-plan-status{flex:0 1 auto;min-width:0;padding:1px 8px;border-radius:9999px;background:color-mix(in srgb,var(--oc-fg) 8%,transparent);color:var(--oc-fg);font-size:11.5px;font-weight:500;line-height:18px;overflow-wrap:anywhere}
 .ap-plan-status[data-status="waiting-for-you"],.ap-plan-status[data-status="blocked"]{background:color-mix(in srgb,var(--oc-warning) 16%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-plan-status[data-status="in-progress"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text,var(--oc-fg))}
 .ap-plan-status[data-status="done"]{background:color-mix(in srgb,var(--oc-success) 14%,transparent);color:var(--oc-success-text,var(--oc-fg))}
 .ap-plan-status[data-status="failed"]{background:color-mix(in srgb,var(--oc-error) 14%,transparent);color:var(--oc-error-text,var(--oc-fg))}
-.ap-plan-status-line .ap-fraction{flex:none;gap:0;white-space:nowrap}
-.ap-plan-status-line .ap-fraction strong{font-size:13px;line-height:inherit}
-.ap-plan-status-line .ap-done-mark{width:12px;height:12px;margin-right:4px}
-.ap-plan-head>.ap-plan-status-line>.ap-fraction{order:2;margin-inline-start:auto}
 .ap-plan-status-line>.ap-work-links[data-fit]{order:1;flex:1 1 0;min-width:min(6rem,100%)}
 @media(forced-colors:active){.ap-plan-status{border:1px solid CanvasText;background:none;color:CanvasText}}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
@@ -740,7 +740,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-fold>summary .ap-icon{width:14px;height:14px;transform:rotate(-90deg)}
 .ap-fold[open]>summary .ap-icon{transform:none}
 .ap-fold>summary:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
-/* One task row: status mark, title and its reported time or readiness word; the whole line opens the facts in place */
+/* A row of the OpenSpec and Beads readings: mark, title and its end; the plan's own rows follow */
 .ap-trow-li{min-width:0}
 /* A long title keeps its line; its time/wait wraps below, right-aligned, instead of squeezing it */
 .ap-trow>summary.ap-trow-line{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:0;min-height:32px;margin:0 -6px;padding:4px 6px;border-radius:6px;font-weight:400}
@@ -749,10 +749,8 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
 .ap-trow-line>.ap-mark{margin-top:0}
 .ap-trow-title{flex:1 1 10rem;min-width:0;line-height:1.4;overflow-wrap:anywhere}
-.ap-trow-assignment{flex:1 0 100%;min-width:0;padding-inline-start:25px;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere;box-sizing:border-box}
-.ap-trow-line>.ap-latest-line{flex:1 0 100%;padding-inline-start:25px;box-sizing:border-box}
 /* The opened facts say it, with a name for assistive technology. */
-:is(.ap-trow,.ap-sub-card-x)[open]>summary>.ap-latest-line{display:none}
+.ap-sub-card-x[open]>summary>.ap-latest-line{display:none}
 .ap-trow-line>.ap-context{flex:none}
 .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
 .ap-trow-li[data-status="done"]>.ap-trow>summary .ap-trow-title{color:var(--oc-muted)}
@@ -764,9 +762,62 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-trow-meta .ap-elapsed:not([data-testid^="elapsed-"]){color:var(--oc-muted)}
 .ap-trow-ready{color:var(--oc-success-text,var(--oc-success))}
 .ap-trow-meta .ap-ny-cat{align-self:center;margin-top:0}
-.ap-trow-li>.ap-trow[open]{margin:2px -6px 4px;padding:0 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
-.ap-trow-li>.ap-trow[open]>summary{margin:0 -6px}
-.ap-trow-body{display:flex;flex-direction:column;gap:8px;padding:2px 0 0 25px;min-width:0}
+/* One task per row: mark, title, a bar that compares its reported time, that time or its state, and who has it. The whole
+   row opens its facts in place. */
+.ap-items{container:ap-items/inline-size}
+.ap-tasks :is(.ap-pgroup-rows,.ap-tree){gap:4px}
+.ap-tasks .ap-tree{display:flex;flex-direction:column}
+.ap-tasks .ap-trow-li{min-width:0}
+.ap-tasks .ap-trow{border:1px solid transparent;border-radius:10px;background:color-mix(in srgb,var(--oc-fg) 3.5%,transparent)}
+.ap-tasks .ap-trow[open]{border-color:var(--oc-border)}
+.ap-tasks .ap-trow>summary.ap-trow-line{display:grid;grid-template-columns:18px minmax(0,1.4fr) minmax(48px,1fr) minmax(64px,max-content) 20px;align-items:center;column-gap:12px;min-height:38px;box-sizing:border-box;margin:0;padding:7px 12px;border-radius:9px;font-weight:400;cursor:pointer}
+.ap-tasks [data-times="none"] .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) max-content 20px}
+.ap-tasks [data-times="none"] .ap-trow-bar{display:none}
+.ap-tasks .ap-trow>summary.ap-trow-line::before{content:none}
+.ap-tasks .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
+.ap-tasks .ap-trow-line>.ap-mark{margin-top:0;width:18px;height:18px}
+.ap-tasks .ap-trow-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ap-tasks .ap-trow-title{flex:none;min-width:0;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.ap-tasks .ap-trow-main>.ap-intent{padding-inline-start:0}
+.ap-tasks .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
+.ap-tasks .ap-trow-li:is([data-state="waiting"],[data-state="pending"]) .ap-trow-title{color:var(--oc-muted)}
+.ap-tasks .ap-trow-bar{display:block;height:8px;border-radius:4px;background:color-mix(in srgb,var(--oc-fg) 9%,transparent);overflow:hidden}
+.ap-tasks .ap-trow-bar>i{display:block;height:100%;border-radius:4px}
+.ap-tasks .ap-trow-bar>[data-k="done"]{background:var(--oc-success)}
+.ap-tasks .ap-trow-bar>[data-k="working"]{background:var(--oc-info)}
+.ap-tasks .ap-trow-bar>[data-k="blocked"]{background:repeating-linear-gradient(115deg,var(--oc-warning) 0 6px,color-mix(in srgb,var(--oc-warning) 55%,var(--oc-bg)) 6px 10px)}
+.ap-tasks .ap-trow-meta{display:block;grid-column:-3;justify-self:end;min-width:0;font-size:12px;color:var(--oc-muted);font-variant-numeric:tabular-nums;text-align:end}
+/* 400% reflow: a long reported time may wrap rather than widen the page */
+.ap-tasks .ap-trow-meta .ap-elapsed,.ap-tasks .ap-trow-meta>*{white-space:normal;overflow-wrap:anywhere;text-align:end}
+/* A reported wait is a duration, not reported work: not the working blue */
+.ap-tasks .ap-trow-meta .ap-elapsed:not([data-testid^="elapsed-"]){color:var(--oc-muted)}
+.ap-tasks .ap-trow-ready{color:var(--oc-success-text,var(--oc-success))}
+/* Whose task it is: a letter on a quiet tint of its own; the tooltip and the opened row name them */
+.ap-tasks .ap-trow-who{grid-column:-2;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:color-mix(in srgb,var(--ap-who,var(--oc-muted)) 26%,var(--oc-bg));color:var(--oc-fg);font-size:10.5px;font-weight:700;line-height:1}
+.ap-tasks .ap-trow-who .ap-icon{width:12px;height:12px;color:var(--oc-muted)}
+.ap-tasks .ap-trow-who[data-tone="1"]{--ap-who:var(--oc-info)}
+.ap-tasks .ap-trow-who[data-tone="2"]{--ap-who:var(--oc-primary)}
+.ap-tasks .ap-trow-who[data-tone="3"]{--ap-who:var(--oc-success)}
+.ap-tasks .ap-trow-who[data-tone="4"]{--ap-who:var(--oc-warning)}
+@container ap-items (max-width:520px){
+  .ap-tasks .ap-trow>summary.ap-trow-line,.ap-tasks [data-times="none"] .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) fit-content(45%) 20px;row-gap:6px;column-gap:10px;padding:8px 10px}
+  .ap-tasks .ap-trow-bar{grid-area:2/2/3/3;height:5px}
+  .ap-tasks .ap-trow-meta{grid-row:1/span 2;min-width:52px}.ap-tasks .ap-trow-who{grid-row:1/span 2}
+  .ap-tasks .ap-trow-bar:empty{display:none}
+}
+@container ap-items (max-width:220px){.ap-tasks .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) 20px}.ap-tasks .ap-trow-meta{grid-area:3/2/4/3;justify-self:start;text-align:start}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-tasks .ap-trow>summary.ap-trow-line{min-height:48px}}
+@media(forced-colors:active){.ap-tasks .ap-trow{border-color:CanvasText}.ap-tasks .ap-trow-bar{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas}.ap-tasks .ap-trow-bar>[data-k="done"]{background:CanvasText}.ap-tasks .ap-trow-bar>[data-k="working"]{background:Highlight}.ap-tasks .ap-trow-bar>[data-k="blocked"]{background:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}.ap-tasks .ap-trow-who{border:1px solid CanvasText}}
+.ap-trow-body{display:flex;flex-direction:column;gap:10px;padding:4px 14px 12px 42px;min-width:0}
+.ap-trow-body:empty{display:none}
+.ap-trow>.ap-tree{margin:0 8px 8px 20px}
+.ap-trow-report>summary{display:inline-flex;align-items:center;gap:4px;width:fit-content;min-height:24px;list-style:none;font-size:11.5px;color:var(--oc-muted);cursor:pointer;border-radius:4px}
+.ap-trow-report>summary::-webkit-details-marker{display:none}
+.ap-trow-report>summary:hover{color:var(--oc-fg)}
+.ap-trow-report>summary:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+.ap-trow-report>summary .ap-icon{width:12px;height:12px;transform:rotate(-90deg)}
+.ap-trow-report[open]>summary .ap-icon{transform:none}
+.ap-trow-report[open]>summary{margin-bottom:6px}
 .ap-rfacts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;font-size:12px;min-width:0}
 .ap-rfacts>div{display:contents}
 .ap-rfacts dt{color:var(--oc-muted)}
@@ -775,17 +826,19 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-rfacts .ap-ny-unknown{color:var(--oc-muted);font-style:italic}
 .ap-rfacts .ap-elapsed{color:var(--oc-fg);font-size:12px;white-space:normal}
 .ap-rfacts .ap-elapsed[data-kind="unknown"]{color:var(--oc-muted);font-style:italic}
-.ap-rfacts .ap-ready-deps{gap:3px}
-.ap-rfacts .ap-ready-dep{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:6px;align-items:baseline}
-.ap-rfacts .ap-ready-dep>:nth-child(n+3){grid-column:2}
-.ap-rfacts .ap-ready-dep>.ap-glyph{align-self:start;margin-top:3px}
+/* Tasks a row names: a mark and a title each */
+.ap-rfacts .ap-ready-deps{flex-direction:row;flex-wrap:wrap;gap:6px;font-size:12px}
+.ap-rfacts .ap-ready-dep{display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;padding:3px 10px 3px 8px;border:1px solid var(--oc-border);border-radius:14px;background:var(--oc-bg)}
+.ap-rfacts .ap-ready-dep>.ap-glyph{flex:none;width:13px;height:13px;margin:0}
+.ap-rfacts .ap-ready-link{color:inherit;text-decoration:none}
+.ap-rfacts .ap-ready-link:hover{text-decoration:underline}
 .ap-rfacts .ap-ready-who{white-space:normal}
 .ap-rfacts-term{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 .ap-rfacts-term .ap-info-btn{width:20px;height:20px}
 .ap-rfacts-lines{display:flex;flex-direction:column;gap:2px}
 .ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
-@media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
+@media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-inline:10px}}
 /* Plan order: the recorded hierarchy, indented under its groups */
 .ap-tree{display:flex;flex-direction:column;margin-left:8px;padding-left:12px;border-left:1px solid var(--oc-border)}
 .ap-tgroup>summary{font-weight:600}
@@ -842,7 +895,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 /* The host's meter: a 4px groove, a step of the text colour. */
 .ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 8%,transparent)}
 [data-oc-theme="dark"] .ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 14%,transparent)}
-.ap-status-progress>.ap-seg{flex:1;min-width:28px;height:4px}
+.ap-status-progress>.ap-seg{flex:1;min-width:28px;height:5px}
 .ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
 .ap-status-activity{padding:calc((var(--ap-row) - var(--ap-line))/2) 0;color:var(--oc-muted);overflow-wrap:anywhere}
@@ -952,9 +1005,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-plan-list .oc-sdk-row-title{white-space:normal;overflow-wrap:anywhere}
 .ap-plan-mark{width:15px;height:15px}
 .ap-plan-mark[data-plan="failed"]{color:var(--oc-error)}
-.ap-mini-bar{height:3px;margin-top:5px;max-width:16rem}
-.ap-mini-bar>i{min-width:2px}
-.ap-mini-bar>i+i{margin-left:1px}
+.ap-mini-bar{height:6px;margin-top:6px;max-width:20rem}
 .ap-fold-toggle{display:inline-flex;align-items:center;gap:6px;width:fit-content;min-height:30px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--oc-muted);font:inherit;font-size:12.5px;cursor:pointer}
 .ap-fold-toggle:hover{background:var(--oc-hover);color:var(--oc-fg)}
 .ap-fold-toggle:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
@@ -1082,9 +1133,6 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-surface-view-switch{display:flex;flex-wrap:wrap;gap:2px;align-items:center;width:fit-content;max-width:100%;padding:2px;border-radius:var(--oc-radius,9px);background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .ap-detail>.ap-surface-view-switch{margin-block-end:6px}
 .ap-surface-view-switch button:focus-visible,.ap-more .ap-actions-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
-.ap-progress-line .ap-seg{order:0}
-.ap-progress-line .ap-fraction{order:1}
-.ap-progress-line .ap-fraction strong{font-size:15px;letter-spacing:0}
 .ap-history-dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--oc-primary);position:absolute;right:3px;top:3px}
 /* List's one filter sits after the last view segment; it is a toggle, not a view. The switch asks for 270px so the toggle shares its row only where every view label stays on one line, and drops to its own line below that. */
 .ap-view-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%}

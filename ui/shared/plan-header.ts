@@ -5,7 +5,8 @@ import type { Loadable, ReadingView } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import type { LiveSnapshot } from './live.ts';
 import { lifecycleLabel, summaryText, type PlanDetail, type PlanSummary, type PlanView } from './model.ts';
-import { icon, segmentedBar, statusMark, warningBadge } from './primitives.ts';
+import { icon, statusMark, warningBadge } from './primitives.ts';
+import { progressBar, type BarTask } from './progress-bar.ts';
 import { placeOf } from './scope.ts';
 import type { DetailView } from './default-view.ts';
 import { planStatusLabel, type PlanStatus } from './plan-status.ts';
@@ -47,35 +48,54 @@ export function allDone(counts: HTMLElement, s: Pick<PlanSummary, 'total' | 'rem
   counts.prepend(statusMark('done', { decorative: true, className: 'ap-done-mark' }));
 }
 
-/**
- * The at-a-glance progress line: done/total and the segmented bar. `compact` keeps Work Status's one-line counts.
- */
-export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en', withCounts = true, pending: number | null = null) {
-  const wrap = el('div', compact ? 'ap-progress' : 'ap-progress ap-progress-line');
-  if (withCounts) wrap.append(progressCounts(s, compact, locale));
-  const bar = segmentedBar(s, barLabel(s, locale, pending));
-  if (bar) wrap.append(bar);
+/** What the progress line shows: the report on screen, or an earlier one while the map is wound back. */
+export interface ProgressFacts {
+  summary: PlanSummary;
+  /** Every task row; null while only counts are known. */
+  tasks: readonly BarTask[] | null;
+  /** Tasks not started; null while that is not known. */
+  pending: number | null;
+}
+export interface ProgressLine {
+  root: HTMLElement;
+  /** Draws other facts in place. `moment` names the earlier report they are from; null is the report on screen. */
+  show(facts: ProgressFacts, moment: string | null): void;
+  /** Marks the block of the task chosen on the map. */
+  select(id: string | null): void;
+}
+/** The at-a-glance progress line: the done count over the total, then the bar of blocks (progress-bar.ts). */
+export function progressLine(facts: ProgressFacts, locale: InterfaceLanguage = 'en', pick: ((id: string) => void) | null = null): ProgressLine {
+  const root = el('div', 'ap-progress ap-progress-line'), counts = testid(el('div', 'ap-fraction'), 'counts'), bar = progressBar({ locale, pick });
+  root.append(counts);
+  const show = ({ summary: s, tasks, pending }: ProgressFacts, moment: string | null) => {
+    fillCounts(counts, s, locale);
+    if (moment) { root.dataset.moment = ''; counts.append(el('span', 'ap-sr', ` · ${moment}`)); } else delete root.dataset.moment;
+    if (!bar.set(s, `${barLabel(s, locale, pending)}${moment ? ` · ${moment}` : ''}`, tasks)) bar.root.remove();
+    else if (bar.root.parentElement !== root) root.append(bar.root);
+  };
+  show(facts, null);
+  return { root, show, select: bar.select };
+}
+
+/** Counts in words on one line, with the bar below them. */
+export function progressBlock(s: PlanSummary, compact = false, locale: InterfaceLanguage = 'en') {
+  if (!compact) return progressLine({ summary: s, tasks: null, pending: null }, locale).root;
+  const wrap = el('div', 'ap-progress'), counts = testid(el('div', 'ap-row'), 'counts'), bar = progressBar({ locale });
+  countFacts(counts, s);
+  const line = el('span', '', summaryText(s, locale));
+  if (s.working) line.append(' · ', workingText(say('{n} in progress', locale, { n: s.working })));
+  if (s.blocked) line.append(` · ${say('{n} blocked', locale, { n: s.blocked })}`);
+  counts.append(line); wrap.append(counts);
+  if (bar.set(s, barLabel(s, locale))) wrap.append(bar.root);
   return wrap;
 }
 
-function progressCounts(s: PlanSummary, compact: boolean, locale: InterfaceLanguage) {
-  const counts = testid(el('div', compact ? 'ap-row' : 'ap-fraction'), 'counts');
-  counts.dataset.done = String(s.done);
-  counts.dataset.total = String(s.total);
-  counts.dataset.remaining = String(s.remaining);
-  counts.dataset.skipped = String(s.skipped);
-  if (compact) {
-    const line = el('span', '', summaryText(s, locale));
-    if (s.working) line.append(' · ', workingText(say('{n} in progress', locale, { n: s.working })));
-    if (s.blocked) line.append(` · ${say('{n} blocked', locale, { n: s.blocked })}`);
-    counts.append(line);
-  } else if (s.total === 0) counts.append(el('span', 'ap-muted', summaryText(s, locale)));
-  else {
-    const n = el('strong', '', displayCount(s.done, locale));
-    counts.append(n, el('span', 'ap-fraction-total', `/${displayCount(s.total, locale)}`), el('span', 'ap-sr', say(' done, {n} remaining', locale, { n: s.remaining })));
-    allDone(counts, s);
-  }
-  return counts;
+const countFacts = (counts: HTMLElement, s: PlanSummary) => { Object.assign(counts.dataset, { done: String(s.done), total: String(s.total), remaining: String(s.remaining), skipped: String(s.skipped) }); };
+function fillCounts(counts: HTMLElement, s: PlanSummary, locale: InterfaceLanguage) {
+  countFacts(counts, s); delete counts.dataset.allDone;
+  if (s.total === 0) { counts.replaceChildren(el('span', 'ap-muted', summaryText(s, locale))); return; }
+  counts.replaceChildren(el('strong', '', displayCount(s.done, locale)), el('span', 'ap-fraction-total', `/${displayCount(s.total, locale)}`), el('span', 'ap-sr', say(' done, {n} remaining', locale, { n: s.remaining })));
+  allDone(counts, s);
 }
 
 /** The reported state word (plan-status.ts) as ordinary text; its hook names the state, never a colour. */
@@ -89,14 +109,12 @@ export function planStatusWord(status: PlanStatus, locale: InterfaceLanguage, cl
 export const statusSeparator = (locale: InterfaceLanguage) => el('span', 'ap-sr', locale === 'zh-CN' ? '，' : ', ');
 
 /**
- * A non-archived selected plan's headline: its state word as a text pill, then the whole-plan count
- * that would otherwise sit beside the bar, then (rail) the linked-work chips. The reading order is
- * label, count, chips; CSS places the count at the end of the line. One fraction per header; it
- * never shortens or splits. A `div`, because the chip group holds its own menu.
+ * A non-archived selected plan's state line: its state word as a text pill, then (rail) the linked-work chips. The count
+ * follows in the progress line. A `div`, because the chip group holds its own menu.
  */
-export function planStatusLine(status: PlanStatus, s: PlanSummary, locale: InterfaceLanguage, chips: HTMLElement | null = null) {
+export function planStatusLine(status: PlanStatus, locale: InterfaceLanguage, chips: HTMLElement | null = null) {
   const line = testid(el('div', 'ap-plan-status-line'), 'plan-status-line');
-  line.append(planStatusWord(status, locale), statusSeparator(locale), progressCounts(s, false, locale));
+  line.append(planStatusWord(status, locale));
   if (chips) line.append(chips);
   return line;
 }
@@ -111,7 +129,7 @@ export interface PlanAction { id: string; label: string; run: () => void; disabl
 
 /**
  * The plan header. Board (and any caller without `titleSlot`): one line with the title (or, where
- * a chooser shows it, the chooser), the state headline (`lead`: state pill and whole-plan count),
+ * a chooser shows it, the chooser), the state line (`lead`: the state pill),
  * the lifecycle when no headline names it, an optional ⓘ and the ⋯ plan actions; then one compact
  * meta line. Rail (`titleSlot`, the chooser line): the title moves to that line, visually hidden
  * beside a chooser (which shows the title) and the visible title text with a single plan; the
@@ -193,15 +211,15 @@ function listFilterToggle(filter: ListFilter, locale: string) {
 }
 
 /** `only`: the views of a reading that is not a plan, with the group's own name. */
-export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter, only?: { modes: readonly DetailView[]; label: string }) {
+export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) => void, locale: string, newHistory = false, filter?: ListFilter, options: { modes?: readonly DetailView[]; label?: string; /** False: the plan has no document, so there is no empty page to open. */ document?: boolean } = {}) {
   const language = resolveLanguage('auto', locale);
   const names = { en: ['Map', 'List', 'Plan view'], ru: ['Карта', 'Список', 'Вид плана'], 'zh-CN': ['依赖图', '列表', '计划视图'] }[language];
   const box = testid(el('div', 'ap-surface-view-switch'), 'plan-view');
-  box.setAttribute('role', 'group'); box.setAttribute('aria-label', only?.label ?? names[2]!);
+  box.setAttribute('role', 'group'); box.setAttribute('aria-label', options.label ?? names[2]!);
   const t = shellCopy(locale);
   const documentLabel = { en: 'Document', ru: 'Документ', 'zh-CN': '文档' }[language];
   for (const [mode, label] of [['map', names[0]!], ['list', names[1]!], ['document', documentLabel], ['history', t.history]] as const) {
-    if (only && !only.modes.includes(mode)) continue;
+    if (options.modes && !options.modes.includes(mode) || mode === 'document' && options.document === false && view !== 'document') continue;
     const holder = button(box, `plan-view-${mode}`, label, () => change(mode), view === mode ? 'outline' : 'ghost');
     const b = holder.querySelector('button')!;
     b.setAttribute('aria-pressed', String(view === mode)); b.setAttribute('data-map-focus-owner', '');

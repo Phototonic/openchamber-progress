@@ -4,7 +4,6 @@ import type { ViewContext } from './view-context.ts';
 import type { Census } from './census.ts';
 import type { RunRequest } from '../../shared/subagent-runs.ts';
 import type { RunsPanel } from './runs.ts';
-import { cleanupBlock } from './cleanup-view.ts';
 import { el, testid } from './components.ts';
 import type { DetailView } from './default-view.ts';
 import type { MapFrame } from './dependency-map-frame.ts';
@@ -13,10 +12,14 @@ import { historyMapReading, type HistoryMapLink } from './history-map-reading.ts
 import type { PlanView } from './model.ts';
 import { planDetail } from './plan-detail.ts';
 import { listFilterFor } from './plan-header.ts';
+import { updatesBlock, moreHistory } from './history-updates.ts';
 import type { ProgressShell } from './progress-shell.ts';
 import { revisionHistory } from './revision-history-reading.ts';
 import { taskHistoryReading } from './task-history-reading.ts';
-import { historyTimeline, showUpdates } from './timeline-reading.ts';
+import { recordedLabel } from './components.ts';
+import { revealCurrentTask } from './task-rows.ts';
+import { planTimeline } from './timeline-reading.ts';
+import { timelineBlock } from './timeline-view.ts';
 
 export interface PlanPane<U> {
   view: DetailView;
@@ -57,15 +60,31 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     if (mode === 'map') map.enter(); else map.leave();
     choose(mode);
   };
-  const retrospective = taskHistoryReading(vc, plan, () => { showUpdates(vc.reading); choose('history'); }, navigation.link);
-  const viewSwitch = pane.switchable ? shell.switchView(view, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), pending)) : undefined;
+  const retrospective = taskHistoryReading(vc, plan, () => { vc.reading?.remember({ historyOpen: true }); choose('history'); }, navigation.link);
+  // A plan without a document has no Document to choose; one that is open, or failed to read, keeps its place.
+  const viewSwitch = pane.switchable ? shell.switchView(view, change, env.locale, listFilterFor(vc.reading, plan, vc.detail(plan), pending), plan.document.state !== 'unbound') : undefined;
+  const loaded = vc.detail(plan), detail = loaded?.state === 'ready' && loaded.value.revision === plan.revision ? loaded.value : null;
+  /** The plan's Map at one task, as it is now or as one report had it. */
+  const onMap = (id: string | null, at?: { scope: string; revision: number }) => {
+    navigation.cancel();
+    if (at) shell.replay.goTo(at.scope, at.revision);
+    map.enter(id && detail?.items.some(i => i.id === id && i.kind === 'task') ? id : undefined); choose('map');
+  };
   // The map keeps its own header, which holds the switch.
   if (viewSwitch && !mapShown) host.append(viewSwitch);
   const documentHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
+  shell.pickTask = pane.switchable ? id => onMap(id) : null;
   if (mapShown) {
     const mapHost = testid(el('div', 'ap-map-host'), 'map-host');
     host.append(mapHost);
-    navigation.map(mapHost, map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census() }));
+    const { strip, moment } = shell.replay.paint({
+      timeline: plan.revision > 1 ? planTimeline(vc, plan, null) : null, plan, detail, locale: env.locale, progress: shell.progress,
+      pick: id => { map.revealTask(id); }, show: map.showMoment, history: () => change('history'),
+    });
+    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip, moment });
+    navigation.map(mapHost, painted);
+    shell.progress?.line.select(painted.selected); shell.replay.select(painted.selected);
+    shell.pickTask = id => { map.revealTask(id); };
   } else if (view === 'document') {
     const block = documentBlock(plan, env, 'inline', documentHooks);
     host.append(documentView(host, env.locale, shell.documentBack(change), block, pane.comparison?.() ?? undefined));
@@ -73,19 +92,22 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     const article = pane.historyLead ? testid(el('article', 'ap-plan'), `plan-${plan.id}`) : null;
     if (article) article.dataset.source = plan.sourceId;
     const into = article ?? host;
-    const timeline = historyTimeline(vc, plan, pane.runs?.panel?.read?.revision ?? null);
-    if (timeline) into.append(timeline.choice);
-    if (timeline?.body) into.append(timeline.body);
-    else {
+    const timeline = planTimeline(vc, plan, pane.runs?.panel?.read?.revision ?? null), notice = navigation.historyNotice();
+    if (notice) into.append(notice);
+    const rest = (box: HTMLElement) => {
       if (!vc.history(plan)) vc.requestHistory(plan);
-      const notice = navigation.historyNotice();
-      if (notice) into.append(notice);
-      if (article) pane.historyLead!(article, navigation.link);
-      const current = vc.detail(plan);
-      const task = current?.state === 'ready' && retrospective.taskPicker(current.value);
-      if (task) into.append(task);
-      into.append(revisionHistory(vc, plan, navigation.link));
-    }
+      if (article) pane.historyLead!(box, navigation.link);
+      const task = detail && retrospective.taskPicker(detail);
+      if (task) box.append(task);
+      box.append(revisionHistory(vc, plan, navigation.link));
+    };
+    if (timeline) {
+      const { data, loading, failure, rows, retry, more } = timeline;
+      into.append(timelineBlock({ data, loading, failure, rows, retry, more, detail, locale: env.locale, label: recordedLabel(plan, env) }));
+      const moments = shell.replay.moments(timeline, detail);
+      if (moments) into.append(updatesBlock(moments, { detail, tasks: data!.tasks, locale: env.locale, reading: vc.reading, show: pane.switchable ? (task, revision) => onMap(task, { scope: timeline.scope, revision }) : null }));
+      moreHistory(into, vc.reading, env.locale, shell.unseenHistory || !data && !!failure || !!navigation.visiting, rest);
+    } else rest(into);
     if (article) host.append(article);
   } else {
     // While the default view is undecided only the loading placeholder paints (no complete rows).
@@ -94,11 +116,10 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     // An explicit task focus/reveal or pointer selection here is what Map opens on.
     map.listTargets(article);
     host.append(article);
+    shell.pickTask = id => revealCurrentTask(article, plan, id, '');
   }
   const roster = pane.roster?.() ?? null;
   if (roster) host.append(roster);
   const workflows = pane.workflows?.(roster);
   if (workflows) host.append(workflows);
-  // The incomplete-count indicator mounts after this (app.ts).
-  host.append(cleanupBlock(vc, plan));
 }

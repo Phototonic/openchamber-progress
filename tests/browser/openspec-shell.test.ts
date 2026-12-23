@@ -1076,10 +1076,13 @@ test('under Setup, Troubleshooting, OpenSpec changes and Beads issues only the p
   }
   f.paint().menu.onSelect('sessions');
   same(plan(f.paint().root).length, 4, 'Sessions is the plan\'s own');
-  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: null } }), true);
-  f.paint().menu.onSelect('openspec');
-  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: null } }), false, 'no Archive of the plan under a change');
-  assert.equal(f.shell.ownsPlanActions({ cleanup: { pending: false, target: { key: 'x' } } }), true, 'an open question stays');
+  f.vc.health = { ...f.vc.health, planCleanup: 1 };
+  const closed = { ...f.plan, lifecycle: 'completed' }, rows = () => f.paint(closed).menu.items.map((i: { id?: string }) => i.id).filter((id?: string) => id?.startsWith('cleanup-'));
+  same(rows(), ['cleanup-archive', 'cleanup-delete']);
+  f.paint(closed).menu.onSelect('openspec');
+  same(rows(), [], 'no Archive of the plan under a change');
+  f.vc.cleanup = { ...f.vc.cleanup, target: { key: closed.key, title: closed.title } };
+  assert.ok(f.paint(closed).root.hook('cleanup-confirm'), 'an open question stays');
 });
 
 test('the board offers the switch only for a plan that follows a change, and Hide takes it away everywhere', () => {

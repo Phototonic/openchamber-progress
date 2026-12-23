@@ -18,7 +18,7 @@ import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts';
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
-import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
+import { cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
@@ -334,7 +334,7 @@ startView<Ui>({
     // Cache invalidation also runs on a refresh within the same reading. The
     // footer's reading key and context guard, not that reset, own its actions.
     if (reason !== 'reset') retireFooter();
-    if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); }
+    if (reason === 'hidden') shell.replay.retire(); else { viewChoice.reset(); shell.reset(reason === 'reset'); if (reason === 'dispose') shell.replay.leave(); }
     reporting.retire();
     railMap.retire(reason);
   },
@@ -459,7 +459,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan && shell.ownsPlanActions(vc)) root.append(cleanupBlock(vc, plan)); leaveFooter(vc); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { leaveFooter(vc); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),

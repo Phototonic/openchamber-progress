@@ -31,7 +31,7 @@ import { cleanupKnownReader, cleanupSearchReader, readCleanupListPage, readPlanH
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
 import { announceSearch, boardBar, chipsBlock, NO_DRAFT, resultsBlock, scopeLine, statusLine, unavailableNote, type ChipKind } from '../shared/search-view.ts';
 import { captureOffNote, initialSetupUi, reloadNote, retireSetupSteps, setupBlock } from '../shared/setup.ts';
-import { cleanupBlock, cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
+import { cleanupNotice, selectionBar } from '../shared/cleanup-view.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
@@ -397,7 +397,7 @@ startView<Ui>({
   // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller), while a map is shown.
   // Today asks on the same cadence whether its day still stands.
   get refreshed() { const map = boardMap.refreshed; return (vc: ViewContext<Ui>) => { map?.(vc); refreshToday(vc); }; },
-  retire: (reason) => { retireToday(reason); quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } retireInsights(); if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  retire: (reason) => { if (reason === 'hidden') shell.replay.retire(); else if (reason === 'dispose') shell.replay.leave(); retireToday(reason); quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } retireInsights(); if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -1084,7 +1084,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   const runRequest = planRunRequest(vc, plan);
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
   const runs = planRuns(vc, plan, census);
-  if (surface(detail, vc, plan)) { if (shell.ownsPlanActions(vc)) detail.append(cleanupBlock(vc, plan)); return; }
+  if (surface(detail, vc, plan)) return;
   const { workflows } = vc;
   planPane(detail, vc, plan, {
     view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),

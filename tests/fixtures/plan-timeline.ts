@@ -51,3 +51,25 @@ export function timelineStory(now = Date.now()) {
   f.change(4, { id: 'review', status: 'working' });
   return f;
 }
+
+/** A plan with prerequisites, several workers, a blocker and unfinished work, reported within one hour: what the map winds back through. */
+export function replayStory(now = Date.now()) {
+  const f = timelineFixture(now), builder = f.session('ses-builder'), designer = f.session('ses-designer');
+  const task = (id: string, title: string, dependencies: string[] = [], status = 'pending') => ({ id, title, kind: 'task', status, dependencies });
+  f.report(58, { op: 'start', title: 'Offline notes', items: [
+    task('format', 'Pick a storage format', [], 'working'), task('banner', 'Design the offline banner', ['format']), task('save', 'Save notes on the device', ['format']),
+    task('queue', 'Queue changes while offline', ['save']), task('show', 'Show the offline banner', ['banner', 'save']), task('conflict', 'Choose which edit wins', ['save']),
+    task('help', 'Write the help page', ['show']), task('slow', 'Test on a slow connection', ['queue', 'show']), task('merge', 'Merge two edits', ['queue', 'conflict']), task('release', 'Release', ['help', 'slow', 'merge'])] });
+  f.change(49, { id: 'format', status: 'done' }, { id: 'banner', status: 'working' }, { id: 'save', status: 'working' });
+  f.report(48, { op: 'link', child: designer.sessionId, assign: ['banner'] }, f.actor, designer);
+  f.report(47, { op: 'link', child: builder.sessionId, assign: ['save'] }, f.actor, builder);
+  f.change(38, { id: 'banner', status: 'done' });
+  f.change(27, { id: 'save', status: 'done' }, { id: 'queue', status: 'working' }, { id: 'show', status: 'working' });
+  f.report(26, { op: 'link', child: builder.sessionId, assign: ['queue'] }, f.actor, builder);
+  f.report(25, { op: 'link', child: designer.sessionId, assign: ['show'] }, f.actor, designer);
+  f.change(20, { id: 'conflict', status: 'working' });
+  f.change(12, { id: 'conflict', status: 'blocked', blocker: { reason: 'Which edit wins when both sides changed the same note?' } });
+  f.change(6, { id: 'show', status: 'done' });
+  f.change(1, { id: 'queue', status: 'working' });
+  return f;
+}

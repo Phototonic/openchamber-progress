@@ -63,7 +63,7 @@ const LABELS: Record<InterfaceLanguage, { marks: Record<MarkStatus, string>; act
 };
 
 /** Plain interface icons (never status). Decorative unless given a name. */
-export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change' | 'plan' | 'folder' | 'plug' | 'record' | 'pause';
+export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change' | 'plan' | 'folder' | 'plug' | 'record' | 'pause' | 'play' | 'step' | 'person';
 
 const ICON_SHAPES: Record<IconName, Part[]> = {
   info: [['circle', { cx: 8, cy: 8, r: 6.3, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['path', { d: 'M8 7.3v3.6', ...LINE, 'stroke-width': 1.6 }], ['circle', { cx: 8, cy: 5.1, r: 0.95, fill: 'currentColor' }]],
@@ -75,12 +75,15 @@ const ICON_SHAPES: Record<IconName, Part[]> = {
   filter: [['path', { d: 'M2.5 4.5h11M4.5 8h7M6.5 11.5h3', ...LINE, 'stroke-width': 1.6 }]],
   copy: [['path', { d: 'M5.5 5.5h8v8h-8z', ...LINE, 'stroke-width': 1.4 }], ['path', { d: 'M10.5 3.6V2.3H2.5v8.2h1.4', ...LINE, 'stroke-width': 1.4 }]],
   external: [['path', { d: 'M9 2.8h4.2V7M13 3 7.6 8.4M11.5 9.6v2.6a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.6', ...LINE, 'stroke-width': 1.4 }]],
+  person: [['circle', { cx: 8, cy: 5.4, r: 2.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5 }], ['path', { d: 'M3.2 13.2c.5-2.6 2.4-3.9 4.8-3.9s4.3 1.3 4.8 3.9', ...LINE, 'stroke-width': 1.5 }]],
   // Setup screens.
   plan: [['path', { d: 'm2.2 4.3 1.2 1.2 2-2.3M2.2 11l1.2 1.2 2-2.3M8 4.4h5.8M8 11.1h5.8', ...LINE, 'stroke-width': 1.5 }]],
   folder: [['path', { d: 'M2 4.6a1.2 1.2 0 0 1 1.2-1.2h2.9l1.5 1.7h5.2A1.2 1.2 0 0 1 14 6.3v5.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.4z', ...LINE, 'stroke-width': 1.4 }]],
   plug: [['path', { d: 'M5.9 2.2v3M10.1 2.2v3M4 5.2h8v2.3a4 4 0 0 1-8 0zM8 11.5v2.4', ...LINE, 'stroke-width': 1.4 }]],
   record: [['circle', { cx: 8, cy: 8, r: 5.8, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 2.5, fill: 'currentColor' }]],
   pause: [['path', { d: 'M5.9 4v8M10.1 4v8', ...LINE, 'stroke-width': 1.8 }]],
+  play: [['path', { d: 'M5.4 3.4v9.2L12.6 8z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }]],
+  step: [['path', { d: 'M4.4 3.6v8.8L10.6 8z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }], ['path', { d: 'M12.4 3.8v8.4', ...LINE, 'stroke-width': 1.8 }]],
   // Linked-work kind cues: an issue ring, and a change (pull, merge or change request) glyph.
   issue: [['circle', { cx: 8, cy: 8, r: 5.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 1.5, fill: 'currentColor' }]],
   change: [['circle', { cx: 4.5, cy: 3.8, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['circle', { cx: 4.5, cy: 12.2, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['circle', { cx: 11.5, cy: 12.2, r: 1.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 }], ['path', { d: 'M4.5 5.4v5.2M11.5 10.6V6.8a2 2 0 0 0-2-2H7.6M9 3.2 7.4 4.8 9 6.4', ...LINE, 'stroke-width': 1.3 }]],
@@ -176,32 +179,8 @@ export function stateChip(options: StateChipOptions): HTMLButtonElement | HTMLSp
   return root;
 }
 
-export interface BarCounts { done: number; total: number; working: number; blocked: number }
-
-/**
- * The segmented progress bar: done, reported working and blocked over the task total; the track is
- * the rest. Decorative segments carry `data-status` for tests; the bar's accessible name is the
- * caller's summary sentence. Static widths, never animated. Null when there is nothing to divide
- * (no zero-denominator percentage).
- */
-export function segmentedBar(counts: BarCounts, label: string): HTMLDivElement | null {
-  const total = Number.isFinite(counts.total) ? counts.total : 0;
-  if (total <= 0) return null;
-  const bar = node('div', 'ap-seg');
-  bar.dataset.testid = 'progress-bar';
-  bar.setAttribute('role', 'img');
-  bar.setAttribute('aria-label', label);
-  for (const [k, n] of [['done', counts.done], ['working', counts.working], ['blocked', counts.blocked]] as const) {
-    if (!(n > 0)) continue;
-    const seg = node('i');
-    seg.dataset.k = k;
-    seg.dataset.status = k;
-    seg.setAttribute('aria-hidden', 'true');
-    seg.style.width = `${(Math.min(n, total) / total) * 100}%`;
-    bar.append(seg);
-  }
-  return bar;
-}
+/** The progress bar's drawing (progress-bar.ts). */
+export { segmentedBar, type BarCounts } from './progress-bar.ts';
 
 let infoCount = 0;
 

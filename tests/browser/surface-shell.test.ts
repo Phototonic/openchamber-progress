@@ -288,7 +288,7 @@ for (const locale of ['en', 'ru', 'zh-CN'] as const) test(`no counts line: the b
   assert.equal(root.hooks('counts').length, 1, 'one fraction: the header count');
   assert.equal(!!root.hook('progress-legend'), false);
 });
-test('rail header: the title moves to the chooser line, hidden beside a chooser and visible alone; label, count, chips in reading order', () => {
+test('rail header: the title moves to the chooser line, hidden beside a chooser and visible alone; label and chips in reading order', () => {
   for (const picker of [true, false]) {
     const f = fixture();
     f.options.board = false;
@@ -307,7 +307,8 @@ test('rail header: the title moves to the chooser line, hidden beside a chooser 
     assert.equal(!!head.hook('plan-title'), false, 'no separate title line in the header');
     const line = head.hook('plan-status-line')!;
     assert.equal(line.tagName, 'DIV');
-    assert.deepEqual(line.children.map(n => n.dataset.testid ?? n.className), ['state-word', 'ap-sr', 'counts', 'linked-work'], 'label, spoken separator, count, chips');
+    assert.deepEqual(line.children.map(n => n.dataset.testid ?? n.className), ['state-word', 'linked-work'], 'label, chips');
+    assert.ok(root.hook('plan-progress')!.hook('counts'), 'the count leads the bar');
     const meta = head.querySelector('.ap-meta')!;
     assert.equal(!!meta.hook('linked-work'), false, 'the rail meta line keeps facts, not chips');
   }

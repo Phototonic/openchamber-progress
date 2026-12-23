@@ -403,7 +403,7 @@ test('attention folds survive loading but reset after complete empty detail in t
   c.poll(); await settle();
   assert.equal(c.observed.at(-1)?.cached, c.state.revision);
   assert.ok(reading.current(), 'the reading was not replaced');
-  assert.deepEqual([c.vc.reading?.doneOpen, c.vc.reading?.skippedOpen], [false, false]);
+  assert.deepEqual([c.vc.reading?.doneOpen, c.vc.reading?.skippedOpen], [undefined, undefined], 'the reader has no choice of their own again');
 });
 
 test('inbox heads coalesce held refreshes and reject a retired same-plan reading', async () => {

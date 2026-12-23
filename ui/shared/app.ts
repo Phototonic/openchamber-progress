@@ -76,6 +76,8 @@ import { createPlanActivity } from './plan-activity.ts';
 import type { ViewContext, ViewSpec } from './view-context.ts';
 import { WorkflowRuns } from './workflow-runs.ts';
 import { WORKFLOW_CSS } from './workflow-runs-view.ts';
+import { UPDATES_CSS } from './history-updates.ts';
+import { STRIP_CSS } from './plan-replay.ts';
 import { TIMELINE_CSS } from './timeline-view.ts';
 
 const APP_EN = {
@@ -1238,7 +1240,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + TIMELINE_CSS + (openspec || beads ? COMPOSE_DRAFT_CSS : '') + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (spec.surface === 'status' ? '' : TIMELINE_CSS + STRIP_CSS + UPDATES_CSS) + (openspec || beads ? COMPOSE_DRAFT_CSS : '') + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }
