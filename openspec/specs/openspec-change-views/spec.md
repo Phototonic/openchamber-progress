@@ -191,6 +191,10 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 - **THEN** HTML is inert, an image shows only its alternative text, and only explicit activation of an `http` or `https` link asks the host to open it
 - **AND** a link of any other kind is shown as text and cannot be activated
 
+#### Scenario: A document without a file
+- **WHEN** the schema asks for a document that has no file yet
+- **THEN** the row of pages under the map holds a page for it, marked as not written yet, as the map holds its card
+
 #### Scenario: Missing and unreadable documents
 - **WHEN** the design is not written and one spec delta is larger than the document limit
 - **THEN** the pages mark the design as not written yet and that delta as not read, with the reason, and the other documents open normally
