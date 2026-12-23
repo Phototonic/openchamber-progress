@@ -35,7 +35,7 @@ Three kinds, each with its own label and way in. The rules for reported tasks ar
 ## Reading it
 
 - Health must advertise exactly `needsYouInbox: 1`. The first window rides on the frame's own list read (`needsYou=1`), or on the search-freshness read. Rail and board add `needsYouTiming=1`; Work Status does not. There is no extra timer or poll.
-- A refresh can ask for one more window, up to eight per traversal; then **Load more** asks for one per press. Counts come from the distinct held rows through the shared predicate, not from the wire's category counts.
+- A refresh can ask for one more window, up to eight per traversal; then **Load more** asks for one per press. A window holds up to 256 open plans, and closed plans take no place, so this takes some 2,000 open plans. Counts come from the distinct held rows through the shared predicate, not from the wire's category counts.
 - A complete read stays exact while unchanged replies are checked, without a repaint. A changed or failed one withdraws exactness; later rows stay readable but do not count until checked again.
 - A changed first window, cursor or identity, or a 409, restarts the list visibly. Revisions are never spliced. Hiding the frame retires held reads.
 - Continuations are background paints; pressing Expand, Load more or Retry paints at once.

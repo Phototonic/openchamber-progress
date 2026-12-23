@@ -269,8 +269,8 @@ function mapCommandReading(identity: ChangeIdentity, status: CommandStatus | nul
 
 /**
  * The command route orders its pages by the same rule as the file route, so its continuations hold the same place under a prefix of their
- * own. A file listing shown because the command's own files were refused goes on under the command's form: the next request makes the
- * check again, and continues at the same place whichever way it is then answered.
+ * own. A file listing shown because the command's own files were refused, or because the command failed, goes on under the command's
+ * form: the next request makes the check and tries the command again, and continues at the same place whichever way it is then answered.
  */
 const COMMAND_CURSOR = 'c1.';
 const listCursorOf = (cursor: string): string => `c:${cursor.slice(COMMAND_CURSOR.length)}`;
@@ -991,6 +991,13 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
 
       let next: string | null = null;
       let pagedByCommand = false;
+      /** A file listing that stands beside the command goes on in the command's form, so the next page tries the command again. */
+      const commandPlaces = (listing: { after: Map<ChangeSummary, string>; next: string | null }): void => {
+        for (const [summary, after] of listing.after) { const place = commandCursorOf(after); if (place !== null) places.set(summary, place); }
+        next = listing.next === null ? null : commandCursorOf(listing.next);
+        if (listing.next !== null && next === null) reasons.push('bound-reached');
+        pagedByCommand = true;
+      };
       if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
         // The previous page was a file listing in place of the command: it goes on as one, under the route line it had.
         route = acc.route = fileRoute(resumed.reason, resumed.version);
@@ -1007,22 +1014,19 @@ export function createReadingFacade(deps: OpenSpecDependencies, options: FacadeO
           route = { ...route, limitedToDefaultSchema: true };
           const listing = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...listing.summaries); reasons.push(page.refused.reason, ...listing.reasons);
-          for (const [summary, after] of listing.after) { const place = commandCursorOf(after); if (place !== null) places.set(summary, place); }
-          next = listing.next === null ? null : commandCursorOf(listing.next);
-          if (listing.next !== null && next === null) reasons.push('bound-reached');
-          pagedByCommand = true;
+          commandPlaces(listing);
         }
         else if (page.result.outcome === 'conflict') return refuse('conflict');
         else {
           // Became unusable mid-read: the file route answers, with that reason. Or the command was used and failed: the files are
-          // shown beside it, limited to the default schema and never as complete.
+          // shown beside it, limited to the default schema and never as complete. Either way they start where this page was to start.
           acc.summaries.length = 0;
           acc.progress = null;
           if (page.result.outcome === 'unsupported') route = acc.route = fileRoute(page.result.reason, page.result.version);
-          const fallback = await fileSummaries(scope, false, null);
+          const fallback = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...fallback.summaries); reasons.push(...fallback.reasons);
           if (page.result.outcome === 'unsupported') { next = fallback.next === null ? null : fallbackCursor(page.result.reason, fallback.next, route.version); }
-          else { route = { ...route, limitedToDefaultSchema: true }; reasons.push(page.result.reason); if (fallback.next !== null) reasons.push('bound-reached'); }
+          else { route = { ...route, limitedToDefaultSchema: true }; reasons.push(page.result.reason); commandPlaces(fallback); }
         }
       } else {
         if (cursor !== null && cursor.startsWith(COMMAND_CURSOR)) return refuse('conflict');

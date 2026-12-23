@@ -1,0 +1,334 @@
+// The project plan reading: which plans of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD Core a folder has, one plan
+// in full, and the text of one of its documents. It opens regular text files below the project folder through the confined
+// reader of service/openspec-root.ts, follows no link, starts no process, writes nothing and keeps nothing between requests.
+// What the text means is decided in service/project-plans-formats.ts. The rules in words are in docs/contracts.md, "Project plan reading".
+import { createHash } from 'node:crypto';
+import { TEXT_CAPS, cleanLabel, isRelativePath, jsonBytes, takeWithinBudget, type FolderEntry } from '../shared/openspec.ts';
+import {
+  PLAN_PLACES, PROJECT_PLAN_CURSOR, PROJECT_PLAN_GAPS, PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T, planPlaceOf, projectPlanKey,
+  type PlanPlace, type ProjectPlanDocumentReply, type ProjectPlanDocumentRequest, type ProjectPlanGap, type ProjectPlanGapReason, type ProjectPlanId,
+  type ProjectPlanListReply, type ProjectPlanListRequest, type ProjectPlanReading, type ProjectPlanReply, type ProjectPlanRequest, type ProjectPlanSummary, type ProjectPlanTool,
+} from '../shared/project-plans.ts';
+import { canonicalFolder } from './beads-store.ts';
+import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
+import {
+  GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent,
+} from './project-plans-formats.ts';
+
+export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
+export type ProjectPlansRefusal = 'not-found' | 'busy' | 'unavailable';
+export type ProjectPlansResult<R> = { ok: true; reply: R } | { ok: false; code: ProjectPlansRefusal };
+export interface ProjectPlans {
+  list(request: ProjectPlanListRequest): Promise<ProjectPlansResult<ProjectPlanListReply>>;
+  plan(request: ProjectPlanRequest): Promise<ProjectPlansResult<ProjectPlanReply>>;
+  document(request: ProjectPlanDocumentRequest): Promise<ProjectPlansResult<ProjectPlanDocumentReply>>;
+}
+
+/** Requests read at once; one more is refused as busy. */
+const TOGETHER = 4;
+/** What one request may read, all its files together. */
+const REQUEST_FILES = 1500, REQUEST_BYTES = 48 * 1024 * 1024;
+const EMPTY: PlanContent = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
+const documentId = (path: string): string => `d${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+/** A link counts too: it is never followed, but reading it says why, where leaving it out would hide it. */
+const isMarkdown = (entry: FolderEntry): boolean => (entry.kind === 'file' || entry.kind === 'link') && /^[^.].*\.md$/i.test(entry.name);
+
+/** What one request reads. It stops at the request's limits and its deadline, and says so once. */
+class Reading {
+  readonly d: FsDialect; readonly base: string; readonly asked: string;
+  readonly gaps: ProjectPlanGap[] = [];
+  private files = 0; private bytes = 0;
+  private readonly until: number;
+  /** When the newest file read since this was last cleared changed. */
+  changedAt: number | null = null;
+  constructor(d: FsDialect, base: string, asked: string, until: number) { this.d = d; this.base = base; this.asked = asked; this.until = until; }
+
+  gap(reason: ProjectPlanGapReason, file: string | null): void {
+    if (this.gaps.length < L.gaps && !this.gaps.some(gap => gap.reason === reason && gap.file === file)) this.gaps.push({ reason, file: file !== null && isRelativePath(file) ? file : null });
+  }
+  get over(): boolean {
+    if (Date.now() >= this.until) { this.gap('request-timed-out', null); return true; }
+    if (this.files >= REQUEST_FILES || this.bytes >= REQUEST_BYTES) { this.gap('budget-reached', null); return true; }
+    return false;
+  }
+  private refused(reason: string, file: string): null { this.gap(PROJECT_PLAN_GAPS.find(known => known === reason) ?? 'file-unreadable', file); return null; }
+
+  /** The text of a file below the folder: null when it is missing or could not be read, which leaves a gap. */
+  async text(file: string): Promise<string | null> {
+    if (this.over) return null;
+    if (!isRelativeFor(this.d.flavor, file)) return this.refused('path-refused', file);
+    this.files++;
+    const got = await readConfined(this.d, this.base, file.split('/'), L.documentBytes, 'whole', stat => { this.changedAt = Math.max(this.changedAt ?? 0, Math.max(0, Math.floor(stat.modifiedMs))); });
+    if (got.state === 'missing') return null;
+    if (got.state === 'refused') return this.refused(got.reason, file);
+    this.bytes += got.bytes.length;
+    return decodeText(got.bytes) ?? this.refused('file-not-text', file);
+  }
+  /** The entries of a folder, or null when there is none. */
+  async folder(path: string): Promise<FolderEntry[] | null> {
+    const found = await locate(this.d, this.base, path.split('/'), 'directory');
+    if (!found.ok) { if ('reason' in found.failure) this.refused(found.failure.reason, path); return null; }
+    const listed = await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries);
+    if (!listed.ok) { if ('reason' in listed.failure) this.refused(listed.failure.reason, path); return null; }
+    if (!listed.complete) this.gap('bound-reached', path);
+    if (listed.unsafeNames) this.gap('path-refused', path);
+    return listed.entries;
+  }
+  /** When an entry last changed, for the order in which plans are read. */
+  async modified(path: string): Promise<number> {
+    const found = await locate(this.d, this.base, path.split('/'), null).catch(() => null);
+    return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1]!.modifiedMs)) : 0;
+  }
+  /**
+   * When the files of a plan that is a folder last changed; the folder's own time stays as it was when one is edited.
+   * Null when it has none of the tool's files. What cannot be looked at is not reported here: reading the plan does that.
+   */
+  async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number | null> {
+    let names = tool === 'speckit' ? ['spec.md', 'plan.md', 'tasks.md'] : ['progress.md'];
+    if (tool === 'gsd') {
+      const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
+      const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
+      names = listed?.ok ? listed.entries.filter(isMarkdown).map(entry => entry.name).filter(name => [GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE].some(form => form.test(name))).slice(0, L.filesPerPlan) : [];
+    }
+    let at = 0;
+    for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
+    return at || null;
+  }
+  /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere. */
+  below(text: string): string | null {
+    const P = pathOf(this.d.flavor), full = P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)).replace(/[\\/]+$/, '');
+    for (const root of [this.base, P.normalize(this.asked).replace(/[\\/]+$/, '')]) {
+      if (full.length > root.length + 1 && samePath(this.d.flavor, full.slice(0, root.length), root) && full[root.length] === P.sep) {
+        const relative = full.slice(root.length + 1).split(P.sep).join('/');
+        return isRelativePath(relative) ? relative : null;
+      }
+    }
+    return null;
+  }
+  isBase(text: string): boolean {
+    const P = pathOf(this.d.flavor), full = P.normalize(text).replace(/[\\/]+$/, '');
+    return samePath(this.d.flavor, full, this.base) || samePath(this.d.flavor, full, P.normalize(this.asked).replace(/[\\/]+$/, ''));
+  }
+}
+
+/** What a tool keeps once for all its plans, read once in a request. */
+class Around {
+  private readonly held = new Map<string, Promise<unknown>>();
+  private readonly r: Reading;
+  constructor(r: Reading) { this.r = r; }
+  private once<V>(key: string, read: () => Promise<V>): Promise<V> { let held = this.held.get(key) as Promise<V> | undefined; if (!held) this.held.set(key, held = read()); return held; }
+  /** Read beside a plan: when it changed says nothing about the plan. */
+  private async aside<V>(read: () => Promise<V>): Promise<V> { const was = this.r.changedAt; try { return await read(); } finally { this.r.changedAt = was; } }
+
+  specKitCurrent = (): Promise<string | null> => this.once('speckit', () => this.aside(async () => {
+    const named = readSpecKitCurrent(await this.r.text('.specify/feature.json') ?? '');
+    return named === null ? null : this.r.below(named);
+  }));
+  omoWorks = (): Promise<(OmoWork & { file: string })[]> => this.once('omo', () => this.aside(async () => {
+    const works = [...readOmoWorks(await this.r.text('.sisyphus/boulder.json') ?? ''), ...readOmoWorks(await this.r.text('.omo/boulder.json') ?? '')];
+    return works.flatMap(work => {
+      // Work done in another worktree says nothing about this one's copy of the plan.
+      const file = work.worktree !== null && !this.r.isBase(work.worktree) ? null : this.r.below(work.plan);
+      return file === null ? [] : [{ ...work, file }];
+    });
+  }));
+  slimRouters = () => this.once('slim', () => this.aside(async () => {
+    const heads = [];
+    for (const entry of (await this.r.folder('.slim/deepwork') ?? []).filter(isMarkdown)) {
+      if (this.r.over) break;
+      const head = readSlimRouter(await this.r.text(`.slim/deepwork/${entry.name}`) ?? ''), session = entry.name.replace(/\.md$/i, '');
+      if (head) heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
+    }
+    return heads;
+  }));
+  gsdRoadmap = (): Promise<Map<string, GsdPhase> | null> => this.once('roadmap', () => this.aside(async () => { const text = await this.r.text('.planning/ROADMAP.md'); return text === null ? null : readGsdRoadmap(text); }));
+  gsdCurrent = (): Promise<string | null> => this.once('state', () => this.aside(async () => { const text = await this.r.text('.planning/STATE.md'); return text === null ? null : readGsdCurrent(text); }));
+}
+
+type Beside = Partial<Pick<ProjectPlanSummary, 'work' | 'current' | 'sessions' | 'verification'>>;
+interface Found { content: PlanContent; beside: Beside; documents: string[]; /** Files belonging to the plan were left out. */ cut?: boolean }
+
+/** Read one plan. Null when it is not there, or is not this tool's. `full` also looks for its other documents. */
+async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: PlanPlace, full: boolean): Promise<Found | null> {
+  const { path } = id;
+  if (place.kind === 'file') {
+    const before = r.gaps.length, text = await r.text(path);
+    if (text === null) return r.gaps.length > before ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    if (place.tool === 'superpowers') {
+      if (place.folder === 'docs/plans' && !namesSuperpowers(text)) return null;
+      const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
+      return { content: readSuperpowersPlan(text), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
+    }
+    if (place.tool === 'slim') return { content: readSlimPlan(text), beside: {}, documents: [path] };
+    const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
+    if (full) {
+      const root = path.slice(0, path.indexOf('/')), slug = nameOf(path).replace(/\.md$/i, '');
+      if ((await r.folder(`${root}/drafts`))?.some(entry => isMarkdown(entry) && entry.name === `${slug}.md`)) notes.push(`${root}/drafts/${slug}.md`);
+      for (const entry of (await r.folder(`${root}/notepads/${slug}`) ?? []).filter(isMarkdown)) notes.push(`${root}/notepads/${slug}/${entry.name}`);
+    }
+    return {
+      content: readOmoPlan(text), documents: [path, ...notes],
+      beside: last ? { work: last.state, current: last.current && last.state !== 'completed' && last.state !== 'abandoned', sessions: [...new Set(works.flatMap(work => work.sessions))].slice(-L.sessionsPerPlan) } : {},
+    };
+  }
+
+  const entries = await r.folder(path);
+  if (entries === null) return null;
+  const files = entries.filter(isMarkdown).map(entry => entry.name), listed = files.map(name => `${path}/${name}`);
+  if (place.tool === 'speckit') {
+    if (!['spec.md', 'plan.md', 'tasks.md'].some(name => files.includes(name))) return null;
+    if (full) for (const inner of ['checklists', 'contracts']) {
+      const kind = entries.find(entry => entry.name === inner)?.kind;
+      if (kind === 'link') r.gap('file-linked', `${path}/${inner}`);
+      if (kind === 'directory') for (const entry of (await r.folder(`${path}/${inner}`) ?? []).filter(isMarkdown)) listed.push(`${path}/${inner}/${entry.name}`);
+    }
+    const before = r.gaps.length, text = files.includes('tasks.md') ? await r.text(`${path}/tasks.md`) : null, order = ['spec.md', 'plan.md', 'tasks.md'].map(name => `${path}/${name}`);
+    return {
+      content: text === null ? { ...EMPTY, complete: r.gaps.length === before } : readSpecKitTasks(text), beside: { current: await around.specKitCurrent() === path },
+      documents: [...order.filter(name => listed.includes(name)), ...listed.filter(name => !order.includes(name))],
+    };
+  }
+  if (place.tool === 'slim') {
+    const before = r.gaps.length, text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
+    if (text === null && r.gaps.length === before) return null;
+    const heads = (await around.slimRouters()).filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
+    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work: active?.state ?? null, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: listed };
+  }
+
+  const folder = nameOf(path);
+  if (gsdPhase(folder) === null) return null;
+  const plans = files.filter(name => GSD_PLAN_FILE.test(name)), summaries = new Map(files.flatMap(name => { const found = GSD_SUMMARY_FILE.exec(name); return found ? [[found[1]!.toLowerCase(), name] as const] : []; }));
+  const taken = plans.slice(0, Math.floor(L.filesPerPlan / 2));
+  if (taken.length < plans.length) r.gap('bound-reached', path);
+  const phase = gsdRoadmapPhase(await around.gsdRoadmap(), folder), read = [];
+  const before = r.gaps.length;
+  for (const name of taken) {
+    const id = GSD_PLAN_FILE.exec(name)![1]!, summary = summaries.get(id.toLowerCase());
+    read.push({ id, text: await r.text(`${path}/${name}`), summary: summary === undefined ? null : { text: await r.text(`${path}/${summary}`) } });
+  }
+  const report = files.find(name => GSD_VERIFICATION_FILE.test(name)), said = report === undefined ? null : await r.text(`${path}/${report}`);
+  const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
+  return {
+    content: { ...content, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
+    documents: listed, cut,
+  };
+}
+
+function summaryOf(id: ProjectPlanId, found: Found, changedAt: number | null): ProjectPlanSummary {
+  const { content, beside } = found;
+  return {
+    id, title: content.title ?? cleanLabel(nameOf(id.path).replace(/\.md$/i, ''), T.title).text, counts: content.counts, work: beside.work ?? null, current: beside.current ?? false,
+    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut,
+  };
+}
+const documentsOf = (found: Found) => [...new Set(found.documents)].filter(path => isRelativePath(path)).slice(0, L.documentsPerPlan).map(path => ({ id: documentId(path), path }));
+
+/** Fit one reading in a reply: details go first, then steps, then the last items. */
+function fitted(reading: ProjectPlanReading): ProjectPlanReading {
+  if (jsonBytes(reading) <= L.replyBytes) return reading;
+  let less: ProjectPlanReading = { ...reading, complete: false, gaps: [...reading.gaps.slice(0, L.gaps - 1), { reason: 'budget-reached', file: null }], items: reading.items.map(item => ({ ...item, details: [] })) };
+  if (jsonBytes(less) > L.replyBytes) less = { ...less, items: less.items.map(item => ({ ...item, steps: [] })) };
+  if (jsonBytes(less) > L.replyBytes) {
+    const items = takeWithinBudget(less.items, jsonBytes({ ...less, items: [] }), L.replyBytes).items, keys = new Set(items.map(item => item.key));
+    less = { ...less, items: items.map(item => ({ ...item, waits: item.waits.filter(key => keys.has(key)) })) };
+  }
+  return less;
+}
+
+export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPlans {
+  const d = options.dialect ?? nodeDialect(), deadlineMs = options.requestDeadlineMs ?? L.requestDeadlineMs;
+  let running = 0;
+
+  async function run<R>(directory: string, work: (r: Reading, around: Around) => Promise<R>): Promise<ProjectPlansResult<R>> {
+    if (running >= TOGETHER) return { ok: false, code: 'busy' };
+    running++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const until = Date.now() + deadlineMs * 0.8;
+    const reading = (async (): Promise<ProjectPlansResult<R>> => {
+      const base = await canonicalFolder(d, directory);
+      if (base === null) return { ok: false, code: 'not-found' };
+      const r = new Reading(d, base, directory, until);
+      return { ok: true, reply: await work(r, new Around(r)) };
+    // A read that hangs keeps its place until the file system lets go of it.
+    })().catch((): ProjectPlansResult<R> => ({ ok: false, code: 'unavailable' })).finally(() => { running--; });
+    const late = new Promise<ProjectPlansResult<R>>(resolve => { timer = setTimeout(() => resolve({ ok: false, code: 'unavailable' }), deadlineMs); });
+    try { return await Promise.race([reading, late]); } finally { clearTimeout(timer); }
+  }
+
+  async function list(r: Reading, around: Around): Promise<ProjectPlanListReply> {
+    // Finding the order may take a part of the time only; after it a folder's own time has to do.
+    const rankUntil = Date.now() + deadlineMs / 4;
+    const tools = new Set<ProjectPlanTool>(), plans: ProjectPlanSummary[] = [];
+    let hidden = 0;
+    // `specs` is a common name: only a project set up for Spec Kit has the folder beside it.
+    const specKit = (await locate(d, r.base, ['.specify'], 'directory')).ok;
+    for (const tool of [...new Set(PLAN_PLACES.map(place => place.tool))]) {
+      const candidates: { id: ProjectPlanId; place: PlanPlace; at: number; /** When its files changed; null when that is not known. */ files: number | null }[] = [];
+      for (const place of PLAN_PLACES) {
+        if (place.tool !== tool || (tool === 'speckit' && !specKit)) continue;
+        const entries = await r.folder(place.folder);
+        if (entries === null) continue;
+        if (place.folder !== 'docs/plans') tools.add(tool);
+        for (const entry of entries) {
+          const id = { tool, path: `${place.folder}/${entry.name}` };
+          if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
+            const files = place.kind === 'file' || Date.now() > rankUntil ? null : await r.modifiedFolder(tool, id.path);
+            candidates.push({ id, place, at: files ?? await r.modified(id.path), files });
+          } else if (entry.kind === 'link') r.gap('file-linked', id.path);
+        }
+      }
+      candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
+      let kept = 0;
+      for (const { id, place, files } of candidates) {
+        if (kept >= L.plansPerTool || r.over) {
+          // Without reading it, not every entry is known to be a plan of the tool.
+          if (tool === 'gsd' || files !== null || (place.kind === 'file' && place.folder !== 'docs/plans')) hidden++; else r.gap('bound-reached', place.folder);
+          continue;
+        }
+        r.changedAt = null;
+        const found = await readPlan(r, around, id, place, false);
+        if (found === null) continue;
+        kept++;
+        tools.add(tool);
+        const summary = summaryOf(id, found, files ?? r.changedAt);
+        plans.push({ ...summary, sessions: summary.sessions.slice(-5) });
+      }
+    }
+    const order = (plan: ProjectPlanSummary) => PLAN_PLACES.findIndex(place => place.tool === plan.id.tool);
+    plans.sort((a, b) => order(a) - order(b) || (b.changedAt ?? 0) - (a.changedAt ?? 0) || (projectPlanKey(a.id) < projectPlanKey(b.id) ? -1 : 1));
+    return { tools: [...tools], plans, hidden, gaps: r.gaps };
+  }
+
+  /** The place of an id, when this folder is one the tool uses. */
+  const placed = async (r: Reading, id: ProjectPlanId): Promise<PlanPlace | null> => {
+    const place = planPlaceOf(id.tool, id.path);
+    return place !== null && (id.tool !== 'speckit' || (await locate(d, r.base, ['.specify'], 'directory')).ok) ? place : null;
+  };
+
+  return {
+    list: request => run(request.directory, list),
+    plan: ({ directory, id }) => run(directory, async (r, around) => {
+      const place = await placed(r, id), found = place && await readPlan(r, around, id, place, true);
+      if (!found) return { plan: null };
+      const read = r.changedAt, changedAt = place.kind === 'file' ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
+      const { content } = found, documents = documentsOf(found);
+      if (documents.length < new Set(found.documents).size) r.gap('bound-reached', null);
+      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
+    }),
+    document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
+      // The documents are found again for every page; an id is never turned into a path.
+      const place = await placed(r, id), found = place && await readPlan(r, around, id, place, true), wanted = found && documentsOf(found).find(at => at.id === document);
+      if (!wanted) return { page: null, reason: null };
+      const before = r.gaps.length, text = await r.text(wanted.path);
+      if (text === null) return { page: null, reason: r.gaps.slice(before)[0]?.reason ?? r.gaps.find(gap => gap.file === wanted.path || gap.file === null)?.reason ?? null };
+      const splits = (at: number): boolean => at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]!) && /[\ud800-\udbff]/.test(text[at - 1]!);
+      let from = Math.min(cursor === null ? 0 : Number(PROJECT_PLAN_CURSOR.exec(cursor)?.[1] ?? 0), text.length);
+      if (splits(from)) from--;
+      let to = Math.min(text.length, from + TEXT_CAPS.documentPage);
+      if (splits(to)) to--;
+      return { page: { document, path: wanted.path, text: text.slice(from, to), next: to < text.length ? `p${to}` : null }, reason: null };
+    }),
+  };
+}

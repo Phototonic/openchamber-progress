@@ -37,7 +37,7 @@ test('frozen inbox wire examples distinguish complete empty from continuable obs
 });
 
 test('inbox bounds retain bounded search admission and shared history budgets', () => {
-  assert.equal(NEEDS_YOU_LIMITS.plans, 64);
+  assert.equal(NEEDS_YOU_LIMITS.plans, 256);
   assert.equal(NEEDS_YOU_LIMITS.rows, 50);
   assert.equal(NEEDS_YOU_LIMITS.responseBytes, 256 * 1024);
   assert.equal(NEEDS_YOU_LIMITS.cursorBytes, 4096);

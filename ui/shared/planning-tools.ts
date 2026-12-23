@@ -1,11 +1,15 @@
 // Which planning tools the menus offer: one choice per tool, kept on this device, and for Automatic what the service sees in
 // the folders this frame may read. Nothing is looked for on behalf of a tool that is always shown or hidden.
 import { LIMITS } from '../../shared/progress.ts';
-import { PLANNING_TOOLS, PLANNING_TOOLS_LIMITS, isPlanningDirectory, planningToolsEnabled, type PlanningTool } from '../../shared/planning-tools.ts';
+import { PLANNING_TOOLS_LIMITS, isPlanningDirectory, planningToolsEnabled } from '../../shared/planning-tools.ts';
 import { DeviceChoice, type DeviceStorage, type DeviceStorageValue } from './device-choice.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { directoryKey } from './path.ts';
 import { readPlanningTools, type ServiceHost } from './source.ts';
+
+/** The tools with a row of their own. */
+export const PLANNING_TOOLS = ['openspec', 'beads'] as const;
+export type PlanningTool = typeof PLANNING_TOOLS[number];
 
 export const TOOL_CHOICES = ['auto', 'show', 'hide'] as const;
 export type ToolChoice = typeof TOOL_CHOICES[number];

@@ -975,8 +975,13 @@ text is returned. Validation bounds remain **1000** items and **64** links per p
 SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
 before a slot is spent or text is returned, so retained history cannot use up the
 slots. Closed plans are not validated: damage in one does not reject the lookup.
-A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
-stays open, takes a slot and is still rejected as corrupt.
+A plan counts as closed without a full parse only when its first 2,048 characters
+are the Store's own fields for exactly that row (ID, source, revision and a closed
+lifecycle) and its last 2,048 bytes hold the document reference, the Store's last
+field, through to a complete end. A row that was cut short therefore never passes
+this way. Every other row up to 8 MiB is parsed as a whole. A plan that neither check
+proves closed (unknown lifecycle, unreadable JSON, over 8 MiB) stays open, takes a
+slot and is still rejected as corrupt.
 The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
 metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
 plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,
@@ -1402,8 +1407,12 @@ turn the refusal into a version-check failure or a coverage gap.
   `~`; for the archived list `a:` plus base64url of the last entry name. The
   command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
-  file listing shown because the root's files were refused continues in the
-  command's form, and the next page makes the check again. A
+  file listing shown because the root's files were refused, or because the command
+  failed, continues in the command's form, and the next page makes the check and
+  tries the command again. So every change stays reachable while the command keeps
+  failing, each page says so by its reason, and the command takes over once it
+  works. A page whose command fails or becomes unusable starts where that page was
+  to start, never at the first change. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
@@ -1791,24 +1800,29 @@ checkbox, a count, a stage or a file.
 ## Planning tools in use (additive v2 read, revision 1)
 
 Ready `/health` advertises `planningTools:1` only when the service has this route;
-protocol and schema stay 2. The interface uses it to leave out the OpenSpec and
-Beads entries where no project uses the tool. Without the flag it leaves out
+protocol and schema stay 2. The interface uses it to leave out planning tools that
+no project uses. Without the flag it leaves out
 nothing and asks nothing. Vocabulary, limits and parsers are in
 `shared/planning-tools.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or both of `openspec`, `beads`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or more of `openspec`, `beads`, `speckit`, `superpowers`, `omo`, `slim`, `gsd`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
 
 A place is the position in `directories` of a folder that uses the tool, in
 rising order. A reply names no folder and says nothing else about one.
 
 - **What counts as use.** For OpenSpec, an entry `openspec` in the folder that is
   not a plain file. For Beads, an entry `.beads` in the folder or, for a linked
-  worktree, in its main checkout ([Finding the store](#finding-the-store)).
+  worktree, in its main checkout ([Finding the store](#finding-the-store)). For the
+  others, a folder in this one: `.specify` (Spec Kit), `docs/superpowers/plans`
+  (Superpowers), `.omo/plans` or `.sisyphus/plans` (Oh My OpenAgent), `.slim/plans`
+  or `.slim/deepwork` (OmO-Slim), `.planning` (GSD).
+- A service that does not advertise `projectPlans:1` knows only `openspec` and
+  `beads` and refuses the rest, so the interface asks it only about those two.
 - **What the look does.** It asks the file system whether those names are there,
   and reads the small `.git` file of a worktree to find its main checkout. It opens
-  no file of either tool, starts no process, writes nothing, keeps nothing and
+  no file of any tool, starts no process, writes nothing, keeps nothing and
   logs nothing. It says that a folder is there, not that it can be read.
 - A folder that is missing or cannot be looked at counts as not using the tool.
 - OpenSpec used only through a registered store, with no `openspec` folder in the
@@ -1819,6 +1833,59 @@ rising order. A reply names no folder and says nothing else about one.
 
 The interface sends only folders the host lists, and only the tools whose
 setting is Automatic ([Planning tools](ui/shared.md#planning-tools)).
+
+## Project plan reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `projectPlans:1` when the service has these routes;
+protocol and schema stay 2. They read the plan files of Spec Kit, Superpowers,
+Oh My OpenAgent, OmO-Slim and GSD Core as one shape. OpenSpec and Beads have reads
+of their own, because each has a program that knows more than its files do.
+Vocabulary, limits and parsers are in `shared/project-plans.ts`, the meaning of each
+format in `service/project-plans-formats.ts`.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `POST /v1/project-plans/list` | `directory` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
+| `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
+
+An `id` is `{tool, path}`. The path is below the project folder and must have the
+form of that tool's plans, so a request can name no other file. A document is
+asked for by an id from the plan's own listing, which is made again for each page.
+
+| Tool | Plans | Items | Beside them |
+| --- | --- | --- | --- |
+| Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
+| Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
+| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
+| GSD | numbered folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
+
+- **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
+  Oh My OpenAgent: "Blocked by" of a task, else its row in the dependency table.
+  OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
+  order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
+  missing or given twice is `unresolved`. Wording that is more than ids comes along
+  as `waitText`, beside the ids it names.
+- **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
+  status column, or for GSD a summary: `done` (`halted` is `stopped`). `[~]` is
+  `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
+  as done", never that work began. A GSD summary says that a plan was carried out;
+  whether the result holds is `verification`.
+- `work` and `sessions` are the tool's own record and never claim that a session
+  runs. A work that belongs to another worktree is left out.
+- **What a read does.** It opens regular text files of at most 256 KiB through the
+  same confined reader as OpenSpec changes: no link or hard link is followed, no
+  process is started, nothing is written or kept, and no absolute path is in a
+  reply. A path a tool wrote down counts only when it lies in this folder.
+- **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
+  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead;
+  1,000 items of a plan, whose counts are still of all; 1,500 files and 48 MiB for one
+  request; four requests at once; 512 KiB for a reply, which loses details first,
+  then steps, then items. Whatever was left out makes `complete` false or stands in
+  `gaps`.
+- Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
+  `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 
 ## Beads issue reading (additive v2 read, revision 1)
 
@@ -2282,9 +2349,14 @@ Optional timing is reported blocked time, exact or lower-bound, never activity;
 missing timing is unknown/unavailable, not zero. Annotation text remains bounded
 to 512 code units per field and is never interpreted as markup.
 
-Each read transaction admits at most 64 raw plan-slot attempts (including an
+Each read transaction admits at most 256 open-plan slot attempts (including an
 exhaustion lookup), 1,000 items per plan, 8 MiB snapshot input, 50 rows and 256 KiB
-encoded output. Timing for displayed rows shares one budget of 128 snapshot
+encoded output. Closed plans (finished, cancelled, failed, archived or deleted) are
+passed over by the check the [resume lookup](#adopted-bounds--compatibility--progress-resume)
+uses. They take no slot, appear in no `work` counter, are not validated and are no gap,
+because nothing in them can wait for anyone. One window passes over at most 4,096 of
+them and 256 MiB of their stored text, then continues from its cursor. These limits are
+counts, not time, so two reads of the same data end at the same cursor. Timing for displayed rows shares one budget of 128 snapshot
 visits and 8 MiB history input across the entire window, not per task or plan.
 No timing scan is performed for a count-only window. The service has no full-table
 count, background job, cache or automatic continuation.

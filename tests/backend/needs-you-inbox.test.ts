@@ -15,6 +15,17 @@ function bounds(w: NeedsYouWindow) {
   assert.equal(w.coverage.exhausted, w.nextCursor === null); assert.equal(w.coverage.complete, w.coverage.exhausted && !w.coverage.gapped);
   assert(w.rows.every(r => r.ancestors.length <= L.ancestors));
 }
+/** Many plans from one the Store wrote, without a commit each. */
+function seedCopies(f: ReturnType<typeof searchFixture>, count: number, lifecycle = 'active', prefix = 'P') {
+  if (!f.store.get(f.alpha.id, 'A-base')) f.seedPlan('A-base', 'Empty', []);
+  const base = f.store.get(f.alpha.id, 'A-base')!, put = f.store.db.prepare('INSERT INTO plans VALUES(?,?,?,?)');
+  f.store.db.exec('BEGIN');
+  for (let i = 0; i < count; i++) {
+    const id = `${prefix}-${String(i).padStart(5, '0')}`;
+    put.run(f.alpha.id, id, base.revision, JSON.stringify({ ...base, id, lifecycle }));
+  }
+  f.store.db.exec('COMMIT');
+}
 test('inbox classifies only active reported blocked tasks, source-scoped and literal', () => {
   const f = searchFixture(false);
   try {
@@ -60,14 +71,14 @@ test('future, absent and invalid annotations are honest Also blocked; malformed 
   } finally { f.cleanup(); }
 });
 
-test('keyset continuation reaches >64 plans and >50 hits, with cumulative once-per-task counts', () => {
+test('keyset continuation reaches plans beyond one window and >50 hits, with cumulative once-per-task counts', () => {
   const f = searchFixture(false);
   try {
-    for (let i = 0; i < 70; i++) f.seedPlan(`P-${String(i).padStart(3, '0')}`, 'Empty', []);
+    seedCopies(f, L.plans + 6);
     f.seedPlan('Z-dense', 'Dense', Array.from({ length: 151 }, (_, n) => ({ id: `T${n}`, title: 'Blocked', kind: 'task', status: 'blocked' })));
     let c: string | undefined; const windows: NeedsYouWindow[] = [];
     do { const w = needsYou(f.store, request(f, { cursor: c })); bounds(w); windows.push(w); c = w.nextCursor ?? undefined; assert(windows.length < 10); } while (c);
-    assert.equal(windows[0].rows.length, 0); assert(!windows[0].coverage.complete); assert.equal(windows[0].work.planSlots, 64);
+    assert.equal(windows[0].rows.length, 0); assert(!windows[0].coverage.complete); assert.equal(windows[0].work.planSlots, L.plans);
     assert.equal(windows.flatMap(w => w.rows).length, 151);
     assert.equal(new Set(windows.flatMap(w => w.rows).map(r => `${r.source}/${r.plan}/${r.task.id}`)).size, 151);
     assert.deepEqual(windows.at(-1)!.counts, { needsYou: 0, alsoBlocked: 151 }); assert(windows.at(-1)!.coverage.complete);
@@ -84,7 +95,7 @@ test('bounded invalid/oversized gaps persist through continuation; read-only rea
     f.seedPlan('A-invalid', 'Invalid', []); f.seedPlan('B-large', 'Large', []);
     f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.items',json('[{}]')) WHERE id='A-invalid'").run();
     f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.padding',?) WHERE id='B-large'").run('x'.repeat(L.inputBytes));
-    for (let i = 0; i < 65; i++) f.seedPlan(`C-${i}`, 'Empty', []);
+    seedCopies(f, L.plans, 'active', 'C');
     const before = readFileSync(f.store.file), schema = f.store.db.prepare('SELECT * FROM sqlite_master ORDER BY name').all();
     const ro = new Store(f.store.file, { readOnly: true }); ro.bindReads(f.alpha.id, true);
     try {
@@ -129,5 +140,28 @@ test('byte-limited input and output windows retain all eligible tasks and bounde
     let next = first;
     for (let n = 0; next.nextCursor && n < 10; n++) { next = needsYou(f.store, request(f, { cursor: next.nextCursor })); bounds(next); }
     assert(next.coverage.complete); assert.deepEqual(next.counts, { needsYou: 80, alsoBlocked: 1 });
+  } finally { f.cleanup(); }
+});
+
+test('closed plans cost no slot: one window finds what waits behind a long history, with a fixed allowance', () => {
+  const f = searchFixture(false);
+  try {
+    seedCopies(f, 600, 'finished');
+    f.seedPlan('Z-open', 'Open', [{ id: 'T', title: 'Blocked', kind: 'task', status: 'blocked' }]);
+    const one = needsYou(f.store, request(f)); bounds(one);
+    assert(one.coverage.complete); assert.deepEqual(one.rows.map(r => r.plan), ['Z-open']);
+    // A-base and Z-open are open, and the last slot finds the end.
+    assert.equal(one.work.planSlots, 3);
+    // Damage in a closed plan is not a gap, because nothing in it can wait for anyone.
+    f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.items',json('[{}]')) WHERE id='P-00007'").run();
+    assert(needsYou(f.store, request(f)).coverage.complete);
+
+    // Beyond the allowance the window ends early, and ends at the same place every time.
+    seedCopies(f, L.closedPlans, 'cancelled', 'Q');
+    const first = needsYou(f.store, request(f)); bounds(first);
+    assert.equal(first.rows.length, 0); assert(first.nextCursor); assert(!first.coverage.complete);
+    assert.equal(needsYou(f.store, request(f)).nextCursor, first.nextCursor);
+    const second = needsYou(f.store, request(f, { cursor: first.nextCursor! })); bounds(second);
+    assert(second.coverage.complete); assert.deepEqual(second.counts, { needsYou: 0, alsoBlocked: 1 });
   } finally { f.cleanup(); }
 });
