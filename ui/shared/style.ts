@@ -293,6 +293,9 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 :is(.ap-sub-part[data-kind="running"],.ap-sub-chip[data-state="running"]) .ap-obs-mark{border-color:var(--oc-info);background:radial-gradient(circle,var(--oc-info) 0 2.5px,transparent 3px)}
 .ap-sub-part[data-kind="waiting"]{color:var(--oc-warning-text,var(--oc-warning));font-weight:600}
 :is(.ap-sub-part[data-kind="waiting"],.ap-sub-chip[data-state="waiting"]) .ap-obs-mark{border-radius:1px;transform:rotate(45deg) scale(.85);border-color:var(--oc-warning)}
+/* The one call for attention is Needs you: a closed entry or line only says that something waits. */
+:is(.ap-sub-entry,.ap-sub-line>summary) .ap-sub-part[data-kind="waiting"]{color:inherit;font-weight:inherit}
+:is(.ap-sub-entry,.ap-sub-line>summary) .ap-sub-part[data-kind="waiting"] .ap-obs-mark{border-color:color-mix(in srgb,var(--oc-muted) 80%,transparent)}
 :is(.ap-sub-part[data-kind="finished"],.ap-sub-chip[data-state="finished"]) .ap-obs-mark{background:color-mix(in srgb,var(--oc-muted) 70%,transparent);border-color:transparent}
 :is(.ap-sub-part[data-kind="failed"],.ap-sub-chip[data-state="failed"]) .ap-obs-mark{border-radius:2px;border-color:var(--oc-error);background:var(--oc-error)}
 :is(.ap-sub-part[data-kind="interrupted"],.ap-sub-chip[data-state="interrupted"]) .ap-obs-mark{border-radius:2px;border-color:var(--oc-warning)}

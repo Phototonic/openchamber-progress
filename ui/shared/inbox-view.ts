@@ -4,7 +4,7 @@ import { ATTENTION_HOOKS, button, el, testid, type Env } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
 import { absoluteTime, clockTime, elapsedText, formatCount } from './format.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
-import { scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
+import { needsYouTotal, scopeInbox, type InboxModel, type InboxPanel } from './inbox.ts';
 import { hiddenItemKey, type ViewSurface } from './device-view-state.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { elapsedAt, type BlockerCategory, type InboxRowView, type PlanView } from './model.ts';
@@ -209,7 +209,17 @@ function waitLabel(row: InboxRowView, m: InboxModel, env: Env) {
   return wrap;
 }
 
+/** What OpenChamber itself shows waiting for the person, beside the reported tasks (observed-waits-view.ts). */
+export interface ObservedList {
+  count: number;
+  partial: boolean;
+  /** Whose waits these are, and that OpenChamber shows them, not a report. */
+  heading: string;
+  /** One row each; `landing` takes the focus of a row's control that a repaint takes away. */
+  rows: (landing: Handoff) => HTMLElement[];
+}
 export interface CompactInboxOptions {
+  observed: ObservedList | null;
   open: (row: InboxRowView) => void;
   stale: number | null;
   state: CompactInbox;
@@ -252,14 +262,8 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   toggle.setAttribute('aria-expanded', String(expanded)); toggle.setAttribute('aria-controls', 'ap-inbox-content');
   toggle.append(el('span', '', t.heading));
   const oldestWait = () => oldestWaitOf(m, env);
-  if (countModel.availability === 'ready' && countModel.counts.needsYou > 0) {
-    const n = countModel.counts.needsYou;
-    const count = testid(el('span', 'ap-inbox-count', `${num(n, language)}${countModel.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
-    Object.assign(count.dataset, { count: String(n), exact: String(countModel.complete) });
-    count.dataset.tone = 'attention';
-    if (countModel.loadingMore || countModel.rechecking) count.setAttribute('aria-busy', 'true');
-    toggle.append(count);
-  }
+  const count = countNode(countModel, options.observed, language);
+  if (count) toggle.append(count);
   toggle.addEventListener('click', () => {
     if (!expanded) { state.all = true; state.opened = null; }
     if (device && device.error !== 'read') void device.setExpanded(surface, !expanded).then(ok => { if (ok && state.matches(options.identity)) { state.expanded = null; options.changed(); } }); else state.expanded = !expanded;
@@ -275,6 +279,7 @@ export function inboxSection(panel: InboxPanel, env: Env, options: CompactInboxO
   if (m.availability !== 'ready') {
     box.append(testid(warningLine(m.availability === 'unsupported' ? t.unsupported : m.availability === 'unverified' ? t.unverified : t.invalid, 'info', 'p'), 'needs-you-unavailable'));
     if (options.retry) recovers(button(box, 'needs-you-retry', t.retry, options.retry, 'ghost'), { heading: entryHeading, notice: recoveredNotice({ env }) });
+    box.append(...observedPart(options.observed, language));
     return box;
   }
   if (options.stale !== null) {
@@ -308,10 +313,36 @@ function oldestWaitOf(m: InboxModel, env: Env) {
   return waitLabel(row, m, env);
 }
 
+function countNode(m: InboxModel, observed: ObservedList | null, language: InterfaceLanguage) {
+  const total = needsYouTotal(m, observed);
+  if (!total) return null;
+  const count = testid(el('span', 'ap-inbox-count', `${num(total.n, language)}${total.exact ? '' : '+'}`), ATTENTION_HOOKS.count);
+  Object.assign(count.dataset, { count: String(total.n), exact: String(total.exact), tone: 'attention' });
+  if (m.loadingMore || m.rechecking) count.setAttribute('aria-busy', 'true');
+  return count;
+}
+
+const OBSERVED = {
+  en: { reported: 'Reported in plans', missing: 'Some waits may be missing.', gone: 'That no longer waits for you' },
+  ru: { reported: 'Из отчётов в планах', missing: 'Некоторых ожиданий может не хватать.', gone: 'Это больше не ждёт вас' },
+  'zh-CN': { reported: '计划中报告的', missing: '可能缺少部分等待事项。', gone: '该事项不再等待你处理' },
+} satisfies Record<InterfaceLanguage, Record<string, string>>;
+/** The observed waits as their own group: never mixed into the reported tasks, and with no Hide. */
+function observedPart(observed: ObservedList | null, language: InterfaceLanguage): HTMLElement[] {
+  if (!observed?.count) return [];
+  const heading = testid(el('p', 'ap-note ap-inbox-group', observed.heading), 'needs-you-observed-heading');
+  const list = testid(el('ul', 'ap-inbox-list'), 'needs-you-observed');
+  list.setAttribute('aria-label', observed.heading);
+  list.append(...observed.rows({
+    heading: root => root.querySelector<HTMLElement>('[data-testid="needs-you-heading"]') ?? entryHeading(root), notice: (_heading, next = language) => OBSERVED[next].gone,
+  }));
+  return [heading, list];
+}
+
 interface InboxContent {
   panel: InboxPanel;
   env: Env;
-  options: Pick<CompactInboxOptions, 'open' | 'focus' | 'changed' | 'plans' | 'shownPlan' | 'identity'>;
+  options: Pick<CompactInboxOptions, 'open' | 'focus' | 'changed' | 'plans' | 'shownPlan' | 'identity' | 'observed'>;
   state: CompactInbox;
   m: InboxModel;
   hidden: InboxRowView[];
@@ -332,7 +363,9 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
   }
   body.append(scopes);
   if (lead) body.append(lead);
-  if (!m.needsYou.length) body.append(testid(el('p', 'ap-inbox-empty', m.complete ? t.none : t.noneYet), 'needs-you-empty'));
+  const { observed } = options, language = resolveLanguage('auto', env.locale);
+  if (!m.needsYou.length && !observed?.count) body.append(testid(el('p', 'ap-inbox-empty', m.complete && !observed?.partial ? t.none : t.noneYet), 'needs-you-empty'));
+  if (m.needsYou.length && observed?.count) body.append(testid(el('p', 'ap-note ap-inbox-group', OBSERVED[language].reported), 'needs-you-reported-heading'));
   const list = el('ul', 'ap-inbox-list'); list.setAttribute('aria-label', t.listLabel); body.append(list);
   for (const row of m.needsYou) {
     const hook = `needs-you-open-${row.rowKey}`;
@@ -438,6 +471,9 @@ function inboxContent({ panel, env, options, state, m, hidden, surface, lead }: 
     const notice = testid(el('p', 'ap-note', hiddenNotice(env.locale)), 'needs-you-hidden-notice'); notice.setAttribute('role', 'status'); body.append(notice);
     button(body, 'needs-you-undo-hide', c.undo, () => { void device?.unhide(state.undo!).then(ok => { if (ok) { state.undo = null; options.changed(); } }); }, 'ghost');
   }
+  body.append(...observedPart(observed, language));
+  // "Nothing found yet" already says it for an empty list.
+  if (observed?.partial && (m.needsYou.length || observed.count)) body.append(testid(el('p', 'ap-note', OBSERVED[language].missing), 'needs-you-observed-partial'));
   if (hidden.length) {
     const b = button(body, 'needs-you-hidden-count', c.hidden(hidden.length), () => { state.showHidden = !state.showHidden; options.changed(); }, 'ghost');
     b.querySelector('button')!.setAttribute('aria-expanded', String(state.showHidden));
@@ -471,7 +507,7 @@ export interface FooterPart {
 export const NEEDS_YOU_SHEET = 'needs-you';
 export const FOOTER_CLOSE = { en: 'Close', ru: 'Закрыть', 'zh-CN': '关闭' } satisfies Record<InterfaceLanguage, string>;
 const ENTRY_WAIT = { en: ', longest known wait ', ru: ', самое долгое известное ожидание ', 'zh-CN': '，最长已知等待时间 ' } satisfies Record<InterfaceLanguage, string>;
-const UNAVAILABLE_NOTE = { en: 'The list isn’t available right now; see the line below.', ru: 'Список сейчас недоступен; см. строку ниже.', 'zh-CN': '列表暂时不可用；请看下方的说明。' } satisfies Record<InterfaceLanguage, string>;
+const UNAVAILABLE_NOTE = { en: 'Reported tasks aren’t available right now; see the line below.', ru: 'Задачи из отчётов сейчас недоступны; см. строку ниже.', 'zh-CN': '报告的任务暂时不可用；请看下方的说明。' } satisfies Record<InterfaceLanguage, string>;
 
 export interface RailInboxOptions extends Omit<CompactInboxOptions, 'surface' | 'triggerMount'> {
   overlay: OverlayOwner;
@@ -483,8 +519,8 @@ export interface RailInboxOptions extends Omit<CompactInboxOptions, 'surface' | 
 /** The rail binds an explicit request to its control; the underlying readers still own the IO. */
 export type FooterRetry = (control: HTMLButtonElement, reason: HTMLElement, attempt: () => Promise<boolean | null>) => void;
 /**
- * The rail's Needs you entry for the footer bar, or null under the inbox's rail rule (a complete,
- * successful read with nothing in scope, nothing in other plans, nothing hidden, no stale read and
+ * The rail's Needs you entry for the footer bar, or null under the inbox's rail rule (no observed wait and a
+ * complete, successful read with nothing in scope, nothing in other plans, nothing hidden, no stale read and
  * no device error). The entry opens the same list in a painted sheet owned by the frame's overlay
  * owner; nothing about it is read from or written to device storage.
  */
@@ -497,7 +533,7 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   const hidden = panel.model.needsYou.filter(isHidden);
   if (state.opened && !m.needsYou.some(row => row.rowKey === state.opened)) state.opened = null;
   if (state.undo && !device?.hidden(state.undo)) state.undo = null;
-  if (m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) return null;
+  if (!options.observed?.count && m.availability === 'ready' && m.complete && !m.counts.needsYou && !other && !hidden.length && options.stale === null && !device?.error) return null;
   const group = testid(el('div', 'ap-footer-part ap-inbox-part'), ATTENTION_HOOKS.inbox);
   group.dataset.availability = m.availability;
   const entry = testid(el('button', 'ap-footer-entry ap-inbox-entry'), 'needs-you-toggle');
@@ -505,16 +541,12 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   entry.append(el('span', 'ap-footer-label', t.heading));
   // A focus handoff notice names the entry, not its count.
   entry.dataset.handoffName = t.heading;
-  if (m.availability === 'ready' && m.counts.needsYou > 0) {
-    const n = m.counts.needsYou;
+  const count = countNode(m, options.observed, language);
+  if (count) {
     // Keeps the name "Needs you 2" rather than "Needs you2" where a reader joins inline text.
-    entry.append(el('span', 'ap-sr', ' '));
-    const count = testid(el('span', 'ap-inbox-count', `${num(n, language)}${m.complete ? '' : '+'}`), ATTENTION_HOOKS.count);
-    Object.assign(count.dataset, { count: String(n), exact: String(m.complete), tone: 'attention' });
-    if (m.loadingMore || m.rechecking) count.setAttribute('aria-busy', 'true');
-    entry.append(count);
+    entry.append(el('span', 'ap-sr', ' '), count);
     // The oldest wait leaves the collapsed line: it stays in the entry's name and atop the sheet.
-    const wait = oldestWaitOf(m, env);
+    const wait = m.availability === 'ready' && m.counts.needsYou ? oldestWaitOf(m, env) : null;
     if (wait) { const name = el('span', 'ap-sr', ENTRY_WAIT[language]); name.append(wait); entry.append(name); }
   }
   bindOverlayEntry(overlay, entry, { id: NEEDS_YOU_SHEET, kind: 'sheet' });
@@ -536,7 +568,7 @@ export function railInbox(panel: InboxPanel, env: Env, options: RailInboxOptions
   }
   if (overlay.isOpen(NEEDS_YOU_SHEET)) {
     const body: Node[] = [];
-    if (m.availability !== 'ready') body.push(el('p', 'ap-note', UNAVAILABLE_NOTE[language]));
+    if (m.availability !== 'ready') body.push(el('p', 'ap-note', UNAVAILABLE_NOTE[language]), ...observedPart(options.observed, language));
     else {
       const wait = oldestWaitOf(m, env);
       if (wait) body.push(longestWaitLine(wait, env.locale));

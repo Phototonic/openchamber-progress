@@ -494,7 +494,7 @@ try {
   await noClutter('page', 'page');
   const board = await lineParts('page', '[data-testid="plan-detail"]');
   // The board's census of the coordinator is complete, so its current counts are exact.
-  check('board: leads with current counts; finished and unknown behind Show more', JSON.stringify(board) === JSON.stringify({ lead: ['1 waiting for you', '1 running', '1 failed', '1 interrupted'], later: ['4 finished', '1 unknown'] }), board);
+  check('board: leads with current counts, the waiting one left to Needs you; finished and unknown behind Show more', JSON.stringify(board) === JSON.stringify({ lead: ['1 running', '1 failed', '1 interrupted'], later: ['4 finished', '1 unknown'] }), board);
   await shot('page', 'subagents-line-board-1100', 4000, true);
   await shot('page', 'page-history-expanded');
   await evaluate(`qa.context(null);qa.context('A');qa.context('B');true`);
@@ -554,25 +554,23 @@ try {
 
   // A waiting child on the unloaded page (rail and board): 51 recorded running children, the first
   // page holds 50, and the host shows W50 waiting for an answer. Waiting takes precedence without a
-  // 52nd child: 1+ waiting and 50+ running until W50's record loads, then exact. A waiting sub-agent
-  // is counted on the sub-agents line only; the loaded, complete Needs you read stays at zero.
+  // 52nd child: 1+ waiting and 50+ running until W50's record loads, then exact. Needs you counts it
+  // with the same mark, though the complete inbox read holds nothing; the board's line leaves it to that.
   await evaluate(`qa.inbox=true;qa.context('M');qa.fiftyOne('W','waiting-question');true`);
   const waitingChild = async (s: 'panel' | 'page', scope: string, label: string) => {
     const inScope = (sel: string) => `d.querySelector(${javascriptLiteral(`${scope} ${sel}`)})`;
     const counts = async () => (await lineParts(s, scope)).lead;
-    const inbox = () => guest<{ availability: string | null; hidden: boolean | null; count: string | null; exact: string | null; rows: number; mentions: boolean }>(s, `const b=d.querySelector('[data-testid="needs-you-inbox"]'),c=d.querySelector('[data-testid="needs-you-count"]');return {availability:b?.dataset.availability??null,hidden:b?b.hidden:null,count:c?.dataset.count??null,exact:c?.dataset.exact??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length,mentions:/Parallel batch/.test(d.querySelector('[data-testid="needs-you-inbox"]')?.textContent??'')}`);
-    const noNeedsYou = async (when: string) => {
-      const n = await inbox();
-      // Rail: a complete, empty read paints no Needs you entry in the footer bar. Board: the trigger stays but carries no number or badge.
-      const ok = n.rows === 0 && !n.mentions && (s === 'panel' ? n.availability === null && n.count === null : n.availability === 'ready' && n.count === null && n.exact === null);
-      check(`waiting child ${when} (${label}): the waiting sub-agent adds nothing to Needs you`, ok, n);
+    const needsYou = async (when: string, count: string) => {
+      const n = await guest<{ availability: string | null; count: string | null; rows: number }>(s, `return {availability:d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability??null,count:d.querySelector('[data-testid="needs-you-count"]')?.textContent??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length}`);
+      check(`waiting child ${when} (${label}): Needs you counts it as ${count} and reports no task`, n.availability === 'ready' && n.count === count && n.rows === 0, n);
     };
+    const lead = (waiting: string, running: string) => JSON.stringify(s === 'panel' ? [waiting, running] : [running]);
     // Neutral readiness (W0's record loaded, W50 still host-only and waiting), so a wrong count fails
     // the check below with the actual parts instead of timing out.
-    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && ${s === 'panel' ? `!d.querySelector('[data-testid="needs-you-inbox"]') && qa.requests.some(q=>q.surface==='panel'&&q.query?.needsYou==='1')` : `d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`}`, `${label}: waiting child before paging`);
+    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`, `${label}: waiting child before paging`);
     const before = await counts();
-    check(`waiting child before paging (${label}): 1+ waiting for you, 50+ running`, JSON.stringify(before) === JSON.stringify(['1+ waiting for you', '50+ running']), before);
-    await noNeedsYou('before paging');
+    check(`waiting child before paging (${label}): 1+ waiting for you, 50+ running`, JSON.stringify(before) === lead('1+ waiting for you', '50+ running'), before);
+    await needsYou('before paging', '1+');
     await shot(s, `waiting-child-${label}-before`, 4000, true);
     // The board's sub-agent line expands in place before its records can open.
     if (await has(s, `${scope} [data-testid="subagent-line"]:not([open])`)) await click(s, `${scope} [data-testid="subagent-line"] > summary`);
@@ -584,8 +582,8 @@ try {
     }
     await wait(s, `${inScope(`${sec} [data-session="W50"][data-run]`)}`, `${label}: W50 record loaded`);
     const after = await counts();
-    check(`waiting child after paging (${label}): 1 waiting for you, 50 running`, JSON.stringify(after) === JSON.stringify(['1 waiting for you', '50 running']) && await has(s, `${scope} ${sec} [data-session="W50"][data-run][data-ran="waiting"]`), after);
-    await noNeedsYou('after paging');
+    check(`waiting child after paging (${label}): 1 waiting for you, 50 running`, JSON.stringify(after) === lead('1 waiting for you', '50 running') && await has(s, `${scope} ${sec} [data-session="W50"][data-run][data-ran="waiting"]`), after);
+    await needsYou('after paging', '1');
     await shot(s, `waiting-child-${label}-after`, 4000, true);
     // All 51 are running or waiting cards: once the last page is in, nothing is left for the quiet group.
     check(`waiting child after paging (${label}): every record is a card, no quiet group left`, !(await has(s, `${scope} [data-testid="observed-more"]`)) && (await guest<number>(s, `return d.querySelectorAll(${javascriptLiteral(`${scope} ${sec} .ap-sub-cards > li`)}).length`)) >= 51);

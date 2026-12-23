@@ -196,13 +196,14 @@ try {
     let compoundCount: string | undefined;
     if (name === 'panel' && size === 390) {
       const lead = hook('subagent-entry');
-      await wait(`${by(lead)}?.textContent.includes('1+') && /1[\\s,]?000\\+/.test(${by(lead)}.textContent)`, 'compound lower-bound count entry');
+      // The entry says what runs; the sub-agent that waits is in the Needs you count beside the reported decision.
+      await wait(`/1[\\s,]?000\\+/.test(${by(lead)}?.textContent) && !${by(lead)}.querySelector('[data-kind="waiting"]')`, 'lower-bound running count entry');
       const png = await c.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(artifacts, `subagent-counts-${locale}-${dark ? 'dark' : 'light'}.png`), Buffer.from(png.data, 'base64'));
       compoundCount = await guest<string>(`return ${by(lead)}.textContent`);
       if (locale === 'ru' && !dark) {
         const badge = hook('needs-you-count');
-        await wait(`${by(badge)}?.dataset.count==='1'`, 'Needs you displays the reported decision');
+        await wait(`${by(badge)}?.textContent==='2+'`, 'Needs you counts the reported decision and the waiting sub-agent');
         const badgeShot = await c.send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(artifacts, 'needs-you-badge-ru.png'), Buffer.from(badgeShot.data, 'base64'));
         const sheet = hook('subagent-sheet');
@@ -362,7 +363,7 @@ try {
       assert.match(await guest<string>(`return ${by(direct)}.textContent`), /от сессии …n-a1b2$/);
       assert.match(await guest<string>(`return ${by(relay)}.textContent`), /через сессию Website refresh plan coordinator за сессию Helper session$/);
     }
-    if (locale === 'ru' && compoundCount) assert.match(compoundCount, /1\+ субагентов.*1\u00a0000\+/);
+    if (locale === 'ru' && compoundCount) assert.match(compoundCount, /^1\u00a0000\+ субагентов/);
     assert.equal(await deviceWrites(), writes, `${phase}: opening Activity saves no review point`);
     assert.equal(await digestRequests(), digests, `${phase}: opening Activity reads no digest`);
     assert.equal(await guest(`const s=d.querySelector('[data-testid="plan-activity"]').innerText;return /Task IDs|Идентификаторы задач:|任务 ID：/.test(s)`), false, `${phase}: no ID before the control`);

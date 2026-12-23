@@ -15,11 +15,11 @@ type Forms = (n: number) => Intl.LDMLPluralRule;
 const EN = {
   title: 'Workflows',
   state: { 'awaiting-approval': 'Needs your approval', waiting: 'Needs your answer', running: 'Running', completed: 'Completed', failed: 'Failed', stopped: 'Stopped', declined: 'Declined' } as Record<RunState, string>,
-  /** The entry's first part names what it counts; the parts after it, and the board's line, do not repeat it. */
-  waiting: (n: string, one: boolean) => `${n} ${one ? 'workflow' : 'workflows'} waiting for you`,
+  /** The entry names what it counts; the board's line stands beside the heading and does not. */
+  waiting: (n: string, one: boolean) => `${n} ${one ? 'workflow' : 'workflows'} waiting`,
   running: (n: string, one: boolean) => `${n} ${one ? 'workflow' : 'workflows'} running`,
   last: { completed: 'Workflow completed', failed: 'Workflow failed', stopped: 'Workflow stopped', declined: 'Workflow declined' } as Partial<Record<RunState, string>>,
-  shortWaiting: (n: string) => `${n} waiting for you`, shortRunning: (n: string) => `${n} running`,
+  shortWaiting: (n: string) => `${n} waiting`, shortRunning: (n: string) => `${n} running`,
   from: 'As shown by OpenChamber', about: 'About workflow runs',
   aboutLines: ['A run can stay on Running after a restart although nothing works on it. Open it to check.', 'A completed run does not complete a task.'],
   unnamed: 'Unnamed workflow',
@@ -38,10 +38,10 @@ const EN = {
 const RU: typeof EN = {
   title: 'Рабочие процессы',
   state: { 'awaiting-approval': 'Нужно ваше разрешение', waiting: 'Нужен ваш ответ', running: 'Выполняется', completed: 'Завершён', failed: 'Ошибка', stopped: 'Остановлен', declined: 'Отклонён' },
-  waiting: (n, one) => one ? `${n} рабочий процесс ждёт вас` : `Рабочие процессы ждут вас: ${n}`,
+  waiting: (n, one) => one ? `${n} рабочий процесс ожидает` : `Рабочие процессы ожидают: ${n}`,
   running: (n, one) => one ? `${n} рабочий процесс выполняется` : `Рабочие процессы выполняются: ${n}`,
   last: { completed: 'Рабочий процесс завершён', failed: 'Ошибка рабочего процесса', stopped: 'Рабочий процесс остановлен', declined: 'Рабочий процесс отклонён' },
-  shortWaiting: n => `ждут вас: ${n}`, shortRunning: n => `выполняются: ${n}`,
+  shortWaiting: n => `ожидают: ${n}`, shortRunning: n => `выполняются: ${n}`,
   from: 'По данным OpenChamber', about: 'О рабочих процессах',
   aboutLines: ['После перезапуска состояние «Выполняется» может остаться, хотя работа не идёт. Откройте запуск, чтобы проверить.', 'Завершённый запуск не завершает задачу.'],
   unnamed: 'Рабочий процесс без имени',
@@ -60,9 +60,9 @@ const RU: typeof EN = {
 const ZH: typeof EN = {
   title: '工作流',
   state: { 'awaiting-approval': '等待你确认', waiting: '等你回答', running: '运行中', completed: '已完成', failed: '失败', stopped: '已停止', declined: '已拒绝' },
-  waiting: n => `${n} 个工作流等待你处理`, running: n => `${n} 个工作流运行中`,
+  waiting: n => `${n} 个工作流等待中`, running: n => `${n} 个工作流运行中`,
   last: { completed: '工作流已完成', failed: '工作流失败', stopped: '工作流已停止', declined: '工作流已拒绝' },
-  shortWaiting: n => `${n} 个等待你处理`, shortRunning: n => `${n} 个运行中`,
+  shortWaiting: n => `${n} 个等待中`, shortRunning: n => `${n} 个运行中`,
   from: '以 OpenChamber 显示为准', about: '关于工作流运行',
   aboutLines: ['重启后，即使没有任何工作在进行，状态也可能一直显示“运行中”。打开运行即可查看。', '运行完成不代表任务完成。'],
   unnamed: '未命名工作流',
@@ -105,6 +105,33 @@ function timeOf(run: WorkflowRun, c: typeof EN, env: Env) {
 
 const refusalText = (result: OpenResult, language: InterfaceLanguage) => COPY[language].refused[result] ?? COPY[language].failed;
 
+/** Opens one run in OpenChamber, and says why after a refusal. `hook` starts the test IDs: the board can show a run in two lists. */
+export function runOpener(run: WorkflowRun, panel: WorkflowRunsPanel, env: Env, o: Pick<WorkflowRunsOptions, 'announce' | 'offerSession'>, hook: string) {
+  const language = env.locale, c = COPY[language], opening = panel.opening === run.id;
+  const open = testid(el('button', 'ap-sub-open', opening ? c.opening : c.open), `${hook}-open-${run.id}`);
+  open.type = 'button';
+  open.setAttribute('aria-label', opening ? c.opening : c.openRun(runName(run, language)));
+  if (panel.opening) open.setAttribute('aria-disabled', 'true');
+  if (opening) open.setAttribute('aria-busy', 'true');
+  open.addEventListener('click', () => panel.open(run.id, result => o.announce(next => refusalText(result, next))));
+  if (panel.refused?.runId !== run.id) return { open, refused: null };
+  const { result } = panel.refused;
+  const refused = testid(el('p', 'ap-wf-refused', refusalText(result, language)), `${hook}-open-refused`);
+  if (o.offerSession && env.openSession && (result === 'refused' || result === 'unsupported' || result === 'no-chat')) {
+    const session = testid(el('button', 'ap-link', c.openSession), `${hook}-open-session`);
+    session.type = 'button';
+    session.addEventListener('click', () => env.openSession!(panel.sessionId));
+    refused.append(' ', session);
+  }
+  return { open, refused };
+}
+
+export const runStateText = (state: RunState, locale: string) => COPY[resolveLanguage('auto', locale)].state[state];
+export function phaseText(run: WorkflowRun, locale: string) {
+  const phase = phaseOf(run);
+  return phase && COPY[resolveLanguage('auto', locale)].phase(phase.name, phase.number === null ? null : String(phase.number), String(phase.of));
+}
+
 function row(run: WorkflowRun, panel: WorkflowRunsPanel, env: Env, o: WorkflowRunsOptions) {
   const language = env.locale, c = COPY[language], name = runName(run, language);
   const forms: Forms = n => new Intl.PluralRules(language).select(n);
@@ -120,8 +147,8 @@ function row(run: WorkflowRun, panel: WorkflowRunsPanel, env: Env, o: WorkflowRu
   const items: Node[] = [];
   const text = (value: string) => { const n = el('span'); n.append(value); return n; };
   if (run.attempt > 1) items.push(text(c.attempt(formatCount(run.attempt, language))));
-  const phase = phaseOf(run);
-  if (phase) items.push(text(c.phase(phase.name, phase.number === null ? null : String(phase.number), String(phase.of))));
+  const phase = phaseText(run, language);
+  if (phase) items.push(text(phase));
   if (run.agentsTotal) {
     const count = c.agents(run.agentsTotal, forms);
     if (run.agents.some(agent => agent.sessionId !== null && o.subagents.has(agent.sessionId))) {
@@ -142,26 +169,9 @@ function row(run: WorkflowRun, panel: WorkflowRunsPanel, env: Env, o: WorkflowRu
     meta.append(item, ' ');
   });
 
-  const opening = panel.opening === run.id;
-  const open = testid(el('button', 'ap-sub-open', opening ? c.opening : c.open), `workflow-open-${run.id}`);
-  open.type = 'button';
-  open.setAttribute('aria-label', opening ? c.opening : c.openRun(name));
-  if (panel.opening) open.setAttribute('aria-disabled', 'true');
-  if (opening) open.setAttribute('aria-busy', 'true');
-  open.addEventListener('click', () => panel.open(run.id, result => o.announce(next => refusalText(result, next))));
+  const { open, refused } = runOpener(run, panel, env, o, 'workflow');
   li.append(title, chip, meta, open);
-
-  if (panel.refused?.runId === run.id) {
-    const { result } = panel.refused;
-    const note = testid(el('p', 'ap-wf-refused', refusalText(result, language)), 'workflow-open-refused');
-    if (o.offerSession && env.openSession && (result === 'refused' || result === 'unsupported' || result === 'no-chat')) {
-      const session = testid(el('button', 'ap-link', c.openSession), 'workflow-open-session');
-      session.type = 'button';
-      session.addEventListener('click', () => env.openSession!(panel.sessionId));
-      note.append(' ', session);
-    }
-    li.append(note);
-  }
+  if (refused) li.append(refused);
   return li;
 }
 
@@ -195,31 +205,20 @@ function body(panel: WorkflowRunsPanel, env: Env, o: WorkflowRunsOptions): HTMLE
   return parts;
 }
 
-/** What wants the reader first, else how the last run ended. A count is a lower bound while runs may be missing. */
-function words(panel: WorkflowRunsPanel, language: InterfaceLanguage, short: boolean): { kind: string; text: string }[] {
+/**
+ * What runs now, else what waits, else how the last run ended. Needs you counts and lists the runs that wait, so beside a
+ * running one they are left to it and to their own cards. A count is a lower bound while runs may be missing.
+ */
+function words(panel: WorkflowRunsPanel, language: InterfaceLanguage, short: boolean): HTMLElement {
   const c = COPY[language], runs = panel.data.runs, partial = panel.data.coverage !== 'complete';
-  const waiting = runs.filter(r => waitsForUser(r.state)).length, running = runs.filter(r => r.state === 'running').length;
-  const parts: { kind: string; text: string }[] = [];
-  const add = (kind: string, n: number, long: (n: string, one: boolean) => string, brief: (n: string) => string) => {
-    if (!n) return;
-    const count = subagentQuantity(n, partial, language);
-    parts.push({ kind, text: short || parts.length ? brief(count) : long(count, n === 1 && !partial) });
-  };
-  add('waiting', waiting, c.waiting, c.shortWaiting);
-  add('running', running, c.running, c.shortRunning);
-  if (!parts.length) {
-    const { state } = arrangeRuns(runs).shown[0];
-    parts.push({ kind: LOOK[state], text: short ? c.state[state] : c.last[state]! });
+  const part = (kind: string, text: string) => { const n = el('span', 'ap-sub-part'); n.dataset.kind = kind; n.append(mark(), text); return n; };
+  const running = runs.filter(r => r.state === 'running').length, n = running || runs.filter(r => waitsForUser(r.state)).length;
+  if (n) {
+    const count = subagentQuantity(n, partial, language), one = n === 1 && !partial;
+    return running ? part('running', short ? c.shortRunning(count) : c.running(count, one)) : part('waiting', short ? c.shortWaiting(count) : c.waiting(count, one));
   }
-  return parts;
-}
-function wordNodes(parts: { kind: string; text: string }[], language: InterfaceLanguage) {
-  return parts.flatMap(({ kind, text }, i) => {
-    const part = el('span', 'ap-sub-part');
-    part.dataset.kind = kind;
-    part.append(mark(), text);
-    return i ? [el('span', 'ap-sr', COPY[language].separator), part] : [part];
-  });
+  const { state } = arrangeRuns(runs).shown[0];
+  return part(LOOK[state], short ? c.state[state] : c.last[state]!);
 }
 
 export const WORKFLOW_SHEET = 'workflows';
@@ -232,7 +231,7 @@ export function railWorkflows(panel: WorkflowRunsPanel, env: Env, overlay: Overl
   entry.type = 'button';
   entry.title = c.title;
   entry.dataset.handoffName = c.title;
-  entry.append(...wordNodes(words(panel, env.locale, false), env.locale));
+  entry.append(words(panel, env.locale, false));
   bindOverlayEntry(overlay, entry, { id: WORKFLOW_SHEET, kind: 'sheet' });
   group.append(entry);
   if (overlay.isOpen(WORKFLOW_SHEET)) {
@@ -254,7 +253,7 @@ export function workflowLine(panel: WorkflowRunsPanel, env: Env, options: Workfl
   const line = testid(el('details', 'ap-sub-line'), 'workflow-line');
   const summary = el('summary', 'ap-sub-line-summary');
   const counts = el('span', 'ap-sub-summary');
-  counts.append(...wordNodes(words(panel, env.locale, true), env.locale));
+  counts.append(words(panel, env.locale, true));
   summary.append(el('span', 'ap-h ap-sub-line-title', c.title), ' ', counts);
   const inside = el('div', 'ap-sub-line-body');
   inside.append(...body(panel, env, options));

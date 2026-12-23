@@ -59,6 +59,9 @@ test('census: directory only picks the stream; a root it does not list is not se
   // Directory hint of Beta cannot place A there; A is found by exact ID in Alpha.
   assert.equal(ready(censusFor('A', beta.directory, snap())).project.id, alpha.id);
   assert.equal(censusFor('ghost', alpha.directory, snap()).state, 'not-seen');
+  // The list may still hold it: not fully read, or named twice.
+  const unsure = (id: string, live: LiveSnapshot) => { const c = censusFor(id, alpha.directory, live); return c.state === 'not-seen' && !!c.unsure; };
+  assert.deepEqual([unsure('ghost', snap()), unsure('ghost', snap(ALPHA, {}, null)), unsure('A', snap([...ALPHA, rec('A', null)]))], [false, true, true]);
   assert.deepEqual(censusFor('ghost', '/elsewhere', snap()), { state: 'unavailable', rootId: 'ghost', reason: 'no-project' });
   // The same ID listed by two projects is not this host's session.
   const twice = snap(); twice.sessions.get(beta.id)!.records.push(rec('A', null, { projectId: beta.id, directory: beta.directory }));
@@ -1058,9 +1061,7 @@ test('the Russian rail entry qualifies a lower bound and groups later counts wit
   const r = rosterFor(input({ census, runs: panel(read) }), 'ru')!;
   assert.deepEqual(r.summary.map(({ count, partial }) => [count, partial]), [[1, true], [1000, true]]);
   const words = subagentEntryText(r.summary, r.livePartial, 'ru').map(s => s.text);
-  assert.match(words[0], /1\+ субагентов/);
-  assert.doesNotMatch(words[0], /ждёт/);
-  assert.match(words[1], /1\u00a0000\+/);
+  assert.deepEqual(words, ['1\u00a0000+ субагентов выполняются']);
 });
 
 test('summary: a resumed child on an unloaded page shows as Running, so the running count never reads as nothing', () => {

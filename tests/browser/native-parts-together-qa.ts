@@ -13,7 +13,7 @@ const books = (titles: string[]): Record<string, Book> => ({ path_alpha: { plans
 /** Two sub-agents, one of them started by the running workflow, and three runs of the session on screen. */
 const before = `
   const min=60000,now=Date.now(),child=(id,title,ago)=>({...hostSessions[0],id,title,parentId:${js(SESSION.alpha)},activity:'running',createdAt:now-ago*min,updatedAt:now});
-  hostSessions[0].activity='running';hostSessions.push(child('ses_copy','Check the wording of the pages',6),child('ses_photos','Collect the new photos',9));
+  hostSessions[0].activity='running';hostSessions.push(child('ses_copy','Check the wording of the pages',6),child('ses_photos','Collect the new photos',9),{...child('ses_form','Test the contact form',3),activity:'waiting-permission'});
   const run=(id,name,state,ago,extra={})=>({id,sessionId:${js(SESSION.alpha)},name,description:'',state,attempt:1,createdAt:now-ago*min,startedAt:now-ago*min,endedAt:null,currentPhase:null,phases:['Read','Review','Report'],agentsTotal:0,agents:[],...extra});
   const runs=[run('old','find-broken-links','completed',95,{endedAt:now-80*min}),run('copy','review-page-copy','running',7,{currentPhase:'Review',agentsTotal:1,agents:[{index:0,phase:'Review',state:'running',sessionId:'ses_copy',startedAt:now-6*min,endedAt:null}]}),run('launch','plan-the-launch','waiting',4,{currentPhase:'Read'})];
   qa.answer=(s,m,{result,send})=>{if(!String(m.type).startsWith('workflow-run'))return false;const q=m.payload,own=q.sessionId===${js(SESSION.alpha)}?runs:[],snapshot={kind:'workflow-runs',sessionId:q.sessionId,state:'ready',runs:own,runsTotal:own.length,complete:true};
@@ -22,7 +22,9 @@ const ONE = ['Launch the new website'], MANY = ['Launch the new website with boo
 const line = hook('session-plans'), entries = [hook('subagent-entry'), hook('workflow-entry'), hook('needs-you-toggle')];
 /** Painted boxes, in the order given. */
 const boxes = (selectors: string[]) => w.guest<{ top: number; bottom: number; left: number; right: number }[]>(`return ${JSON.stringify(selectors)}.map(s=>{const r=d.querySelector(s).getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}})`);
-const everything = async () => { for (const selector of [line, ...entries]) await wait(`!!${w.by(selector)}`); await wait(`${w.by(entries[1]!)}.textContent.includes('waiting')`); };
+const everything = async () => { for (const selector of [line, ...entries]) await wait(`!!${w.by(selector)}`); await wait(`${w.by(entries[2]!)}.textContent.includes('3')`); };
+const texts = (id: string) => w.guest<string[]>(`return [...d.querySelectorAll('${hook(id)}')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+const observed = ['Test the contact form Sub-agent · Permission Open session', 'plan-the-launch Workflow · Needs your answer · Phase 1 of 3: Read Open'];
 const noCountNote = async () => assert.deepEqual(await w.guest(`return [...d.querySelectorAll('[data-testid="incomplete-counts"]')].map(n=>n.dataset.reasons)`), []);
 
 await w.run(async () => {
@@ -47,6 +49,12 @@ await w.run(async () => {
     await w.click(hook('workflow-agents-copy')); await wait(`!!${w.by(hook('subagent-sheet'))}&&!${w.by(hook('workflow-sheet'))}`);
     await wait(`${w.by(hook('subagent-sheet'))}.textContent.includes('in review-page-copy')`);
     await w.press('Escape'); await wait(`!${w.by(hook('subagent-sheet'))}`);
+    // One list for everything that waits; the other two entries say what runs and call for nothing.
+    assert.deepEqual([await w.text(entries[0]!), await w.text(entries[1]!)], ['2 sub-agents running', '1 workflow running']);
+    await w.click(entries[2]!); await wait(`!!${w.by(hook('needs-you-sheet'))}`); await w.fits(':is(.ap-meta,.ap-rail-footer)');
+    assert.deepEqual([await texts('needs-you-reported-heading'), await texts('needs-you-observed-heading'), await texts('needs-you-observed-row')], [['Reported in plans'], ['This session, as shown by OpenChamber'], observed]);
+    await w.shot(`${name}-needs-you`);
+    await w.press('Escape'); await wait(`!${w.by(hook('needs-you-sheet'))}`);
   }
   w.checks.push('rail at 280 and 390 px, light and dark: the plan line under the status, three footer entries in order, nothing cut, and the sheets lead to each other');
 
@@ -61,11 +69,17 @@ await w.run(async () => {
   await w.click(`${hook('workflow-line')}>summary`); await wait(`!!${w.by(hook('workflow-agents-copy'))}?.checkVisibility()`);
   await w.shot('board-dark-workflows', { full: true });
   w.checks.push('board: the plan line after Open session, then sub-agents and workflows under the plan');
+  await w.click(hook('needs-you-toggle')); await wait(`!!${w.by(hook('needs-you-observed'))}`);
+  assert.equal(await w.text(hook('needs-you-count')), '3');
+  assert.deepEqual([await texts('needs-you-observed-heading'), await texts('needs-you-observed-row')], [['This plan’s session, as shown by OpenChamber'], observed]);
+  await w.shot('board-dark-needs-you');
+  w.checks.push('rail and board: one Needs you count and one list for the reported task, the sub-agent and the run that wait');
 
   // Native parts follow the plan on screen, not the chat's session.
   w.phase('board: another plan');
   await w.guest(`[...d.querySelectorAll('[data-testid="board-project"] [role=option]')].find(n=>n.textContent.includes('Add a calendar export')).click()`);
   await wait(`${w.by(hook('surface-header'))}?.textContent.includes('Add a calendar export')`); await w.settle();
   assert.deepEqual([await w.text(line), await w.text(hook('workflow-line'))], [null, null]);
+  assert.deepEqual(await texts('needs-you-observed-row'), []); assert.equal(await w.text(hook('needs-you-count')), '1');
   w.checks.push('board: nothing of the first plan’s session stays beside another plan');
 });

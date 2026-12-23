@@ -259,8 +259,10 @@ function acceptedOf(row: RunRow | null, sessionId: string | null, plan: PlanView
 }
 
 const liveKind = (e: SubagentEntry) => e.now?.kind ?? (e.ran.kind === 'active' || e.ran.kind === 'waiting' ? e.ran.kind : null);
+/** The host shows this sub-agent waiting for a permission or an answer now. */
+export const waitsNow = (e: SubagentEntry) => liveKind(e) === 'waiting';
 const featuredKind = (e: SubagentEntry) => liveKind(e) !== null || (e.ran.kind === 'idle' && e.runId !== null);
-const rank = (e: SubagentEntry) => (liveKind(e) === 'waiting' ? 0 : featuredKind(e) ? 1 : 2);
+const rank = (e: SubagentEntry) => (waitsNow(e) ? 0 : featuredKind(e) ? 1 : 2);
 const when = (e: SubagentEntry) => e.ran.time?.at ?? 0;
 
 /** Loaded winners only. Missing, conflicting or unloaded global marks prove no latest child. */
@@ -389,7 +391,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
   const read = runs?.state === 'ready' ? runs.read : null;
   const unpagedChildren = !!read && read.counts.children > covered.size;
   const recordedRunning = new Set(runRows.filter((r) => r.ran.state === 'running' && !r.superseded).map((r) => r.id));
-  const waiting = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'waiting');
+  const waiting = [...entries, ...hostOnly].filter(waitsNow);
   const activeHost = [...entries, ...hostOnly].filter((e) => liveKind(e) === 'active' &&
     (e.runId === null ? !unpagedChildren : !recordedRunning.has(e.runId)));
   const pendingShown = [...entries].filter((e) => (e.ran.kind === 'active' || e.ran.kind === 'waiting') && runRows.find((r) => r.id === e.runId)?.ran.state === 'unknown').length;
