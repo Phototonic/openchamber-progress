@@ -1,18 +1,21 @@
-// Slot: List, Document and History for a change. Read-only throughout: a task's mark mirrors its file and cannot be
-// ticked, a document is inert text, and what agents sent is kept apart from the files as updates from agents. The words,
+// Slot: List, Document and History for a change. Read-only throughout: a task's box is a picture of the one in its file and is no
+// control, a document is inert text, and what agents sent is kept apart from the files as updates from agents. The words,
 // the stylesheet text and the renderers are this module's own; it reads only what its slot hands it.
-import { mountSelect, mountSpinner } from '@openchamber/sdk/ui';
+import { mountSpinner } from '@openchamber/sdk/ui';
 import type { ChangeReading as Reading, IncompleteReason, LinkedPlan, PlanRef, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
 import { button, el, testid } from './components.ts';
-import { documentView } from './document-view.ts';
-import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
 import { recovers } from './focus-handoff.ts';
 import { absoluteTime, relativeAge } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { lifecycleLabel, statusLabel } from './model.ts';
-import { documentChoices, evidenceByTask, groupTasks, labelFor, taskKey, taskListsOmitted, type DocumentChoice, type EvidenceView } from './openspec.ts';
+import { changeParts, documentChoices, evidenceByTask, groupTasks, taskKey, taskListsOmitted, type DocumentChoice, type EvidenceView, type TaskSection } from './openspec.ts';
+import { changePages, documentLabel, isPartDone, literal, partLines, partsOf, partTitle } from './openspec-pages.ts';
 import { openSpecRecovery } from './openspec-recovery.ts';
 import type { ReadingViewsModule, ReadingViewSlot } from './openspec-shell.ts';
+import { psay, sentences } from './project-plans-copy.ts';
+import { documentPages, taskSheet } from './project-plans-pages.ts';
+import { documentText, openingRow } from './project-plans-parts.ts';
+import { groupMark, tickLine } from './project-plans-visuals.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Words. The first block is the approved table, verbatim; the second covers states it has no line for.
@@ -24,19 +27,12 @@ export const readingViewsStrings = {
   noTaskFile: t('No task file is written yet.', 'Файл задач ещё не написан.', '尚未编写任务文件。'),
   noTracking: t('This change’s schema has no task list.', 'В схеме этого изменения нет списка задач.', '此变更的架构没有任务列表。'),
   fileUnread: t('{path} could not be read: it is larger than 256 KB.', 'Не удалось прочитать {path}: файл больше 256 КБ.', '无法读取 {path}：文件超过 256 KB。'),
-  checked: t('Checked', 'Отмечено', '已勾选'),
-  unchecked: t('Not checked', 'Не отмечено', '未勾选'),
   agentLine: t('Agents: {status} · {who} · {age}', 'От агентов: {status} · {who} · {age}', '智能体：{status} · {who} · {age}'),
   applyAllChecked: t('Every task is checked.', 'Все задачи отмечены.', '所有任务均已勾选。'),
   allReadChecked: t('Every task that was read is checked.', 'Все прочитанные задачи отмечены.', '所有已读取的任务均已勾选。'),
   // Document
-  docProposal: t('Proposal', 'Предложение', '提案'),
-  docDesign: t('Design', 'Дизайн', '设计'),
-  docSpec: t('Spec change: {cap}', 'Изменение спецификации: {cap}', '规范变更：{cap}'),
-  docTasks: t('Tasks: {path}', 'Задачи: {path}', '任务：{path}'),
   docNotWritten: t('{doc} · not written yet', '{doc} · ещё не написан', '{doc} · 尚未编写'),
   docNotRead: t('{doc} · not read, larger than 256 KB', '{doc} · не прочитан, больше 256 КБ', '{doc} · 未读取，超过 256 KB'),
-  docChooser: t('Document', 'Документ', '文档'),
   // History
   historyFiles: t('This view does not show the history of the files themselves.', 'История самих файлов здесь не показана.', '此处不显示文件本身的历史。'),
   linkedPlans: t('Plans for this change', 'Планы для этого изменения', '此变更的计划'),
@@ -96,9 +92,6 @@ const section = (id: string, view: string) => {
   box.dataset.view = view;
   return box;
 };
-
-/** Literal text from a file or an agent, with control and direction characters removed and nothing shortened. */
-const literal = (text: string) => labelFor(text, Number.MAX_SAFE_INTEGER).text;
 
 /** The kit's spinner names what is being read; nothing else is said. */
 function busy(id: string, label: string) {
@@ -163,7 +156,7 @@ const WIRE_LIFECYCLE = { active: 'active', finished: 'completed', cancelled: 'ca
 
 function agentLine(slot: ReadingViewSlot, evidence: TaskEvidence) {
   const { locale } = slot;
-  const line = testid(el('p', 'ap-note ap-os-agent'), 'openspec-agent-line');
+  const line = testid(el('span', 'ap-os-agent'), 'openspec-agent-line');
   const at = evidence.since ?? (evidence.blocker ? { at: evidence.blocker.reportedAt, exact: true } : null);
   const who = evidence.reporter !== null ? slot.calls.sessionLabel(evidence.reporter) : '';
   // The template keeps its order in every language; a part that is absent takes its separator with it.
@@ -175,22 +168,17 @@ function agentLine(slot: ReadingViewSlot, evidence: TaskEvidence) {
   return line;
 }
 
-function taskRow(slot: ReadingViewSlot, row: TaskRow, evidence: TaskEvidence[] | undefined) {
-  const { locale } = slot;
-  const item = testid(el('li', 'ap-trow-li'), `openspec-task-${row.number}`);
-  item.dataset.status = row.checked ? 'done' : 'pending';
-  item.dataset.key = taskKey(row.file, row.line);
-  const wrap = el('div', 'ap-trow'), line = el('div', 'ap-trow-line');
-  const mark = document.createElement('input');
-  mark.type = 'checkbox'; mark.disabled = true; mark.checked = row.checked;
-  mark.className = 'ap-os-mark';
-  mark.setAttribute('aria-label', say(row.checked ? 'checked' : 'unchecked', locale));
-  const text = literal(row.text);
-  line.append(mark, el('span', 'ap-os-num', String(row.number)), el('span', 'ap-trow-title', row.textTruncated && !text.endsWith('…') ? `${text}…` : text));
-  wrap.append(line);
-  for (const one of evidence ?? []) wrap.append(agentLine(slot, one));
-  item.append(wrap);
-  return item;
+/** The tasks of one group with their boxes, and under each what agents sent about it. */
+function taskList(slot: ReadingViewSlot, tasks: readonly TaskRow[], evidence: EvidenceView | null, label: string): HTMLElement {
+  const list = el('ul', 'ap-ticks');
+  list.setAttribute('aria-label', label);
+  partLines({ tasks: [...tasks] }).forEach((line, i) => {
+    const row = tasks[i]!, item = testid(tickLine(line, slot.locale), `openspec-task-${row.number}`);
+    item.dataset.key = taskKey(row.file, row.line);
+    item.querySelector('.ap-tick-words')!.append(...(evidence?.byTask.get(taskKey(row.file, row.line)) ?? []).map(one => agentLine(slot, one)));
+    list.append(item);
+  });
+  return list;
 }
 
 function drawTasks(slot: ReadingViewSlot, box: HTMLElement, reading: Reading, unfinished: boolean) {
@@ -201,27 +189,38 @@ function drawTasks(slot: ReadingViewSlot, box: HTMLElement, reading: Reading, un
     box.append(testid(el('p', 'ap-note', say(key, locale)), `openspec-no-tasks-${list.state}`));
     return;
   }
-  const evidence = evidenceOf(slot, reading);
-  let shown = 0;
+  const evidence = evidenceOf(slot, reading), counted = changeParts(reading), { groups } = slot.change;
+  // Every task in one group is that group's tasks and nothing to open.
+  const sections = list.groups.flatMap(group => group.sections), single = !list.showFiles && sections.length === 1;
+  let shown = 0, first = true;
+  const groupRow = (file: string, part: TaskSection): HTMLElement => {
+    // With only what is left shown, a group still counts all of its tasks.
+    const whole = counted?.find(at => at.file === file && at.tasks.some(task => task.line === part.tasks[0]!.line)) ?? null, id = whole?.id ?? JSON.stringify([file, part.heading, part.tasks[0]!.line]), title = partTitle({ file, heading: part.heading }, locale);
+    // The first group that is not done is open on its own; what the reader opened or folded stays so.
+    const left = part.tasks.some(task => !task.checked), open = groups.get(id) ?? (left && first), bar = whole && { done: whole.done, total: whole.tasks.length };
+    if (left) first = false;
+    return openingRow({
+      id: 'openspec-group', key: id, group: whole && isPartDone(whole) ? 'done' : 'open', open, mark: groupMark(bar?.done ?? 0, bar?.total ?? 0), bar, name: title, lines: [],
+      label: sentences([title, ...(bar ? [psay('counted', locale, { d: bar.done, t: bar.total })] : [])], locale),
+      toggle: () => groups.set(id, !open), body: () => { const box = el('div', 'ap-tp-details'); box.append(taskList(slot, part.tasks, evidence, title)); return box; },
+    });
+  };
   for (const group of list.groups) {
-    const file = literal(group.file);
-    const holder = testid(el('div', 'ap-os-file'), `openspec-file-${group.file}`);
+    const file = literal(group.file), holder = testid(el('div', 'ap-os-file'), `openspec-file-${group.file}`);
     if (list.showFiles) holder.append(el('h3', 'ap-h ap-os-file-h', file));
     if (group.state === 'not-read') holder.append(testid(el('p', 'ap-note', fileReason(file, group.reason, locale)), 'openspec-unread-file'));
     else if (group.state === 'not-written') holder.append(testid(el('p', 'ap-note', say('fileNotWritten', locale, { path: file })), 'openspec-unwritten-file'));
-    const ul = el('ul', 'ap-os-tasks');
-    if (list.showFiles) ul.setAttribute('aria-label', file);
-    for (const part of group.sections) {
-      const li = el('li', 'ap-pgroup');
-      const inner = el('div', 'ap-pgroup-box');
-      const heading = part.heading !== null ? literal(part.heading) : null;
-      if (heading) inner.append(el('h4', 'ap-pgroup-h', heading));
+    shown += group.sections.reduce((sum, part) => sum + part.tasks.length, 0);
+    if (single) {
+      const { heading, tasks } = group.sections[0]!, title = partTitle({ file: group.file, heading }, locale);
+      if (heading !== null) holder.append(el('h3', 'ap-pgroup-h', title));
+      holder.append(taskList(slot, tasks, evidence, title));
+    } else if (group.sections.length) {
       const rows = el('ul', 'ap-pgroup-rows');
-      if (heading) rows.setAttribute('aria-label', heading);
-      for (const row of part.tasks) { rows.append(taskRow(slot, row, evidence?.byTask.get(taskKey(row.file, row.line)))); shown++; }
-      inner.append(rows); li.append(inner); ul.append(li);
+      rows.setAttribute('aria-label', file);
+      rows.append(...group.sections.map(part => groupRow(group.file, part)));
+      holder.append(rows);
     }
-    if (ul.childElementCount) holder.append(ul);
     box.append(holder);
   }
   if (unfinished && shown === 0 && reading.tasks.length > 0) {
@@ -241,14 +240,8 @@ function renderList(slot: ReadingViewSlot): HTMLElement {
 // Document
 // ---------------------------------------------------------------------------------------------
 
-function choiceLabel(choice: DocumentChoice, all: readonly DocumentChoice[], locale: InterfaceLanguage) {
-  const path = literal(choice.path);
-  const doc = choice.kind === 'proposal' ? say('docProposal', locale)
-    : choice.kind === 'design' ? say('docDesign', locale)
-      : choice.kind === 'spec' ? say('docSpec', locale, { cap: choice.name.text })
-        : choice.kind === 'tasks' ? say('docTasks', locale, { path })
-          // A custom schema's artifact is named by its id; one with several files names each by its path too.
-          : all.filter(c => c.kind === 'artifact' && c.name.text === choice.name.text).length > 1 ? `${choice.name.text} · ${path}` : choice.name.text;
+/** What stands in for a document that has no text here. */
+function choiceState(choice: DocumentChoice, doc: string, locale: InterfaceLanguage) {
   if (choice.state === 'not-written') return say('docNotWritten', locale, { doc });
   if (choice.state === 'not-read') return say(choice.reason === 'file-oversized' ? 'docNotRead' : 'docNotReadPlain', locale, { doc });
   return doc;
@@ -257,9 +250,8 @@ function choiceLabel(choice: DocumentChoice, all: readonly DocumentChoice[], loc
 function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: string) {
   const { locale } = slot, access = slot.change.documents;
   const wrap = testid(el('section', 'ap-doc'), 'openspec-document-body');
-  wrap.dataset.captureName = label;
   wrap.dataset.state = choice.state;
-  if (!choice.selectable) { wrap.append(testid(el('p', 'ap-note', label), 'openspec-document-state')); return wrap; }
+  if (!choice.selectable) { wrap.append(testid(el('p', 'ap-note', choiceState(choice, label, locale)), 'openspec-document-state')); return wrap; }
   const read = access.text(choice.id);
   // Asked for once; a failed read is asked for again only by Try again, so a paint never loops on a failure.
   if (read === null) access.request(choice.id);
@@ -281,14 +273,7 @@ function documentBody(slot: ReadingViewSlot, choice: DocumentChoice, label: stri
   }
   if (!doc.complete || doc.shortened) wrap.append(testid(el('p', 'ap-doc-warn', say('docPartial', locale)), 'openspec-document-partial'));
   // Find keeps its query only within one document of one change as read at one time.
-  wrap.dataset.findKey = JSON.stringify([slot.change.identity, choice.id, read.at]);
-  const tokens = isMarkdownDocument(doc.path) ? parseDocumentMarkdown(doc.text) : null;
-  const body = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre', 'ap-os-plain'), 'document-text');
-  body.tabIndex = 0;
-  body.dataset.scrollKey = `openspec-doc-${wrap.dataset.findKey}`;
-  if (tokens) renderDocumentMarkdown(body, tokens, locale, url => slot.calls.openUrl(url));
-  else body.textContent = doc.text;
-  wrap.append(body);
+  documentText(wrap, { path: doc.path, text: doc.text, key: JSON.stringify([slot.change.identity, choice.id, read.at]), openUrl: slot.calls.openUrl }, locale);
   return wrap;
 }
 
@@ -298,19 +283,16 @@ function renderDocument(slot: ReadingViewSlot): HTMLElement {
     const { locale } = slot, access = slot.change.documents;
     const choices = documentChoices(reading.documents);
     if (!choices.length) { box.append(testid(el('p', 'ap-note', say('noDocuments', locale)), 'openspec-no-documents')); return; }
-    const chosen = choices.find(c => c.id === access.selected) ?? choices.find(c => c.selectable) ?? choices[0]!;
-    const labels = new Map(choices.map(c => [c.id, choiceLabel(c, choices, locale)] as const));
-    const label = labels.get(chosen.id)!;
-    const view = documentView(box, locale, () => slot.change.setView('map'), documentBody(slot, chosen, label));
-    // The chooser names the document; the heading stays for assistive technology.
-    const heading = view.querySelector<HTMLElement>('[data-testid="document-heading"]');
-    heading?.classList.add('ap-sr');
-    const picker = testid(el('div', 'ap-picker ap-title-picker ap-os-doc-chooser'), 'openspec-doc-chooser');
-    mountSelect(picker, { label: say('docChooser', locale), value: chosen.id, options: choices.map(c => ({ id: c.id, label: labels.get(c.id)! })), onChange: id => { if (id !== chosen.id) access.select(id); } });
-    const trigger = picker.querySelector<HTMLElement>('.oc-sdk-trigger');
-    if (trigger) { trigger.removeAttribute('aria-labelledby'); trigger.setAttribute('aria-label', named(say('docChooser', locale), label, locale)); trigger.title = label; }
-    if (heading) heading.after(picker); else view.prepend(picker);
-    box.append(view);
+    const parts = changeParts(reading), withTasks = (c: DocumentChoice) => partsOf(c, parts).length > 0;
+    const chosen = choices.find(c => c.id === access.selected) ?? choices.find(withTasks) ?? choices.find(c => c.selectable) ?? choices[0]!;
+    const label = documentLabel(chosen, choices, locale), pages = changePages(reading, locale), mine = partsOf(chosen, parts), shown = mine.length ? access.mode : 'text';
+    documentPages(box, {
+      pages, current: chosen.id, choose: access.select, back: () => slot.change.setView('map'), title: chosen.kind === 'tasks' ? pages.find(page => page.id === chosen.id)!.name : label, full: label,
+      mode: mine.length ? { shown, set: access.setMode } : null,
+      body: shown === 'text' ? documentBody(slot, chosen, label) : taskSheet(mine.map(part => ({
+        id: part.id, title: partTitle(part, locale), done: part.done, total: part.tasks.length, steps: partLines(part), more: 0,
+      })), pages.find(page => page.id === chosen.id)!.count ?? null, access.folds, locale),
+    }, locale);
   });
 }
 
@@ -408,24 +390,14 @@ function renderHistory(slot: ReadingViewSlot): HTMLElement {
 export const READING_VIEWS_CSS = `
 .ap-openspec-reading{display:flex;flex-direction:column;gap:4px;min-width:0}
 .ap-openspec-reading .ap-trow>.ap-trow-line{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;min-height:32px;margin:0 -6px;padding:4px 6px;border-radius:6px}
-.ap-openspec-reading .ap-os-mark{margin:0;flex:none;inline-size:14px;block-size:14px}
-.ap-openspec-reading .ap-os-num{flex:none;min-width:2.2em;color:var(--oc-muted);font-variant-numeric:tabular-nums;font-size:12px}
 .ap-openspec-reading .ap-trow .ap-note{margin:0 0 4px;overflow-wrap:anywhere}
-.ap-openspec-reading .ap-os-tasks{list-style:none;margin:0;padding:0}
+.ap-openspec-reading .ap-os-agent{display:block;margin-top:2px;font-size:11.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.ap-openspec-reading .ap-os-file{display:flex;flex-direction:column;gap:6px;min-width:0}
 .ap-openspec-reading .ap-os-file-h{margin:8px 0 2px;font-size:12px;overflow-wrap:anywhere}
 .ap-openspec-reading .ap-os-failed{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .ap-openspec-reading .ap-os-failed>p{margin:0}
-.ap-openspec-reading .ap-os-doc-chooser{flex:1 1 6rem;min-width:0;max-width:100%}
-.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-select{max-width:100%;min-width:0}
-.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{max-width:100%;color:var(--oc-fg);font-size:13px;font-weight:600}
-.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger-value{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger-chevron{order:0;flex:none}
-@media(pointer:coarse){.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger,.ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}}
-[data-device-pointer="coarse"] .ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger,[data-device-pointer="coarse"] .ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}
-@media(forced-colors:active){.ap-openspec-reading .ap-os-doc-chooser .oc-sdk-trigger{border:1px solid ButtonText}}
-.ap-openspec-reading .ap-os-plain{white-space:pre-wrap;overflow-wrap:anywhere}
-.ap-openspec-reading .ap-document-view,.ap-openspec-reading .ap-document-view>.ap-doc{flex:none}
-.ap-openspec-reading .ap-document-view [data-testid=document-text]{flex:none;min-height:0;max-height:none}
+@media(pointer:coarse){.ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}}
+[data-device-pointer="coarse"] .ap-openspec-reading .ap-trow-end .ap-link{min-height:44px;min-width:44px}
 .ap-openspec-reading .ap-os-history-list{margin-top:8px}
 `;
 

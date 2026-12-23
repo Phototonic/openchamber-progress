@@ -34,7 +34,10 @@ export interface ToolReading {
   sections(locale: InterfaceLanguage): ToolSection[];
   /** Why the last reading of the list is not whole or could not be made, in one sentence. */
   listProblem(locale: InterfaceLanguage): string | null;
-  notes?(locale: InterfaceLanguage): HTMLElement[];
+  /** Reading one plan for its card: at most one at a time. */
+  readonly cardBusy: boolean;
+  /** Read a listed plan once for the small map on its card; false when there is nothing to ask, or it was asked since the list was read. */
+  readCard(tool: PlanningTool, key: string): boolean;
   /** Its finished plans are wanted, when they are read on demand. */
   openFold?(): void;
   renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement;

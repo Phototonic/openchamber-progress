@@ -1,17 +1,18 @@
-// Slot: the workflow drafts. Explore and Propose are one row of draft buttons beside the list of changes; Apply and Archive sit in
-// an open change's header. Activating one builds a fixed sentence and hands it to `slot.calls.composeDraft`, the only way
+// Slot: the workflow drafts. Explore and Propose are one row of draft buttons under the list of plans; Apply ("Continue in chat") and
+// Archive sit in an open change's header. Activating one builds a fixed sentence and hands it to `slot.calls.composeDraft`, the only way
 // a view reaches the host (compose in append mode). Nothing is sent, started, generated or written.
 //
 // A draft names the upstream workflow skill and, for Apply and Archive, the change and its registered repository, and
 // only when both match the shared name pattern. Nothing else from a reading ever reaches a draft: no file content, task
-// text, path or count. The row and what came of a draft are `compose-draft.ts`'s. Below them, what keeps Apply back and what
-// Archive would leave unchecked.
+// text, path or count. The row and what came of a draft are `compose-draft.ts`'s. What keeps Apply back and what Archive would
+// leave unchecked are lines for the header's ⓘ; the second also describes the button.
 import { isOpenSpecName, type ChangeIdentity, type StageOrUnknown, type TaskCounts } from '../../shared/openspec.ts';
 import { el, testid } from './components.ts';
 import { composeDraftStrings, draftElementId, DraftRow, type DraftButton } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { applyListsOmitted, labelFor, uncheckedTasks } from './openspec.ts';
-import type { ChangeReading, DraftsModule, DraftsSlot } from './openspec-shell.ts';
+import type { ChangeDrafts, ChangeReading, DraftsModule, DraftsSlot } from './openspec-shell.ts';
+import { psay } from './project-plans-copy.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Words: the approved table in English, Russian and Simplified Chinese. Skill names, change names and repository ids are
@@ -23,7 +24,6 @@ export const draftsStrings = {
   ...composeDraftStrings,
   explore: t('Explore', 'Исследовать', '探索'),
   propose: t('Propose', 'Предложить', '提议'),
-  apply: t('Apply', 'Выполнить', '执行'),
   archive: t('Archive', 'Архивировать', '归档'),
   applyNeedsTasks: t('Write tasks first; then the change can be applied.', 'Сначала напишите tasks, затем изменение можно выполнять.', '请先编写 tasks，然后才能执行此变更。'),
   applyUnknown: t('Not all Apply prerequisites are shown.', 'Показаны не все условия для выполнения.', '未显示执行变更所需的全部前置条件。'),
@@ -129,49 +129,37 @@ function factsOf(change: ChangeReading): DraftFacts | null {
   return lastFacts.get(change.scopeKey) ?? null;
 }
 
-function line(id: string, text: string) {
-  const p = testid(el('p', 'ap-note ap-draft-why', text), id);
-  p.id = draftElementId('why');
-  return p;
-}
-
-function renderDrafts(slot: DraftsSlot): HTMLElement | null {
-  const { locale, where } = slot, row = rows[where];
-  let key: string;
-  const actions: DraftButton[] = [];
-  const offer = (action: DraftAction, text: string, describedBy?: string) => { actions.push({ id: ACTION_ID[action], label: say(action, locale), text, describedBy }); };
-  const lines: HTMLElement[] = [];
-  const box = testid(el('div', 'ap-drafts'), `openspec-drafts-${where}`);
-  box.dataset.where = where;
-  if (where === 'stage') {
-    key = JSON.stringify(['stage', slot.scope.directory, slot.scope.store]);
-    for (const action of ['explore', 'propose'] as const) offer(action, draftText(action, locale)!);
-  } else {
-    const change = slot.change;
-    if (!change || change.identity.archive !== null) { row.unmount(); return null; }
-    key = change.scopeKey;
-    // A name a draft cannot carry: say so, and build nothing from it.
-    if (!draftNames(change.identity)) {
-      row.forget();
-      box.append(line('openspec-drafts-name', say('noDraftName', locale)));
-      return box;
-    }
-    const facts = factsOf(change);
-    if (!facts || facts.stage === 'archived') { row.unmount(); return null; }
-    const can = availability(facts, locale);
-    const applyLine = can.applyWhy ? line('openspec-draft-apply-why', can.applyWhy) : null;
-    const archiveLine = can.archiveWhy ? line('openspec-draft-archive-why', can.archiveWhy) : null;
-    if (can.apply) offer('apply', draftText('apply', locale, change.identity)!);
-    if (can.archive) offer('archive', draftText('archive', locale, change.identity)!, archiveLine?.id);
-    if (applyLine) lines.push(applyLine);
-    if (archiveLine) lines.push(archiveLine);
-  }
-  row.render(box, key, locale, slot.calls, actions);
-  box.append(...lines);
+/** Explore and Propose, beside the list. */
+function renderDrafts(slot: DraftsSlot): HTMLElement {
+  const { locale } = slot, box = testid(el('div', 'ap-drafts'), 'openspec-drafts-stage');
+  rows.stage.render(box, JSON.stringify(['stage', slot.scope.directory, slot.scope.store]), locale, slot.calls,
+    (['explore', 'propose'] as const).map(action => ({ id: ACTION_ID[action], label: say(action, locale), text: draftText(action, locale)! })));
   return box;
+}
+/** Apply and Archive of an open change: the buttons, the place for what came of them, and what is to be said of them. */
+function changeDrafts(slot: DraftsSlot, change: ChangeReading): ChangeDrafts | null {
+  const { locale } = slot, row = rows.change;
+  if (change.identity.archive !== null) { row.unmount(); return null; }
+  // A name a draft cannot carry: say so, and build nothing from it.
+  if (!draftNames(change.identity)) {
+    row.forget();
+    const why = testid(el('p', 'ap-note ap-draft-why', say('noDraftName', locale)), 'openspec-drafts-name');
+    return { button: null, result: why, lines: [] };
+  }
+  const facts = factsOf(change);
+  if (!facts || facts.stage === 'archived') { row.unmount(); return null; }
+  const can = availability(facts, locale), box = testid(el('div', 'ap-drafts'), 'openspec-drafts-change'), result = el('div', 'ap-tp-result'), actions: DraftButton[] = [];
+  if (can.apply) actions.push({ id: ACTION_ID.apply, label: psay('draftPlan', locale), text: draftText('apply', locale, change.identity)!, main: true });
+  if (can.archive) {
+    const why = can.archiveWhy ? testid(el('span', 'ap-sr', can.archiveWhy), 'openspec-draft-archive-why') : null;
+    if (why) { why.id = draftElementId('why'); box.append(why); }
+    actions.push({ id: ACTION_ID.archive, label: say('archive', locale), text: draftText('archive', locale, change.identity)!, main: facts.stage === 'complete', ...(why ? { describedBy: why.id } : {}) });
+  }
+  row.render(box, change.scopeKey, locale, slot.calls, actions, result);
+  return { button: box, result, lines: [can.applyWhy, can.archiveWhy].filter((text): text is string => text !== null) };
 }
 
 /** Leaving or retiring the reading forgets every result: an answer still on its way paints nothing. */
 function retire() { rows.stage.forget(); rows.change.forget(); lastFacts.clear(); }
 
-export const drafts: DraftsModule = { renderDrafts, retire };
+export const drafts: DraftsModule = { renderDrafts, changeDrafts, retire };

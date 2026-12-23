@@ -4,15 +4,15 @@ import {
   INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,
   type ChangeIdentity, type ChangeSummary, type Completeness, type Gap, type ReasonCode, type RouteInfo, type RouteReason, type StageOrUnknown, type VersionCheckFailure,
 } from '../../shared/openspec.ts';
-import { button, el, markLineStarts, testid } from './components.ts';
+import { button, el, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { loadingBlock } from './notices.ts';
 import { readingSwitch } from './plan-header.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { TOOL_NAMES } from './planning-tools.ts';
-import { psay, sentences } from './project-plans-copy.ts';
-import type { PlanRow, ToolSection } from './project-plans-list.ts';
-import { linkButton, note, planHead, readingTime } from './project-plans-parts.ts';
+import { listOf, psay } from './project-plans-copy.ts';
+import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
+import { factList, note, planHead, quietCorner } from './project-plans-parts.ts';
 import { openSpecRecovery, READ_AGAIN } from './openspec-recovery.ts';
 import { artifactProgress, groupByStage, labelFor, taskProgress, uncheckedTasks, type Label } from './openspec.ts';
 import type { BoardViewModule, ChangeHeaderSlot, ChangeReading, ChangesSlot, ListPage, OpenSpecCalls, Read, StageReading } from './openspec-shell.ts';
@@ -35,6 +35,10 @@ export const boardViewStrings = {
   tasksOne: t('{d}/{t} task', 'задача {d}/{t}', '任务 {d}/{t}'),
   tasksMany: t('{d}/{t} tasks', 'задачи {d}/{t}', '任务 {d}/{t}'),
   noTasksYet: t('no tasks yet', 'задач пока нет', '暂无任务'),
+  stillWritten: t('Still being written', 'Ещё пишется', '仍在编写'),
+  factStage: t('Stage', 'Этап', '阶段'),
+  factCounts: t('Counts', 'Счёт', '计数'),
+  aboutChange: t('About this change', 'Об этом изменении', '关于此变更'),
   noTaskTracking: t('no task list', 'без списка задач', '无任务列表'),
   tasksNotKnown: t('tasks not known', 'задачи неизвестны', '任务未知'),
   uncheckedOne: t('{n} task unchecked', 'не отмечена {n} задача', '{n} 项任务未勾选'),
@@ -201,24 +205,6 @@ function settleRefresh(key: string, read: Read<unknown>, locale: InterfaceLangua
   calls.announce(say(read.state === 'ready' ? 'refreshed' : 'returnedFailed', locale));
 }
 
-/**
- * The route line. After a reread that failed it keeps the last reading's facts, says in place that the reading failed,
- * and keeps Refresh as the retry, so focus stays on it.
- */
-function routeLine(key: string, facts: RouteFacts | null, locale: InterfaceLanguage, refresh: () => void, busy: boolean, failed: boolean, all: HTMLElement | null) {
-  const line = testid(el('div', 'ap-meta ap-tp-reading'), 'openspec-change-route');
-  if (facts) line.append(testid(el('span', 'ap-os-route-text', routeSentence(facts.route, locale, facts.reasons)), 'openspec-change-route-text'));
-  if (failed) line.append(testid(el('span', 'ap-os-route-failed', say('returnedFailed', locale)), 'openspec-change-route-failed'));
-  if (facts && facts.notRead > 0) line.append(el('span', '', say('someNotRead', locale, { n: facts.notRead })));
-  if (facts?.route.reason === 'version-check-failed') line.append(el('span', '', say('readingIncomplete', locale)));
-  else if (facts?.incomplete) line.append(el('span', '', say('mayBeIncomplete', locale)));
-  if (facts) line.append(readingTime(facts.at, locale));
-  if (facts || failed) line.append(linkButton('openspec-change-refresh', psay('refresh', locale), () => { pendingRefresh = { since: Date.now(), key }; refresh(); }, busy));
-  if (all) line.append(all);
-  markLineStarts(line);
-  return line;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Counts
 // ---------------------------------------------------------------------------------------------
@@ -257,13 +243,6 @@ function countParts(change: Counted, locale: InterfaceLanguage, nameFile: boolea
   return parts;
 }
 
-function countsBox(parts: CountPart[], className: string) {
-  const box = el('span', `ap-meta ${className}`);
-  for (const part of parts) box.append(el('span', part.file ? 'ap-os-count-file' : 'ap-os-count', part.text));
-  markLineStarts(box);
-  return box;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Labels and identities
 // ---------------------------------------------------------------------------------------------
@@ -279,18 +258,22 @@ const fullLabel = (identity: ChangeIdentity) => changeLabel(identity, Number.MAX
 // The changes in the list of project plans
 // ---------------------------------------------------------------------------------------------
 
-/** A change's row: its stage as the one word, and its tasks as the count. What is not known of them is said, never counted. */
-function rowOf(change: Counted, locale: InterfaceLanguage): PlanRow {
-  const label = changeLabel(change.identity), tasks = taskProgress(change.tasks);
+/** Where a change stands among the unfinished plans: by its stage, never by when it was touched. */
+const RANK: Record<StageOrUnknown, number> = { 'in-progress': PLAN_RANK.started, ready: PLAN_RANK.untouched, unknown: PLAN_RANK.untouched, planning: PLAN_RANK.noTasks, complete: PLAN_RANK.over, archived: PLAN_RANK.over };
+/** A change's card: its tasks as the count, and its stage in a word that is seen where the bar cannot say it. What is not known of them is said, never counted. */
+function rowOf(change: Counted, locale: InterfaceLanguage, drawings?: ChangesSlot['drawings']): PlanRow {
+  const label = changeLabel(change.identity), tasks = taskProgress(change.tasks), key = identityId(change.identity), counted = tasks.kind === 'counted' && tasks.total > 0;
+  const drawing = drawings?.get(key);
   return {
-    key: identityId(change.identity), title: label.text, ...(label.shortened ? { full: fullLabel(change.identity) } : {}), word: stageWord(change.stage, locale),
-    ...(tasks.kind === 'counted' && tasks.total > 0 ? { count: { done: tasks.checked, total: tasks.total } } : { count: null, noCount: countParts(change, locale, true).slice(1).map(part => part.text).join(listJoin(locale)) }),
+    key, title: label.text, ...(label.shortened ? { full: fullLabel(change.identity) } : {}), word: stageWord(change.stage, locale), shown: change.stage === 'unknown', rank: RANK[change.stage], draws: change.stage !== 'archived',
+    ...(counted ? { count: { done: tasks.checked, total: tasks.total } } : { count: null, noCount: tasks.kind === 'not-written' ? say('stillWritten', locale) : countParts(change, locale, true).slice(1).map(part => part.text).join(listJoin(locale)) }),
+    ...(drawing === undefined ? {} : { drawing }),
   };
 }
 /** The open change's row: as it was read, else as the list has it. */
 function changeRow(change: ChangeReading, stage: StageReading, locale: InterfaceLanguage): PlanRow {
   const counted = countedOf(change, stage);
-  return counted ? rowOf(counted, locale) : { key: identityId(change.identity), title: changeLabel(change.identity).text, full: fullLabel(change.identity), word: null, count: null };
+  return counted ? rowOf(counted, locale) : { key: identityId(change.identity), title: changeLabel(change.identity).text, full: fullLabel(change.identity), word: null, count: null, rank: PLAN_RANK.untouched };
 }
 
 const shownPage = (stage: StageReading, archived: boolean): ListPage | null => {
@@ -307,20 +290,17 @@ function continuation(page: ListPage, archived: boolean, busy: boolean, slot: Ch
   if (typeof page.more === 'object') {
     testid(box, `${prefix}-failed`);
     box.append(note(`${prefix}-why`, say('readFailed', locale)));
-    recovers(button(box, `${prefix}-retry`, say('tryAgain', locale), more, 'outline'), openSpecRecovery('[data-testid="tool-plans-list"] [data-testid="state-loading"]', ...(archived ? ['tool-plans-fold-toggle-openspec'] : [])));
+    recovers(button(box, `${prefix}-retry`, say('tryAgain', locale), more, 'outline'), openSpecRecovery('[data-testid="tool-plans-list"] [data-testid="state-loading"]', ...(archived ? ['tool-plans-fold-toggle'] : [])));
   } else button(box, prefix, say('showMore', locale), more, 'ghost');
   return box;
 }
 /** What is not whole about a page: files that were not read, and a list that was cut short. */
-function pageNotes(page: ListPage, id: string, locale: InterfaceLanguage): HTMLElement[] {
+function pageGaps(page: ListPage, locale: InterfaceLanguage): string[] {
   const notRead = unreadFiles(page.changes.flatMap(c => c.gaps));
-  const parts = [notRead > 0 ? say('someNotRead', locale, { n: notRead }) : '', page.reply.route.reason === 'version-check-failed' ? say('readingIncomplete', locale) : listCutShort(page) ? say('mayBeIncomplete', locale) : ''].filter(Boolean);
-  if (!parts.length) return [];
-  const line = el('p', 'ap-meta ap-os-notes');
-  line.append(...parts.map(part => el('span', '', part)));
-  markLineStarts(line);
-  return [testid(line, id)];
+  return [notRead > 0 ? say('someNotRead', locale, { n: notRead }) : '', page.reply.route.reason === 'version-check-failed' ? say('readingIncomplete', locale) : listCutShort(page) ? say('mayBeIncomplete', locale) : ''].filter(Boolean).map(closed(locale));
 }
+/** A line of its own: a capital letter and a full stop. */
+const closed = (locale: InterfaceLanguage) => (text: string) => `${text[0]!.toLocaleUpperCase(locale)}${text.slice(1)}${locale === 'zh-CN' ? '。' : '.'}`;
 
 function changesSection(slot: ChangesSlot): ToolSection {
   const { locale, stage } = slot, read = stage.active, page = shownPage(stage, false), busy = read.state === 'loading';
@@ -329,22 +309,21 @@ function changesSection(slot: ChangesSlot): ToolSection {
     ...(stage.returned ? [note('openspec-returned', say(stage.returned.reason === 'conflict' ? 'returnedConflict' : 'returnedFailed', locale))] : []),
     ...(read.state === 'failed' ? [note('openspec-failed', say('readFailed', locale))] : []),
   ];
-  const base = { tool: 'openspec' as const, busy, at: page ? at : 0, how: null, notes, rows: [], empty: null, fold: null };
+  const base = { tool: 'openspec' as const, busy, at: page ? at : 0, how: null, notes, unread: [], rows: [], empty: null, fold: null };
   if (!page) return { ...base, state: read.state === 'failed' ? 'failed' : 'reading' };
   if (page.reply.root.state === 'openspec-folder-unusable') return { ...base, state: 'failed', notes: [...notes, note('openspec-failed', say('readFailed', locale))] };
   if (page.reply.root.state === 'no-openspec-folder') return { ...base, state: 'none', empty: psay('noneOf', locale, { tool: TOOL_NAMES.openspec }) };
   // Stage order: what is planned first, what is complete last. The archive is a listing of its own, folded at the end.
-  const rowsOf = (from: ListPage, archived: boolean) => groupByStage([...from.changes], archived).filter(group => (group.stage === 'archived') === archived).flatMap(group => group.changes).map(change => rowOf(change, locale));
+  const rowsOf = (from: ListPage, archived: boolean) => groupByStage([...from.changes], archived).filter(group => (group.stage === 'archived') === archived).flatMap(group => group.changes).map(change => rowOf(change, locale, slot.drawings));
   const rows = rowsOf(page, false), over = shownPage(stage, true), archive = stage.archived;
   return {
     ...base, state: 'read', how: routeSentence(page.reply.route, locale, page.reply.completeness.reasons), rows, openEnded: page.next !== null,
-    // The command's own reading goes without saying; files read in its place, and why, do not.
-    notes: [...notes, ...(page.reply.route.kind === 'command' && !page.reply.route.limitedToDefaultSchema && page.reply.route.version !== null ? [] : [testid(el('p', 'ap-note', sentences([routeSentence(page.reply.route, locale, page.reply.completeness.reasons)], locale)), 'openspec-route')]), ...pageNotes(page, 'openspec-notes', locale)],
+    unread: pageGaps(page, locale),
     empty: rows.length || page.next !== null ? null : say(over?.changes.length ? 'noActive' : 'noChanges', locale),
     more: continuation(page, false, busy, slot), actions: slot.drafts(),
     fold: {
-      label: stageWord('archived', locale), read: over !== null, busy: archive?.state === 'loading', rows: over ? rowsOf(over, true) : [], openEnded: over?.next != null,
-      notes: [...(archive?.state === 'failed' ? [note('openspec-archived-failed', say('readFailed', locale))] : []), ...(over ? pageNotes(over, 'openspec-archived-note', locale) : [])],
+      read: over !== null, busy: archive?.state === 'loading', rows: over ? rowsOf(over, true) : [], openEnded: over?.next != null,
+      notes: [...(archive?.state === 'failed' ? [note('openspec-archived-failed', say('readFailed', locale))] : []), ...(over ? pageGaps(over, locale).map(text => testid(el('p', 'ap-note', text), 'openspec-archived-note')) : [])],
       empty: over && over.reply.completeness.complete ? say('noArchived', locale) : null, more: over && continuation(over, true, archive?.state === 'loading', slot),
     },
   };
@@ -362,14 +341,7 @@ function countedOf(change: ChangeReading, stage: StageReading): Counted | null {
 }
 
 function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
-  const { locale, change, frame } = slot, counted = countedOf(change, slot.stage), current: StageOrUnknown = counted?.stage ?? 'unknown', full = fullLabel(change.identity);
-  const head = planHead({
-    id: 'openspec-change-header', frame, title: { id: 'openspec-change-name', text: changeLabel(change.identity).text, full },
-    chip: counted && { id: 'openspec-stage-chip', word: stageWord(current, locale), status: STAGE_PILL[current] },
-    counts: counted && testid(countsBox(countParts(counted, locale, false), 'ap-os-counts'), 'openspec-change-counts'),
-    end: slot.fromPlan ? readingSwitch({ shown: 'other', change: full, plan: slot.calls.backToPlan, other: () => {} }, locale) : null,
-  }, locale);
-
+  const { locale, change, frame, actions } = slot, counted = countedOf(change, slot.stage), current: StageOrUnknown = counted?.stage ?? 'unknown', full = fullLabel(change.identity);
   const key = JSON.stringify([slot.scope.directory, slot.scope.store, identityId(change.identity)]);
   settleRefresh(key, change.change, locale, slot.calls);
   if (change.change.state === 'ready') {
@@ -378,27 +350,33 @@ function renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement {
     const unreadTaskFiles = reading.taskFiles.filter(f => f.state === 'not-read').map(f => f.file);
     lastRoute.set(key, { route: change.change.value.route, reasons: change.change.value.completeness.reasons, at: change.change.at, notRead: unreadFiles(gaps, unreadTaskFiles), incomplete: cutShort(change.change.value.completeness) });
   }
-  const failed = change.change.state === 'failed';
-  const facts = change.change.state === 'ready' || (failed && refreshFailed.has(key)) || (change.change.state === 'loading' && pendingRefresh?.key === key) ? lastRoute.get(key) : undefined;
-  if (facts || failed || frame.all) head.append(routeLine(key, facts ?? null, locale, slot.calls.refresh, change.change.state === 'loading', failed, frame.all));
-  if (slot.actions) head.append(slot.actions);
-  if (change.change.state === 'loading') head.append(loadingBlock(locale));
+  const failed = change.change.state === 'failed', busy = change.change.state === 'loading', refresh = slot.calls.refresh;
+  // After a reread that failed the last reading's facts stay, the failure is said in place, and Refresh is the retry: focus stays on it.
+  const facts = change.change.state === 'ready' || (failed && refreshFailed.has(key)) || (busy && pendingRefresh?.key === key) ? lastRoute.get(key) ?? null : null;
+  const tasks = counted && taskProgress(counted.tasks), count = tasks?.kind === 'counted' && tasks.total > 0 ? { done: tasks.checked, total: tasks.total } : null;
+  // The bar says that a change is under way or done; the stage is seen where there is no bar, or where it says something else.
+  const seen = counted && (!count || current === 'unknown' || current === 'archived'), parts = counted ? countParts(counted, locale, false).map(part => part.text) : [];
+  const head = planHead({
+    id: 'openspec-change-header', frame, title: { id: 'openspec-change-name', text: changeLabel(change.identity).text, full },
+    end: slot.fromPlan ? readingSwitch({ shown: 'other', change: full, plan: slot.calls.backToPlan, other: () => {} }, locale) : null,
+    main: actions && { button: actions.button ?? el('span'), result: actions.result },
+    corner: quietCorner({
+      id: 'openspec-change-corner', info: { key: `openspec-about|${key}`, label: say('aboutChange', locale) }, at: facts?.at ?? 0, busy,
+      unread: facts ? [facts.notRead > 0 ? say('someNotRead', locale, { n: facts.notRead }) : '', facts.route.reason === 'version-check-failed' ? say('readingIncomplete', locale) : facts.incomplete ? say('mayBeIncomplete', locale) : ''].filter(Boolean).map(closed(locale)) : [],
+      body: counted && testid(factList([[say('factStage', locale), stageWord(current, locale)], [say('factCounts', locale), listOf(parts, locale)]]), 'openspec-change-facts'),
+      lines: [...actions?.lines ?? [], ...(facts ? [routeSentence(facts.route, locale, facts.reasons)] : [])],
+      refresh: facts || failed ? { id: 'openspec-change-refresh', run: () => { pendingRefresh = { since: Date.now(), key }; refresh(); } } : null,
+    }, locale),
+    score: counted && { id: 'openspec-change-counts', count, word: seen ? { id: 'openspec-stage-chip', text: stageWord(current, locale), tone: STAGE_PILL[current] } : null },
+  }, locale);
+  if (failed) head.append(note('openspec-change-route-failed', say('returnedFailed', locale)));
+  if (busy) head.append(loadingBlock(locale));
   return head;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Stylesheet text: each count keeps its unit on one line.
-// ---------------------------------------------------------------------------------------------
-
 export const BOARD_VIEW_CSS = `
-.ap-tool-plans .ap-os-notes{margin:0}
 .ap-os-more{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
 .ap-os-more>p{margin:0}
-.ap-openspec .ap-meta>.ap-os-count{white-space:nowrap}
-.ap-openspec .ap-meta>.ap-os-count-file{min-width:0;white-space:normal;overflow-wrap:anywhere}
-.ap-openspec .ap-os-counts{display:inline-flex;flex-wrap:wrap;column-gap:16px;color:var(--oc-fg);font-size:13px;font-variant-numeric:tabular-nums}
-.ap-openspec .ap-os-route-text{overflow-wrap:anywhere}
-.ap-openspec .ap-os-route-failed{color:var(--oc-error-text,inherit)}
 `;
 
 /**

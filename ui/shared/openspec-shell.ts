@@ -19,6 +19,8 @@ import type { DetailView } from './default-view.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { PlanningTool } from './planning-tools.ts';
 import type { PlanRow, ToolSection } from './project-plans-list.ts';
+import type { SheetFolds, SheetMode } from './project-plans-pages.ts';
+import type { MiniTask } from './project-plans-visuals.ts';
 import type { PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { listedFolder, type Placement, type ScopeProblem, type WorkspaceEntry } from './project-plans-scope.ts';
@@ -30,7 +32,7 @@ import {
 import { composeDraft, type DraftOutcome } from './compose-draft.ts';
 import { drafts } from './openspec-drafts.ts';
 import { boardView, BOARD_VIEW_CSS, identityId } from './openspec-board-view.ts';
-import { mapView, MAP_VIEW_CSS } from './openspec-map-view.ts';
+import { mapView } from './openspec-map-view.ts';
 import { readingViews, READING_VIEWS_CSS } from './openspec-reading-views.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -149,7 +151,12 @@ interface HeldPages { active: ReadyPage | null; archived: ReadyPage | null }
 export interface DocumentAccess {
   /** The document the reader chose, or null for the default. */
   selected: string | null;
+  /** Show this document, from wherever its page stands. */
   select(id: string): void;
+  /** A task document as sections or as its text, and the sections the reader opened or folded. */
+  mode: SheetMode;
+  setMode(mode: SheetMode): void;
+  folds: SheetFolds;
   /** Read state of one document, or null before it was asked for. */
   text(id: string): Read<OpenSpecDocumentText> | null;
   request(id: string): void;
@@ -166,6 +173,11 @@ export interface ChangeReading {
   /** List's filter: unfinished tasks only. Held in memory for this reading, never stored. */
   unfinished: boolean;
   setUnfinished(unfinished: boolean): void;
+  /** The Map's selected card: an artifact or a task group. `quiet`: the map repaints its own part. */
+  selected: string | null;
+  select(card: string | null, quiet?: boolean): void;
+  /** The groups the reader opened or folded in the List. */
+  groups: SheetFolds;
   documents: DocumentAccess;
 }
 
@@ -179,7 +191,11 @@ export interface ChangesSlot {
   readonly stage: StageReading;
   /** The one row of Explore and Propose, from the drafts slot. */
   readonly drafts: () => HTMLElement | null;
+  /** The small maps read for the cards of this list, by the row's key. */
+  readonly drawings: ReadonlyMap<string, readonly MiniTask[] | null>;
 }
+/** `button` is null where no draft may be built; `result` then says why. */
+export interface ChangeDrafts { button: HTMLElement | null; result: HTMLElement; lines: readonly string[] }
 export interface ChangeHeaderSlot extends SlotBase {
   readonly scope: ScopeFacts;
   readonly stage: StageReading;
@@ -188,15 +204,11 @@ export interface ChangeHeaderSlot extends SlotBase {
   readonly fromPlan: boolean;
   readonly frame: PlanFrame;
   /** Apply and Archive, from the drafts slot. */
-  readonly actions: HTMLElement | null;
+  readonly actions: ChangeDrafts | null;
 }
 export interface MapSlot extends SlotBase { readonly change: ChangeReading }
 export interface ReadingViewSlot extends SlotBase { readonly change: ChangeReading }
-export interface DraftsSlot extends SlotBase {
-  readonly where: 'stage' | 'change';
-  readonly scope: ScopeFacts;
-  readonly change: ChangeReading | null;
-}
+export interface DraftsSlot extends SlotBase { readonly scope: ScopeFacts }
 
 /**
  * Optional hooks a view module may take, so view-local state (a map frame, a focus) needs nothing from the shell itself.
@@ -221,16 +233,23 @@ export interface BoardViewModule extends ViewLifecycle {
   changeRow(change: ChangeReading, stage: StageReading, locale: InterfaceLanguage): PlanRow;
   renderChangeHeader(slot: ChangeHeaderSlot): HTMLElement;
 }
-export interface MapViewModule extends ViewLifecycle { renderMap(slot: MapSlot): HTMLElement }
+export interface MapViewModule extends ViewLifecycle {
+  renderMap(slot: MapSlot): HTMLElement;
+  /** What the small map of a change draws, or null when its artifacts are not known. */
+  drawing(reply: ChangeReply): MiniTask[] | null;
+}
 export interface ReadingViewsModule extends ViewLifecycle {
   renderList(slot: ReadingViewSlot): HTMLElement;
   renderDocument(slot: ReadingViewSlot): HTMLElement;
   renderHistory(slot: ReadingViewSlot): HTMLElement;
 }
-export interface DraftsModule extends ViewLifecycle { renderDrafts(slot: DraftsSlot): HTMLElement | null }
+export interface DraftsModule extends ViewLifecycle {
+  renderDrafts(slot: DraftsSlot): HTMLElement;
+  changeDrafts(slot: DraftsSlot, change: ChangeReading): ChangeDrafts | null;
+}
 
 /** The stylesheet text of the views, appended to the frame's stylesheet. */
-export const OPENSPEC_CSS = `\n.ap-openspec{display:flex;flex-direction:column;gap:12px;min-width:0}` + BOARD_VIEW_CSS + MAP_VIEW_CSS + READING_VIEWS_CSS;
+export const OPENSPEC_CSS = `\n.ap-openspec{display:flex;flex-direction:column;gap:12px;min-width:0}` + BOARD_VIEW_CSS + READING_VIEWS_CSS;
 
 // ---------------------------------------------------------------------------------------------
 // The reading
@@ -269,6 +288,7 @@ export interface OpenSpecHooks {
   surface: 'panel' | 'page';
 }
 
+const CARD = 'card';
 interface ListState {
   active: Read<ListPage>;
   archived: Read<ListPage> | null;
@@ -286,6 +306,11 @@ interface ChangeState {
   unfinished: boolean;
   selectedDocument: string | null;
   documents: Map<string, Read<OpenSpecDocumentText>>;
+  selected: string | null;
+  mode: SheetMode;
+  /** Opened or folded by the reader: sections of the task document, and groups of the List. */
+  sections: Map<string, boolean>;
+  groups: Map<string, boolean>;
   /** Moves on Refresh: a document reply of an older generation is dropped. */
   generation: number;
 }
@@ -329,6 +354,11 @@ export class OpenSpecReading implements ToolReading {
   /** Moves on every time the reading is dropped (closed, retired or disposed). */
   private lifetime = 0;
   private disposed = false;
+  /** The change being read for its card, until it answered: the service reads one thing of a root at a time, so every other read waits for it. */
+  private cardRead: Promise<unknown> | null = null;
+  /** What was read for the cards of this list. Asked once each, whatever came of it. */
+  private readonly drawings = new Map<string, readonly MiniTask[] | null>();
+  private readonly drawingAsked = new Set<string>();
   /** Why readings were retired, oldest first. Held in memory for tests and never stored. */
   readonly retired: RetireReason[] = [];
 
@@ -350,6 +380,7 @@ export class OpenSpecReading implements ToolReading {
   get scopeDirectory(): string | null { return this.directory; }
   get listBusy(): boolean { return this.checked && this.scopeProblem === null && (this.list?.active.state === 'loading' || this.list?.archived?.state === 'loading'); }
   get planBusy(): boolean { return this.change?.change.state === 'loading'; }
+  get cardBusy(): boolean { return this.cardRead !== null; }
   get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
     const change = this.shownKind === 'change' ? this.changeReading() : null;
     if (!change) return null;
@@ -418,7 +449,7 @@ export class OpenSpecReading implements ToolReading {
     } };
     this.seeking = seeking;
     const named = change.target.kind === 'active' ? change.target.name : archiveChangeName(change.target.entry)!;
-    void readOpenSpecChanges(this.hooks.service(seeking.live), this.hooks.health(), { directory: change.directory, named }).then(result => {
+    void this.send(() => readOpenSpecChanges(this.hooks.service(seeking.live), this.hooks.health(), { directory: change.directory, named })).then(result => {
       if (!seeking.live()) return;
       this.seeking = null;
       const row = result.ok ? planChangeRow(change.target, result.reply.changes) : null;
@@ -506,6 +537,7 @@ export class OpenSpecReading implements ToolReading {
     this.origin = null;
     this.seeking = null;
     this.listWaits = false;
+    this.dropCards();
     for (const module of this.modules()) module.retire?.(reason);
   }
 
@@ -586,6 +618,26 @@ export class OpenSpecReading implements ToolReading {
 
   // -- reads ------------------------------------------------------------------------------------
 
+  /** Send a read of the reader's, after the one for a card that is still on its way: beside it the service would refuse this one as busy. */
+  private send<T>(read: () => Promise<T>): Promise<T> { return this.cardRead ? this.cardRead.then(read) : read(); }
+  /** The small maps belong to the list they were read for. */
+  private dropCards(): void { this.gate.begin(CARD); this.drawings.clear(); this.drawingAsked.clear(); }
+  readCard(_tool: PlanningTool, key: string): boolean {
+    if (this.disposed || this.directory === null || this.scopeProblem !== null || this.cardRead || this.drawingAsked.has(key)) return false;
+    const listed = this.listed(key), reading = this.pages().some(page => page.more === 'loading') || [...this.change?.documents.values() ?? []].some(read => read.state === 'loading');
+    if (!listed || listed.token === null || reading) return false;
+    this.drawingAsked.add(key);
+    const ticket = this.gate.begin(CARD), request = { directory: this.directory, token: listed.token, identity: listed.change.identity };
+    const read = readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), request).then(result => {
+      if (this.cardRead === read) this.cardRead = null;
+      if (!this.accept(ticket)) return;
+      if (result.ok) this.drawings.set(key, mapView.drawing(result.reply));
+      this.hooks.changed();
+    });
+    this.cardRead = read;
+    return true;
+  }
+
   private scope() { return { account: this.hooks.context().account ?? '', directory: this.directory ?? '' }; }
   private now() { return (this.hooks.now ?? Date.now)(); }
 
@@ -612,7 +664,7 @@ export class OpenSpecReading implements ToolReading {
     if (cursor === undefined) this.setPage(archived, { state: 'loading' });
     else if (held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: 'loading' } });
     const request = { directory, ...(store !== null ? { store } : {}), ...(archived ? { archived: true } : {}), ...(cursor !== undefined ? { cursor } : {}) };
-    void readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request).then(result => {
+    void this.send(() => readOpenSpecChanges(this.hooks.service(ticket.live), this.hooks.health(), request)).then(result => {
       if (!this.accept(ticket) || !this.list) return;
       if (!result.ok) {
         if (cursor !== undefined && held?.state === 'ready') this.setPage(archived, { ...held, value: { ...held.value, more: { failed: result.failure } } });
@@ -620,6 +672,7 @@ export class OpenSpecReading implements ToolReading {
       } else {
         const reply = result.reply;
         const previous = cursor !== undefined && held?.state === 'ready' ? held.value : null;
+        if (!previous && !archived) this.dropCards();
         const changes = previous ? mergeChangePage(previous.changes, reply.changes) : [...reply.changes];
         // The held reply stands for the whole listing; its completeness gathers every page's, so a later page cut short says so.
         const merged = previous ? { ...previous.reply, completeness: mergeCompleteness(previous.reply.completeness, reply.completeness) } : reply;
@@ -650,7 +703,7 @@ export class OpenSpecReading implements ToolReading {
     return [list.active.state === 'ready' ? list.active : list.held.active, list.archived?.state === 'ready' ? list.archived : list.held.archived].flatMap(read => read ? [read.value] : []);
   }
   private openChange(identity: ChangeIdentity, token: string): void {
-    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), generation: 0 };
+    this.change = { key: changeKey(this.scope(), identity), identity, token, change: { state: 'loading' }, evidence: { state: 'loading' }, view: 'map', unfinished: false, selectedDocument: null, documents: new Map(), selected: null, mode: 'sections', sections: new Map(), groups: new Map(), generation: 0 };
     this.shownKind = 'change';
     this.seeking = null;
     if (this.list) this.list.returned = null;
@@ -673,6 +726,7 @@ export class OpenSpecReading implements ToolReading {
         const reply = result.list.reply;
         // A page still on its way was asked of the root that moved: its reply must never overwrite the recovered list or bring back the old token.
         this.gate.retire();
+        this.dropCards();
         this.list.held = { active: null, archived: null };
         this.setPage(false, { state: 'ready', at: this.now(), value: { reply, changes: [...reply.changes], next: reply.next, more: 'idle', token: reply.root.token, stores: reply.stores } });
         this.list.archived = null;
@@ -687,7 +741,7 @@ export class OpenSpecReading implements ToolReading {
     if (this.directory === null || held.token === null) return;
     const { identity, token } = held, directory = this.directory;
     const ticket = this.gate.begin(held.key);
-    void readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity }).then(result => {
+    void this.send(() => readOpenSpecChange(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity })).then(result => {
       if (!this.accept(ticket) || this.change !== held) return;
       if (!result.ok && STAGE_REFUSALS.has(result.reason)) this.returnToStage(result);
       else if (!result.ok) held.change = failedRead(result); // a busy service, a failed or malformed read: said in place, nothing taken away
@@ -724,7 +778,7 @@ export class OpenSpecReading implements ToolReading {
     const generation = held.generation;
     const ticket = this.gate.begin(JSON.stringify(['document', held.key, id]));
     const { token, identity } = held, directory = this.directory;
-    void readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id }).then(result => {
+    void this.send(() => readOpenSpecDocumentText(this.hooks.service(ticket.live), this.hooks.health(), { directory, token, identity, document: id })).then(result => {
       if (!this.accept(ticket) || this.change !== held || held.generation !== generation) return;
       // The root moved under the open change: its token is stale, so it is dropped with the rest of the change.
       if (!result.ok && result.reason === 'conflict') { this.returnToStage(result); this.hooks.changed(); return; }
@@ -828,9 +882,14 @@ export class OpenSpecReading implements ToolReading {
       setView: view => { if (own() && held.view !== view) { held.view = view; this.hooks.changed(); } },
       unfinished: held.unfinished,
       setUnfinished: unfinished => { if (own() && held.unfinished !== unfinished) { held.unfinished = unfinished; this.hooks.changed(); } },
+      selected: held.selected,
+      select: (card, quiet) => { if (own() && held.selected !== card) { held.selected = card; if (!quiet) this.hooks.changed(); } },
+      groups: { get: id => held.groups.get(id), set: (id, open) => { if (own() && held.groups.get(id) !== open) { held.groups.set(id, open); this.hooks.changed(); } } },
       documents: {
         selected: held.selectedDocument,
-        select: id => { if (own()) { held.selectedDocument = id; this.hooks.changed(); } },
+        select: id => { if (own()) { held.selectedDocument = id; held.view = 'document'; this.hooks.changed(); } },
+        mode: held.mode, setMode: mode => { if (own()) { held.mode = mode; this.hooks.changed(); } },
+        folds: { get: id => held.sections.get(id), set: (id, open) => { held.sections.set(id, open); } },
         text: id => held.documents.get(id) ?? null,
         request: id => { if (own()) this.requestDocument(held, id); },
       },
@@ -840,7 +899,7 @@ export class OpenSpecReading implements ToolReading {
   listProblem(locale: InterfaceLanguage): string | null { return this.list?.active.state === 'failed' ? boardView.listFailed(locale) : null; }
   sections(locale: InterfaceLanguage): ToolSection[] {
     const base = { locale, placement: 'rail' as const, calls: this.calls() };
-    return [boardView.changesSection({ locale, stage: this.stageReading(), drafts: () => drafts.renderDrafts({ ...base, where: 'stage', scope: this.scopeFacts(), change: null }) })];
+    return [boardView.changesSection({ locale, stage: this.stageReading(), drawings: this.drawings, drafts: () => drafts.renderDrafts({ ...base, scope: this.scopeFacts() }) })];
   }
 
   /** The open change: its header, the switch of its views and the one that is shown. The views never see anything but their slots. */
@@ -851,7 +910,7 @@ export class OpenSpecReading implements ToolReading {
     box.dataset.testid = 'openspec-change';
     box.dataset.placement = frame.placement;
     box.append(
-      boardView.renderChangeHeader({ ...base, frame, scope, stage: this.stageReading(), change, fromPlan: frame.placement !== 'rail' && this.origin !== null && this.origin.change === this.change, actions: drafts.renderDrafts({ ...base, where: 'change', scope, change }) }),
+      boardView.renderChangeHeader({ ...base, frame, scope, stage: this.stageReading(), change, fromPlan: frame.placement !== 'rail' && this.origin !== null && this.origin.change === this.change, actions: drafts.changeDrafts({ ...base, scope }, change) }),
       surfaceViewSwitch(change.view, view => change.setView(view), locale, false, change.view === 'list' ? { unfinished: change.unfinished, set: change.setUnfinished } : undefined),
       change.view === 'map' ? mapView.renderMap(slot)
         : change.view === 'list' ? readingViews.renderList(slot)

@@ -25,6 +25,8 @@ import { itemNeedsYou, type PlanView } from './model.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
 import { registerFilePlanMap } from './project-plans-file-view.ts';
+import { registerMiniMap } from './project-plans-visuals.ts';
+import { mapMini } from './map-mini.ts';
 import type { RunsPanel } from './runs.ts';
 
 /** What one production frame paints into its map host this turn. */
@@ -86,6 +88,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   registerChangeMap(changeMap);
   registerBeadsMap(beadsMap);
   registerFilePlanMap(filePlanMap);
+  registerMiniMap(mapMini);
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.

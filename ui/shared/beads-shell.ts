@@ -15,7 +15,7 @@ import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
 import { surfaceViewSwitch } from './plan-header.ts';
 import type { PlanningTool } from './planning-tools.ts';
-import type { PlanRow, ToolSection } from './project-plans-list.ts';
+import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
 import type { PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
@@ -82,6 +82,7 @@ interface EpicState { key: string; id: string; name: string; store: BeadsStoreId
 
 /** A refused store that says nothing about whose data it is: what was read stays, with the reason above it. */
 const PASSING: ReadonlySet<BeadsReason> = new Set(['store-changing', 'copy-failed', 'version-check-failed']);
+const CARD = 'card';
 const rootsKey = (closed: boolean): string => JSON.stringify(['roots', closed]);
 const stillOurs = (store: BeadsStore): boolean => store.state === 'ready' || (store.state === 'refused' && PASSING.has(store.reason));
 
@@ -100,6 +101,10 @@ export class BeadsReading implements ToolReading {
   private view: BeadsViewName = 'map';
   /** The issue that focus goes to with the next paint. */
   private focus: string | null = null;
+  /** What was read for the cards of this list, by the epic's id; null where nothing could be. Asked once each. */
+  private readonly trees = new Map<string, BeadsTree | null>();
+  private readonly treeAsked = new Set<string>();
+  private treeNow: string | null = null;
   private disposed = false;
 
   constructor(hooks: BeadsHooks) { this.hooks = hooks; this.scope = new ReadingScope(hooks.surface, () => hooks.context()); }
@@ -108,12 +113,13 @@ export class BeadsReading implements ToolReading {
   get checked(): boolean { return this.open; }
   get listBusy(): boolean { return this.open && (this.roots.busy || this.finished?.busy === true); }
   get planBusy(): boolean { return this.epic?.read.busy === true; }
+  get cardBusy(): boolean { return this.treeNow !== null; }
   get retired(): readonly RetireReason[] { return this.scope.retired; }
   get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
     const { epic } = this;
     if (!this.open || !epic) return null;
     const root = this.listed(epic.id)?.root;
-    return { tool: 'beads', key: epic.id, row: root ? { ...epicRow(root, this.hooks.language()), title: epic.name } : { key: epic.id, title: epic.name, word: null, count: null } };
+    return { tool: 'beads', key: epic.id, row: root ? { ...epicRow(root, this.hooks.language()), title: epic.name } : { key: epic.id, title: epic.name, word: null, count: null, rank: PLAN_RANK.untouched } };
   }
 
   // -- context ----------------------------------------------------------------------------------
@@ -139,6 +145,7 @@ export class BeadsReading implements ToolReading {
   private drop(): void {
     this.scope.gate.retire();
     this.roots = unread(); this.finished = null; this.epic = null; this.replaced = false; this.focus = null;
+    this.dropCards();
     for (const module of [listView, mapView, issueDrafts]) module.retire?.();
   }
 
@@ -189,6 +196,24 @@ export class BeadsReading implements ToolReading {
     });
   }
 
+  private dropCards(): void { this.scope.gate.begin(CARD); this.treeNow = null; this.trees.clear(); this.treeAsked.clear(); }
+  /**
+   * Read an epic's issues for its card. Only after a list that was read whole: the service then answers from what it kept of that
+   * reading and starts no further `bd`, unless the project's Beads data changed since.
+   */
+  readCard(_tool: PlanningTool, id: string): boolean {
+    const { reply } = this.roots, root = reply?.roots.find(at => at.issue.id === id);
+    if (!this.open || this.scope.directory === null || this.scope.problem !== null || this.listBusy || !root || reply!.store.state !== 'ready' || !reply!.completeness.complete || this.treeNow !== null || this.treeAsked.has(id)) return false;
+    const { id: store } = reply!.store;
+    this.treeAsked.add(id);
+    this.treeNow = id;
+    this.read(CARD, host => readBeadsGraph(host, this.hooks.health(), { ...this.request(), store, root: id }), result => {
+      this.treeNow = null;
+      if (result.ok) this.trees.set(id, result.reply.result.state === 'read' ? beadsTree(result.reply.result.graph) : null);
+    });
+    return true;
+  }
+
   private readRoots(closed: boolean): void {
     if (this.scope.directory === null || this.scope.problem !== null) return;
     if (closed) this.finished = { ...this.finished ?? unread<BeadsRootsReply>(), busy: true }; else this.roots = { ...this.roots, busy: true };
@@ -201,6 +226,7 @@ export class BeadsReading implements ToolReading {
         return;
       }
       this.roots = settled(this.roots, result, this.now());
+      if (result.ok) this.dropCards();
       if (!result.ok && this.apart(this.roots.reply?.store, this.finished?.reply?.store ?? null)) this.roots = { ...this.roots, reply: null };
       if (this.finished && store) {
         if (!stillOurs(store)) { this.scope.gate.begin(rootsKey(true)); this.finished = null; }
@@ -296,7 +322,7 @@ export class BeadsReading implements ToolReading {
     const { failed, reply } = this.roots;
     return failed ? failureText(failed, locale) : reply ? problemsOf(reply.completeness.reasons, reply.store, locale)[0]?.text ?? null : null;
   }
-  sections(locale: InterfaceLanguage): ToolSection[] { return [epicsSection({ roots: this.roots, finished: this.finished, replaced: this.replaced }, locale)]; }
+  sections(locale: InterfaceLanguage): ToolSection[] { return [epicsSection({ roots: this.roots, finished: this.finished, replaced: this.replaced, trees: this.trees }, locale)]; }
 
   renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement {
     const state = this.epic!, epic: EpicReading = { ...state, view: this.view };

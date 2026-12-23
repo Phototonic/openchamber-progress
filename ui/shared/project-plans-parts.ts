@@ -1,24 +1,21 @@
-// What the detail of every planning tool's plan is made of: the header, the line that says when it was read, a task that opens
-// in place, its links and facts, and a document. Each tool's own view brings the words; none of them imports another's.
-import { mountSelect, mountSpinner, type SelectOption } from '@openchamber/sdk/ui';
-import { button, el, markLineStarts, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+// What the detail of every planning tool's plan is made of: the header, the quiet corner that says how and when it was read, a
+// task that opens in place, its links and facts, and a document's text. Each tool's own view brings the words; none of them imports another's.
+import { mountSpinner } from '@openchamber/sdk/ui';
+import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
-import { documentView } from './document-view.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark, type MarkStatus } from './primitives.ts';
-import { ageText, colon, listOf, psay } from './project-plans-copy.ts';
+import { ageText, colon, listOf, psay, sentences } from './project-plans-copy.ts';
 import type { Placement } from './project-plans-scope.ts';
+import { blockBar, glyph, type Blocks } from './project-plans-visuals.ts';
+import { info } from './reading-ui.ts';
 
 /** What the shell gives the detail of an open plan. */
 export interface PlanFrame {
   placement: Placement;
-  /** The chooser of all listed plans: on the rail and the narrow board, never beside the list. */
-  chooser: HTMLElement | null;
-  /** The way back to the list, where the plan has taken its place. */
-  all: HTMLElement | null;
-  /** When the list was read, where it stands beside the plan; else 0. */
-  listAt: number;
+  /** Back to the list, where the plan has taken its place; null beside the list. */
+  all: (() => void) | null;
 }
 
 export const note = (id: string, text: string, className = 'ap-note'): HTMLElement => { const line = testid(el('p', className, text), id); line.setAttribute('role', 'status'); return line; };
@@ -64,55 +61,81 @@ export function readingTime(at: number, locale: InterfaceLanguage): HTMLElement 
   return time;
 }
 
-/** What was read, when, Refresh and the way to the list. Refresh is painted the same before, during and after a read, so focus stays on it. */
-export function readingLine(o: { id: string; before?: readonly HTMLElement[]; at: number; busy: boolean; refresh: { id: string; run(): void } | null; all?: HTMLElement | null }, locale: InterfaceLanguage): HTMLElement {
-  const line = testid(el('div', 'ap-meta ap-tp-reading'), o.id);
-  line.append(...o.before ?? []);
-  if (o.at) line.append(readingTime(o.at, locale));
-  if (o.refresh) line.append(linkButton(o.refresh.id, psay('refresh', locale), o.refresh.run, o.busy));
-  if (o.all) line.append(o.all);
-  markLineStarts(line);
-  return line;
+/**
+ * The quiet corner of a list or a plan: one ⓘ that holds how and when it was read, and what was not, and Refresh. What was not read
+ * marks the ⓘ and is part of its name. Refresh is painted the same before, during and after a read, so focus stays on it.
+ */
+export function quietCorner(o: {
+  id: string; info: { key: string; label: string }; at: number; busy: boolean; unread: readonly string[]; lines: readonly string[]; body?: HTMLElement | null;
+  refresh: { id: string; run(): void } | null;
+}, locale: InterfaceLanguage): HTMLElement {
+  const corner = testid(el('div', 'ap-tp-corner'), o.id);
+  if (o.at || o.unread.length || o.lines.length || o.body) {
+    const content = testid(el('div', 'ap-tp-about'), `${o.id}-about`);
+    for (const line of o.unread) content.append(el('p', 'ap-tp-unread', line));
+    if (o.body) content.append(o.body);
+    for (const line of o.lines) content.append(el('p', '', line));
+    if (o.at) { const line = el('p'); line.append(colon(psay('lastRead', locale), '', locale), readingTime(o.at, locale)); content.append(line); }
+    const more = info(o.info.key, o.unread.length ? sentences([o.info.label, o.unread[0]!], locale) : o.info.label, content);
+    if (o.unread.length) more.dataset.unread = '';
+    corner.append(more);
+  }
+  if (o.refresh) corner.append(iconButton(o.refresh.id, 'refresh', psay('refresh', locale), o.refresh.run, o.busy));
+  return corner;
 }
-
-/** Beside the list one Refresh reads both: only a plan that is older or newer than the list says its own age there. */
-export function ownAge(id: string, at: number, frame: PlanFrame, locale: InterfaceLanguage): HTMLElement | null {
-  return at && frame.listAt && Math.abs(frame.listAt - at) >= 60_000 ? readingLine({ id, at, busy: false, refresh: null }, locale) : null;
+export function iconButton(id: string, name: 'back' | 'refresh', label: string, run: () => void, busy = false): HTMLButtonElement {
+  const control = testid(el('button', 'ap-tp-icon'), id);
+  control.type = 'button';
+  control.setAttribute('aria-label', label);
+  control.title = label;
+  if (busy) control.setAttribute('aria-busy', 'true');
+  control.append(glyph(name));
+  control.addEventListener('click', run);
+  return control;
 }
 
 // ---------------------------------------------------------------------------------------------
 // The header
 // ---------------------------------------------------------------------------------------------
 
+/** The top of every open plan: the way back, its title, its one main action and the corner; under it how far it is. */
 export function planHead(o: {
-  id: string; className?: string; frame: PlanFrame; title: { id: string; text: string; full?: string };
-  chip?: { id: string; word: string; status: string; title?: string } | null; counts?: HTMLElement | null; end?: HTMLElement | null;
+  id: string; frame: PlanFrame; title: { id: string; text: string; full?: string };
+  /** The main action, and the place for what came of it. */
+  main?: { button: HTMLElement; result: HTMLElement } | null;
+  corner: HTMLElement | null;
+  score?: { id: string; count: Blocks | null; /** Said in the count's place, or beside it. */ word?: { id: string; text: string; tone: string } | null } | null;
+  end?: HTMLElement | null;
 }, locale: InterfaceLanguage): HTMLElement {
-  const { frame } = o, head = testid(el('header', `ap-plan-head ap-tp-head${o.className ? ` ${o.className}` : ''}`), o.id);
+  const { frame, score } = o, head = testid(el('header', 'ap-tp-head'), o.id), top = el('div', 'ap-tp-top');
   head.dataset.placement = frame.placement;
-  const top = el('div', 'ap-plan-top'), lead = el('div', 'ap-plan-lead');
   // On the rail the panel's heading is the second level.
   const title = testid(el(frame.placement === 'rail' ? 'h3' : 'h2', 'ap-plan-title', o.title.text), o.title.id);
   title.tabIndex = -1;
   title.title = o.title.full ?? o.title.text;
+  const lead = el('div', 'ap-tp-lead');
+  if (frame.all) lead.append(iconButton('tool-plans-all', 'back', psay('allPlans', locale), frame.all));
   lead.append(title);
-  // Beside the list the title is enough; elsewhere it is the chooser, and the heading stays for assistive technology.
-  if (frame.chooser) { title.classList.add('ap-sr'); lead.append(frame.chooser); }
   top.append(lead);
-  if (o.chip || o.counts) {
-    const line = el('div', 'ap-plan-status-line');
-    if (o.chip) {
-      const chip = testid(el('span', 'ap-plan-status', o.chip.word), o.chip.id);
-      chip.dataset.status = o.chip.status;
-      if (o.chip.title) chip.title = o.chip.title;
-      line.append(chip);
-      if (o.counts) line.append(el('span', 'ap-sr', listOf(['', ''], locale)));
-    }
-    if (o.counts) line.append(o.counts);
-    top.append(line);
-  }
-  if (o.end) top.append(o.end);
+  const tools = el('div', 'ap-tp-tools');
+  if (o.end) tools.append(o.end);
+  if (o.main) tools.append(o.main.button);
+  if (o.corner) tools.append(o.corner);
+  if (tools.childElementCount) top.append(tools);
   head.append(top);
+  if (score && (score.count || score.word)) {
+    const line = el('div', 'ap-tp-score');
+    if (score.count) {
+      const { done, total } = score.count, held = testid(el('span', 'ap-tp-fraction'), score.id), seen = el('span', '', `/${total}`);
+      seen.setAttribute('aria-hidden', 'true');
+      seen.prepend(el('strong', '', String(done)));
+      held.append(seen, el('span', 'ap-sr', psay('counted', locale, { d: done, t: total })));
+      line.append(held, blockBar(score.count, 'ap-blocks-big'));
+    }
+    if (score.word) { const word = testid(el('span', 'ap-plan-status', score.word.text), score.word.id); word.dataset.status = score.word.tone; line.append(word); }
+    head.append(line);
+  }
+  if (o.main) head.append(o.main.result);
   return head;
 }
 
@@ -120,8 +143,8 @@ export function planHead(o: {
 // A task that opens in place, its links and its facts
 // ---------------------------------------------------------------------------------------------
 
-/** The row of a task: its mark, its name and the lines under it. Opened, `body` stands below it. */
-export function openingRow(o: { id: string; key: string; group?: string; open: boolean; mark: MarkStatus; lead?: string | null; name: string; lines: readonly string[]; label: string; toggle(): void; body: () => HTMLElement }): HTMLElement {
+/** The row of a task or group: its mark, its name, and at the end how many of its own steps are ticked. Opened, `body` stands below it. */
+export function openingRow(o: { id: string; key: string; group?: string; open: boolean; mark: HTMLElement; bar?: { done: number; total: number } | null; lead?: string | null; name: string; lines: readonly string[]; label: string; toggle(): void; body: () => HTMLElement }): HTMLElement {
   const item = el('li', 'ap-trow-li'), row = testid(el('button', 'ap-tp-row ap-tp-item'), o.id);
   if (o.group !== undefined) item.dataset.group = o.group;
   if (o.open) item.dataset.open = '';
@@ -134,7 +157,8 @@ export function openingRow(o: { id: string; key: string; group?: string; open: b
   name.append(o.name);
   words.append(name);
   for (const line of o.lines) words.append(el('span', 'ap-tp-line', line));
-  row.append(statusMark(o.mark, { decorative: true }), words);
+  row.append(o.mark, words);
+  if (o.bar && o.bar.total > 0) { const end = el('span', 'ap-tp-end'); end.append(blockBar(o.bar), el('span', 'ap-tp-count', `${o.bar.done}/${o.bar.total}`)); row.append(end); }
   row.addEventListener('click', o.toggle);
   item.append(row);
   if (o.open) item.append(o.body());
@@ -179,18 +203,6 @@ export function factList(facts: readonly (readonly [string, string | HTMLElement
 // Documents
 // ---------------------------------------------------------------------------------------------
 
-/** The Document view of a plan: a chooser that names the document, Find, and `body`. */
-export function documentPane(owner: HTMLElement, o: { id: string; label: string; value: string; options: SelectOption[]; choose(id: string): void; back(): void; body: HTMLElement }, locale: InterfaceLanguage): void {
-  const view = documentView(owner, locale, o.back, o.body);
-  // The chooser names the document; the heading stays for assistive technology.
-  const heading = view.querySelector<HTMLElement>('[data-testid="document-heading"]');
-  heading?.classList.add('ap-sr');
-  const picker = testid(el('div', 'ap-picker ap-title-picker ap-tp-doc-chooser'), o.id);
-  mountSelect(picker, { label: psay('docChooser', locale), value: o.value, options: o.options, onChange: id => { if (id !== o.value) o.choose(id); } });
-  nameTrigger(picker, colon(psay('docChooser', locale), o.label, locale), o.label);
-  if (heading) heading.after(picker); else view.prepend(picker);
-  owner.append(view);
-}
 /** A document's text as inert Markdown, or as it is. `key` names one document as read at one time: Find and the scroll position keep to it. */
 export function documentText(wrap: HTMLElement, o: { path: string; text: string; key: string; openUrl(url: string): void }, locale: InterfaceLanguage): void {
   wrap.dataset.findKey = o.key;
@@ -209,14 +221,33 @@ export function failedLine(id: string, text: string, locale: InterfaceLanguage, 
 
 const coarse = (prefix: string) => `${prefix} .ap-tool-plans button.ap-tp-row{min-height:44px}
 ${prefix} .ap-tp-details button.ap-tp-link{min-height:44px;align-items:center}
-${prefix} .ap-tp-doc-chooser .oc-sdk-trigger{min-height:44px;min-width:44px}`;
+${prefix} .ap-tp-corner .ap-info-btn,${prefix} .ap-tool-plans button.ap-tp-icon{width:44px;height:44px}`;
 export const PLAN_PARTS_CSS = `
-.ap-tp-reading>.ap-info::before{content:none}.ap-tp-reading>.ap-info{margin-inline-start:-10px}
+.ap-tp-corner{display:flex;align-items:center;gap:2px;flex:none;margin-inline-start:auto}
+.ap-tp-corner .ap-info-btn,.ap-tool-plans button.ap-tp-icon{display:inline-grid;place-items:center;box-sizing:border-box;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:none;color:var(--oc-muted);cursor:pointer}
+.ap-tool-plans button.ap-tp-icon:hover{background:var(--oc-hover);color:var(--oc-fg)}
+.ap-tool-plans button.ap-tp-icon:focus-visible{outline:2px solid var(--oc-focus);outline-offset:1px}
+.ap-tp-icon[aria-busy="true"]>svg{opacity:.45}
+.ap-tp-corner .ap-info[data-unread]>.ap-info-btn::after{content:'';position:absolute;top:4px;inset-inline-end:4px;width:7px;height:7px;border-radius:50%;background:var(--oc-warning);box-shadow:0 0 0 1.5px var(--oc-bg)}
+.ap-tp-about{display:flex;flex-direction:column;gap:6px;min-width:0;overflow-wrap:anywhere}
+.ap-tp-about>p{margin:0}
+.ap-tp-unread{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-tool-plans{display:flex;flex-direction:column;gap:12px;min-width:0}
+.ap-tp-result:has(>.ap-draft-result:only-child:empty),.ap-tp-result:empty{display:none}
 .ap-tp-plan .ap-view-row>.ap-surface-view-switch{flex-basis:200px}
+@media(min-width:700px){.ap[data-surface="panel"] .ap-tool-plans .ap-surface-view-switch:not(.ap-reading-switch){flex:0 1 auto;align-self:flex-start;width:auto}.ap[data-surface="panel"] .ap-tool-plans .ap-surface-view-switch:not(.ap-reading-switch) .oc-sdk-btn{padding-inline:16px}}
 .ap-tool-plans .ap-note{overflow-wrap:anywhere}
-.ap-tp-head{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ap-tp-head{display:flex;flex-direction:column;gap:10px;min-width:0}
 .ap-tp-head>p{margin:0}
+.ap-tp-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+.ap-tp-lead{display:flex;align-items:center;gap:10px;flex:1 1 9rem;min-width:0}
+.ap-tp-lead>.ap-plan-title{margin:0;min-width:0;font-size:18px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.ap-tool-plans .ap-tp-lead>button.ap-tp-icon{flex:none;background:color-mix(in srgb,var(--oc-fg) 5%,transparent);color:var(--oc-fg)}
+.ap-tp-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-inline-start:auto;min-width:0}
+.ap-tp-score{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-width:0}
+.ap-tp-score>.ap-blocks{flex:1 1 8rem;width:auto}
+.ap-tp-fraction{flex:none;font-size:15px;font-weight:600;color:var(--oc-muted);font-variant-numeric:tabular-nums;line-height:1}
+.ap-tp-fraction strong{font-size:26px;font-weight:700;letter-spacing:-.02em;color:var(--oc-fg)}
 .ap-tool-plans h3.ap-pgroup-h{margin:0}
 .ap-tool-plans ul.ap-pgroup-rows{margin:0;padding:0;list-style:none}
 .ap-tool-plans .ap-pgroup+.ap-pgroup{margin-top:0}
@@ -225,8 +256,9 @@ export const PLAN_PARTS_CSS = `
 .ap-tool-plans .ap-tp-row>.ap-trow-title{flex-basis:6rem}
 .ap-tool-plans button.ap-tp-row:hover{background:var(--oc-hover)}
 .ap-tool-plans button.ap-tp-row:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
-.ap-tool-plans button.ap-tp-item{flex-wrap:nowrap;align-items:flex-start;padding-block:5px}
-.ap-tool-plans button.ap-tp-item>.ap-mark{margin-top:2px}
+.ap-tool-plans button.ap-tp-item{flex-wrap:nowrap;min-height:38px;padding:6px 8px;column-gap:11px}
+.ap-tp-end{flex:0 1 11rem;display:flex;align-items:center;gap:10px;min-width:0}
+.ap-tp-end>.ap-tp-count{min-width:2.4em;text-align:end;font-weight:500;color:var(--oc-muted)}
 .ap-tp-words{display:flex;flex-direction:column;gap:1px;flex:1 1 0;min-width:0}
 .ap-tp-name{line-height:1.4;overflow-wrap:anywhere}
 .ap-tp-id{color:var(--oc-muted);font-variant-numeric:tabular-nums}
@@ -252,24 +284,18 @@ button.ap-tp-link:focus-visible{outline:2px solid var(--oc-focus);outline-offset
 .ap-tp-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .ap-tp-map{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ap-tp-plan{display:flex;flex-direction:column;gap:12px;min-width:0}
-.ap-tp-head[data-placement="board"] .ap-plan-lead{min-width:0}
-.ap-tp-head-count{font-size:13px;color:var(--oc-fg);font-variant-numeric:tabular-nums}
 .ap-tp-map>p{margin:0}
 .ap-tp-selected{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ap-tp-selected>p{margin:0}
 .ap-tp-state{display:flex;align-items:center;gap:8px;font-size:12.5px}
 .ap-tp-failed{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .ap-tp-failed>p{margin:0}
-.ap-tp-doc-chooser{flex:1 1 6rem;min-width:0;max-width:100%}
-.ap-tp-doc-chooser .oc-sdk-select{max-width:100%;min-width:0}
-.ap-tp-doc-chooser .oc-sdk-trigger{max-width:100%;color:var(--oc-fg);font-size:13px;font-weight:600}
-.ap-tp-doc-chooser .oc-sdk-trigger-value{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ap-tp-doc-chooser .oc-sdk-trigger-chevron{order:0;flex:none}
 .ap-tp-plain{white-space:pre-wrap;overflow-wrap:anywhere}
 .ap-tool-plans .ap-document-view,.ap-tool-plans .ap-document-view>.ap-doc{flex:none}
 .ap-tool-plans .ap-document-view [data-testid=document-text]{flex:none;min-height:0;max-height:none}
-@media(max-width:300px){.ap-tp-facts{grid-template-columns:minmax(0,1fr)}.ap-tp-facts dd{margin-bottom:4px}.ap-tool-plans li>.ap-tp-details{padding-inline-start:0}}
-@media(forced-colors:active){.ap-tool-plans button.ap-tp-row:focus-visible,button.ap-tp-link:focus-visible{outline-color:Highlight}.ap-tool-plans li[data-open]{outline:1px solid CanvasText}.ap-tool-plans .ap-plan-status{border:1px solid CanvasText}.ap-tp-doc-chooser .oc-sdk-trigger{border:1px solid ButtonText}}
+@media(max-width:560px){.ap-tp-end{flex-basis:5.5rem;gap:7px}}
+@media(max-width:300px){.ap-tp-end>.ap-blocks{display:none}.ap-tp-end{flex:none}.ap-tp-facts{grid-template-columns:minmax(0,1fr)}.ap-tp-facts dd{margin-bottom:4px}.ap-tool-plans li>.ap-tp-details{padding-inline-start:0}}
+@media(forced-colors:active){.ap-tool-plans button.ap-tp-row:focus-visible,button.ap-tp-link:focus-visible{outline-color:Highlight}.ap-tool-plans li[data-open]{outline:1px solid CanvasText}.ap-tool-plans .ap-plan-status{border:1px solid CanvasText}}
 @media(pointer:coarse){${coarse(`html:not([${PHONE_LAYOUT_HOOKS.pointer}="fine"])`)}}
 ${coarse(`html[${PHONE_LAYOUT_HOOKS.pointer}="coarse"]`)}
 `;

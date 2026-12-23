@@ -18,6 +18,7 @@ export const beadsStrings = {
   noChildren: t('no issues yet', 'задач пока нет', '暂无事项'),
   noOpen: t('No open epics.', 'Открытых эпиков нет.', '没有未完成的史诗。'),
   none: t('This project does not use Beads.', 'В этом проекте Beads не используется.', '此项目未使用 Beads。'),
+  aboutEpic: t('About this epic', 'Об этом эпике', '关于此史诗'),
   // An opened epic
   rootGone: t('This epic is no longer in Beads. It was removed or its id was changed.', 'Этого эпика больше нет в Beads: его удалили или сменили его идентификатор.', 'Beads 中已没有此史诗：它已被删除，或其 ID 已更改。'),
   replaced: t('The Beads data of this project was replaced, so the list was read again.', 'Данные Beads этого проекта заменены, поэтому список прочитан заново.', '此项目的 Beads 数据已被替换，因此已重新读取列表。'),
@@ -36,6 +37,7 @@ export const beadsStrings = {
   heldHooked: t('Taken by an agent', 'Взята агентом', '已由智能体领取'),
   heldPinned: t('Pinned', 'Закреплена', '已固定'),
   gateHuman: t('Needs a person', 'Нужен человек', '需要人工处理'),
+  personNote: t('Beads marks this one for a person.', 'В Beads отмечено, что здесь нужен человек.', 'Beads 标记此项需要人工处理。'),
   gateTimer: t('Timer until {date}', 'Таймер до {date}', '计时至 {date}'),
   gateTimerPlain: t('Timer', 'Таймер', '计时器'),
   gateOther: t('Waits for {what}', 'Ждёт: {what}', '等待 {what}'),
@@ -97,7 +99,6 @@ export const beadsStrings = {
   assignee: t('Beads: {name}', 'Beads: {name}', 'Beads：{name}'),
   why: t('Why', 'Почему', '原因'),
   // The draft of a ready issue. {id} is the only thing put in, and only when `draftId` admits it.
-  draftPrompt: t('Draft prompt', 'Черновик запроса', '起草提示词'),
   draftText: t('First read the Beads issue {id} with `bd show {id}`, then work on it.', 'Сначала прочитай задачу Beads {id} командой `bd show {id}`, затем выполни её.', '请先用 `bd show {id}` 阅读 Beads 事项 {id}，然后处理该事项。'),
   noDraftId: t('No draft for this issue: its id is too long or has characters a draft cannot carry.', 'Черновик для этой задачи недоступен: её идентификатор слишком длинный или содержит недопустимые символы.', '此事项不提供草稿：其 ID 过长或包含草稿无法使用的字符。'),
   epicView: t('Epic view', 'Вид эпика', '史诗视图'),
@@ -138,7 +139,7 @@ export const dateText = (iso: string, locale: InterfaceLanguage): string => { tr
 // ---------------------------------------------------------------------------------------------
 
 export const GROUP_KEY: Record<BeadsGroup, BeadsKey> = {
-  ready: 'groupReady', 'in-progress': 'groupProgress', waiting: 'groupWaiting', held: 'groupHeld', unknown: 'groupUnknown', other: 'groupOther', outside: 'groupOutside', done: 'groupDone',
+  person: 'gateHuman',  ready: 'groupReady', 'in-progress': 'groupProgress', waiting: 'groupWaiting', held: 'groupHeld', unknown: 'groupUnknown', other: 'groupOther', outside: 'groupOutside', done: 'groupDone',
 };
 
 /** One wait in one sentence, whoever has it. */

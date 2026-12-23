@@ -6,7 +6,7 @@ import { issueDetails } from './beads-details.ts';
 import { issueDrafts } from './beads-draft.ts';
 import type { BeadsViewModule, EpicSlot } from './beads-shell.ts';
 import { el, testid } from './components.ts';
-import { icon } from './primitives.ts';
+import { icon, statusMark } from './primitives.ts';
 import { listOf, sentences } from './project-plans-copy.ts';
 import { openingRow } from './project-plans-parts.ts';
 
@@ -20,7 +20,7 @@ function linesOf(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): string[] {
   // A wait that comes from the issue this one is in names that issue already.
   const wait = node.readiness?.state === 'waiting' ? node.readiness.waits[0] : undefined, named = !!wait && 'through' in wait && wait.through !== null && wait.through === node.path.at(-1);
   const path = named ? null : pathText(node, tree), assignee = node.issue?.assignee?.text;
-  return [state, group === 'done' ? null : releasesText(node, tree, locale), listOf([path ? bsay('inParent', locale, { name: path }) : '', assignee && group !== 'done' ? bsay('assignee', locale, { name: assignee }) : ''].filter(Boolean), locale) || null]
+  return [state, group === 'done' ? null : releasesText(node, tree, locale), listOf([group === 'person' && node.outside ? bsay('outside', locale) : '', path ? bsay('inParent', locale, { name: path }) : '', assignee && group !== 'done' ? bsay('assignee', locale, { name: assignee }) : ''].filter(Boolean), locale) || null]
     .filter((line): line is string => line !== null);
 }
 
@@ -29,7 +29,7 @@ function issueRow(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): HTMLEleme
   // The name says every wait in full; the lines shorten them.
   const state = stateSentence(node, tree, locale);
   return openingRow({
-    id: 'beads-row', key: node.key, group, open, mark: markOfNode(node), name, lines,
+    id: 'beads-row', key: node.key, group, open, mark: statusMark(markOfNode(node), { decorative: true }), name, lines,
     label: sentences([name, state, ...(lines[0] !== undefined && lines[0].startsWith(stateWord(node, tree, locale)) ? lines.slice(1) : lines)], locale),
     toggle: () => calls.select(open ? null : node.id),
     body: () => issueDetails(node, tree, locale, id => calls.select(id, { focus: true }), issueDrafts.render(node, slot)),

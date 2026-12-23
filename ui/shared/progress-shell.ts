@@ -448,7 +448,7 @@ export class ProgressShell {
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
     const panelName = kind === 'tool-plans' ? vc.toolPlans?.entryText(resolveLanguage('auto', vc.env.locale)).entry ?? '' : t[kind];
-    if (kind === 'tool-plans') box.dataset.toolPlans = '';
+    if (kind === 'tool-plans') { box.dataset.toolPlans = ''; if (vc.toolPlans?.planOpen) box.dataset.planOpen = ''; }
     box.setAttribute('aria-label', panelName);
     const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
     button(box, 'surface-panel-back', t.back, back, 'ghost');

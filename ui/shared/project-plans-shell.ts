@@ -1,9 +1,10 @@
 // Project plans: one place for the plans a project keeps in its planning tools. This shell owns the entry, the folder, the one
 // list, Refresh, the way back and which plan is open. What a plan is, how it is read and what its detail shows belongs to the
 // reader of its tool: OpenSpec changes (openspec-shell.ts), Beads epics (beads-shell.ts) and plans kept in files
-// (project-plans-files.ts). No tool is the main one: they are listed by name and every plan has the same row.
+// (project-plans-files.ts). Nearly every project uses one tool, so no tool has a place of its own: every plan is the same card.
 //
-// Nothing here writes or keeps anything beyond the frame. Reads happen when the reader opens the list or a plan, or refreshes.
+// Nothing here writes or keeps anything beyond the frame. Reads happen when the reader opens the list or a plan, or refreshes; the
+// list then reads the first few plans it shows, once and one after another, for the small maps on their cards.
 import type { Envelope } from '../../shared/progress.ts';
 import { BeadsReading } from './beads-shell.ts';
 import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
@@ -15,10 +16,12 @@ import { directoryKey } from './path.ts';
 import { TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
 import { psay } from './project-plans-copy.ts';
 import { FilePlansReading } from './project-plans-files.ts';
-import { allPlans, planChooser, toolPlanList, PLAN_LIST_CSS, rowKey, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
+import { orderedCards, PLAN_LIST_CSS, PLAN_RANK, rowKey, toolPlanList, type PlanCard, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
+import { PLAN_PAGES_CSS } from './project-plans-pages.ts';
 import { note, PLAN_PARTS_CSS, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, type FrameContext, type Placement } from './project-plans-scope.ts';
+import { PLAN_VISUALS_CSS } from './project-plans-visuals.ts';
 import { button } from './components.ts';
 import type { ServiceHost } from './source.ts';
 
@@ -55,8 +58,10 @@ export interface ToolPlansHooks {
 /** The two columns of the wide board; elsewhere `column` is null and the detail holds whichever part is shown. */
 export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElement }
 
-export const TOOL_PLANS_CSS = PLAN_LIST_CSS + PLAN_PARTS_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
-const TITLE = '.ap-tp-head .ap-plan-title:not(.ap-sr)', CHOOSER = '[data-testid="tool-plans-chooser"] .oc-sdk-trigger';
+export const TOOL_PLANS_CSS = PLAN_VISUALS_CSS + PLAN_LIST_CSS + PLAN_PARTS_CSS + PLAN_PAGES_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
+const TITLE = '.ap-tp-head .ap-plan-title';
+/** So many of the first unfinished plans are read for the small maps on their cards. */
+export const CARD_DRAWINGS = 6;
 
 export class ToolPlans {
   private readonly hooks: ToolPlansHooks;
@@ -70,7 +75,12 @@ export class ToolPlans {
   private store: string | null = null;
   /** The repositories OpenSpec listed last for each folder: they stay choosable while one of them is shown or read again. */
   private readonly stores = new Map<string, readonly string[]>();
-  private readonly folds = new Map<PlanningTool, boolean>();
+  /** The fold of finished plans is open. */
+  private folded = false;
+  /** Project plans was just opened: with one unfinished plan that plan is shown at once. Any move of the reader's ends it. */
+  private arriving = false;
+  /** The cards of the last paint, and whether all of the list had been read then. */
+  private painted: { cards: readonly PlanCard[]; whole: boolean } = { cards: [], whole: false };
   private open = false;
   /** Moves on whenever the reading is left or its folder changes. */
   private lifetime = 0;
@@ -148,10 +158,11 @@ export class ToolPlans {
     if (!this.readers.some(reader => reader.available)) { this.close(); return null; }
     const why = this.scope.observe();
     if (why === 'account' || why === 'session') { this.close(); return why; }
-    if (why) { this.lifetime++; this.focus = null; this.asked = false; if (why === 'worktree') { this.store = null; this.folds.clear(); } }
+    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving = false; if (why === 'worktree') { this.store = null; this.folded = false; } }
     for (const reader of this.readers) reader.observe();
     this.ensure();
     this.settleRefresh();
+    this.arrive();
     return why;
   }
 
@@ -170,8 +181,25 @@ export class ToolPlans {
     for (const tool of this.listed()) {
       const reader = this.readerOf(tool)!;
       if (!reader.checked) reader.show(this.scope.directory);
-      if (this.folds.get(tool)) reader.openFold?.();
+      if (this.folded) reader.openFold?.();
     }
+  }
+
+  /** Once every list was read whole: exactly one unfinished plan is opened as if the reader had chosen it. */
+  private arrive(): void {
+    if (!this.arriving) return;
+    if (this.planOpen || this.scope.problem !== null) { this.arriving = false; return; }
+    if (this.busy()) return;
+    const { shown, pending, notes, unread } = this.sections(this.hooks.language());
+    if (pending || shown.some(section => section.state === 'reading')) return;
+    this.arriving = false;
+    // Where a tool failed, or something may be missing, there may be others: the list says so.
+    if (notes.length || unread.length || shown.some(section => section.state === 'failed' || section.openEnded || section.notes.length || section.unread.length)) return;
+    const left = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over);
+    if (left.length !== 1) return;
+    const active = document.activeElement, elsewhere = active !== null && active !== document.body && !active.closest('[data-testid="tool-plans-listing"],[data-testid="surface-panel-heading"]');
+    this.pick(left[0]!.tool, left[0]!.row.key);
+    if (elsewhere) this.focus = null;
   }
 
   // -- opening and closing ----------------------------------------------------------------------
@@ -190,6 +218,7 @@ export class ToolPlans {
     this.batch(() => {
       this.scope.begin(directory);
       this.open = true;
+      this.arriving = true;
       this.ensure();
       this.changed();
     });
@@ -198,6 +227,7 @@ export class ToolPlans {
   showList(): void {
     const { opened } = this;
     if (!opened) return;
+    this.arriving = false;
     this.batch(() => {
       for (const reader of this.readers) reader.leave();
       this.focus = [`[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(opened.tool, opened.key))}"]`, '[data-testid="tool-plans-heading"]', '[data-testid="surface-panel-heading"]'];
@@ -218,8 +248,8 @@ export class ToolPlans {
   }
   private reset(): void {
     this.lifetime++;
-    this.store = null; this.focus = null; this.asked = false;
-    this.folds.clear();
+    this.store = null; this.focus = null; this.asked = false; this.arriving = false; this.folded = false;
+    this.painted = { cards: [], whole: false };
     for (const reader of this.readers) reader.close();
   }
   /** The frame's caches were reset (another account, store or binding). */
@@ -230,10 +260,11 @@ export class ToolPlans {
   private pick(tool: PlanningTool, key: string): void {
     const reader = this.readerOf(tool);
     if (!reader) return;
+    this.arriving = false;
     this.batch(() => {
       if (!reader.openRow(tool, key)) return;
       for (const other of this.readers) if (other !== reader) other.leave();
-      if (this.placement !== 'board') this.focus = [CHOOSER, TITLE];
+      if (this.placement !== 'board') this.focus = [TITLE];
       this.changed();
     });
   }
@@ -266,8 +297,8 @@ export class ToolPlans {
     this.openspec!.openPlanChange(plan, change, still, () => {
       const stays = this.open && this.store === null && this.scope.directory !== null && directoryKey(this.scope.directory) === directoryKey(change.directory);
       for (const reader of this.readers) if (reader !== this.openspec) { if (stays) reader.leave(); else reader.close(); }
-      if (!stays) { this.lifetime++; this.store = null; this.folds.clear(); this.scope.begin(change.directory); this.open = true; }
-      this.focus = null; this.asked = false;
+      if (!stays) { this.lifetime++; this.store = null; this.folded = false; this.scope.begin(change.directory); this.open = true; }
+      this.focus = null; this.asked = false; this.arriving = false;
       opened?.();
     });
   }
@@ -284,7 +315,7 @@ export class ToolPlans {
     this.batch(() => {
       if (this.scope.problem === 'not-known') this.scope.settle();
       this.hooks.tools.recheck();
-      this.asked = true;
+      this.asked = true; this.arriving = false;
       for (const reader of this.readers) if (reader.checked) reader.refreshList();
       // A change has a Refresh of its own beside what its command said.
       const { opened } = this;
@@ -325,8 +356,8 @@ export class ToolPlans {
     ];
   }
 
-  /** The sections of the list and what stands beside them. A tool this folder does not use has none, unless it is always shown. */
-  private sections(locale: InterfaceLanguage): { shown: ToolSection[]; pending: boolean; notes: HTMLElement[] } {
+  /** What the list shows of each tool, and what holds for none in particular. A tool this folder does not use has none, unless it is always shown. */
+  private sections(locale: InterfaceLanguage): { shown: ToolSection[]; pending: boolean; notes: HTMLElement[]; unread: readonly string[] } {
     const { directory } = this.scope, listed = new Set(this.listed()), open = this.opened?.tool;
     const read = new Map(this.readers.filter(reader => reader.checked).flatMap(reader => reader.sections(locale)).map(section => [section.tool, section]));
     const shown: ToolSection[] = [], unsure: ToolSection[] = [];
@@ -341,9 +372,9 @@ export class ToolPlans {
       else if (section.state === 'failed') unsure.push(section);
     }
     // A failed read of plan files says nothing about which tools this folder uses: one line for all of them.
-    const notes = this.store === null && this.files.checked && this.files.tools.some(tool => listed.has(tool)) ? this.files.notes(locale) : [];
-    if (unsure.length) notes.push(note('tool-plans-failed', this.files.listProblem(locale)!));
-    return { shown, pending, notes };
+    const notes = unsure.length ? [note('tool-plans-failed', this.files.listProblem(locale)!)] : [];
+    const unread = this.store === null && this.files.checked && this.files.tools.some(tool => listed.has(tool)) ? this.files.unread(locale) : [];
+    return { shown, pending, notes, unread };
   }
 
   /** What the open reading draws, or null when nothing is shown. */
@@ -351,7 +382,8 @@ export class ToolPlans {
     if (!this.open) return null;
     this.watch();
     for (const reader of this.readers) reader.beforePaint?.();
-    const { placement, opened } = this, { shown, pending, notes } = this.sections(locale);
+    const { placement, opened } = this, { shown, pending, notes, unread } = this.sections(locale), cards = orderedCards(shown);
+    this.painted = { cards, whole: !pending && !shown.some(section => section.state === 'reading') };
     const part = (kind: string, ...children: HTMLElement[]) => {
       const box = document.createElement('div');
       box.className = 'ap-tool-plans';
@@ -363,24 +395,18 @@ export class ToolPlans {
     const list = () => {
       const { directory, problem } = this.scope, options = this.scopeChoices();
       return part('listing', toolPlanList({
-        placement, sections: shown, pending, notes, busy: this.busy(), asked: this.asked, folds: this.folds, open: opened && { tool: opened.tool, key: opened.key },
+        placement, sections: shown, cards, pending, notes, unread, busy: this.busy(), asked: this.asked, foldOpen: this.folded, drawn: CARD_DRAWINGS, open: opened && { tool: opened.tool, key: opened.key },
         scope: {
           problem, options, value: directory === null ? null : JSON.stringify(this.store === null ? ['directory', directory] : ['store', directory, this.store]),
           label: this.store ?? this.scope.label, kind: this.store !== null ? 'repository' : this.scope.worktree ? 'worktree' : 'project',
         },
       }, {
         back: () => { this.close(); this.onBack?.(); }, refresh: () => this.refreshList(), scope: id => this.chooseScope(id), pick: (tool, key) => this.pick(tool, key),
-        fold: (tool, open) => { this.folds.set(tool, open); if (open) this.readerOf(tool)?.openFold?.(); },
+        fold: open => { this.folded = open; this.arriving = false; if (open) for (const tool of this.listed()) this.readerOf(tool)?.openFold?.(); },
       }, locale));
     };
     const detail = opened ? (() => {
-      const beside = placement === 'board', times = shown.map(section => section.at).filter(at => at > 0);
-      const frame: PlanFrame = {
-        placement, listAt: beside && times.length ? Math.min(...times) : 0,
-        chooser: beside ? null : planChooser(opened, shown, (tool, key) => this.pick(tool, key), locale),
-        all: beside ? null : allPlans(() => this.showList(), locale),
-      };
-      const box = part('plan');
+      const frame: PlanFrame = { placement, all: placement === 'board' ? null : () => this.showList() }, box = part('plan');
       if (placement === 'board-narrow') button(box, 'tool-plans-back', psay('backToPlans', locale), () => { this.close(); this.onBack?.(); }, 'ghost');
       box.append(opened.reader.renderPlan(locale, frame));
       return box;
@@ -388,11 +414,21 @@ export class ToolPlans {
     if (placement !== 'board') return { column: null, detail: detail ?? list() };
     const empty = () => {
       // Nothing to choose, nothing to say: the list beside it says why.
-      const box = part('empty', ...(pending || shown.some(section => section.rows.length || section.fold) ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
+      const box = part('empty', ...(pending || cards.length ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
       box.classList.add('ap-tp-none-open');
       return box;
     };
     return { column: list(), detail: detail ?? empty() };
+  }
+
+  /**
+   * With the list painted, read the next plan its first cards can draw: one at a time, and never beside another read of the reader's.
+   * What was read once is not asked for again until the list is, so a repaint reads nothing.
+   */
+  private drawCards(): void {
+    if (this.scope.problem !== null || this.arriving || !this.painted.whole || (this.placement !== 'board' && this.planOpen)) return;
+    if (this.busy() || this.readers.some(reader => reader.cardBusy || reader.planBusy)) return;
+    for (const { tool, row } of this.painted.cards.slice(0, CARD_DRAWINGS)) if (row.draws && row.drawing === undefined && this.readerOf(tool)?.readCard(tool, row.key)) return;
   }
 
   /** The frame attached its paint: a move of the reader's puts focus where it led. */
@@ -400,6 +436,7 @@ export class ToolPlans {
     const wanted = this.focus;
     this.focus = null;
     if (!this.open) return;
+    this.drawCards();
     for (const reader of this.readers) if (reader.afterPaint(root)) return;
     for (const selector of wanted ?? []) {
       const found = root.querySelector<HTMLElement>(selector);

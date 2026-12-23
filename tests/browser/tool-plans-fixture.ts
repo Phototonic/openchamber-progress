@@ -1,5 +1,5 @@
 // Synthetic plans of the planning tools that keep them in files, as the service would send them: every reply passes the
-// contract's own strict parser. `openspecWorld` holds the few OpenSpec replies a list and one change need. No file, no service.
+// contract's own strict parser. `openspecWorld` holds the few OpenSpec replies a list and its changes need. No file, no service.
 import {
   parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanReply, parseProjectPlanRequest, projectPlanKey, PROJECT_PLAN_ROUTES,
   type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool,
@@ -110,14 +110,23 @@ const identity = (name: string, archive: string | null = null) => ({ origin: { k
 const summary = (name: string, stage: string, checkedTasks: number, total: number, artifacts = 4) => ({
   identity: identity(name), nameValid: true, stage, artifacts: { done: artifacts, total: 4, skipped: 0, exact: true }, tasks: { tracking: 'tracked', checked: checkedTasks, total, exact: true }, gaps: [],
 });
-/** Two changes in progress and one archived, read from files. */
-export function openspecWorld(over: { stores?: string[]; none?: boolean } = {}) {
+/** The task groups of each change, a heading with its tasks and how many of them are ticked. */
+const GROUPS: Record<string, [string, string[], number][]> = {
+  'add-export': [['1. Export core', ['Write the exporter', 'Keep the order of the notes', 'Test an empty notebook'], 3], ['2. Export dialog', ['Add the button', 'Choose where to save', 'Show progress', 'Say when it is done'], 1], ['3. Documentation', ['Describe the format', 'Add a screenshot'], 0]],
+  'tidy-settings': [['Settings', ['Group the switches', 'Remove the old page'], 2]],
+};
+const DOCUMENTS = [['proposal', 'proposal.md', 'proposal'], ['specs', 'specs/export/spec.md', 'spec'], ['design', 'design.md', 'design'], ['tasks', 'tasks.md', 'tasks']] as const;
+/** One change that is being worked on, one whose documents are still being written, and one archived, read from files. */
+export function openspecWorld(over: { stores?: string[]; none?: boolean; /** Only the change that is being worked on. */ single?: boolean; complete?: boolean } = {}) {
   const route = { kind: 'file', reason: 'command-not-found', version: null, limitedToDefaultSchema: true };
-  const changes = [summary('add-export', 'in-progress', 1, 3), summary('trim-notes', 'planning', 0, 2, 2)];
+  const groupsOf = (name: string) => (GROUPS[name] ?? []).map(([heading, tasks, done]) => ({ heading, tasks, done: over.complete ? tasks.length : done }));
+  const counted = (name: string) => groupsOf(name).reduce(([done, total], group) => [done + group.done, total + group.tasks.length], [0, 0]) as [number, number];
+  const planning = { ...summary('trim-notes', 'planning', 0, 0, 1), tasks: { tracking: 'not-written', checked: 0, total: null, exact: true } };
+  const changes = [summary('add-export', over.complete ? 'complete' : 'in-progress', ...counted('add-export')), ...(over.single ? [] : [planning])];
   const archived = { ...summary('tidy-settings', 'in-progress', 2, 2), identity: identity('tidy-settings', '2027-01-10-tidy-settings'), stage: 'archived' };
   return {
     answer(path: string, body: string): Answer {
-      const request = JSON.parse(body) as { archived?: boolean; named?: string; store?: string; identity?: { name: string } };
+      const request = JSON.parse(body) as { archived?: boolean; named?: string; store?: string; identity?: { name: string }; document?: string };
       // A registered repository holds changes of the same names, as its own.
       const own = <T extends { identity: object }>(at: T): T => request.store === undefined ? at : { ...at, identity: { ...at.identity, origin: { kind: 'store', storeId: request.store } } };
       const stores = { state: 'listed', stores: (over.stores ?? []).map(id => ({ id })) };
@@ -127,15 +136,22 @@ export function openspecWorld(over: { stores?: string[]; none?: boolean } = {}) 
         return answer({ route, root: { state: 'ready', token: TOKEN }, stores, changes: (request.archived ? [archived] : named).map(own), next: null, completeness: DONE });
       }
       if (path === '/v1/openspec/evidence') return answer({ available: true, reason: null, plans: [], matched: [], unmatched: [], unattached: [], completeness: DONE });
+      if (path === '/v1/openspec/document') {
+        const file = DOCUMENTS.find(([id]) => `doc-${id}` === request.document)?.[1];
+        const lines = file === 'tasks.md' ? groupsOf(request.identity?.name ?? '').flatMap(group => [`## ${group.heading}`, '', ...group.tasks.map((text, at) => `- [${at < group.done ? 'x' : ' '}] ${text}`), '']) : ['# Export notes', '', 'People can take their notes **with them**.', '', '- One file for each notebook', '- Nothing is sent anywhere'];
+        return file ? answer({ id: request.document, path: file, text: `${lines.join('\n')}\n`, next: null, shortened: false }) : refuse(404, 'not-found');
+      }
       if (path !== '/v1/openspec/change') return refuse(404, 'not-found');
-      const found = own([...changes, archived].find(at => at.identity.name === request.identity?.name)!);
-      const art = (id: string, requires: string[]) => ({ id, requires, status: 'done', missing: [] });
+      const found = own([...changes, archived].find(at => at.identity.name === request.identity?.name)!), written = found.artifacts.done;
+      const status = (at: number, missing: string[]) => ({ status: at < written ? 'done' : missing.length ? 'blocked' : 'ready', missing: at < written ? [] : missing });
+      const needs: [string, string[]][] = [['proposal', []], ['specs', ['proposal']], ['design', ['proposal']], ['tasks', ['specs', 'design']]], open = needs.slice(written).map(([id]) => id);
+      let line = 0, number = 0;
       return answer({ route, completeness: DONE, reading: {
         identity: found.identity, nameValid: true, stage: found.stage, gaps: [], taskCounts: found.tasks, schema: { name: 'spec-driven', resolved: true },
-        artifacts: [art('proposal', []), art('specs', ['proposal']), art('design', ['proposal']), art('tasks', ['specs', 'design'])], artifactCounts: { done: 4, total: 4, skipped: 0, exact: true }, applyRequires: ['tasks'], applyMissing: [],
-        taskFiles: [{ file: 'tasks.md', state: 'read' }],
-        tasks: ['Write the exporter', 'Add a test', 'Document it'].slice(0, found.tasks.total).map((text, at) => ({ number: at + 1, text, textTruncated: false, checked: at < found.tasks.checked, file: 'tasks.md', line: at + 3, heading: 'Build' })),
-        documents: [{ id: 'doc-proposal', path: 'proposal.md', kind: 'proposal', capability: null, artifact: null, state: 'listed' }],
+        artifacts: needs.map(([id, requires], at) => ({ id, requires, ...status(at, requires.filter(name => open.includes(name))) })), artifactCounts: found.artifacts, applyRequires: ['tasks'], applyMissing: open.includes('tasks') ? ['tasks'] : [],
+        taskFiles: [{ file: 'tasks.md', state: written === 4 ? 'read' : 'not-written' }],
+        tasks: written === 4 ? groupsOf(found.identity.name).flatMap(({ heading, tasks, done }) => { line += 2; return tasks.map((text, at) => ({ number: ++number, text, textTruncated: false, checked: at < done, file: 'tasks.md', line: ++line, heading })); }) : [],
+        documents: DOCUMENTS.map(([id, file, kind], at) => ({ id: `doc-${id}`, path: file, kind, capability: kind === 'spec' ? 'export' : null, artifact: null, state: at < written ? 'listed' : 'not-written' })),
       } });
     },
   };
