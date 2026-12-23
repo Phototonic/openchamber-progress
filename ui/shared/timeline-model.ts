@@ -353,13 +353,16 @@ function provenTimes(reports: TimelineMoments['reports'], statusOf: (index: numb
 export interface TimelineChange { id: string; status: Status; before: Status | null; /** Blocked on the person. */ asks: boolean }
 /** What one report changed, for the updates of History. A report that changed nothing here has no entry. */
 export interface TimelineUpdate {
-  revision: number; at: number; changes: TimelineChange[]; added: number; removed: number;
+  revision: number; at: number; changes: TimelineChange[]; removed: number;
+  /** Tasks that joined the plan with it. Only those that did not start as pending are changes too. */
+  joined: string[];
   /** Tasks of the plan's first report, where the timeline reaches it. */
   started: number | null;
   closed: Exclude<TimelineReport['lifecycle'], 'active'> | null;
   reopened: boolean; user: boolean;
 }
 const RANK: Record<Status, number> = { done: 0, blocked: 1, working: 2, skipped: 3, pending: 4 };
+const byNews = (a: TimelineChange, b: TimelineChange) => RANK[a.status] - RANK[b.status];
 /** Newest first. Without the plan's first report nothing is said about how the oldest one shown came to be. */
 export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
   const out: TimelineUpdate[] = [];
@@ -367,19 +370,19 @@ export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
   for (const [i, report] of m.reports.entries()) {
     const now = m.states(i), initial = i === 0;
     const known = !initial || report.revision === 1;
-    const update: TimelineUpdate = { revision: report.revision, at: report.at, changes: [], added: 0, removed: 0, started: initial && known ? now.size : null,
+    const update: TimelineUpdate = { revision: report.revision, at: report.at, changes: [], joined: [], removed: 0, started: initial && known ? now.size : null,
       closed: known && report.lifecycle !== 'active' && was === 'active' ? report.lifecycle : null, reopened: !initial && was !== 'active' && report.lifecycle === 'active', user: report.user };
     if (known) {
       for (const [id, status] of now) {
         const previous = before.get(id) ?? null;
         if (previous === status) continue;
-        if (previous === null && !initial) update.added++;
+        if (previous === null && !initial) update.joined.push(id);
         if (previous !== null || status !== 'pending') update.changes.push({ id, status, before: previous, asks: status === 'blocked' && m.task(i, id).asks });
       }
       for (const id of before.keys()) if (!now.has(id)) update.removed++;
-      update.changes.sort((a, b) => RANK[a.status] - RANK[b.status]);
+      update.changes.sort(byNews);
     }
-    if (update.changes.length || update.added || update.removed || update.started !== null || update.closed || update.reopened) out.push(update);
+    if (update.changes.length || update.joined.length || update.removed || update.started !== null || update.closed || update.reopened) out.push(update);
     before = now; was = report.lifecycle;
   }
   return out.reverse();

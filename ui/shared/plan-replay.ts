@@ -259,12 +259,12 @@ export class PlanReplay {
     const states = moment?.states ?? d.moments?.states(d.moments.reports.length - 1);
     for (const [id, lane] of d.lanes) lane.dataset.state = states?.get(id) ?? '';
     // What changed since the picture before, also in a report that was passed too fast to be drawn.
-    const changes = running && before !== undefined && before >= 0 && index > before ? d.stops.filter(i => i > before && i <= index).flatMap(i => d.updates.get(i)!.changes) : [];
-    if (moment && !this.playing?.sweep) this.follow(d, moment, changes.map(c => c.id));
+    const passed = running && before !== undefined && before >= 0 && index > before ? d.stops.filter(i => i > before && i <= index).map(i => d.updates.get(i)!) : [], changes = passed.flatMap(u => u.changes), ids = [...changes.map(c => c.id), ...passed.flatMap(u => u.joined)];
+    if (moment && !this.playing?.sweep) this.follow(d, moment, ids);
     if (facts) d.input.progress!.line.show(facts, moment?.label ?? null);
     d.input.pill?.(moment && this.status(d, moment));
     // Within a paint the map is given the moment itself; `show` then finds nothing painted yet.
-    if (d.root.isConnected) d.input.show(moment && { ...this.mapMoment(d, moment), ...(running?.pace.pointed && changes.length ? { changed: { ids: changes.map(c => c.id), done: changes.filter(c => c.status === 'done').map(c => c.id) } } : {}) });
+    if (d.root.isConnected) d.input.show(moment && { ...this.mapMoment(d, moment), ...(running?.pace.pointed && ids.length ? { changed: { ids, done: changes.filter(c => c.status === 'done').map(c => c.id) } } : {}) });
   }
 
   private mapMoment(d: Drawn, { index, label, states }: Moment): MapMoment {

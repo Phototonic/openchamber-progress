@@ -150,7 +150,7 @@ test('updates name what each report changed, and claim nothing about reports the
   assert.deepEqual(all.map(u => u.revision), [4, 3, 2, 1], 'newest first');
   assert.equal(all[0].closed, 'finished'); assert.deepEqual(all[0].changes, []);
   assert.deepEqual(all[1].changes, [{ id: 'a', status: 'done', before: 'working', asks: false }, { id: 'b', status: 'blocked', before: null, asks: false }]);
-  assert.deepEqual([all[1].added, all[1].removed], [1, 1]);
+  assert.deepEqual([all[1].joined.length, all[1].removed], [1, 1]);
   assert.equal(all[3].started, 2); assert.deepEqual(all[3].changes, [], 'a task that starts pending is no change');
   // The same plan read from revision 2 on: how revision 2 came to be is not known.
   const part = timelineUpdates(timelineMoments(data([null, 10, 20, 30], spans, { oldest: 2 }), new Map()));

@@ -48,7 +48,7 @@ export function planChange(u: TimelineUpdate, locale: InterfaceLanguage): string
   if (u.started !== null) return count(u.started, t.started, locale);
   if (u.closed) return u.user ? cancelCopy(locale).history : t.closed.replace('{state}', () => lifecycleLabel(u.closed === 'finished' ? 'completed' : u.closed!, locale));
   if (u.reopened) return t.reopened;
-  return u.added ? count(u.added, t.added, locale) : u.removed ? count(u.removed, t.removed, locale) : null;
+  return u.joined.length ? count(u.joined.length, t.added, locale) : u.removed ? count(u.removed, t.removed, locale) : null;
 }
 
 export interface UpdatesOptions {
@@ -101,7 +101,7 @@ function row(u: TimelineUpdate, titles: ReadonlyMap<string, string>, o: UpdatesO
     const name = el('strong', '', titles.get(c.id) ?? o.tasks.get(c.id)?.title ?? c.id);
     line(statusMark(c.status, { decorative: true, className: 'ap-glyph', locale }), [name, ' ', el('span', 'ap-muted', statusLabel(c.status, locale))]);
   }
-  const rest = [...(changes.length > NAMED ? [count(changes.length - NAMED, t.others, locale)] : []), ...(u.added ? [count(u.added, t.added, locale)] : []), ...(u.removed ? [count(u.removed, t.removed, locale)] : [])];
+  const rest = [...(changes.length > NAMED ? [count(changes.length - NAMED, t.others, locale)] : []), ...(u.joined.length ? [count(u.joined.length, t.added, locale)] : []), ...(u.removed ? [count(u.removed, t.removed, locale)] : [])];
   if (rest.length) line(null, [rest.join(' · ')]);
   const time = el('time', '', clockTime(u.at, locale)); time.dateTime = new Date(u.at).toISOString();
   body.append(lines, time);

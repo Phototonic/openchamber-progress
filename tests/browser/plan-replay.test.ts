@@ -100,7 +100,7 @@ test('playing winds back, gives every change its time, holds the last one and of
   for (const [words, time] of spent) assert.ok(time >= 500, `${words}: ${time}`);
   assert.ok(spent.get('a Done +1')! >= 1000 && ms > 5500 && ms < 12_500, `${ms}`);
   assert.equal(f.range().getAttribute('aria-valuetext'), before === null ? null : 'Now', 'it is told when it is over, not while it plays');
-  assert.deepEqual(pulses, [{ ids: ['a', 'b'], done: ['a'] }], 'a change is pointed at once, and only once');
+  assert.deepEqual(pulses, [{ ids: ['d'], done: [] }, { ids: ['a', 'b'], done: ['a'] }], 'a change is pointed at once, and only once');
   assert.deepEqual([f.r.rewound, f.page.pendingFrames, f.page.pendingTimers(), f.shown.at(-1)], [false, 0, 0, null]);
   assert.deepEqual([f.at('replay-play').getAttribute('aria-label'), f.at('replay-play').textContent], ['Play again', 'Play again']);
   f.range(300);
