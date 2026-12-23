@@ -4,10 +4,13 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Env } from '../../ui/shared/components.ts';
 import { EMPTY_LIVE, type LiveSnapshot } from '../../ui/shared/live.ts';
-import type { InboxRowView } from '../../ui/shared/model.ts';
+import type { InboxRowView, PlanView } from '../../ui/shared/model.ts';
 import { ANSWER_MAX, Replies, replyCopy, replyFrame, type ReplyDeps } from '../../ui/shared/needs-you-reply.ts';
 import { replyItem } from '../../ui/shared/session-context.ts';
+import type * as frameModule from '../../ui/shared/dependency-map-frame.ts';
+import { createPage } from './fake-page.ts';
 import { loadSurface } from './guest.ts';
+import { loadUi } from './ui-modules.ts';
 
 const en = replyCopy('en'), HERE = '/work/alpha', RAIL = 'plugin:agent-progress-probe';
 const row = (task = 'task', revision = 1, session = 'S'): InboxRowView => ({
@@ -460,6 +463,8 @@ test('the longest answer fits both host limits, and one more character is not cu
   f.replies.type(row('other'), '🙂'.repeat(ANSWER_MAX)); assert.equal(f.view(row('other')).excess, 0, 'counted as the person sees them');
   f.replies.type(row('other'), 'x'.repeat(ANSWER_MAX + 1200));
   assert.deepEqual([f.view(row('other')).line, f.view(row('other')).disabled], ['Remove 1,200 characters.', true]);
+  const calls = f.calls.length; await f.press(row('other'));
+  assert.deepEqual([f.said, f.calls.length], [['Remove 1,200 characters.'], calls], 'a press says why nothing happens');
 });
 
 test('titles stay on one line and in their direction; joined characters survive', async t => {
@@ -478,6 +483,7 @@ test('the box: one named field, one line and one button that changes in place', 
   assert.equal(box.dataset.info, `reply:${row().rowKey}`);
   assert.equal(parts().field.getAttribute('aria-label'), 'Answer to “Choose task”');
   assert.equal(parts().field.getAttribute('aria-describedby'), parts().line.id); assert.equal(parts().line.getAttribute('role'), null, 'no live region');
+  assert.equal(parts().button.getAttribute('aria-describedby'), parts().line.id, 'a button that does nothing says why');
   assert.equal(parts().button.textContent, en.open);
   const { field, button } = parts();
   field.value = 'CSV'; field.fire('input', { bubbles: true });
@@ -511,6 +517,62 @@ test('a box in the map and one in Needs you: each keeps an unsent answer whose t
   assert.deepEqual(f.said, [en.gone, en.gone]);
   assert.equal(f.replies.kept(null, 'map'), null);
   assert.deepEqual([f.view(two).text, f.view(one).text], ['', 'CSV'], 'closing one leaves the other');
+});
+
+/** The board's map with the answers of a fixture: a plan whose tasks and waiting rows the test sets. The canvas has a size; nothing is drawn. */
+function mapFrame(f: ReturnType<typeof fixture>) {
+  const page = createPage(), picture = { graph: null as unknown, detail: { plan: { lifecycle: 'active', sourceId: 'source' }, detail: { items: [] as unknown[] } }, facts: { tasks: new Map() } };
+  const none = () => {}, view = { command: none, render: none, measure: () => ({ width: 1000, height: 700, room: 700 }), clearAnnouncements: none, clearHelp: none, revokeMotion: none };
+  const { createMapFrame } = loadUi('ui/shared/dependency-map-frame.ts', { page, stubs: {
+    'ui/shared/dependency-map-view.ts': { createDependencyMapView: () => view },
+    'ui/shared/assignment-state.ts': { assignmentStates: () => new Map(), sessionAgents: () => new Map() },
+    'ui/shared/dependency-map.ts': (real: object) => ({ ...real, DependencyMap: class { value = { state: 'ready', current: true, picture }; reconcile() {} reset() {} pause() {} } }),
+  } }).exports as typeof frameModule;
+  const frame = createMapFrame<object>('board', none), plan = { key: 'source/plan', id: 'plan', sourceId: 'source', document: {} }, needsYou: InboxRowView[] = [];
+  const vc = { ctx: {}, read: { storeId: 'store', binding: { sourceId: 'source', verified: true } }, health: null, live: {}, inbox: { model: { needsYou } }, env: { ...f.env, view: {}, reply: f.replies }, detail: none, detailResult: none, invalidate: none, setUi: none, service: none } as unknown as Parameters<typeof frame.sync>[0];
+  return {
+    /** One paint of the board: `null` shows no plan. */
+    paint(tasks: string[] | null, waiting: string[] = []) {
+      needsYou.splice(0, needsYou.length, ...waiting.map(id => row(id)));
+      frame.sync(vc, tasks && plan as unknown as PlanView, 'all', !!tasks);
+      if (!tasks) return null;
+      const items = tasks.map(id => ({ id, title: id, kind: 'task', status: 'pending', dependencies: [] }));
+      picture.detail.detail.items = items; picture.graph = { items };
+      const { selected } = frame.paint(page.el('div') as unknown as HTMLElement, vc, { plan: plan as unknown as PlanView, scope: 'all', runs: null, census: { state: 'loading' } as never });
+      frame.afterPaint(page.body as unknown as HTMLElement, vc, plan as unknown as PlanView, () => null);
+      return selected;
+    },
+    choose: (id: string) => frame.enter(id),
+  };
+}
+
+test('map: a task that leaves the plan while its box holds words offers them to copy', async t => {
+  const f = fixture(t, 'page'), map = mapFrame(f);
+  f.replies.settle([row('a')], true);
+  map.paint(['a', 'b'], ['a']); map.choose('a');
+  assert.equal(map.paint(['a', 'b'], ['a']), 'a');
+  assert.equal(map.paint(['b'], ['a']), 'b', 'without words the map goes on in silence');
+  f.replies.type(row('a'), 'CSV'); map.paint(['a', 'b'], ['a']); map.choose('a'); map.paint(['a', 'b'], ['a']);
+  map.choose('b'); assert.equal(map.paint(['a', 'b'], ['a']), 'b', 'the person chose another task: the words wait in Needs you');
+  assert.deepEqual([f.of('toast'), f.replies.unsent(row('a').rowKey)], [[], true]);
+  map.paint(['a', 'b'], ['a']); map.choose('a'); map.paint(['a', 'b'], ['a']);
+  f.replies.type(row('a'), 'CSV');
+  f.replies.settle([], true);
+  assert.equal(map.paint(['b']), 'b'); await flush();
+  assert.deepEqual(f.of('toast').map(c => [c[1].message, c[1].copy.text]), [[en.notAdded, 'Reply about “Choose a” in “Release”:\n\nCSV']]);
+  assert.equal(f.replies.unsent(row('a').rowKey), false);
+  map.paint(['b']); assert.equal(f.of('toast').length, 1);
+});
+
+test('map: without a plan on screen no box of the map counts as open', t => {
+  const f = fixture(t, 'page'), map = mapFrame(f);
+  f.replies.settle([row('a')], true);
+  map.paint(['a', 'b'], ['a']); map.choose('a'); map.paint(['a', 'b'], ['a']);
+  f.replies.type(row('a'), 'CSV');
+  map.paint(null, ['a']);
+  assert.equal(f.replies.unsent(row('a').rowKey), true, 'what still waits keeps its words');
+  f.replies.settle([], true);
+  assert.deepEqual([f.said, f.of('dirty').at(-1)], [[], ['dirty', { dirty: false }]]);
 });
 
 test('two boxes on screen are each scrolled into view for their own field', async t => {

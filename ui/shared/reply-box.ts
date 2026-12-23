@@ -24,6 +24,7 @@ export function replyBox(row: InboxRowView, env: Env): HTMLElement | null {
   const mounted = mountButton(holder, { label, variant: 'outline', size: 'xs', onClick: () => { void replies.press(row, env, label); } }), button = holder.querySelector('button')!;
   // Its own hook: the holder's changes with the route, and focus is found again by hook.
   button.dataset.testid = 'needs-you-reply-press';
+  button.setAttribute('aria-describedby', line.id);
   const update = () => {
     const v = replies.view(row, env), busy = v.state === 'busy';
     label = v.button;

@@ -220,6 +220,8 @@ export class Replies {
   /** `shown`: the button's label at the press. It only does what it said. */
   async press(row: InboxRowView, env: Env, shown: string): Promise<void> {
     const v = this.view(row, env), a = this.answers.get(row.rowKey), answer = answerOf(v.text);
+    // The button only says that it does nothing now.
+    if (v.excess && !this.disposed) this.deps.announce(() => v.line);
     if (v.disabled || this.disposed) return;
     if (v.button !== shown || a && unsent(a) && a.revision !== revisionOf(row)) { this.deps.changed(); return; }
     if (v.button === replyCopy(env.locale).open) { env.openSession?.(row.coordinatorSessionId); return; }
@@ -284,6 +286,12 @@ export class Replies {
     this.guard();
     const a = rowKey === null ? undefined : this.answers.get(rowKey);
     return a?.missing && (a.gone || a.state === 'busy' || unsent(a)) ? a.row : null;
+  }
+
+  /** The box of this task goes although nobody closed it: a notice offers the words that went nowhere. */
+  offer(rowKey: string) {
+    const a = this.answers.get(rowKey);
+    if (a?.row && unsent(a)) this.tell('notAdded', replyFrame(a.row, this.deps.language()) + answerOf(a.text));
   }
 
   /** An inbox read that began at `since`. Only a complete one says that a task no longer waits. */

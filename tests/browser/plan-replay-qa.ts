@@ -92,7 +92,7 @@ try {
   await open('panel', 1040, 1240); await ready(); await wind(560);
   const past = await facts();
   assert.deepEqual([past.done, past.count, past.past, past.lanes.show, past.lanes.conflict], ['3', 'update 6 of 12', true, 'working', 'pending']);
-  assert.match(past.at, /^As it was at /);
+  assert.match(past.at, /^As of /);
   assert.equal(await guest(`return at('replay-count').textContent`), 'Save notes on the device Done +2');
   // The state word follows; what is only known about now stands back.
   assert.deepEqual(await guest(`return [at('state-word').dataset.status,at('surface-header').closest('.ap').hasAttribute('data-past')]`), ['in-progress', true]);
@@ -167,12 +167,15 @@ try {
   await guest(`at('update-6').querySelector('button').click();return true`); await wait(`at('replay-range')?.getAttribute('aria-valuetext').includes('update 6 of 13')`);
   assert.equal((await facts()).done, '3');
   await pause(300); await shot('update-on-map-rail-dark');
+  assert.equal(await guest(`return d.activeElement.matches('.ap-map-card')`), true, 'focus goes to the task of the update');
 
   // Reduced motion: no animation; play goes from change to change.
   await media({ name: 'prefers-reduced-motion', value: 'reduce' });
   await open('panel', 1040, 1240); await ready();
+  assert.equal(await guest(`return at('replay-play').getAttribute('aria-label')`), 'First update');
+  await click('replay-play'); await pause(400); assert.equal((await facts()).count, 'update 1 of 13');
   assert.equal(await guest(`return at('replay-play').getAttribute('aria-label')`), 'Next update');
-  await click('replay-play'); await pause(400); assert.equal((await facts()).count, 'update 1 of 13'); await click('replay-play'); assert.equal((await facts()).count, 'update 2 of 13');
+  assert.match(await guest(`return at('map-announcer').textContent`), /^As of .*update 1 of 13.*Plan started with 10 tasks/, 'a press is told once'); await click('replay-play'); assert.equal((await facts()).count, 'update 2 of 13');
   assert.equal(await guest(`return d.querySelectorAll('[data-changed],.ap-map-light').length`), 0);
   await media({ name: 'forced-colors', value: 'active' }); await pause(200); await shot('rewound-rail-forced'); await media();
 
@@ -198,6 +201,7 @@ try {
     await fits(); assert.deepEqual(internalCopy(await guest(`return at('plan-strip').textContent`)), []);
     await shot(`map-${name}`);
     const short = (list: string, least = 44) => guest<string[]>(`return [...d.querySelectorAll('${list}')].filter(n=>{const more=w.getComputedStyle(n,'::after');return n.getClientRects().length&&n.getBoundingClientRect().height+(more.position==='absolute'?-2*parseFloat(more.top):0)<${least}-.5}).map(n=>(n.dataset.testid||n.className)+' '+Math.round(n.getBoundingClientRect().height))`);
+    if (mobile) assert.ok(await guest<number>(`const n=at('replay-play');return n.getBoundingClientRect().width-2*parseFloat(w.getComputedStyle(n,'::after').left)`) >= 44, 'and is as wide');
     if (mobile) assert.deepEqual(await short('[data-testid="replay-play"],[data-testid="replay-range"],[data-testid="replay-now"]'), [], 'the replay can be touched');
     // The play bar and its handle are in view under the map, above the footer bar.
     if (mobile) { const end = await guest<number[]>(`const r=at('replay-range').getBoundingClientRect();return [(r.top+r.bottom)/2+11,at('rail-footer')?.getBoundingClientRect().top??w.innerHeight,at('map-viewport').getBoundingClientRect().bottom,w.scrollY]`); assert.ok(end[0] <= end[1], `${name}: the handle ends at ${end}`); }
@@ -239,6 +243,10 @@ try {
   // A closed plan is archived or deleted from More, not at the end of every view.
   f.report(.2, { op: 'finish', outcome: 'cancelled' });
   await open('panel', 1040, 1240); await pause(400);
+  // An update that names no task leaves focus on the strip, not on the page.
+  await click('plan-view-history'); await wait(`!!at('update-14')?.querySelector('button')`);
+  await guest(`at('update-14').querySelector('button').focus();return true`); await key('Enter');
+  await wait(`d.activeElement?.dataset.testid==='replay-range'`);
   await click('more-trigger'); await pause(200); await shot('more-closed-rail');
   assert.deepEqual(c.errors, []);
   writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ pass: true, browser: browser.version, source: process.argv.includes('--source'), reads: asked.length, consoleErrors: c.errors }, null, 2));

@@ -88,8 +88,8 @@ const joinSpans = (newer: readonly TimelineSpan[], older: readonly TimelineSpan[
 };
 
 /**
- * A reply leaves out a task that kept one state in all of it. The revision both sides looked at says which state that was, so
- * the task is not mistaken for one the plan did not hold.
+ * A reply leaves out a task that kept one state in all of it. The report both sides list says which state that was, so the task
+ * is not mistaken for one the plan did not hold.
  */
 function steadySide(tasks: Map<string, TimelineTask>, has: ReadonlySet<string>, shared: number, from: number, to: number, side: 'newer' | 'older') {
   if (to < from) return;
@@ -102,19 +102,22 @@ function steadySide(tasks: Map<string, TimelineTask>, has: ReadonlySet<string>, 
   }
 }
 
-/** Adds the reply below what is known. `newer` null starts a timeline. */
-export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'runs'>): TimelineData {
+/**
+ * Adds the reply below what is known. `newer` null starts a timeline. Null: they list no report together. A skipped revision is
+ * `oldest` too, but says nothing about what the other side left out, so the two cannot be joined.
+ */
+export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'runs'>): TimelineData | null {
   if (!newer) return older;
   const last = newer.reports.at(-1);
-  const reports = older.reports.filter(r => !last || r.revision < last.revision && r.reportedAt <= last.reportedAt);
-  const tasks = new Map(newer.tasks);
+  if (!last || older.reports[0]?.revision !== last.revision) return null;
+  const shared = last.revision, tasks = new Map(newer.tasks);
   for (const [id, task] of older.tasks) {
     const known = tasks.get(id);
     tasks.set(id, known ? { ...known, spans: joinSpans(known.spans, task.spans) } : task);
   }
-  steadySide(tasks, new Set(newer.tasks.keys()), newer.oldest, newer.oldest + 1, newer.revision, 'newer');
-  steadySide(tasks, new Set(older.tasks.keys()), newer.oldest, older.oldest, newer.oldest - 1, 'older');
-  return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...reports], tasks, runs: newer.runs };
+  steadySide(tasks, new Set(newer.tasks.keys()), shared, shared + 1, newer.reports[0].revision, 'newer');
+  steadySide(tasks, new Set(older.tasks.keys()), shared, older.oldest, shared - 1, 'older');
+  return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...older.reports.slice(1)], tasks, runs: newer.runs };
 }
 export const pageData = (p: TimelinePage): TimelineData => ({ revision: p.revision, oldest: p.oldest, reports: p.reports, tasks: new Map(p.tasks.map(t => [t.id, t])), runs: p.runs });
 

@@ -49,21 +49,33 @@ export function planTimeline<U>(vc: ViewContext<U>, plan: PlanView, runsRevision
       // Nothing drew the timeline any more: the next paint that does asks again, and this one repaints nothing.
       if (result || document.querySelector(SHOWN)) vc.invalidate();
     }));
-    const load = async (): Promise<TimelineData | { failure: ReadFailure } | null> => {
-      // Only what is newer than the timeline on screen is read again.
-      const known = data && data.revision <= target && target - data.revision < TIMELINE_WINDOW ? data : null;
-      const after = known ? known.revision : Math.max(1, target - TIMELINE_WINDOW + 1);
+    /** The replies from the newest report down to `after`. `whole`: they reached it, and each joined the one before. */
+    const down = async (after: number): Promise<{ data: TimelineData; whole: boolean } | { failure: ReadFailure } | null> => {
       let joined: TimelineData | null = null, from: number | null = target;
       for (let pages = 0; from !== null && pages < TIMELINE_PAGES; pages++) {
         if (!current()) return null;
         const reply = await readTimelinePage(vc.service(current), { ...request, from, after });
         if (!current()) return null;
         if (!reply.ok) return { failure: reply.failure };
-        joined = joinTimeline(joined, pageData(reply.value));
-        from = reply.value.next;
+        const more = joinTimeline(joined, pageData(reply.value));
+        // Nothing says what happened between the two: the timeline is cut here.
+        if (!more) break;
+        joined = more; from = reply.value.next;
       }
-      // A hole between the new reports and the old ones is never papered over.
-      return joined && trimTimeline(known && from === null ? joinTimeline(joined, known) : joined);
+      return joined && { data: joined, whole: from === null };
+    };
+    const load = async (): Promise<TimelineData | { failure: ReadFailure } | null> => {
+      // Only what is newer than the timeline on screen is read again, down to its newest report.
+      const newest = data?.reports[0]?.revision;
+      if (data && newest !== undefined && data.revision <= target && target - newest < TIMELINE_WINDOW) {
+        const top = await down(newest);
+        if (!top || 'failure' in top) return top;
+        const joined = top.whole ? joinTimeline(top.data, data) : null;
+        if (joined) return trimTimeline(joined);
+        // A hole between the new reports and the old ones is never papered over: the window is read again.
+      }
+      const all = await down(Math.max(1, target - TIMELINE_WINDOW + 1));
+      return all && ('failure' in all ? all : trimTimeline(all.data));
     };
   }
   if (visit !== before) reading.remember({ timeline: visit });

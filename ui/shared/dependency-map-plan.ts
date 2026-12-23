@@ -31,7 +31,7 @@ export function createPlanPaint(canvas: MapCanvas) {
   /** Stops watching the last paint's width. */
   function release() { observer?.disconnect(); observer = null; }
   /** Puts the last paint's cards and arrows at an earlier time, or back to now. */
-  let patch: ((moment: MapMoment | null) => void) | null = null;
+  let patch: ((moment: MapMoment | null, moving: boolean) => void) | null = null;
   const arrowHead = (cue: ArrowCue, tone: string, onChain: boolean) => `url(#${uid}-arrow-${cue === 'blocked' ? onChain ? 'blocked-path' : 'blocked' : onChain ? 'path' : cue ?? tone})`;
   function paint(host: HTMLElement, input: DependencyMapViewInput) {
     patch = null;
@@ -115,10 +115,16 @@ export function createPlanPaint(canvas: MapCanvas) {
       hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
       selected, upstreamSet, downstreamSet, related, highlight,
     } = read;
-    const stateCount = (status: ItemView['status']) => mapNumber(tasks.filter(i => i.status === status).length, language);
+    /** What the region says it holds, now or in one report. */
+    const regionLabel = (statuses: readonly ItemView['status'][]) => {
+      const n = (status: ItemView['status']) => mapNumber(statuses.filter(s => s === status).length, language);
+      return `${plan.title}. ${count(statuses.length, 'task')}. ${c.stateCounts(n('pending'), n('working'), n('blocked'), n('done'), n('skipped'))}`;
+    }, labelNow = regionLabel(tasks.map(i => i.status));
     region.removeAttribute('aria-labelledby');
-    region.setAttribute('aria-label', `${plan.title}. ${count(tasks.length, 'task')}. ${c.stateCounts(stateCount('pending'), stateCount('working'), stateCount('blocked'), stateCount('done'), stateCount('skipped'))}`);
+    region.setAttribute('aria-label', labelNow);
     if (highlight) region.dataset.highlight = 'true';
+    /** A name with the side of the selected task it is on. */
+    const inChain = (name: string, side: string | null | undefined) => side ? c.relative(name, side === 'upstream' ? c.upstream : c.downstream) : name;
     const roving = b ? st!.roving && visible.has(st!.roving) ? st!.roving : layout?.order.find(id => visible.has(id)) ?? null : null;
 
     // ── State and dependency context; title/progress/counts belong to the shell.
@@ -219,6 +225,8 @@ export function createPlanPaint(canvas: MapCanvas) {
     const scrollKey = `${plan.key}`;
     const helpId = `${uid}-help`;
     let world: HTMLElement | null = null;
+    /** What may move on this paint, or null: nothing. */
+    let motion: Parameters<typeof setMotion>[0] = null;
     let toolbar: HTMLElement | null = null;
     if (layout && b) sizeCanvas(viewport, layout, v.frame, !!v.coarse);
     if (b) {
@@ -293,7 +301,8 @@ export function createPlanPaint(canvas: MapCanvas) {
       // Motion needs this paint's affirmative permission and an interactive viewport (zoom bound).
       // The turning rings count like the arrows; off a selected chain they stand still.
       const working = [...visible].filter(id => byId.get(id)?.status === 'working' && (!highlight || id === selected?.id || related(id))).length;
-      setMotion(v.motion === true && cues && b ? { arrows: edges.length, flows: Math.max(flows, working) } : null);
+      motion = v.motion === true && cues && b ? { arrows: edges.length, flows: Math.max(flows, working) } : null;
+      setMotion(motion);
 
       for (const id of v.outline ? [] : layout.order) {
         if (!visible.has(id)) continue;
@@ -353,7 +362,7 @@ export function createPlanPaint(canvas: MapCanvas) {
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
-        card.setAttribute('aria-label', rel ? c.relative(name, rel === 'upstream' ? c.upstream : c.downstream) : name);
+        card.setAttribute('aria-label', inChain(name, rel));
         if (unlocks.length) card.setAttribute('aria-description', `${c.unlocksFor(count(unlocks.length, 'task'))}${sentenceEnd}`);
         bindCard(card, id, name, () => {
           if (assumed && canAssumeCompletion(i.status)) {
@@ -446,7 +455,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     if (world) {
       const cards = [...world.querySelectorAll<HTMLElement>('.ap-map-card')].map(node => {
         const parts = [...node.childNodes];
-        return { node, item: byId.get(node.dataset.task!)!, parts, live: { mark: node.dataset.mark!, label: node.getAttribute('aria-label')! } };
+        return { node, item: byId.get(node.dataset.task!)!, parts, live: { mark: node.dataset.mark!, label: node.getAttribute('aria-label')!, description: node.getAttribute('aria-description') } };
       });
       const arrows = [...world.querySelectorAll<SVGPathElement>('.ap-map-edge')].map(node => ({ node, tone: node.dataset.tone!, arrow: node.dataset.arrow, skipped: 'skipped' in node.dataset, marker: node.getAttribute('marker-end')! }));
       const key = (kinds: Iterable<string>) => { const shown = new Set(kinds); toolbar?.querySelector('.ap-map-key')?.replaceWith(mapKey(KEY_ORDER.flatMap(kind => kind !== 'unknown' && shown.has(kind) ? [[kind, kind === 'blocked' && asking ? SHORT_TEXT[language].needsYou : SHORT_TEXT[language][kind]] as const] : []))); };
@@ -472,14 +481,20 @@ export function createPlanPaint(canvas: MapCanvas) {
           node.parentNode!.append(light);
         }
       };
-      patch = moment => {
+      patch = (moment, moving) => {
         region.toggleAttribute('data-moment', !!moment);
-        if (moment) canvas.revokeMotion();
+        region.setAttribute('aria-label', moment ? `${regionLabel(tasks.flatMap(i => moment.statusOf(i.id) ?? []))}. ${moment.label}` : labelNow);
+        if (moment) canvas.revokeMotion(); else if (moving) setMotion(motion);
+        // A card that had focus across the paint is the one of the paint before (preserveMapFocus).
+        if (world!.isConnected) for (const card of cards) if (!card.node.isConnected) card.node = world!.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(card.item.id)}"]`) ?? card.node;
         for (const { node, item, parts, live } of cards) {
           const state = moment && shownState(item, moment), facts = moment && shownFacts(item.id, moment), at = state ? [state.kind, state.short, facts!.who?.name, facts!.time].join() : undefined;
           node.toggleAttribute('data-absent', !!moment && !moment.statusOf(item.id));
+          // Its name says the time also where its state is the same as at another time. What it unlocks is only known about now.
+          node.setAttribute('aria-label', state ? inChain([item.title, state.word, facts!.who?.text, moment!.label].filter(Boolean).join(language === 'zh-CN' ? '。' : '. '), node.dataset.related) : live.label);
+          if (!state && live.description) node.setAttribute('aria-description', live.description); else node.removeAttribute('aria-description');
           if (node.dataset.at === at) continue;
-          if (!state) { delete node.dataset.at; node.dataset.mark = live.mark; node.replaceChildren(...parts); node.setAttribute('aria-label', live.label); continue; }
+          if (!state) { delete node.dataset.at; node.dataset.mark = live.mark; node.replaceChildren(...parts); continue; }
           node.dataset.at = at; node.dataset.mark = state.kind;
           const foot = el('span', 'ap-map-card-status');
           // The same line as now: whose turn it is first, then who and how long.
@@ -487,7 +502,6 @@ export function createPlanPaint(canvas: MapCanvas) {
           if (badge) { badge.title = who.text; foot.dataset.who = ''; }
           foot.append(...(state.kind === 'blocked' || !badge ? [says, badge] : [badge, says]).filter(part => part !== null));
           node.replaceChildren(mark(state.kind), parts[1]!, foot);
-          node.setAttribute('aria-label', [item.title, state.word, who?.text, moment!.label].filter(Boolean).join(sentenceEnd === '。' ? '。' : '. '));
         }
         for (const { node, tone, arrow, skipped, marker } of arrows) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
@@ -512,7 +526,7 @@ export function createPlanPaint(canvas: MapCanvas) {
           if (held) (next.dataset.testid === held ? next : next.querySelector<HTMLElement>(`[data-testid="${CSS.escape(held)}"]`) ?? next).focus({ preventScroll: true });
         }
       };
-      if (v.moment) patch(v.moment);
+      if (v.moment) patch(v.moment, false);
     }
 
     const before = placePaint(host, region, viewport, world, scrollKey, layout, [...visible].map(id => layout?.positions.get(id)));
@@ -534,5 +548,6 @@ export function createPlanPaint(canvas: MapCanvas) {
       observer.observe(viewport);
     }
   }
-  return { paint, release, showMoment: (moment: MapMoment | null) => { if (!patch) return false; patch(moment); return true; } };
+  return { paint, release, /** `moving`: motion is still permitted, so what moved before an earlier time moves again at now. */
+    showMoment: (moment: MapMoment | null, moving: boolean) => { if (!patch) return false; patch(moment, moving); return true; } };
 }

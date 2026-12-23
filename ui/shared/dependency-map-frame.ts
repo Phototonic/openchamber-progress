@@ -68,6 +68,8 @@ export interface MapFrame<U> {
   paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
   /** Shows the painted plan at an earlier time, or as it is now (null), in place. False: nothing painted to change. */
   showMoment: (moment: MapMoment | null) => boolean;
+  /** One message in the map's live region, for a press beside the map that changed what it shows. */
+  say: (text: string) => void;
   /** Leads the view while a replay plays. */
   readonly camera: ReplayCamera;
   /** `listFocus`: the frame's List control (rail switch / board Progress tab), when nothing else took focus. */
@@ -211,6 +213,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     const kept = reply.kept(answered?.rowKey ?? null, 'map');
     return answered && (listed ?? kept);
   }
+  const closeAnswer = (vc: ViewContext<U>) => { vc.env.reply?.kept(null, 'map'); answered = null; };
   let graphKey: string | null = null;
   const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); arrangement.clear(); interaction.reset(); base = lastGraph = null; measured = UNMEASURED; reveal = null; };
   addEventListener('resize', () => { if (shown) latest?.invalidate(); });
@@ -227,7 +230,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   return {
     sync(vc, plan, scope, want) {
       latest = vc;
-      if (!plan || !vc.read) { shown = false; forget(); return; }
+      if (!plan || !vc.read) { shown = false; closeAnswer(vc); forget(); return; }
       shown = want;
       const claim = claimOf(vc, plan, scope);
       const nextGraphKey = mapReadingKey(claim);
@@ -238,7 +241,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       graphKey = nextGraphKey;
       interaction.identify(identity);
       if (want && !interaction.value.active) interaction.enter(false);
-      if (!want) { vc.env.reply?.kept(null, 'map'); answered = null; view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
+      if (!want) { closeAnswer(vc); view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
     },
     enter(task) {
       cancelListTransition(); reveal = null;
@@ -297,6 +300,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const timed = snapshot.current ? snapshot.picture?.detail.detail : null;
       const known = timed && new Map(timed.items.filter(i => i.status === 'working' ? !!timed.timing?.[i.id] : i.status === 'done' && timed.reportedDurations?.doneMs.has(i.id)).map(i => [i.id, i]));
       const agents = snapshot.current && snapshot.picture ? sessionAgents(input.plan, snapshot.picture.detail.detail, vc.env) : null;
+      // The task has left the plan, so another card was chosen for the reader and the box goes: its words are offered first.
+      if (answered && answered.plan === input.plan.key && layout && !layout.positions.has(answered.task)) vc.env.reply?.offer(answered.rowKey);
       const waiting = answerRow(vc, input, state.selected);
       host.dataset.canvasWidth = String(measured.width);
       view.render(host, {
@@ -331,6 +336,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       return { snapshot, selected: state.selected };
     },
     showMoment: moment => shown && view.showMoment(moment),
+    say: text => { if (shown) view.command({ type: 'announce', text }); },
     camera,
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;
