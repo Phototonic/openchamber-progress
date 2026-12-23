@@ -26,9 +26,9 @@ test('known tasks are buttons with one Tab stop that the arrows move', () => {
   const picked: string[] = [], { page, b, root, press } = mount(600, { pick: id => picked.push(id) });
   b.set(counts, 'label', tasks);
   const buttons = root.querySelectorAll('button');
-  assert.deepEqual(buttons.map(n => n.dataset.task), ['t1', 't5', 't4', 't3', 't0', 't2']);
+  assert.deepEqual(buttons.map(n => n.dataset.block), ['t1', 't5', 't4', 't3', 't0', 't2']);
   assert.equal(buttons[2].getAttribute('aria-label'), 'Task 4: In progress');
-  const stops = () => buttons.filter(n => n.tabIndex === 0).map(n => n.dataset.task);
+  const stops = () => buttons.filter(n => n.tabIndex === 0).map(n => n.dataset.block);
   assert.deepEqual(stops(), ['t1']);
   buttons[0].focus(); press('ArrowRight'); assert.deepEqual(stops(), ['t5']);
   press('End'); assert.deepEqual(stops(), ['t2']); press('Home'); assert.deepEqual(stops(), ['t1']);

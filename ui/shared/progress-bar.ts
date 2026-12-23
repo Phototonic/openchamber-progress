@@ -53,7 +53,7 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
     return { done: counts.done, working: counts.working, blocked: counts.blocked, pending: left, skipped: Math.max(0, counts.skipped ?? 0) } as Record<ItemStatus, number>;
   };
   const paint = (node: HTMLElement, status: ItemStatus) => { put(node, 'data-k', status); put(node, 'data-status', status); };
-  const mark = () => { for (const node of root.children as Iterable<HTMLElement>) if (node.dataset.task !== undefined) put(node, 'aria-pressed', String(node.dataset.task === chosen)); };
+  const mark = () => { for (const node of root.children as Iterable<HTMLElement>) if (node.dataset.block !== undefined) put(node, 'aria-pressed', String(node.dataset.block === chosen)); };
   /** One Tab stop: the arrows move inside. */
   const stop = (node: HTMLElement | null | undefined) => { if (!node) return; for (const other of root.children as Iterable<HTMLElement>) other.tabIndex = other === node ? 0 : -1; };
 
@@ -84,18 +84,18 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
       const name = `${task.title}: ${statusLabel(task.status, locale)}`;
       paint(node, k); put(node, 'title', name);
       if (!buttons) continue;
-      put(node, 'data-task', task.id); put(node, 'data-testid', `progress-block-${task.id}`); put(node, 'aria-label', name);
+      put(node, 'data-block', task.id); put(node, 'data-testid', `progress-block-${task.id}`); put(node, 'aria-label', name);
     }
     mark();
   }
 
   root.addEventListener('click', event => { const target = event.target as HTMLElement;
     // Just above or below the blocks is meant for the block at that place.
-    const node = target === root ? ([...root.children] as HTMLElement[]).find(n => { const r = n.getBoundingClientRect(); return event.clientX >= r.left - 2 && event.clientX <= r.right + 2; }) : target.closest?.<HTMLElement>('[data-task]');
-    const id = node?.dataset.task; if (id !== undefined) pick?.(id); });
-  root.addEventListener('focusin', event => { const node = event.target as HTMLElement; if (node.dataset.task !== undefined) stop(node); });
+    const node = target === root ? ([...root.children] as HTMLElement[]).find(n => { const r = n.getBoundingClientRect(); return event.clientX >= r.left - 2 && event.clientX <= r.right + 2; }) : target.closest?.<HTMLElement>('[data-block]');
+    const id = node?.dataset.block; if (id !== undefined) pick?.(id); });
+  root.addEventListener('focusin', event => { const node = event.target as HTMLElement; if (node.dataset.block !== undefined) stop(node); });
   root.addEventListener('keydown', event => {
-    const nodes = [...root.querySelectorAll<HTMLElement>('[data-task]')], at = nodes.indexOf(event.target as HTMLElement);
+    const nodes = [...root.querySelectorAll<HTMLElement>('[data-block]')], at = nodes.indexOf(event.target as HTMLElement);
     const to = at < 0 ? -1 : { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: nodes.length - 1 }[event.key] ?? -1;
     if (at < 0 || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault(); nodes[to]?.focus();
