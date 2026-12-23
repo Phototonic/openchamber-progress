@@ -133,7 +133,7 @@ The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL
 
 ### Requirement: Answering or opening never resolves an item
 
-An opened item SHALL offer one answer field and one button that names what it does. With text, the button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break, zero-width-space and direction characters become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one. Where that message box cannot be filled safely, the text SHALL be copied for the reader instead. No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
+An opened item SHALL offer one answer field and one button that names what it does. With text, the button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break, zero-width-space and direction characters become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one and has finished focusing its message box. Where that message box cannot be filled safely, the text SHALL be copied for the reader instead. No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
 
 #### Scenario: Open without text
 - **WHEN** the reader presses the button of an empty field for a session the host lists for the verified source
@@ -142,15 +142,29 @@ An opened item SHALL offer one answer field and one button that names what it do
 #### Scenario: Add an answer
 - **WHEN** the reader types an answer and adds it, with that session's chat elsewhere in the same folder or already visible
 - **THEN** the chat is visible with the answer in its message box after any earlier draft, unsent, and the rail's list closes
-- **AND** the item says that the answer is in the message box, never that it was sent
+- **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
+- **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
 #### Scenario: Add from the board
 - **WHEN** the reader adds an answer on the board
 - **THEN** the board hands it to the side panel, which opens the chat and adds it once however often the host delivers it
-- **AND** when the side panel cannot be reached the answer is copied and the session opens
+- **AND** when the side panel cannot be reached the answer is copied and the session opens, and the button says from then on that it copies
+- **AND** an inbox read that began before the answer arrived neither clears nor changes it
+
+#### Scenario: Side panel without a chat
+- **WHEN** the side panel is in its own window, which has no chat, and the board hands it an answer
+- **THEN** nothing is added, a notice there says so and offers the answer to copy, and the row is marked
+
+#### Scenario: Side panel tied to another session
+- **WHEN** the side panel is still tied to one session after a reload of the app and the reader answers a request of another
+- **THEN** the tie ends and the answer reaches the chat of the session that asked
+
+#### Scenario: Reader stays on the board
+- **WHEN** the board holds another unsent answer and the reader chooses to stay when the host asks
+- **THEN** both texts stay, the pressed one is offered to add again, and one notice says that it is not in the chat
 
 #### Scenario: Another folder
-- **WHEN** the session belongs to another project or worktree, or is a sub-agent session
+- **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session
 - **THEN** the button says that it copies and opens, and the session opens only after the copy succeeded
 
 #### Scenario: Copy refused
@@ -171,7 +185,8 @@ An opened item SHALL offer one answer field and one button that names what it do
 
 #### Scenario: Item left while typing
 - **WHEN** a complete read no longer holds an item whose open field has text
-- **THEN** its row stays in place, uncounted, says that it no longer waits and offers the text to copy until the reader closes it
+- **THEN** its row stays in place, uncounted, says that it no longer waits, which is announced once, and offers the text to copy until the reader closes it
+- **AND** focus on its field or button stays there
 
 #### Scenario: After acting
 - **WHEN** the reader has opened the session, or added or copied an answer, and no new report has arrived

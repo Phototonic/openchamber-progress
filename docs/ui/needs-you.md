@@ -40,16 +40,18 @@ The button always names what it can do, before the press:
 
 | Where | Button with text | What the press does |
 | --- | --- | --- |
-| The session is listed for the verified source, in the folder of the visible chat | **Add to chat** | Opens the chat, waits up to 5 seconds until the host names it as visible, then adds the text once after any draft that is there |
+| The session is listed for the verified source, in the folder of the visible chat | **Add to chat** | Opens the chat, waits up to 5 seconds until the host names it as visible and a moment for its message box, then adds the text once after any draft that is there |
 | The session is listed, but in another project or worktree, is a sub-agent's, or the rail is tied to one session | **Copy and open** | Copies the text, then opens the session for the person to paste. If the copy fails, nothing opens |
-| The session is not available here | **Copy reply** | Copies only |
+| The session is not available here. On the rail that includes every other project, because the rail lists the sessions of its own project only | **Copy reply** | Copies only |
 
 - With an empty box the button is **Open session**; without a session it copies the first line alone. That line says which task and plan the answer is about, because one session can wait for several tasks. Titles stay literal, except that control, line-break, zero-width-space and direction characters become a space.
-- **Answering from the board opens the side panel and leaves it open.** The board closes as a chat opens, and a text added by then is lost or lands in the chat before it. So the board hands the answer to the rail, which adds it. If the side panel cannot open, the board copies instead.
+- **Answering from the board opens the side panel and leaves it open.** The board closes as a chat opens, and a text added by then is lost or lands in the chat before it. So the board hands the answer to the rail, which adds it. If the side panel cannot take it, for example because it is docked at the bottom under the board, the board copies instead, and that answer is copied from then on.
 - One answer at a time, and not while **Continue in new session** runs. Nothing is retried. If the chat did not take the answer, a line says so, the words stay in the box, and a notice offers them to copy. After an unclear outcome the button only opens the session, so that the person looks first.
+- **The rail opens itself without a tie first**, before every attempt: after a reload of the app it cannot tell that it is [tied to a session](summaries-sessions.md), and the host would go on naming that one. It also waits until it lists the session, which it never does in a window without a chat.
+- **OpenChamber selects the whole message box** just after it opens a chat, so the next key would replace what is in it. The text is therefore added a quarter of a second after the chat is visible, which ends the selection. After **Open session** and **Copy and open** the host's selection stays, so a paste replaces an earlier draft in that chat.
 - The answer has at most 7,000 characters. A longer one is never cut: the button waits until it is short enough.
 - **If the request changes**, typed words stay with a note, and an answer that was already added or copied is cleared. **If the item leaves** while its open box holds words, the row stays without a count or Hide, and the words can be copied until it is closed. A closed row with an answer that went nowhere shows **Unsent answer** in place of its category.
-- Enter adds a line and no key sends. Escape closes the item, except while an input method composes. The box never takes focus by itself. On a phone the sheet uses all the room above the keyboard while the field has focus, and keeps the whole box in view.
+- Enter adds a line and no key sends. Escape closes the item, except while an input method composes. The box never takes focus by itself. On a phone the sheet may use all the room above the keyboard while an item is open, and does not change its height when the field loses focus: a tap takes the focus before it clicks. It keeps the whole box in view, or, where the box does not fit, the last line of the text and as much of the button as there is room for.
 
 The words live in the frame's memory, never in storage, a request to the service, a log or an export:
 
@@ -57,12 +59,12 @@ The words live in the frame's memory, never in storage, a request to the service
 | --- | --- |
 | Item, sheet or list closed; Hide; another scope, language, plan or chat of the same project | Kept |
 | Another account or store | Dropped, and a running attempt ends |
-| Leaving the board | OpenChamber asks first and names the task (hosts with the page guard) |
+| Leaving the board | OpenChamber asks first and names the task (hosts with the page guard). A person who stays, after pressing the button of another answer, finds both answers still in their boxes |
 | On the rail: a chat of another project or worktree on desktop, a reload, an extension update | **Lost** |
 
 What Agent Progress cannot see or prevent:
 
-- A side panel in its own window has no chat. The host still reports success, so the box says that the answer was added; it can be selected and copied there.
+- A side panel in its own window has no chat and lists no sessions. An answer typed there can only be copied. One from the board opens its chat but is not added: after 5 seconds a notice in the panel's window says so and offers it to copy, and the row there is marked.
 - After a reload of the app, a rail tied to a session of another project cannot be told from an ordinary one, and its text can be lost.
 - An expanded side thread takes the text instead of the main chat, and a read-only chat can leave it to the next one.
 - If the person switches chats in the instant between the check and the draft, it can land in the chat they switched to.

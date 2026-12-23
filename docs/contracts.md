@@ -2394,7 +2394,7 @@ profiles/installations share preferences, not isolated authenticated-user state.
 An answer typed in an item goes, only on the person's press, into the message
 box of the session that asked, as an unsent draft with a localized first line
 that names task and plan. It is added once, only after the host names that
-session as the visible one. Where that box cannot be filled safely (another
+session as the visible one and this frame lists it. Where that box cannot be filled safely (another
 folder, a sub-agent session, a tied rail, a session that is not listed) the text
 is copied for the person instead. Nothing is sent, no task changes, no item is
 removed, and the text is never stored or passed to the service. An empty answer
