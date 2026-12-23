@@ -37,7 +37,7 @@ function languageStatusOf<U>(vc: ViewContext<U>) {
 /** The Settings rows, the same on the board's gear and in the rail's More. `runs` gets what the choices of a planning tool do. */
 function settingsRows<U>(vc: ViewContext<U>, runs: Map<string, () => void>): MoreMenuItem[] {
   const t = shellCopy(vc.env.locale), language = resolveLanguage('auto', vc.env.locale), tools = vc.planningTools;
-  const items: MoreMenuItem[] = [{ id: 'language', label: t.language + ' ›' }];
+  const items: MoreMenuItem[] = [{ id: 'language', label: t.language }];
   const settable = tools && vc.toolPlans ? TOOLS_BY_NAME.filter(tool => vc.toolPlans!.reads(tool)) : [];
   if (tools && settable.length) {
     const words = planningToolsCopy(language), rows: MoreMenuItem[] = [];

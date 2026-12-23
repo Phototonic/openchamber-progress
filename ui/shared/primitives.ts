@@ -515,7 +515,7 @@ export function moreMenu(options: MoreMenuOptions) {
   const outside = (e: Event) => { if (!(e.target instanceof Node) || !root.contains(e.target)) close(); };
   const back = () => { const from = path.pop(); paint(); if (from) focusId(from); };
   const enter = (id: string) => { path.push(id); paint(); focus(0); };
-  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; name?: string; drill?: boolean; generic?: boolean; description?: string };
+  type RowOptions = { disabled?: boolean; checked?: boolean; role?: string; destructive?: boolean; value?: string; testId?: string; name?: string; drill?: boolean; description?: string };
   const paint = () => {
     // Removing or disabling a row can fire focusout synchronously. Neither
     // internal list navigation nor a paint counts as leaving the menu, and a paint that throws
@@ -552,9 +552,8 @@ export function moreMenu(options: MoreMenuOptions) {
       if (o.checked === undefined) b.removeAttribute('aria-checked');
       else b.setAttribute('aria-checked', String(o.checked));
       if (o.drill) b.setAttribute('aria-haspopup', 'menu'); else b.removeAttribute('aria-haspopup');
-      // Every drill-in row is marked; the built-in language row says so, because its label already
-      // carries its own › and must not get a second cue.
-      if (o.drill) b.setAttribute('data-drill', o.generic ? '' : 'language'); else b.removeAttribute('data-drill');
+      // Every drill-in row has the same cue, from the style.
+      if (o.drill) b.setAttribute('data-drill', ''); else b.removeAttribute('data-drill');
       b.toggleAttribute('data-destructive', !!o.destructive);
       b.onclick = () => { if (!popup.hidden && rendered.get(key) === b) run(); };
       next.set(key, b);
@@ -606,7 +605,7 @@ export function moreMenu(options: MoreMenuOptions) {
         row(item.id, item.label, () => {
           if (drill) enter(item.id);
           else { close(true); options.onSelect(item.id); }
-        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : more.radio ? 'menuitemradio' : 'menuitemcheckbox', name: more.name, destructive: item.destructive, value: more.value, testId: more.testId, drill, generic: !!more.items, description: more.description });
+        }, { disabled: item.disabled, checked: more.checked, role: more.checked === undefined ? 'menuitem' : more.radio ? 'menuitemradio' : 'menuitemcheckbox', name: more.name, destructive: item.destructive, value: more.value, testId: more.testId, drill, description: more.description });
       }
     }
     for (const [key, stale] of rendered) if (!next.has(key)) stale.remove();

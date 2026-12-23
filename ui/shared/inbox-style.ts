@@ -10,7 +10,7 @@ export const INBOX_CSS = `
 .ap-inbox-toggle:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px;border-radius:4px}
 .ap-inbox-content{display:flex;flex-direction:column;gap:6px;min-width:0}
 .ap-inbox-compact .ap-inbox-list{display:flex;gap:0;align-items:stretch}
-.ap-inbox-compact .ap-inbox-row{border:0;border-radius:0;background:transparent;padding:0}
+.ap-inbox-compact .ap-inbox-row{border:0;border-radius:8px;background:transparent;margin-inline:-8px;padding:0 8px}
 .ap-inbox-compact .ap-inbox-open{display:flex;flex-direction:row;align-items:baseline;gap:8px;width:100%;min-height:28px;padding:4px 0}
 .ap-inbox-compact .ap-inbox-task{font-size:12.5px;font-weight:500;flex:1}
 .ap-inbox-compact .ap-inbox-plan{max-width:42%;text-align:end}
@@ -63,7 +63,7 @@ export const INBOX_CSS = `
 [data-device-pointer="coarse"] .ap-inbox-open{min-height:44px}
 @media(min-width:760px){.ap-inbox-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px;align-items:start}}
 .ap-inbox-group{margin:4px 0 0;font-size:11.5px;font-weight:600}
-.ap-inbox-compact .ap-inbox-seen{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:4px 0;cursor:auto}
+.ap-inbox-compact .ap-inbox-seen{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:4px 8px;cursor:auto}
 .ap-inbox-compact .ap-inbox-seen:hover{background:transparent}
 .ap-inbox-seen .ap-inbox-task{font-size:12.5px;font-weight:500}
 .ap-inbox-seen-meta{grid-column:1;min-width:0;font-size:11.5px;color:var(--oc-muted);overflow-wrap:anywhere}
