@@ -189,7 +189,7 @@ try {
     { id: 'c', title: 'Report errors', kind: 'task', status: 'pending' },
   ] } as never, { ...f.actor, directory: studio.realRoot }, { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' });
   // The studio plan is reported last, so it stays the current plan of the rail and the board.
-  f.apply({ op: 'change', changes: [{ id: 'task-b', status: 'working' }] }, f.child);
+  f.apply({ op: 'change', changes: [{ id: 'task-b', status: 'working' }] }, f.child, undefined, { state: 'missing', path: '/fixture/plan.md', checkedAt: new Date().toISOString() });
   openspecService = createProgressServer(f.store, 'fixture-only', undefined, undefined, undefined, undefined, { reader, files: createFileRoute(), command: openspecCommand, evidence: createEvidenceLookup({ store: () => f.store }) });
   openspecService.listen(0, '127.0.0.1'); await once(openspecService, 'listening');
   const base = `http://127.0.0.1:${(openspecService.address() as { port: number }).port}`;
