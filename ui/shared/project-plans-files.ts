@@ -1,0 +1,309 @@
+// The reader of the five planning tools that keep their plans in files. It reads their list, one plan and its documents through
+// the service, and hands the shell a section for each tool and the detail of the open plan. It writes nothing anywhere.
+//
+// Reads happen only when the reader opens the list, a plan or a document, or refreshes. What was read stays on screen while it is
+// read again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { composeDraft, type DraftCalls } from './compose-draft.ts';
+import type { InterfaceLanguage } from './i18n.ts';
+import type { RetireReason } from './openspec.ts';
+import { TOOL_NAMES, type PlanningTool } from './planning-tools.ts';
+import { filePlanView } from './project-plans-file-view.ts';
+import { psay, readFailureText } from './project-plans-copy.ts';
+import type { PlanRow, ToolSection } from './project-plans-list.ts';
+import { cleanName, filePlan, gapFiles, isFinished, isUntracked, planWord, toolOfFile, type FilePlan, type FilePlanView } from './project-plans-model.ts';
+import { note, type PlanFrame } from './project-plans-parts.ts';
+import type { ToolReading } from './project-plans-reading.ts';
+import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
+import { info } from './reading-ui.ts';
+import { readProjectPlan, readProjectPlanDocument, readProjectPlans, type PlanRead, type ProjectPlanDocumentText, type ServiceHost } from './source.ts';
+
+/** What is held of the open plan. Views read it and never keep it. */
+export interface FilePlanState {
+  readonly key: string;
+  readonly id: ProjectPlanId;
+  /** Its title as last read. */
+  title: string;
+  read: Held<ProjectPlanReply>;
+  /** What is shown, read at `planAt`; null when there is none. */
+  plan: FilePlan | null;
+  planAt: number;
+  /** It was read, and its file or folder is not there. */
+  gone: boolean;
+  /** The selected item left the plan with the last reading. */
+  lost: boolean;
+  /** Null until the reader chooses: the map when the plan names prerequisites, else the list. */
+  view: FilePlanView | null;
+  unfinished: boolean;
+  /** The key of the one selected item, the same in Map and List. */
+  selected: string | null;
+  /** Map-local ids, kept while the plan is open. */
+  readonly cards: Map<string, string>;
+  /** The chosen document, and what was read of each. */
+  document: string | null;
+  readonly documents: Map<string, Held<ProjectPlanDocumentText>>;
+}
+export interface FilePlanCalls extends DraftCalls {
+  refresh(): void;
+  setView(view: FilePlanView): void;
+  setUnfinished(unfinished: boolean): void;
+  /** `quiet`: the caller repaints its own part. `focus`: move focus to the item once painted. */
+  select(key: string | null, how?: { quiet?: boolean; focus?: boolean }): void;
+  chooseDocument(id: string): void;
+  readDocument(id: string): void;
+  openUrl(url: string): void;
+  /** Opens the OpenSpec change of this name, or null when the folder's list does not have it. */
+  openspec(name: string): (() => void) | null;
+}
+export interface FilePlanSlot { readonly locale: InterfaceLanguage; readonly frame: PlanFrame; readonly state: FilePlanState; readonly calls: FilePlanCalls }
+
+export interface FilePlansHooks {
+  /** A proxy whose requests are refused once `current` is false. */
+  service(current: () => boolean): ServiceHost;
+  health(): { readonly projectPlans?: unknown } | null;
+  context(): FrameContext;
+  changed(): void;
+  announce(text: string): void;
+  /** Host compose in append mode. */
+  compose(text: string): Promise<void>;
+  openUrl(url: string): void;
+  openspec(name: string): (() => void) | null;
+  language(): InterfaceLanguage;
+  now?(): number;
+  surface: 'panel' | 'page';
+}
+
+const LIST = 'list';
+
+export class FilePlansReading implements ToolReading {
+  readonly tools: readonly PlanningTool[] = PROJECT_PLAN_TOOLS;
+  private readonly hooks: FilePlansHooks;
+  readonly scope: ReadingScope;
+  private open = false;
+  private list: Held<ProjectPlanListReply> = unread();
+  private plan: FilePlanState | null = null;
+  private focus: string | null = null;
+  private disposed = false;
+
+  constructor(hooks: FilePlansHooks) { this.hooks = hooks; this.scope = new ReadingScope(hooks.surface, () => hooks.context()); }
+
+  get available(): boolean { return !this.disposed && projectPlansEnabled(this.hooks.health()); }
+  get checked(): boolean { return this.open; }
+  get listBusy(): boolean { return this.open && this.list.busy; }
+  get planBusy(): boolean { return this.plan?.read.busy === true; }
+  get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
+    const { plan } = this;
+    if (!this.open || !plan) return null;
+    const listed = plan.plan?.reading ?? this.list.reply?.plans.find(at => projectPlanKey(at.id) === plan.key);
+    return { tool: plan.id.tool, key: plan.key, row: listed ? this.row(listed, this.hooks.language()) : { key: plan.key, title: plan.title, word: null, count: null } };
+  }
+
+  observe(): RetireReason | null {
+    if (this.disposed || !this.open) return null;
+    if (!this.available) { this.close(); return null; }
+    const why = this.scope.observe();
+    if (why === 'account' || why === 'session') { this.close(); return why; }
+    if (why === null) return null;
+    this.drop();
+    if (this.scope.problem === null) this.readList();
+    this.hooks.changed();
+    return why;
+  }
+  private drop(): void { this.scope.gate.retire(); this.list = unread(); this.plan = null; this.focus = null; filePlanView.retire(); }
+
+  show(directory: string | null): void {
+    if (!this.available || this.open) return;
+    this.scope.begin(directory);
+    this.open = true;
+    if (this.scope.problem === null) this.readList();
+    this.hooks.changed();
+  }
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.drop();
+    this.scope.end();
+    this.hooks.changed();
+  }
+  retire(): void { this.close(); }
+  dispose(): void { this.disposed = true; this.open = false; this.drop(); }
+  leave(): void {
+    if (!this.plan) return;
+    this.closePlan();
+    this.hooks.changed();
+  }
+  private closePlan(): void {
+    const { plan } = this;
+    if (!plan) return;
+    this.scope.gate.begin(plan.key); // its reply, if one is on its way, is late now
+    for (const id of plan.documents.keys()) this.scope.gate.begin(documentKey(plan, id));
+    this.plan = null;
+    filePlanView.retire();
+  }
+
+  // -- reads ------------------------------------------------------------------------------------
+
+  private now(): number { return (this.hooks.now ?? Date.now)(); }
+  /** Run one read; its reply counts only while its ticket stands in the context as it is when it arrives. */
+  private read<T>(key: string, send: (host: ServiceHost) => Promise<PlanRead<T>>, done: (result: PlanRead<T>) => void): void {
+    const ticket = this.scope.gate.begin(key);
+    void send(this.hooks.service(ticket.live)).then(result => {
+      if (this.disposed) return;
+      this.observe();
+      if (!ticket.live()) return;
+      done(result);
+      this.hooks.changed();
+    });
+  }
+  private readList(): void {
+    const directory = this.scope.directory;
+    if (directory === null || this.scope.problem !== null) return;
+    this.list = { ...this.list, busy: true };
+    this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory }), result => { this.list = settled(this.list, result, this.now()); });
+  }
+  private readPlan(plan: FilePlanState, asked = false): void {
+    const directory = this.scope.directory!;
+    plan.read = { ...plan.read, busy: true };
+    this.read(plan.key, host => readProjectPlan(host, this.hooks.health(), { directory, id: plan.id }), result => {
+      if (this.plan !== plan) return;
+      plan.read = settled(plan.read, result, this.now());
+      if (result.ok) this.accept(plan, result.reply);
+      if (!asked) return;
+      const locale = this.hooks.language();
+      this.hooks.announce(!result.ok ? readFailureText(result.reason, 'plan', locale) : psay(plan.gone ? 'planGone' : plan.lost ? 'selectedGone' : plan.plan?.reading.complete === false ? 'incomplete' : 'planRefreshed', locale));
+    });
+  }
+  private accept(plan: FilePlanState, reply: ProjectPlanReply): void {
+    if (!reply.plan) {
+      plan.plan = null; plan.selected = null; plan.gone = true;
+      // The list still offers what is gone.
+      this.readList();
+      return;
+    }
+    plan.plan = filePlan(reply.plan);
+    plan.planAt = plan.read.at;
+    plan.title = cleanName(reply.plan.title);
+    plan.gone = false;
+    plan.lost = plan.selected !== null && !plan.plan.byKey.has(plan.selected);
+    if (plan.lost) plan.selected = null;
+    for (const item of reply.plan.items) if (!plan.cards.has(item.key)) plan.cards.set(item.key, `i${plan.cards.size + 1}`);
+    if (plan.document !== null && !reply.plan.documents.some(at => at.id === plan.document)) plan.document = null;
+  }
+  private readDocument(plan: FilePlanState, id: string): void {
+    const directory = this.scope.directory;
+    if (directory === null || this.scope.problem !== null) return;
+    plan.documents.set(id, { ...plan.documents.get(id) ?? unread<ProjectPlanDocumentText>(), busy: true });
+    this.read(documentKey(plan, id), host => readProjectPlanDocument(host, this.hooks.health(), { directory, id: plan.id, document: id }), result => {
+      if (this.plan === plan) plan.documents.set(id, settled(plan.documents.get(id)!, result, this.now()));
+    });
+  }
+
+  refreshList(): void { this.reread(() => this.readList()); }
+  refreshPlan(asked: boolean): void {
+    this.reread(() => {
+      const { plan } = this;
+      if (!plan) return;
+      this.readPlan(plan, asked);
+      // A document on screen is read again; any other when it is chosen again.
+      for (const id of [...plan.documents.keys()]) if (id === plan.document && plan.view === 'document') this.readDocument(plan, id); else plan.documents.delete(id);
+      filePlanView.refreshed();
+    });
+  }
+  private reread(run: () => void): void {
+    if (this.disposed || !this.open || this.scope.problem === 'removed') return;
+    if (this.scope.problem !== null) this.scope.settle();
+    if (this.scope.problem === null) run();
+    this.hooks.changed();
+  }
+
+  openRow(_tool: PlanningTool, key: string): boolean {
+    const listed = this.list.reply?.plans.find(at => projectPlanKey(at.id) === key);
+    if (!this.open || !listed) return false;
+    if (this.plan?.key === key) return true;
+    this.closePlan();
+    this.plan = { key, id: listed.id, title: cleanName(listed.title), read: unread(), plan: null, planAt: 0, gone: false, lost: false, view: null, unfinished: false, selected: null, cards: new Map(), document: null, documents: new Map() };
+    this.readPlan(this.plan);
+    this.hooks.changed();
+    return true;
+  }
+
+  // -- the list ---------------------------------------------------------------------------------
+
+  private row(plan: ProjectPlanSummary, locale: InterfaceLanguage): PlanRow {
+    const title = cleanName(plan.title), { total, done } = plan.counts, counted = total > 0 && !isUntracked(plan);
+    return { key: projectPlanKey(plan.id), title, word: planWord(plan, locale), count: counted ? { done, total } : null, ...(counted || isUntracked(plan) ? {} : { noCount: psay('noItems', locale) }) };
+  }
+  listProblem(locale: InterfaceLanguage): string | null { return this.list.failed ? readFailureText(this.list.failed, 'list', locale) : null; }
+
+  sections(locale: InterfaceLanguage): ToolSection[] {
+    const { reply, busy, at, failed } = this.list;
+    return PROJECT_PLAN_TOOLS.map((tool): ToolSection => {
+      const base = { tool, busy, at: reply ? at : 0, how: null, rows: [], fold: null, notes: [], empty: null };
+      const failure = failed ? [note(`tool-plans-failed-${tool}`, readFailureText(failed, 'list', locale))] : [];
+      if (!reply) return { ...base, state: failed ? 'failed' : 'reading', notes: failure };
+      const plans = reply.plans.filter(plan => plan.id.tool === tool), files = gapFiles(reply.gaps.filter(gap => toolOfFile(gap.file) === tool));
+      if (!plans.length && !files.length && !reply.tools.includes(tool)) return { ...base, state: 'none', notes: failure, empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
+      const over = plans.filter(isFinished), rows = plans.filter(plan => !isFinished(plan)).map(plan => this.row(plan, locale)), hidden = this.hiddenIn(tool);
+      return {
+        ...base, state: 'read', how: psay('byFiles', locale), rows,
+        notes: [...failure, ...unreadFiles(tool, files, locale), ...(files.length === 0 && plans.some(plan => !plan.complete) ? [note(`tool-plans-incomplete-${tool}`, psay('mayBeIncomplete', locale))] : [])],
+        empty: rows.length ? null : over.length ? psay('noOpen', locale) : files.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
+        after: hidden ? [note(`tool-plans-hidden-${tool}`, psay('hidden', locale, { n: hidden }))] : [],
+        fold: over.length ? { label: psay('finished', locale), read: true, busy: false, rows: over.map(plan => this.row(plan, locale)), notes: [], empty: null } : null,
+      };
+    });
+  }
+  /** Tools whose list is full: only there can plans have been left out. */
+  private full(): ProjectPlanTool[] { const plans = this.list.reply?.plans ?? []; return PROJECT_PLAN_TOOLS.filter(tool => plans.filter(plan => plan.id.tool === tool).length >= PROJECT_PLAN_LIMITS.plansPerTool); }
+  private hiddenIn(tool: ProjectPlanTool): number { const full = this.full(); return full.length === 1 && full[0] === tool ? this.list.reply!.hidden : 0; }
+  /** What holds for no single tool. */
+  notes(locale: InterfaceLanguage): HTMLElement[] {
+    const { reply } = this.list;
+    if (!reply) return [];
+    const loose = reply.gaps.filter(gap => toolOfFile(gap.file) === null), files = gapFiles(loose);
+    return [
+      ...(reply.hidden > 0 && this.full().length !== 1 ? [note('tool-plans-hidden', psay('hidden', locale, { n: reply.hidden }))] : []),
+      ...(files.length ? unreadFiles('other', files, locale) : loose.length ? [note('tool-plans-incomplete', psay('mayBeIncomplete', locale))] : []),
+    ];
+  }
+
+  // -- the open plan ----------------------------------------------------------------------------
+
+  renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement {
+    const plan = this.plan!, when = (run: () => void) => { if (this.plan === plan) run(); };
+    return filePlanView.render({
+      locale, frame, state: plan,
+      calls: {
+        announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
+        refresh: () => this.refreshPlan(true),
+        setView: view => when(() => { if (plan.view !== view) { plan.view = view; this.hooks.changed(); } }),
+        setUnfinished: unfinished => when(() => { plan.unfinished = unfinished; this.hooks.changed(); }),
+        select: (key, how = {}) => when(() => {
+          if (key !== null && !plan.plan?.byKey.has(key)) return;
+          plan.selected = key; plan.lost = false;
+          if (how.focus && key !== null) this.focus = key;
+          if (!how.quiet) this.hooks.changed();
+        }),
+        chooseDocument: id => when(() => { plan.document = id; this.hooks.changed(); }),
+        readDocument: id => when(() => { this.readDocument(plan, id); this.hooks.changed(); }),
+        openUrl: url => this.hooks.openUrl(url), openspec: name => this.hooks.openspec(name),
+      },
+    });
+  }
+  beforePaint(): void { filePlanView.sync(this.open ? this.plan : null); }
+  /** The frame attached its paint: a link to another item puts focus on it. */
+  afterPaint(root: HTMLElement): boolean {
+    const key = this.focus;
+    this.focus = null;
+    const row = key === null ? null : root.querySelector<HTMLElement>(`[data-testid="tool-item"][data-focus-key="${CSS.escape(key)}"]`);
+    row?.focus();
+    return !!row;
+  }
+}
+const documentKey = (plan: FilePlanState, id: string) => JSON.stringify([plan.key, id]);
+const unreadFiles = (id: string, files: readonly string[], locale: InterfaceLanguage): HTMLElement[] => {
+  if (!files.length) return [];
+  const line = note(`tool-plans-unread-${id}`, psay('notRead', locale, { n: files.length }));
+  line.append(' ', info(`tool-plans-unread|${id}`, psay('notRead', locale, { n: files.length }), files.map(file => cleanName(file, 512))));
+  return [line];
+};

@@ -1,15 +1,20 @@
 // Which planning tools the menus offer: one choice per tool, kept on this device, and for Automatic what the service sees in
 // the folders this frame may read. Nothing is looked for on behalf of a tool that is always shown or hidden.
 import { LIMITS } from '../../shared/progress.ts';
-import { PLANNING_TOOLS_LIMITS, isPlanningDirectory, planningToolsEnabled } from '../../shared/planning-tools.ts';
+import { PLANNING_TOOLS, PLANNING_TOOLS_LIMITS, isPlanningDirectory, planningToolsEnabled, type PlanningTool } from '../../shared/planning-tools.ts';
+import { projectPlansEnabled } from '../../shared/project-plans.ts';
 import { DeviceChoice, type DeviceStorage, type DeviceStorageValue } from './device-choice.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { directoryKey } from './path.ts';
 import { readPlanningTools, type ServiceHost } from './source.ts';
 
-/** The tools with a row of their own. */
-export const PLANNING_TOOLS = ['openspec', 'beads'] as const;
-export type PlanningTool = typeof PLANNING_TOOLS[number];
+export { PLANNING_TOOLS, type PlanningTool };
+/** The tools' own names, the same in every language. */
+export const TOOL_NAMES: Record<PlanningTool, string> = { openspec: 'OpenSpec', beads: 'Beads', speckit: 'Spec Kit', superpowers: 'Superpowers', omo: 'Oh My OpenAgent', slim: 'OmO-Slim', gsd: 'GSD' };
+/** The one order the tools have anywhere they are listed: by name. */
+export const TOOLS_BY_NAME: readonly PlanningTool[] = [...PLANNING_TOOLS].sort((a, b) => TOOL_NAMES[a].localeCompare(TOOL_NAMES[b], 'en', { sensitivity: 'base' }));
+/** The tools a service without project plan reading knows. It refuses a question about any other. */
+const FIRST_TOOLS: readonly PlanningTool[] = ['openspec', 'beads'];
 
 export const TOOL_CHOICES = ['auto', 'show', 'hide'] as const;
 export type ToolChoice = typeof TOOL_CHOICES[number];
@@ -40,12 +45,15 @@ export interface PlanningToolsHooks {
   storage: DeviceStorage;
   /** A proxy whose requests are refused once `current` is false. */
   service(current: () => boolean): ServiceHost;
-  health(): { readonly planningTools?: unknown } | null;
+  health(): { readonly planningTools?: unknown; readonly projectPlans?: unknown } | null;
   /** The account and the folders a reading may be opened for, in the host's order; null while the host has not listed them. */
   context(): { account: string | null; folders: readonly string[] | null };
   changed(): void;
   now?(): number;
 }
+
+/** `looked` is false for a folder beyond the requests one look may take: it counts as unused, but that was not seen. */
+interface Seen { used: boolean; at: number; looked: boolean }
 
 export class PlanningTools {
   private readonly hooks: PlanningToolsHooks;
@@ -53,7 +61,7 @@ export class PlanningTools {
   private account: string | null = null;
   private folders: readonly string[] = [];
   /** By tool and folder: whether the folder uses it, and when that was seen. */
-  private seen = new Map<string, { used: boolean; at: number }>();
+  private seen = new Map<string, Seen>();
   /** The last look failed: a folder without an answer may use anything. */
   private failedAt: number | null = null;
   private asking = false;
@@ -65,14 +73,13 @@ export class PlanningTools {
   constructor(hooks: PlanningToolsHooks) {
     this.hooks = hooks;
     const choice = (tool: PlanningTool) => new DeviceChoice<ToolChoice>({ storage: hooks.storage, changed: () => this.observe(), key: toolRecord(tool), fallback: 'auto', valid: isChoice, read: storedChoice, record: value => ({ v: 1, choice: value }) });
-    this.choices = { openspec: choice('openspec'), beads: choice('beads') };
+    this.choices = Object.fromEntries(PLANNING_TOOLS.map(tool => [tool, choice(tool)])) as Record<PlanningTool, DeviceChoice<ToolChoice>>;
   }
 
   // -- what the menus ask -----------------------------------------------------------------------
 
-  /** Whether the tool has its row. `open`: its reading is shown, and the row stays until the reader leaves it. */
-  offered(tool: PlanningTool, open = false): boolean {
-    if (open) return true;
+  /** Whether this tool alone is reason enough to offer Project plans. */
+  offered(tool: PlanningTool): boolean {
     const { value, known } = this.choices[tool].choice();
     if (value !== 'auto') return value === 'show';
     if (!known) return false;
@@ -80,11 +87,19 @@ export class PlanningTools {
     if (!planningToolsEnabled(this.hooks.health())) return true;
     return this.folders.some(folder => this.seen.get(this.key(tool, folder))?.used ?? this.failedAt !== null);
   }
-  /** Where the board opens a tool: `folder`, unless it is known not to use the tool while another one does. */
-  startingFolder(tool: PlanningTool, folder: string | null): string | null {
-    const uses = (other: string) => this.seen.get(this.key(tool, other))?.used;
-    return folder !== null && uses(folder) !== false ? folder : this.folders.find(other => uses(other)) ?? folder;
+  /** Whether this folder uses the tool, or null while that is not known. */
+  uses(tool: PlanningTool, folder: string): boolean | null {
+    const seen = this.seen.get(this.key(tool, folder));
+    return seen?.looked ? seen.used : null;
   }
+  /** Where the board opens the plans of `tools`: `folder`, unless it is known to use none of them while another one uses some. */
+  startingFolder(tools: readonly PlanningTool[], folder: string | null): string | null {
+    const shown = tools.filter(tool => this.choices[tool].choice().value !== 'hide');
+    if (folder !== null && shown.some(tool => this.uses(tool, folder) !== false)) return folder;
+    return this.folders.find(other => shown.some(tool => this.uses(tool, other))) ?? folder;
+  }
+  /** Look again now, whatever the age of the answers: the reader asked for a refresh. */
+  recheck(): void { this.failedAt = null; for (const seen of this.seen.values()) seen.at = -Infinity; this.observe(); }
   choice(tool: PlanningTool): { value: ToolChoice; supported: boolean; pending: boolean } { return this.choices[tool].choice(); }
   choose(tool: PlanningTool, value: ToolChoice): void { this.choices[tool].choose(value); }
   /** The one line below the choices: saving, a failed read or write, or a saved choice. */
@@ -124,9 +139,9 @@ export class PlanningTools {
 
   private ask(): void {
     if (this.asking || !planningToolsEnabled(this.hooks.health())) return;
-    // The choices are read one by one; one look for both waits for the last.
+    // The choices are read one by one; one look for all of them waits for the last.
     if (!PLANNING_TOOLS.every(tool => this.choices[tool].choice().known)) return;
-    const tools = PLANNING_TOOLS.filter(tool => this.choices[tool].choice().value === 'auto');
+    const tools = (projectPlansEnabled(this.hooks.health()) ? PLANNING_TOOLS : FIRST_TOOLS).filter(tool => this.choices[tool].choice().value === 'auto');
     const folders = this.folders.filter(isPlanningDirectory);
     if (!tools.length || !folders.length) return;
     const now = this.now(), old = (at: number) => now - at >= TOOLS_AGE_MS;
@@ -144,8 +159,8 @@ export class PlanningTools {
     });
   }
 
-  private async look(folders: readonly string[], tools: PlanningTool[], current: () => boolean): Promise<Map<string, { used: boolean; at: number }> | null> {
-    const host = this.hooks.service(current), answer = new Map<string, { used: boolean; at: number }>();
+  private async look(folders: readonly string[], tools: PlanningTool[], current: () => boolean): Promise<Map<string, Seen> | null> {
+    const host = this.hooks.service(current), answer = new Map<string, Seen>();
     const at = this.now(), encoder = new TextEncoder();
     const rest = [...folders];
     for (let n = 0; rest.length && n < MAX_REQUESTS; n++) {
@@ -153,9 +168,9 @@ export class PlanningTools {
       while (directories.length > 1 && encoder.encode(JSON.stringify({ directories, tools })).length > LIMITS.requestBytes) rest.unshift(directories.pop()!);
       const reply = await readPlanningTools(host, { directories, tools });
       if (!reply) return null;
-      for (const tool of tools) directories.forEach((folder, place) => answer.set(this.key(tool, folder), { used: reply.used[tool]!.includes(place), at }));
+      for (const tool of tools) directories.forEach((folder, place) => answer.set(this.key(tool, folder), { used: reply.used[tool]!.includes(place), at, looked: true }));
     }
-    for (const folder of rest) for (const tool of tools) answer.set(this.key(tool, folder), { used: false, at });
+    for (const folder of rest) for (const tool of tools) answer.set(this.key(tool, folder), { used: false, at, looked: false });
     return answer;
   }
 }

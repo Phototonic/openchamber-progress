@@ -1,5 +1,5 @@
-// The frame's Beads reading: which epic is open, what was read of it, and the parts the surfaces paint. Beside the plan
-// reading and the OpenSpec one, keyed and retired like the latter; it writes nothing anywhere and has no storage handle.
+// The reader of Beads: the epics of a folder, the one that is open and what was read of it. The shell of Project plans
+// (project-plans-shell.ts) owns the folder, the list and which plan is open; this reader writes nothing anywhere.
 //
 // Reads happen only when the reader opens the list or an epic, or refreshes. What was read stays on screen while it is read
 // again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
@@ -7,35 +7,22 @@ import { beadsEnabled, beadsIssueKey, beadsStoreKey, type BeadsGraphReply, type 
 import { BeadsKeys, beadsTree, nodeName, type BeadsTree } from './beads.ts';
 import { bsay, failureText, problemsOf } from './beads-copy.ts';
 import { issueDrafts } from './beads-draft.ts';
-import { epicsView, EPICS_VIEW_CSS } from './beads-epics-view.ts';
-import { listView, LIST_VIEW_CSS } from './beads-list-view.ts';
-import { mapView, BEADS_MAP_CSS } from './beads-map-view.ts';
-import { DETAILS_CSS } from './beads-details.ts';
+import { epicRow, epicsSection, renderEpicHeader } from './beads-epics-view.ts';
+import { listView } from './beads-list-view.ts';
+import { mapView } from './beads-map-view.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import { ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
-import { listedFolder, type Placement, type WorkspaceEntry } from './openspec-shell.ts';
+import type { RetireReason } from './openspec.ts';
 import { surfaceViewSwitch } from './plan-header.ts';
-import { readBeadsGraph, readBeadsRoots, type BeadsFailureReason, type BeadsRead, type ServiceHost } from './source.ts';
+import type { PlanningTool } from './planning-tools.ts';
+import type { PlanRow, ToolSection } from './project-plans-list.ts';
+import type { PlanFrame } from './project-plans-parts.ts';
+import type { ToolReading } from './project-plans-reading.ts';
+import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
+import { readBeadsGraph, readBeadsRoots, type BeadsRead, type ServiceHost } from './source.ts';
 
-export type { Placement } from './openspec-shell.ts';
 export type BeadsViewName = 'map' | 'list';
 
-/** What was last read of one thing, kept while it is read again and after a read that failed. */
-export interface Held<T> { reply: T | null; at: number; busy: boolean; failed: BeadsFailureReason | null }
-const unread = <T>(): Held<T> => ({ reply: null, at: 0, busy: true, failed: null });
-
-export interface EpicScope {
-  /** The host's name of the folder read. */
-  label: string;
-  /** Not known to be a project's own folder: a linked worktree, also one the host no longer lists. */
-  worktree: boolean;
-  directory: string | null;
-  unavailable: 'not-known' | 'removed' | null;
-  /** The board's choice; on the rail the folder is the session's. */
-  options: readonly WorkspaceEntry[] | null;
-  choose(directory: string): void;
-}
 export interface EpicReading {
   /** Account, store and exact issue: what a view keeps of one epic never meets another's. */
   readonly key: string;
@@ -55,31 +42,19 @@ export interface EpicReading {
   readonly selected: string | null;
 }
 export interface BeadsCalls extends DraftCalls {
-  back(): void;
-  /** Back to the list of epics from an open one. */
-  epics(): void;
-  /** Read the open epic, or the list, once more. */
+  /** Read the open epic once more. */
   refresh(): void;
-  refreshList(): void;
-  choose(id: string, name: string): void;
-  openFinished(): void;
   setView(view: BeadsViewName): void;
   /** `quiet`: the caller repaints its own part. `focus`: move focus to the issue once painted. */
   select(id: string | null, how?: { quiet?: boolean; focus?: boolean }): void;
 }
-export interface BeadsSlot {
+export interface EpicSlot {
   readonly locale: InterfaceLanguage;
-  readonly placement: Placement;
+  readonly frame: PlanFrame;
   readonly calls: BeadsCalls;
-  readonly scope: EpicScope;
   readonly epics: Held<BeadsRootsReply>;
-  /** Finished epics, read only once opened. */
-  readonly finished: Held<BeadsRootsReply> | null;
-  readonly epic: EpicReading | null;
-  /** Why the reader is back on the list. */
-  readonly replaced: boolean;
+  readonly epic: EpicReading;
 }
-export interface EpicSlot extends BeadsSlot { readonly epic: EpicReading }
 /** What a view may hold between paints. `sync` runs before every paint, with the epic when this view shows it. */
 export interface BeadsViewModule {
   render(slot: EpicSlot): HTMLElement;
@@ -88,25 +63,17 @@ export interface BeadsViewModule {
   retire?(): void;
 }
 
-export const BEADS_CSS = `
-.ap-beads{display:flex;flex-direction:column;gap:12px;min-width:0}
-.ap-board.ap-beads-board>.ap-plan-list.ap-beads-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
-.ap-board.ap-beads-board .ap-beads-empty{min-height:8rem}
-.ap-beads .ap-surface-view-switch{width:100%}
-${EPICS_VIEW_CSS}${LIST_VIEW_CSS}${DETAILS_CSS}${BEADS_MAP_CSS}`;
-
 export interface BeadsHooks {
   /** A proxy whose requests are refused once `current` is false. */
   service(current: () => boolean): ServiceHost;
   health(): { readonly beadsIssues?: unknown } | null;
   /** As for OpenSpec changes: the account, the rail's session and folder, and the host's settled workspace list (null while it loads). */
-  context(): { account: string | null; session: string | null; directory: string | null; workspace: readonly WorkspaceEntry[] | null };
+  context(): FrameContext;
   changed(): void;
   announce(text: string): void;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
   language(): InterfaceLanguage;
-  wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
   surface: 'panel' | 'page';
 }
@@ -118,56 +85,38 @@ const PASSING: ReadonlySet<BeadsReason> = new Set(['store-changing', 'copy-faile
 const rootsKey = (closed: boolean): string => JSON.stringify(['roots', closed]);
 const stillOurs = (store: BeadsStore): boolean => store.state === 'ready' || (store.state === 'refused' && PASSING.has(store.reason));
 
-export class BeadsReading {
+export class BeadsReading implements ToolReading {
+  readonly tools: readonly PlanningTool[] = ['beads'];
   private readonly hooks: BeadsHooks;
-  private readonly gate = new ReadingGate();
+  readonly scope: ReadingScope;
   private open = false;
-  private directory: string | null = null;
-  private frameDirectory: string | null = null;
-  private settledWorkspace: readonly WorkspaceEntry[] = [];
-  private scopeName = '';
-  private scopeProblem: EpicScope['unavailable'] = null;
   private roots: Held<BeadsRootsReply> = unread();
+  /** Finished epics, read only once opened. */
   private finished: Held<BeadsRootsReply> | null = null;
   private epic: EpicState | null = null;
+  /** Why the reader is back on the list. */
   private replaced = false;
   /** Kept while the reading is open, so the next epic opens in the view the reader left. */
   private view: BeadsViewName = 'map';
-  /** Where focus goes after the next paint: the first of these that is painted. */
-  private focus: string[] | null = null;
-  private onBack: (() => void) | null = null;
+  /** The issue that focus goes to with the next paint. */
+  private focus: string | null = null;
   private disposed = false;
-  private unsubscribe: (() => void) | null = null;
-  private wasWide: boolean | null = null;
-  /** Why readings were retired, oldest first. Held in memory for tests and never stored. */
-  readonly retired: RetireReason[] = [];
 
-  constructor(hooks: BeadsHooks) { this.hooks = hooks; }
+  constructor(hooks: BeadsHooks) { this.hooks = hooks; this.scope = new ReadingScope(hooks.surface, () => hooks.context()); }
 
-  /** The entry is offered: the service advertises Beads reading. */
   get available(): boolean { return !this.disposed && beadsEnabled(this.hooks.health()); }
   get checked(): boolean { return this.open; }
-  get epicOpen(): boolean { return this.open && this.epic !== null; }
-  get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
-  entryText(locale: InterfaceLanguage) { return { entry: bsay('entry', locale), hint: bsay('entryHint', locale) }; }
-  attach(surface: { back?(): void }): void { this.onBack = surface.back ?? null; }
+  get listBusy(): boolean { return this.open && (this.roots.busy || this.finished?.busy === true); }
+  get planBusy(): boolean { return this.epic?.read.busy === true; }
+  get retired(): readonly RetireReason[] { return this.scope.retired; }
+  get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
+    const { epic } = this;
+    if (!this.open || !epic) return null;
+    const root = this.listed(epic.id)?.root;
+    return { tool: 'beads', key: epic.id, row: root ? { ...epicRow(root, this.hooks.language()), title: epic.name } : { key: epic.id, title: epic.name, word: null, count: null } };
+  }
 
   // -- context ----------------------------------------------------------------------------------
-
-  /** The host's list as it last settled: while it loads, no folder is known to be gone. */
-  private workspace(): readonly WorkspaceEntry[] { return this.settledWorkspace = this.hooks.context().workspace ?? this.settledWorkspace; }
-  private readingContext(): ReadingContext {
-    const { account, session } = this.hooks.context();
-    return { account, session, directory: this.directory, store: null, workspace: this.workspace().map(entry => entry.directory) };
-  }
-  /** Only a folder the host lists is read, in the host's own spelling. */
-  private settleScope(): void {
-    const entry = this.directory !== null ? listedFolder(this.workspace(), this.directory) : undefined;
-    this.scopeProblem = entry ? null : 'not-known';
-    if (entry) { this.directory = entry.directory; this.scopeName = entry.name; }
-    // Held under that spelling, so the next observation is not mistaken for a move.
-    this.gate.observe(this.readingContext());
-  }
 
   /**
    * Offer the frame's context as it is now: on every paint, and before a reply is accepted. Another account or session closes
@@ -177,70 +126,49 @@ export class BeadsReading {
   observe(): RetireReason | null {
     if (this.disposed || !this.open) return null;
     if (!this.available) { this.close(); return null; }
-    const reason = this.gate.observe(this.readingContext());
-    if (reason === 'account' || reason === 'session') { this.retired.push(reason); this.close(); return reason; }
-    const { directory } = this.hooks.context();
-    const moved = this.hooks.surface === 'panel' && directory !== this.frameDirectory;
-    if (!moved && !reason) return null;
-    const why = moved ? 'worktree' : reason!;
-    this.retired.push(why);
+    const why = this.scope.observe();
+    if (why === 'account' || why === 'session') { this.close(); return why; }
+    if (why === null) return null;
     this.drop();
-    if (moved) { this.frameDirectory = this.directory = directory; this.settleScope(); }
-    else if (why === 'worktree-removed') this.scopeProblem = 'removed';
-    else if (this.scopeProblem !== 'removed') this.settleScope();
-    if (this.scopeProblem === null) this.readRoots(false);
+    if (this.scope.problem === null) this.readRoots(false);
     this.hooks.changed();
     return why;
   }
 
   /** Forget what was read and drop every reply still on its way. */
   private drop(): void {
-    this.gate.retire();
+    this.scope.gate.retire();
     this.roots = unread(); this.finished = null; this.epic = null; this.replaced = false; this.focus = null;
     for (const module of [listView, mapView, issueDrafts]) module.retire?.();
   }
 
-  /** The folder the board starts on: the one the host lists that is this directory, else the first it lists. */
-  defaultDirectory(directory: string | null): string | null {
-    const workspace = this.workspace();
-    return (directory !== null ? listedFolder(workspace, directory) : undefined)?.directory ?? workspace[0]?.directory ?? null;
-  }
-
   // -- opening and closing ----------------------------------------------------------------------
 
-  /** Show the list of epics of `directory`; with an epic open this returns to the list. */
+  /** Read the epics of `directory`. */
   show(directory: string | null): void {
-    if (!this.available) return;
-    if (this.open) { this.showEpics(); return; }
-    this.frameDirectory = this.hooks.context().directory;
-    this.directory = directory;
-    this.settleScope();
+    if (!this.available || this.open) return;
+    this.scope.begin(directory);
     this.open = true;
     this.view = 'map';
-    if (this.scopeProblem === null) this.readRoots(false);
+    if (this.scope.problem === null) this.readRoots(false);
     this.hooks.changed();
   }
   close(): void {
     if (!this.open) return;
     this.open = false;
     this.drop();
-    this.directory = null; this.scopeProblem = null;
-    this.unwatch();
+    this.scope.end();
     this.hooks.changed();
   }
-  /** The frame's caches were reset (another account, store or binding). */
   retire(): void { this.close(); }
-  dispose(): void { this.disposed = true; this.open = false; this.drop(); this.unwatch(); }
-
-  private showEpics(): void {
+  dispose(): void { this.disposed = true; this.open = false; this.drop(); }
+  leave(): void {
     if (!this.epic) return;
-    const { id } = this.epic;
     this.closeEpic();
-    this.focus = [`[data-testid="beads-epic-row"][data-focus-key="${CSS.escape(id)}"]`, '[data-testid="beads-heading"]', '[data-testid="surface-panel-heading"]'];
     this.hooks.changed();
   }
   private closeEpic(): void {
-    if (this.epic) this.gate.begin(this.epic.key); // its reply, if one is on its way, is late now
+    if (this.epic) this.scope.gate.begin(this.epic.key); // its reply, if one is on its way, is late now
     this.epic = null;
     for (const module of [listView, mapView, issueDrafts]) module.retire?.();
   }
@@ -248,10 +176,10 @@ export class BeadsReading {
   // -- reads ------------------------------------------------------------------------------------
 
   private now(): number { return (this.hooks.now ?? Date.now)(); }
-  private request() { return { directory: this.directory!, listed: this.workspace().map(entry => entry.directory) }; }
+  private request() { return { directory: this.scope.directory!, listed: this.scope.workspace().map(entry => entry.directory) }; }
   /** Run one read; its reply counts only while its ticket stands in the context as it is when it arrives. */
   private read<T>(key: string, send: (host: ServiceHost) => Promise<BeadsRead<T>>, done: (result: BeadsRead<T>) => void): void {
-    const ticket = this.gate.begin(key);
+    const ticket = this.scope.gate.begin(key);
     void send(this.hooks.service(ticket.live)).then(result => {
       if (this.disposed) return;
       this.observe();
@@ -260,30 +188,26 @@ export class BeadsReading {
       this.hooks.changed();
     });
   }
-  private settle<T>(held: Held<T>, result: BeadsRead<T>): Held<T> {
-    return result.ok ? { reply: result.reply, at: this.now(), busy: false, failed: null } : { ...held, busy: false, failed: result.reason };
-  }
 
-  private readRoots(closed: boolean, asked = false): void {
-    if (this.directory === null || this.scopeProblem !== null) return;
+  private readRoots(closed: boolean): void {
+    if (this.scope.directory === null || this.scope.problem !== null) return;
     if (closed) this.finished = { ...this.finished ?? unread<BeadsRootsReply>(), busy: true }; else this.roots = { ...this.roots, busy: true };
     this.read(rootsKey(closed), host => readBeadsRoots(host, this.hooks.health(), { ...this.request(), ...(closed ? { closed: true } : {}) }), result => {
       const store = result.ok ? result.reply.store : null;
       if (closed) {
-        this.finished = this.settle(this.finished!, result);
+        this.finished = settled(this.finished!, result, this.now());
         // Finished epics of another store than the list: the list is the older reading.
         if (!this.roots.busy && this.apart(this.roots.reply?.store, store)) this.readRoots(false);
         return;
       }
-      this.roots = this.settle(this.roots, result);
+      this.roots = settled(this.roots, result, this.now());
       if (!result.ok && this.apart(this.roots.reply?.store, this.finished?.reply?.store ?? null)) this.roots = { ...this.roots, reply: null };
       if (this.finished && store) {
-        if (!stillOurs(store)) { this.gate.begin(rootsKey(true)); this.finished = null; }
+        if (!stillOurs(store)) { this.scope.gate.begin(rootsKey(true)); this.finished = null; }
         else if (this.apart(this.finished.reply?.store, store)) { this.finished = null; this.readRoots(true); }
       }
       // The epic beside the list was read from a store that is not this project's any more.
       if (this.epic && store && (store.state === 'ready' ? !this.sameStore(store.id) : !stillOurs(store))) { this.closeEpic(); this.replaced = store.state === 'ready'; }
-      if (asked) this.report(result, result.ok ? result.reply : null);
     });
   }
   private account(): string { return this.hooks.context().account ?? ''; }
@@ -305,9 +229,12 @@ export class BeadsReading {
         this.hooks.announce(bsay('replaced', this.hooks.language()));
         return;
       }
-      epic.read = this.settle(epic.read, result);
+      epic.read = settled(epic.read, result, this.now());
       if (result.ok) this.accept(epic, result.reply);
-      if (asked) this.report(result, result.ok ? result.reply : null, epic);
+      if (!asked) return;
+      const locale = this.hooks.language(), problem = result.ok ? problemsOf(result.reply.completeness.reasons, result.reply.store, locale)[0] : undefined;
+      this.hooks.announce(!result.ok ? failureText(result.reason, locale) : problem ? problem.text
+        : bsay(result.reply.store.state === 'none' ? 'none' : epic.gone ? 'rootGone' : epic.lost ? 'selectedGone' : 'refreshed', locale));
     });
   }
   private accept(epic: EpicState, reply: BeadsGraphReply): void {
@@ -327,131 +254,81 @@ export class BeadsReading {
       this.readRoots(false);
     } else if (!stillOurs(reply.store)) { epic.tree = null; epic.selected = null; }
   }
-  /** Say once what came of a Refresh the reader asked for. */
-  private report(result: BeadsRead<unknown>, reply: BeadsRootsReply | BeadsGraphReply | null, epic?: EpicState): void {
-    const locale = this.hooks.language();
-    const problem = reply && problemsOf(reply.completeness.reasons, reply.store, locale)[0];
-    this.hooks.announce(!result.ok ? failureText(result.reason, locale) : problem ? problem.text
-      : bsay(reply?.store.state === 'none' ? 'none' : epic?.gone ? 'rootGone' : epic?.lost ? 'selectedGone' : 'refreshed', locale));
-  }
 
-  /** On the wide board one Refresh, beside the list, reads the list and the open epic. */
-  refresh(): void { if (this.epic && this.placement !== 'board') this.reread(() => { this.readEpic(this.epic!, true); mapView.refreshed?.(); }); else this.refreshList(); }
-  refreshList(): void { this.reread(() => { 
-      const beside = this.placement === 'board' ? this.epic : null;
-      this.replaced = false;
-      this.readRoots(false, !beside);
-      if (this.finished) this.readRoots(true);
-      if (beside) { this.readEpic(beside, true); mapView.refreshed?.(); }
-    }); }
+  refreshList(): void { this.reread(() => { this.replaced = false; this.readRoots(false); if (this.finished) this.readRoots(true); }); }
+  refreshPlan(asked: boolean): void { this.reread(() => { if (this.epic) { this.readEpic(this.epic, asked); mapView.refreshed?.(); } }); }
   private reread(run: () => void): void {
-    if (this.disposed || !this.open || this.scopeProblem === 'removed') return;
-    if (this.scopeProblem !== null) this.settleScope();
-    if (this.scopeProblem === null) run();
+    if (this.disposed || !this.open || this.scope.problem === 'removed') return;
+    if (this.scope.problem !== null) this.scope.settle();
+    if (this.scope.problem === null) run();
     this.hooks.changed();
   }
+  openFold(): void { if (this.open && !this.finished) { this.readRoots(true); this.hooks.changed(); } }
 
-  private choose(id: string, name: string): void {
-    const listed = [this.roots, this.finished].map(held => held?.reply).find(reply => reply?.roots.some(root => root.issue.id === id));
-    if (!listed || listed.store.state !== 'ready') return;
-    if (this.epic?.id !== id) {
-      this.closeEpic();
-      this.replaced = false;
-      const { id: store } = listed.store;
-      const key = beadsIssueKey(this.account(), store, id);
-      this.epic = { key, id, name, store, keys: new BeadsKeys(key), read: unread(), tree: null, treeAt: 0, gone: false, lost: false, selected: null };
-      this.readEpic(this.epic);
-      if (this.placement !== 'board') this.focus = ['[data-testid="beads-chooser"] .oc-sdk-trigger', '[data-testid="beads-epic-name"]'];
-    }
-    this.hooks.changed();
+  private listed(id: string) {
+    for (const reply of [this.roots.reply, this.finished?.reply]) { const root = reply?.roots.find(at => at.issue.id === id); if (root) return { root, store: reply!.store }; }
+    return null;
   }
-  /** The board's own choice of folder. What was read belongs to the one it was read for. */
-  private chooseScope(directory: string): void {
-    if (this.hooks.surface === 'panel' || !listedFolder(this.workspace(), directory)) return;
-    this.drop();
-    this.directory = directory;
-    this.settleScope();
-    this.readRoots(false);
+  openRow(_tool: PlanningTool, id: string): boolean {
+    const listed = this.listed(id);
+    if (!this.open || !listed || listed.store.state !== 'ready') return false;
+    if (this.epic?.id === id) return true;
+    this.closeEpic();
+    this.replaced = false;
+    const { id: store } = listed.store, key = beadsIssueKey(this.account(), store, id);
+    this.epic = { key, id, name: epicRow(listed.root, this.hooks.language()).title, store, keys: new BeadsKeys(key), read: unread(), tree: null, treeAt: 0, gone: false, lost: false, selected: null };
+    this.readEpic(this.epic);
     this.hooks.changed();
+    return true;
   }
   private select(id: string | null, how: { quiet?: boolean; focus?: boolean } = {}): void {
     const epic = this.epic;
     if (!epic || (id !== null && !epic.tree?.byId.has(id))) return;
     epic.selected = id;
     epic.lost = false;
-    if (how.focus && id !== null) this.focus = [`[data-testid="beads-row"][data-focus-key="${epic.tree!.byId.get(id)!.key}"]`];
+    if (how.focus && id !== null) this.focus = epic.tree!.byId.get(id)!.key;
     if (!how.quiet) this.hooks.changed();
   }
 
   // -- painting ---------------------------------------------------------------------------------
 
-  private watch(): void {
-    const wide = this.hooks.wide;
-    if (this.unsubscribe || !wide) return;
-    this.wasWide = wide.matches();
-    this.unsubscribe = wide.subscribe(() => { const now = wide.matches(); if (now !== this.wasWide) { this.wasWide = now; if (this.open) this.hooks.changed(); } });
+  listProblem(locale: InterfaceLanguage): string | null {
+    const { failed, reply } = this.roots;
+    return failed ? failureText(failed, locale) : reply ? problemsOf(reply.completeness.reasons, reply.store, locale)[0]?.text ?? null : null;
   }
-  private unwatch(): void { this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null; }
+  sections(locale: InterfaceLanguage): ToolSection[] { return [epicsSection({ roots: this.roots, finished: this.finished, replaced: this.replaced }, locale)]; }
 
-  private slot(locale: InterfaceLanguage): BeadsSlot {
-    const epic = this.epic, entry = this.directory !== null ? listedFolder(this.workspace(), this.directory) : undefined;
-    return {
-      locale, placement: this.placement, epics: this.roots, finished: this.finished, replaced: this.replaced,
-      scope: {
-        directory: this.directory, unavailable: this.scopeProblem, options: this.hooks.surface === 'panel' ? null : this.workspace(), choose: directory => this.chooseScope(directory),
-        label: entry?.name ?? this.scopeName, worktree: entry?.kind !== 'project',
-      },
-      epic: epic && { ...epic, view: this.view },
+  renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement {
+    const state = this.epic!, epic: EpicReading = { ...state, view: this.view };
+    const slot: EpicSlot = {
+      locale, frame, epics: this.roots, epic,
       calls: {
         announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
-        back: () => { this.close(); this.onBack?.(); },
-        epics: () => this.showEpics(), refresh: () => this.refresh(), refreshList: () => this.refreshList(),
-        choose: (id, name) => this.choose(id, name),
-        openFinished: () => { if (!this.finished) { this.readRoots(true); this.hooks.changed(); } },
+        refresh: () => this.refreshPlan(true),
         setView: view => { if (this.view !== view) { this.view = view; this.hooks.changed(); } },
-        select: (id, how) => { if (this.epic === epic) this.select(id, how); },
+        select: (id, how) => { if (this.epic === state) this.select(id, how); },
       },
     };
+    const box = document.createElement('div');
+    box.className = 'ap-tp-plan';
+    box.dataset.testid = 'beads-epic';
+    box.append(renderEpicHeader(slot));
+    if (epic.tree) box.append(
+      surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) }),
+      (epic.view === 'map' ? mapView : listView).render(slot));
+    return box;
   }
-
-  /** The two columns of the wide board; elsewhere `column` is null and the detail holds whichever part is shown. */
-  render(locale: InterfaceLanguage): { column: HTMLElement | null; detail: HTMLElement } | null {
-    if (!this.open) return null;
-    this.watch();
-    const slot = this.slot(locale), epic = slot.epic;
+  beforePaint(): void {
+    const epic = this.open && this.epic ? { ...this.epic, view: this.view } : null;
     mapView.sync?.(epic?.view === 'map' ? epic : null);
     listView.sync?.(epic?.view === 'list' ? epic : null);
-    const part = (kind: string, ...children: HTMLElement[]) => {
-      const box = document.createElement('div');
-      box.className = 'ap-beads';
-      box.dataset.testid = `beads-${kind}`;
-      box.dataset.placement = slot.placement;
-      box.append(...children);
-      return box;
-    };
-    const list = () => part('epics', epicsView.renderEpics(slot));
-    const detail = epic ? (() => {
-      const shown: EpicSlot = { ...slot, epic }, header = epicsView.renderHeader(shown);
-      if (!epic.tree) return part('epic', header);
-      return part('epic', header,
-        surfaceViewSwitch(epic.view, view => slot.calls.setView(view === 'map' ? 'map' : 'list'), locale, false, undefined, { modes: ['map', 'list'], label: bsay('epicView', locale) }),
-        (epic.view === 'map' ? mapView : listView).render(shown));
-    })() : null;
-    if (slot.placement !== 'board') return { column: null, detail: detail ?? list() };
-    // Without a store that was read there is no epic to choose; while it is being read there may be one.
-    const choosable = !slot.scope.unavailable && (this.roots.reply ? this.roots.reply.store.state === 'ready' : !this.roots.failed);
-    const empty = () => { const box = part('empty', ...(choosable ? [epicsView.renderEmpty(locale)] : [])); box.classList.add('ap-beads-empty'); return box; };
-    return { column: list(), detail: detail ?? empty() };
   }
-
-  /** The frame attached its paint: a move of the reader's puts focus where it led. */
-  afterPaint(root: HTMLElement): void {
-    const wanted = this.focus;
+  /** The frame attached its paint: a link to another issue puts focus on it. */
+  afterPaint(root: HTMLElement): boolean {
+    const key = this.focus;
     this.focus = null;
-    if (!this.open || !wanted) return;
-    for (const selector of wanted) {
-      const found = root.querySelector<HTMLElement>(selector);
-      if (found) { found.focus(); return; }
-    }
+    const row = key === null ? null : root.querySelector<HTMLElement>(`[data-testid="beads-row"][data-focus-key="${CSS.escape(key)}"]`);
+    row?.focus();
+    return !!row;
   }
 }

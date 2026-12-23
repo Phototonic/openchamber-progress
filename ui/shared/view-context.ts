@@ -18,9 +18,8 @@ import type { Census } from './census.ts';
 import type { OverlayOwner } from './overlay.ts';
 import type { LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
-import type { BeadsReading } from './beads-shell.ts';
 import type { PlanningTools } from './planning-tools.ts';
-import type { OpenSpecReading } from './openspec-shell.ts';
+import type { ToolPlans } from './project-plans-shell.ts';
 import type { ProjectKnowledge } from './project-knowledge.ts';
 import type { WorkflowRunsPanel } from './workflow-runs.ts';
 
@@ -143,13 +142,11 @@ export interface ViewContext<U> {
    */
   inbox: InboxPanel | null;
   /**
-   * The OpenSpec reading of the rail and the board: null unless the entry is built in, the surface is the rail or the board
-   * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
+   * Project plans of the rail and the board: the plans the project keeps in its planning tools, read beside agents' reports
+   * and never a source of task status. Null on Work Status.
    */
-  openspec: OpenSpecReading | null;
-  /** The Beads reading of the rail and the board, under the same rules; null on Work Status. */
-  beads: BeadsReading | null;
-  /** Which of the two the menus offer, and the reader's choice about it. Null on Work Status. */
+  toolPlans: ToolPlans | null;
+  /** Which planning tools are offered, and the reader's choice about each. Null on Work Status. */
   planningTools: PlanningTools | null;
   /** OpenChamber's own plans and to-dos of the project `wantKnowledge` names; null on Work Status. Never task evidence. */
   knowledge: ProjectKnowledge | null;

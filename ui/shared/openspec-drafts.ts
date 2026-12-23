@@ -1,4 +1,4 @@
-// Slot: the workflow drafts. Explore and Propose are the stage board's one row of draft buttons; Apply and Archive sit in
+// Slot: the workflow drafts. Explore and Propose are one row of draft buttons beside the list of changes; Apply and Archive sit in
 // an open change's header. Activating one builds a fixed sentence and hands it to `slot.calls.composeDraft`, the only way
 // a view reaches the host (compose in append mode). Nothing is sent, started, generated or written.
 //
@@ -107,7 +107,7 @@ export function availability(facts: DraftFacts, locale: InterfaceLanguage): Avai
 // The slot
 // ---------------------------------------------------------------------------------------------
 
-/** One row on the stage board and one in the change's header, each with its own last result. */
+/** One row beside the list and one in the change's header, each with its own last result. */
 const rows = { stage: new DraftRow('openspec-draft'), change: new DraftRow('openspec-draft') };
 /** The last read facts of each change, so a change read again keeps its row, its result and the focus on it. */
 const lastFacts = new Map<string, DraftFacts>();

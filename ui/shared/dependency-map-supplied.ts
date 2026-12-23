@@ -1,5 +1,5 @@
 // Draws cards whose words and states were supplied, with their arrows, on the shared canvas: an OpenSpec change's artifacts
-// (openspec-map-view.ts) and a Beads epic's issues (beads-map-view.ts). Nothing here works out a state.
+// (openspec-map-view.ts), a Beads epic's issues (beads-map-view.ts) and the items of a plan kept in files (project-plans-file-view.ts). Nothing here works out a state.
 import { el, testid } from './components.ts';
 import type { MapCanvas, MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY, type Mark } from './dependency-map-copy.ts';
@@ -60,7 +60,7 @@ export interface SuppliedSelection {
 export interface SuppliedMapModel {
   /** One map: the interaction state (pan, zoom, selection) is kept while this stays the same. */
   key: string;
-  kind: 'change' | 'beads';
+  kind: 'change' | 'beads' | 'files';
   language: InterfaceLanguage;
   frame: 'board' | 'rail';
   cards: SuppliedMapCard[];

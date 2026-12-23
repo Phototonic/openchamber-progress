@@ -4,33 +4,16 @@ import { BEADS_LIMITS, BEADS_TESTED_RELEASES, withdrawsReadiness, type BeadsReas
 import { formatCount } from './format.ts';
 import { builtInStatus, nameOf, type BeadsGroup, type BeadsNode, type BeadsTree } from './beads.ts';
 import type { InterfaceLanguage } from './i18n.ts';
+import { namesOf, sentences } from './project-plans-copy.ts';
 import type { BeadsFailureReason } from './source.ts';
 
 const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const beadsStrings = {
-  entry: t('Beads issues', 'Задачи Beads', 'Beads 事项'),
-  entryHint: t('Show the Beads issues of this project', 'Показать задачи Beads этого проекта', '显示此项目的 Beads 事项'),
-  allEpics: t('All epics', 'Все эпики', '所有史诗'),
-  backToPlans: t('Back to plans', 'К планам', '返回计划'),
-  choose: t('Choose an epic', 'Выберите эпик', '选择一个史诗'),
-  epics: t('Epics', 'Эпики', '史诗'),
-  finishedEpics: t('Finished epics', 'Завершённые эпики', '已完成的史诗'),
   noFinished: t('No finished epics.', 'Завершённых эпиков нет.', '没有已完成的史诗。'),
-  scopeLabel: t('Show Beads issues of', 'Показать задачи Beads для', '显示 Beads 事项来自'),
-  scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
-  scopeWorktree: t('worktree', 'рабочее дерево', '工作树'),
-  projectLine: t('Project folder {name}', 'Папка проекта {name}', '项目文件夹 {name}'),
-  worktreeLine: t('Worktree {name}', 'Рабочее дерево {name}', '工作树 {name}'),
-  notKnownWorktree: t('OpenChamber does not list this folder, so its Beads issues are not read.', 'OpenChamber не знает эту папку, поэтому её задачи Beads не читаются.', 'OpenChamber 未列出此文件夹，因此不会读取其 Beads 事项。'),
-  worktreeGone: t('This folder is no longer listed by OpenChamber.', 'OpenChamber больше не показывает эту папку.', 'OpenChamber 已不再列出此文件夹。'),
-  chooserName: t('Epic {name}. Choose another epic', 'Эпик {name}. Выбрать другой эпик', '史诗 {name}。选择其他史诗'),
   readBy: t('Read by bd {v}', 'Прочитано командой bd {v}', '由 bd {v} 读取'),
-  fromMain: t('from the main checkout', 'из основной рабочей копии', '来自主检出目录'),
-  fromListed: t('from another project', 'из другого проекта', '来自另一个项目'),
-  refresh: t('Refresh', 'Обновить', '刷新'),
+  fromMain: t('Read from the main checkout.', 'Прочитано из основной рабочей копии.', '读取自主检出目录。'),
+  fromListed: t('Read from another project.', 'Прочитано из другого проекта.', '读取自另一个项目。'),
   refreshed: t('Beads issues read again', 'Задачи Beads прочитаны заново', '已重新读取 Beads 事项'),
-  justNow: t('just now', 'только что', '刚刚'),
-  minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
   countReady: t('{n} ready', 'готово к работе: {n}', '{n} 项可以开始'),
   countDone: t('{d}/{t} done', 'выполнено {d}/{t}', '已完成 {d}/{t}'),
   noChildren: t('no issues yet', 'задач пока нет', '暂无事项'),
@@ -148,15 +131,6 @@ export function issueCount(n: number, locale: InterfaceLanguage): string {
 export function looseText(n: number, locale: InterfaceLanguage): string {
   const count = issueCount(n, locale);
   return locale === 'zh-CN' ? `另有 ${count}不属于任何史诗。` : locale === 'ru' ? `Вне эпиков: ${count}.` : `${count} outside any epic.`;
-}
-export const listOf = (parts: readonly string[], locale: InterfaceLanguage) => parts.join(locale === 'zh-CN' ? '，' : ', ');
-export const colon = (label: string, value: string, locale: InterfaceLanguage) => `${label}${locale === 'zh-CN' ? '：' : ': '}${value}`;
-/** Whole statements after one another, each closed once. */
-export const sentences = (parts: readonly string[], locale: InterfaceLanguage) => parts.filter(Boolean).map(part => /[.!?。！？…]$/u.test(part) ? part : `${part}${locale === 'zh-CN' ? '。' : '.'}`).join(locale === 'zh-CN' ? '' : ' ');
-/** At most `max` names, then how many more. */
-export function namesOf(names: readonly string[], locale: InterfaceLanguage, max = 2): string {
-  const rest = names.length - max;
-  return rest > 0 ? `${listOf(names.slice(0, max), locale)} ${bsay('andMore', locale, { n: rest })}` : listOf(names, locale);
 }
 export const dateText = (iso: string, locale: InterfaceLanguage): string => { try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
 
@@ -338,8 +312,3 @@ const FAILED = {
   failed: t('Beads issues could not be read.', 'Не удалось прочитать задачи Beads.', '无法读取 Beads 事项。'),
 } satisfies Record<string, Words>;
 export const failureText = (reason: BeadsFailureReason, locale: InterfaceLanguage): string => FAILED[reason === 'busy' ? 'busy' : 'failed'][locale];
-
-export function ageText(at: number, locale: InterfaceLanguage, now = Date.now()): string {
-  const minutes = Math.floor((now - at) / 60_000);
-  return minutes < 1 ? bsay('justNow', locale) : bsay('minutesAgo', locale, { n: minutes });
-}

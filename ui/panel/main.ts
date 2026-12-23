@@ -97,8 +97,8 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   bar.append(chooser);
   root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
-  // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
-  vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  // A plan opened from an OpenSpec change is the rail's selection when this session lists it.
+  vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
   const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
   // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
   if (origin && !plan) (notice ?? bar).after(origin);
@@ -108,11 +108,10 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
     },
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); if (kind === 'beads') vc.beads?.close(); },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'tool-plans') vc.toolPlans?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
-      if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
-      if (kind === 'beads') return vc.beads?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
+      if (kind === 'tool-plans') return vc.toolPlans?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);

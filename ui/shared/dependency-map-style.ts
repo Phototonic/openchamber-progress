@@ -159,9 +159,9 @@ export const MAP_CSS = `
   .ap-map-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}
   .ap-map-toolbar .ap-map-tool-set{grid-column:span 2}
   .ap-map-toolbar .ap-map-help-trigger{margin-inline:auto}
-  /* An epic's map has no Follow, so with a mouse all five tools fit one row. */
-  .ap-map[data-kind="beads"]:not([data-pointer="coarse"]) .ap-map-toolbar{display:flex}
-  .ap-map[data-kind="beads"]:not([data-pointer="coarse"]) .ap-map-help-trigger{margin-inline:0}
+  /* The map of a project plan has no Follow, so with a mouse all five tools fit one row. */
+  .ap-map[data-kind]:not([data-pointer="coarse"]) .ap-map-toolbar{display:flex}
+  .ap-map[data-kind]:not([data-pointer="coarse"]) .ap-map-help-trigger{margin-inline:0}
 }
 @container ap-map (max-width:145px){
   .ap-map-toolbar{display:flex;flex-wrap:wrap}

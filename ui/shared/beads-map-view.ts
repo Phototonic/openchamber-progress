@@ -3,14 +3,16 @@
 // Work Status carries no map code.
 import type { BeadsArrow, BeadsNode, BeadsTree } from './beads.ts';
 import { groupOf, markOfNode, nodeName } from './beads.ts';
-import { bsay, issueCount, pathText, releasesText, sentences, stateSentence, stateWord, waitRest } from './beads-copy.ts';
+import { bsay, issueCount, pathText, releasesText, stateSentence, stateWord, waitRest } from './beads-copy.ts';
 import { issueDetails } from './beads-details.ts';
 import { issueDrafts } from './beads-draft.ts';
-import type { BeadsViewModule, EpicReading, EpicSlot, Placement } from './beads-shell.ts';
+import type { BeadsViewModule, EpicReading, EpicSlot } from './beads-shell.ts';
 import { button, el, testid } from './components.ts';
 import type { SuppliedArrow, SuppliedMapCard, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark } from './primitives.ts';
+import { sentences } from './project-plans-copy.ts';
+import type { Placement } from './project-plans-scope.ts';
 
 let renderer: SuppliedMapRenderer | null = null;
 export function registerBeadsMap(next: SuppliedMapRenderer): void { renderer = next; }
@@ -58,7 +60,7 @@ export function beadsMap(epic: Pick<EpicReading, 'key' | 'name' | 'selected'> & 
       changed: key => select(key === null ? null : tree.byKey.get(key)?.id ?? null),
       title: bsay('details', locale), close: bsay('closeDetails', locale),
       body: (key, jump) => {
-        const node = tree.byKey.get(key)!, box = el('div', 'ap-bd-selected'), state = el('p', 'ap-bd-state');
+        const node = tree.byKey.get(key)!, box = el('div', 'ap-tp-selected'), state = el('p', 'ap-tp-state');
         state.append(statusMark(markOfNode(node), { decorative: true }), el('span', '', node.readiness?.state === 'waiting' ? bsay('groupWaiting', locale) : stateWord(node, tree, locale)));
         box.append(el('p', 'ap-map-inspector-title', nodeName(node)), state, issueDetails(node, tree, locale, id => jump(keyOf(id)), draft(node)));
         return box;
@@ -67,23 +69,15 @@ export function beadsMap(epic: Pick<EpicReading, 'key' | 'name' | 'selected'> & 
   };
 }
 
-export const BEADS_MAP_CSS = `
-.ap-bd-map{display:flex;flex-direction:column;gap:8px;min-width:0}
-.ap-bd-map>p{margin:0}
-.ap-bd-selected{display:flex;flex-direction:column;gap:8px;min-width:0}
-.ap-bd-selected>p{margin:0}
-.ap-bd-state{display:flex;align-items:center;gap:8px;font-size:12.5px}
-`;
-
 export const mapView: BeadsViewModule = {
   sync(epic) { if (!epic?.tree) renderer?.hide(); },
   refreshed() { renderer?.refreshed(); },
   retire() { renderer?.forget(); },
   render(slot: EpicSlot) {
-    const { locale, epic, calls } = slot, tree = epic.tree!, box = testid(el('section', 'ap-bd-map'), 'beads-map');
+    const { locale, epic, calls } = slot, tree = epic.tree!, box = testid(el('section', 'ap-tp-map'), 'beads-map');
     const say = (text: string) => box.append(testid(el('p', 'ap-note', text), 'beads-map-note'));
     if (tree.byId.size === 1) { say(bsay('onlyRoot', locale)); return box; }
-    const drawn = renderer?.draw(beadsMap({ ...epic, tree }, slot.placement, locale, id => calls.select(id, { quiet: true }), node => issueDrafts.render(node, slot)));
+    const drawn = renderer?.draw(beadsMap({ ...epic, tree }, slot.frame.placement, locale, id => calls.select(id, { quiet: true }), node => issueDrafts.render(node, slot)));
     if (drawn) box.append(drawn);
     else { say(bsay('circle', locale)); button(box, 'beads-open-list', bsay('openList', locale), () => calls.setView('list'), 'outline'); }
     return box;

@@ -10,7 +10,8 @@ import { loadingBlock } from './notices.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor, projectArtifacts, type ArtifactCard, type ArtifactProjection } from './openspec.ts';
 import { openSpecRecovery } from './openspec-recovery.ts';
-import type { MapSlot, MapViewModule, Placement } from './openspec-shell.ts';
+import type { MapSlot, MapViewModule } from './openspec-shell.ts';
+import type { Placement } from './project-plans-scope.ts';
 import type { SuppliedMapCard, SuppliedMapCopy, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import type { ChangeReading, Completeness, ReasonCode } from '../../shared/openspec.ts';
 

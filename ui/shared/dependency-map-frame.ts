@@ -23,6 +23,7 @@ import { latestLine } from './latest-call.ts';
 import { itemNeedsYou, type PlanView } from './model.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
+import { registerFilePlanMap } from './project-plans-file-view.ts';
 import type { RunsPanel } from './runs.ts';
 
 /** What one production frame paints into its map host this turn. */
@@ -71,12 +72,13 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
   let frame: SuppliedMapRenderer | null = null;
   return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
 }
-const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas');
+const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas'), filePlanMap = lazyMap('file-plan-map-canvas');
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
-  // A surface that carries a plan's map (the rail, the board) draws a change's map and a Beads epic's too.
+  // A surface that carries a plan's map (the rail, the board) draws the maps of the other planning tools' plans too.
   registerChangeMap(changeMap);
   registerBeadsMap(beadsMap);
+  registerFilePlanMap(filePlanMap);
   const view = createDependencyMapView(), geometry = new DependencyMapLayout();
   let latest: ViewContext<U> | null = null, painting = false, shown = false;
   // Measured canvas, kept across root replacement. Until it is measured, a conservative single-card row.

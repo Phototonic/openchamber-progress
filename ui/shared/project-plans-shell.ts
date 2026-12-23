@@ -1,0 +1,409 @@
+// Project plans: one place for the plans a project keeps in its planning tools. This shell owns the entry, the folder, the one
+// list, Refresh, the way back and which plan is open. What a plan is, how it is read and what its detail shows belongs to the
+// reader of its tool: OpenSpec changes (openspec-shell.ts), Beads epics (beads-shell.ts) and plans kept in files
+// (project-plans-files.ts). No tool is the main one: they are listed by name and every plan has the same row.
+//
+// Nothing here writes or keeps anything beyond the frame. Reads happen when the reader opens the list or a plan, or refreshes.
+import type { Envelope } from '../../shared/progress.ts';
+import { BeadsReading } from './beads-shell.ts';
+import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
+import type { InterfaceLanguage } from './i18n.ts';
+import type { RetireReason } from './openspec.ts';
+import { OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, type OpenPlanOutcome, type PlanChange } from './openspec-shell.ts';
+import type { PlanRef } from '../../shared/openspec.ts';
+import { directoryKey } from './path.ts';
+import { TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
+import { psay } from './project-plans-copy.ts';
+import { FilePlansReading } from './project-plans-files.ts';
+import { allPlans, planChooser, toolPlanList, PLAN_LIST_CSS, rowKey, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
+import { note, PLAN_PARTS_CSS, type PlanFrame } from './project-plans-parts.ts';
+import type { ToolReading } from './project-plans-reading.ts';
+import { ReadingScope, type FrameContext, type Placement } from './project-plans-scope.ts';
+import { button } from './components.ts';
+import type { ServiceHost } from './source.ts';
+
+export interface ToolPlansHooks {
+  surface: 'panel' | 'page';
+  /** Which tools the settings offer, and which the folder is known to use. */
+  tools: PlanningTools;
+  /** A proxy whose requests are refused once `current` is false. */
+  service(current: () => boolean): ServiceHost;
+  /** The latest health reply: each reader exists only when it advertises its reading. */
+  health(): { readonly openspecChanges?: unknown; readonly beadsIssues?: unknown; readonly projectPlans?: unknown } | null;
+  /** The frame's account, the selected session and folder on the rail (null on the board), and the host's settled workspace list. */
+  context(): FrameContext;
+  /** The observed progress store and source binding that agents' updates on a change are asked under, or null while the plans are not read. */
+  evidenceSource(): { storeId: string; binding: Envelope['sourceBinding'] } | null;
+  /** Host compose in append mode. */
+  compose(text: string): Promise<void>;
+  /** The frame's own way to open a link (the host opens it; a refusal is toasted). */
+  openUrl(url: string): void;
+  /** A session id as the live snapshot titles it, else its short label. */
+  sessionLabel(id: string): string;
+  /** Something painted changed. */
+  changed(): void;
+  /** Say this once to assistive technology. */
+  announce(text: string): void;
+  /** Say this once to everyone: in the status line and where it can be seen. */
+  notify(text: string): void;
+  language(): InterfaceLanguage;
+  /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
+  wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
+  now?(): number;
+}
+
+/** The two columns of the wide board; elsewhere `column` is null and the detail holds whichever part is shown. */
+export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElement }
+
+export const TOOL_PLANS_CSS = PLAN_LIST_CSS + PLAN_PARTS_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
+const TITLE = '.ap-tp-head .ap-plan-title:not(.ap-sr)', CHOOSER = '[data-testid="tool-plans-chooser"] .oc-sdk-trigger';
+
+export class ToolPlans {
+  private readonly hooks: ToolPlansHooks;
+  /** Null when the entry is built out (`OPENSPEC_ENTRY`). */
+  readonly openspec: OpenSpecReading | null;
+  readonly beads: BeadsReading;
+  readonly files: FilePlansReading;
+  private readonly readers: readonly ToolReading[];
+  readonly scope: ReadingScope;
+  /** A registered OpenSpec repository the board shows instead of the folder's own plans. */
+  private store: string | null = null;
+  /** The repositories OpenSpec listed last for each folder: they stay choosable while one of them is shown or read again. */
+  private readonly stores = new Map<string, readonly string[]>();
+  private readonly folds = new Map<PlanningTool, boolean>();
+  private open = false;
+  /** Moves on whenever the reading is left or its folder changes. */
+  private lifetime = 0;
+  private onBack: (() => void) | null = null;
+  /** Where focus goes after the next paint: the first of these that is painted. */
+  private focus: string[] | null = null;
+  /** The reader pressed Refresh beside the list, and what came of it was not said yet. */
+  private asked = false;
+  private batching = 0;
+  private touched = false;
+  private disposed = false;
+  private unsubscribe: (() => void) | null = null;
+  private wasWide: boolean | null = null;
+
+  constructor(hooks: ToolPlansHooks) {
+    this.hooks = hooks;
+    this.scope = new ReadingScope(hooks.surface, () => hooks.context());
+    const shared = {
+      surface: hooks.surface, service: hooks.service, health: () => hooks.health(), context: () => hooks.context(), changed: () => this.changed(), announce: (text: string) => hooks.announce(text),
+      compose: (text: string) => hooks.compose(text), openUrl: (url: string) => hooks.openUrl(url), language: () => hooks.language(), ...(hooks.now ? { now: () => hooks.now!() } : {}),
+    };
+    this.openspec = OPENSPEC_ENTRY ? new OpenSpecReading({ ...shared, evidenceSource: () => hooks.evidenceSource(), sessionLabel: id => hooks.sessionLabel(id), notify: text => hooks.notify(text) }) : null;
+    this.beads = new BeadsReading(shared);
+    this.files = new FilePlansReading({ ...shared, openspec: name => this.openspecLink(name) });
+    this.readers = [...(this.openspec ? [this.openspec] : []), this.beads, this.files];
+  }
+
+  // -- state the surfaces read ------------------------------------------------------------------
+
+  private readerOf(tool: PlanningTool): ToolReading | undefined { return this.readers.find(reader => reader.tools.includes(tool)); }
+  /** The service can read this tool's plans and the settings do not hide it. */
+  private readable(tool: PlanningTool): boolean { return this.reads(tool) && this.hooks.tools.choice(tool).value !== 'hide'; }
+  /** The service can read this tool's plans: its setting has something to decide. */
+  reads(tool: PlanningTool): boolean { return !this.disposed && this.readerOf(tool)?.available === true; }
+  /** The one entry is offered: some tool is available and its setting offers it. */
+  get offered(): boolean { return TOOLS_BY_NAME.some(tool => this.readable(tool) && this.hooks.tools.offered(tool)); }
+  /** A plan may lead to the OpenSpec change it follows. */
+  get linksToChanges(): boolean { return this.readable('openspec'); }
+  /** What the menus' checked entry says. */
+  get checked(): boolean { return this.open; }
+  /**
+   * Which reading this is: it moves on whenever the reading is left, so a surface that began something while one was shown can
+   * tell, when it finishes, that the reader has since left it, even if Project plans was opened again.
+   */
+  get epoch(): number { return this.lifetime; }
+  get planOpen(): boolean { return this.opened !== null; }
+  private get opened() { for (const reader of this.readers) if (reader.opened) return { reader, ...reader.opened }; return null; }
+  get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
+  entryText(locale: InterfaceLanguage) { return { entry: psay('entry', locale), hint: psay('entryHint', locale) }; }
+
+  /** The surface says how a plan is opened from a change, and what it does when the reader goes back to plans. */
+  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome>; back?(): void }): void {
+    this.onBack = surface.back ?? null;
+    this.openspec?.attach({ openPlan: surface.openPlan, close: () => this.close() });
+  }
+
+  private changed(): void { if (this.batching) this.touched = true; else this.hooks.changed(); }
+  /** Several readers move at once: one paint. */
+  private batch(run: () => void): void {
+    this.batching++;
+    try { run(); } finally { this.batching--; }
+    if (!this.batching && this.touched) { this.touched = false; this.hooks.changed(); }
+  }
+
+  // -- context ----------------------------------------------------------------------------------
+
+  /**
+   * Offer the frame's context as it is now, on every paint. Another account or session closes the reading. Another folder on the
+   * rail, or a host that lists other folders, drops what was read: every reader sees to its own replies and reads again.
+   */
+  observe(): RetireReason | null {
+    if (this.disposed) return null;
+    this.openspec?.observe();
+    if (!this.open) return null;
+    if (!this.readers.some(reader => reader.available)) { this.close(); return null; }
+    const why = this.scope.observe();
+    if (why === 'account' || why === 'session') { this.close(); return why; }
+    if (why) { this.lifetime++; this.focus = null; this.asked = false; if (why === 'worktree') { this.store = null; this.folds.clear(); } }
+    for (const reader of this.readers) reader.observe();
+    this.ensure();
+    this.settleRefresh();
+    return why;
+  }
+
+  /** Whether this folder's plans of a tool are read: unless it is hidden, or Automatic and known not to be used here. */
+  private wanted(tool: PlanningTool): boolean {
+    if (!this.readable(tool)) return false;
+    const { directory } = this.scope;
+    return this.hooks.tools.choice(tool).value === 'show' || directory === null || this.hooks.tools.uses(tool, directory) !== false;
+  }
+  /** The tools whose plans the list holds. A registered repository belongs to OpenSpec alone. */
+  private listed(): PlanningTool[] { return TOOLS_BY_NAME.filter(tool => this.wanted(tool) && (this.store === null || tool === 'openspec')); }
+  /** Start the readers whose list is wanted now: a tool can become wanted while the list is open. */
+  private ensure(): void {
+    // A change opened from a plan is read first; the other tools follow when their list can be seen.
+    if (this.scope.problem !== null || (this.placement !== 'board' && this.planOpen)) return;
+    for (const tool of this.listed()) {
+      const reader = this.readerOf(tool)!;
+      if (!reader.checked) reader.show(this.scope.directory);
+      if (this.folds.get(tool)) reader.openFold?.();
+    }
+  }
+
+  // -- opening and closing ----------------------------------------------------------------------
+
+  /** The folder a board starts on: the frame's own, unless it uses no tool while another listed one does. */
+  defaultDirectory(directory: string | null): string | null {
+    return this.hooks.tools.startingFolder(TOOLS_BY_NAME.filter(tool => this.readerOf(tool)?.available), this.scope.startOn(directory));
+  }
+
+  /** Show the list of `directory`; with a plan open this returns to the list. */
+  show(directory: string | null): void {
+    if (this.disposed || !this.readers.some(reader => reader.available)) return;
+    // The reader chose for themselves: a plan's change still being looked for must not replace it.
+    this.openspec?.stopSeeking();
+    if (this.open) { this.showList(); return; }
+    this.batch(() => {
+      this.scope.begin(directory);
+      this.open = true;
+      this.ensure();
+      this.changed();
+    });
+  }
+  /** Back to the list from an open plan. */
+  showList(): void {
+    const { opened } = this;
+    if (!opened) return;
+    this.batch(() => {
+      for (const reader of this.readers) reader.leave();
+      this.focus = [`[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(opened.tool, opened.key))}"]`, '[data-testid="tool-plans-heading"]', '[data-testid="surface-panel-heading"]'];
+      this.changed();
+    });
+  }
+  /** Back to plans. Everything in flight is retired. Nothing of the plan reading was touched, so it is as it was left. */
+  close(): void {
+    this.openspec?.stopSeeking();
+    if (!this.open) return;
+    this.batch(() => {
+      this.open = false;
+      this.reset();
+      this.scope.end();
+      this.changed();
+    });
+    this.unwatch();
+  }
+  private reset(): void {
+    this.lifetime++;
+    this.store = null; this.focus = null; this.asked = false;
+    this.folds.clear();
+    for (const reader of this.readers) reader.close();
+  }
+  /** The frame's caches were reset (another account, store or binding). */
+  retire(): void { this.close(); this.stores.clear(); }
+  dispose(): void { this.disposed = true; this.open = false; this.lifetime++; for (const reader of this.readers) reader.dispose(); this.unwatch(); }
+
+  /** Open a listed plan. Whatever else is open is left. */
+  private pick(tool: PlanningTool, key: string): void {
+    const reader = this.readerOf(tool);
+    if (!reader) return;
+    this.batch(() => {
+      if (!reader.openRow(tool, key)) return;
+      for (const other of this.readers) if (other !== reader) other.leave();
+      if (this.placement !== 'board') this.focus = [CHOOSER, TITLE];
+      this.changed();
+    });
+  }
+  /** The board's own choice: another folder, or one of OpenSpec's registered repositories. */
+  private chooseScope(id: string): void {
+    const choice = this.scopeChoices()?.find(option => option.id === id);
+    if (!choice) return;
+    const { directory, store } = choice;
+    this.batch(() => {
+      this.reset();
+      this.store = store;
+      this.scope.begin(directory);
+      if (store !== null) this.openspec?.chooseScope({ directory, store });
+      this.ensure();
+      this.changed();
+    });
+  }
+
+  // -- from a plan ------------------------------------------------------------------------------
+
+  /** The change this recorded document path lies in, or null when it is in none of the folders the host lists. */
+  changeOf(path: string | undefined): PlanChange | null { return this.linksToChanges ? this.openspec!.changeOf(path) : null; }
+  /** This plan's change is being looked for. */
+  seekingFor(plan: string): boolean { return this.openspec?.seekingFor(plan) === true; }
+  /** This plan's change is the one open. */
+  openFor(plan: string): boolean { return this.open && this.openspec?.openFor(plan) === true; }
+  /** Open the change a plan follows. What is shown stays until it was found; then its folder becomes the one shown. */
+  openPlanChange(plan: string, change: PlanChange, still: () => boolean, opened?: () => void): void {
+    if (!this.linksToChanges) return;
+    this.openspec!.openPlanChange(plan, change, still, () => {
+      const stays = this.open && this.store === null && this.scope.directory !== null && directoryKey(this.scope.directory) === directoryKey(change.directory);
+      for (const reader of this.readers) if (reader !== this.openspec) { if (stays) reader.leave(); else reader.close(); }
+      if (!stays) { this.lifetime++; this.store = null; this.folds.clear(); this.scope.begin(change.directory); this.open = true; }
+      this.focus = null; this.asked = false;
+      opened?.();
+    });
+  }
+  /** The OpenSpec change a plan names, when this folder's list has it. */
+  private openspecLink(name: string): (() => void) | null {
+    const key = this.linksToChanges ? this.openspec!.rowNamed(name) : null;
+    return key === null ? null : () => this.pick('openspec', key);
+  }
+
+  // -- Refresh ----------------------------------------------------------------------------------
+
+  /** The one Refresh beside the list reads every tool again, and the plan open beside it. */
+  refreshList(): void {
+    this.batch(() => {
+      if (this.scope.problem === 'not-known') this.scope.settle();
+      this.hooks.tools.recheck();
+      this.asked = true;
+      for (const reader of this.readers) if (reader.checked) reader.refreshList();
+      // A change has a Refresh of its own beside what its command said.
+      const { opened } = this;
+      if (opened && opened.reader !== this.openspec && this.placement === 'board') opened.reader.refreshPlan(false);
+      this.changed();
+    });
+  }
+  private busy(): boolean {
+    const readers = new Set(this.listed().map(tool => this.readerOf(tool)!));
+    return [...readers].some(reader => reader.listBusy) || (this.placement === 'board' && this.opened !== null && this.opened.reader !== this.openspec && this.opened.reader.planBusy);
+  }
+  /** Say once what came of a Refresh, when the last tool has answered. */
+  private settleRefresh(): void {
+    if (!this.asked || this.busy()) return;
+    this.asked = false;
+    const locale = this.hooks.language(), problem = this.readers.filter(reader => reader.checked).map(reader => reader.listProblem(locale)).find(text => text !== null);
+    this.hooks.announce(problem ?? psay('refreshed', locale));
+  }
+
+  // -- painting ---------------------------------------------------------------------------------
+
+  private watch(): void {
+    const wide = this.hooks.wide;
+    if (this.unsubscribe || !wide) return;
+    this.wasWide = wide.matches();
+    this.unsubscribe = wide.subscribe(() => { const now = wide.matches(); if (now !== this.wasWide) { this.wasWide = now; if (this.open) this.hooks.changed(); } });
+  }
+  private unwatch(): void { this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null; }
+
+  private scopeChoices(): (ScopeChoice & { directory: string; store: string | null })[] | null {
+    if (this.hooks.surface === 'panel') return null;
+    const { directory } = this.scope, found = this.openspec?.stores ?? null;
+    if (directory !== null && found) this.stores.set(directoryKey(directory), found);
+    const repositories = directory !== null && this.readable('openspec') ? this.stores.get(directoryKey(directory)) ?? [] : [];
+    return [
+      ...this.scope.workspace().map(entry => ({ id: JSON.stringify(['directory', entry.directory]), kind: entry.kind, label: entry.name, directory: entry.directory, store: null })),
+      ...repositories.map(store => ({ id: JSON.stringify(['store', directory, store]), kind: 'repository' as const, label: store, directory: directory!, store })),
+    ];
+  }
+
+  /** The sections of the list and what stands beside them. A tool this folder does not use has none, unless it is always shown. */
+  private sections(locale: InterfaceLanguage): { shown: ToolSection[]; pending: boolean; notes: HTMLElement[] } {
+    const { directory } = this.scope, listed = new Set(this.listed()), open = this.opened?.tool;
+    const read = new Map(this.readers.filter(reader => reader.checked).flatMap(reader => reader.sections(locale)).map(section => [section.tool, section]));
+    const shown: ToolSection[] = [], unsure: ToolSection[] = [];
+    let pending = false;
+    for (const tool of TOOLS_BY_NAME) {
+      const section = read.get(tool);
+      if (!section || (!listed.has(tool) && tool !== open)) continue;
+      const always = this.hooks.tools.choice(tool).value === 'show', used = directory !== null && this.hooks.tools.uses(tool, directory) === true;
+      const alone = this.readerOf(tool)!.tools.length === 1;
+      if (section.state === 'none' ? always : section.state === 'read' || always || used || (section.state === 'failed' && alone)) shown.push(section);
+      else if (section.state === 'reading') pending = true;
+      else if (section.state === 'failed') unsure.push(section);
+    }
+    // A failed read of plan files says nothing about which tools this folder uses: one line for all of them.
+    const notes = this.store === null && this.files.checked && this.files.tools.some(tool => listed.has(tool)) ? this.files.notes(locale) : [];
+    if (unsure.length) notes.push(note('tool-plans-failed', this.files.listProblem(locale)!));
+    return { shown, pending, notes };
+  }
+
+  /** What the open reading draws, or null when nothing is shown. */
+  render(locale: InterfaceLanguage): ToolPlansParts | null {
+    if (!this.open) return null;
+    this.watch();
+    for (const reader of this.readers) reader.beforePaint?.();
+    const { placement, opened } = this, { shown, pending, notes } = this.sections(locale);
+    const part = (kind: string, ...children: HTMLElement[]) => {
+      const box = document.createElement('div');
+      box.className = 'ap-tool-plans';
+      box.dataset.testid = `tool-plans-${kind}`;
+      box.dataset.placement = placement;
+      box.append(...children);
+      return box;
+    };
+    const list = () => {
+      const { directory, problem } = this.scope, options = this.scopeChoices();
+      return part('listing', toolPlanList({
+        placement, sections: shown, pending, notes, busy: this.busy(), asked: this.asked, folds: this.folds, open: opened && { tool: opened.tool, key: opened.key },
+        scope: {
+          problem, options, value: directory === null ? null : JSON.stringify(this.store === null ? ['directory', directory] : ['store', directory, this.store]),
+          label: this.store ?? this.scope.label, kind: this.store !== null ? 'repository' : this.scope.worktree ? 'worktree' : 'project',
+        },
+      }, {
+        back: () => { this.close(); this.onBack?.(); }, refresh: () => this.refreshList(), scope: id => this.chooseScope(id), pick: (tool, key) => this.pick(tool, key),
+        fold: (tool, open) => { this.folds.set(tool, open); if (open) this.readerOf(tool)?.openFold?.(); },
+      }, locale));
+    };
+    const detail = opened ? (() => {
+      const beside = placement === 'board', times = shown.map(section => section.at).filter(at => at > 0);
+      const frame: PlanFrame = {
+        placement, listAt: beside && times.length ? Math.min(...times) : 0,
+        chooser: beside ? null : planChooser(opened, shown, (tool, key) => this.pick(tool, key), locale),
+        all: beside ? null : allPlans(() => this.showList(), locale),
+      };
+      const box = part('plan');
+      if (placement === 'board-narrow') button(box, 'tool-plans-back', psay('backToPlans', locale), () => { this.close(); this.onBack?.(); }, 'ghost');
+      box.append(opened.reader.renderPlan(locale, frame));
+      return box;
+    })() : null;
+    if (placement !== 'board') return { column: null, detail: detail ?? list() };
+    const empty = () => {
+      // Nothing to choose, nothing to say: the list beside it says why.
+      const box = part('empty', ...(pending || shown.some(section => section.rows.length || section.fold) ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
+      box.classList.add('ap-tp-none-open');
+      return box;
+    };
+    return { column: list(), detail: detail ?? empty() };
+  }
+
+  /** The frame attached its paint: a move of the reader's puts focus where it led. */
+  afterPaint(root: HTMLElement): void {
+    const wanted = this.focus;
+    this.focus = null;
+    if (!this.open) return;
+    for (const reader of this.readers) if (reader.afterPaint(root)) return;
+    for (const selector of wanted ?? []) {
+      const found = root.querySelector<HTMLElement>(selector);
+      if (found) { found.focus(); return; }
+    }
+  }
+}
