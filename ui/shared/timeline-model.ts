@@ -1,5 +1,6 @@
 // What a plan's Timeline may draw (docs/ui/document-history.md, Timeline): reading and joining the service's replies, and the
-// stretches, silences and sub-agent runs they record. Nothing here estimates: a stretch lasts only while reports follow each other.
+// stretches, silences and sub-agent runs they record. Nothing here estimates: work lasts only while reports
+// follow each other, and a blocked task stays blocked until a report changes it, as its blocked time elsewhere does.
 import { PLAN_TIMELINE, TIMELINE_LIMITS, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineRun, type TimelineRuns, type TimelineSpan, type TimelineTask } from '../../shared/plan-timeline.ts';
 import { identifier, type Status } from '../../shared/progress.ts';
 import { ContractError } from './adapter.ts';
@@ -8,7 +9,7 @@ import type { ReadFailure } from './source.ts';
 /** Revisions one timeline covers, newest first, and the replies it may take. Beyond either it says that it is cut. */
 export const TIMELINE_WINDOW = 250;
 export const TIMELINE_PAGES = 40;
-/** Display rule: reports further apart than this leave the time between them unknown. */
+/** Display rule: reports further apart than this leave open whether work went on between them. */
 export const SILENCE_MS = 3_600_000;
 
 type Rec = Record<string, unknown>;
@@ -114,13 +115,13 @@ export function trimTimeline(d: TimelineData): TimelineData {
 
 export type StretchKind = 'working' | 'blocked';
 /**
- * Why a stretch stops where it does. A status or `removed`: the next report said so. `last`: no later report. `silence`: the
- * next report came too late. `gap`: the next revision could not be read. `closed`: this report closed the plan.
+ * Why a stretch stops where it does. A status or `removed`: the next report said so. `last`: no later report. `silence`: work
+ * was reported and the next report came too late. `gap`: the next revision could not be read. `closed`: this report closed the plan.
  */
 export type StretchEnd = Status | 'removed' | 'last' | 'silence' | 'gap' | 'closed';
 export interface Stretch { kind: StretchKind; from: number; to: number; end: StretchEnd; /** Already so in the oldest report shown. */ earlier: boolean; reasons: string[] }
 /** Time no report covers, or a closed plan. `folded` parts are drawn at a fixed small width. */
-export interface Silence { from: number; to: number; why: 'silence' | 'gap' | 'closed' }
+export interface Silence { from: number; to: number; why: 'silence' | 'gap' | 'closed'; /** The whole plan counts as blocked meanwhile. */ blocked: boolean }
 export interface RunBar { run: TimelineRun; from: number; to: number; /** Its end was not recorded, so it stops at its last record. */ open: boolean; lane: number }
 export interface TimelineRow { id: string; title: string; stretches: Stretch[]; working: number; blocked: number; runs: RunBar[]; first: number }
 export interface TimelineView {
@@ -150,7 +151,6 @@ export function timelineView(d: TimelineData): TimelineView | null {
   const between = (i: number): Silence['why'] | null => reports[i].lifecycle !== 'active' ? 'closed'
     : reports[i + 1].revision !== reports[i].revision + 1 ? 'gap' : at[i + 1] - at[i] > SILENCE_MS ? 'silence' : null;
   const breaks = reports.slice(0, -1).map((_, i) => between(i));
-  const silences: Silence[] = breaks.flatMap((why, i) => why && at[i + 1] > at[i] ? [{ from: at[i], to: at[i + 1], why }] : []);
   const busy = { working: new Array<boolean>(last + 1).fill(false), blocked: new Array<boolean>(last + 1).fill(false) };
 
   const rows: TimelineRow[] = [];
@@ -177,7 +177,7 @@ export function timelineView(d: TimelineData): TimelineView | null {
       if (state?.[4] && !(open as Stretch).reasons.includes(state[4])) (open as Stretch).reasons.push(state[4]);
       if (shut) close(at[i], 'closed');
       else if (i === last) close(at[i], 'last');
-      else if (breaks[i]) close(at[i], breaks[i]!);
+      else if (breaks[i] && !(kind === 'blocked' && breaks[i] === 'silence')) close(at[i], breaks[i]!);
     }
     const spans = [...task.spans].reverse().filter(s => s[3]);
     for (const [oldest, newest, status, session] of spans) {
@@ -219,14 +219,15 @@ export function timelineView(d: TimelineData): TimelineView | null {
   for (const row of rows) { lanes(row.runs); row.first = Math.min(row.first, row.runs[0]?.from ?? Infinity); }
   lanes(loose);
 
-  const plan: TimelineView['plan'] = [], totals = { working: 0, blocked: 0, unknown: 0 };
+  const silences: Silence[] = [], plan: TimelineView['plan'] = [], totals = { working: 0, blocked: 0, unknown: 0 };
   for (let i = 0; i < last; i++) {
-    if (breaks[i]) { if (breaks[i] !== 'closed') totals.unknown += at[i + 1] - at[i]; continue; }
-    const kind = busy.working[i] ? 'working' : busy.blocked[i] ? 'blocked' : null;
-    if (!kind) continue;
+    const why = breaks[i], state = busy.working[i] ? 'working' : busy.blocked[i] ? 'blocked' : null;
+    const kind = !why || why === 'silence' && state === 'blocked' ? state : null;
+    if (why && at[i + 1] > at[i]) silences.push({ from: at[i], to: at[i + 1], why, blocked: kind === 'blocked' });
+    if (!kind) { if (why && why !== 'closed') totals.unknown += at[i + 1] - at[i]; continue; }
     totals[kind] += at[i + 1] - at[i];
     const previous = plan.at(-1);
-    if (previous && previous.kind === kind && previous.to === at[i] && !breaks[i - 1]) previous.to = at[i + 1];
+    if (previous && previous.kind === kind && previous.to === at[i]) previous.to = at[i + 1];
     else plan.push({ kind, from: at[i], to: at[i + 1] });
   }
 

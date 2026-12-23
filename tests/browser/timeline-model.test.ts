@@ -42,6 +42,27 @@ test('a silence, an unreadable revision and a closed plan are never drawn as wor
   assert.equal(timelineView(data([null], {})), null);
 });
 
+test('a blocked stretch runs through a silence, whatever the next report says; a gap or a closed plan ends it', () => {
+  for (const next of ['working', 'done', 'pending'] as const)
+    assert.deepEqual(lines(data([0, 465, 470], { a: [[2, 3, next, null], [1, 1, 'blocked', null, 'Waiting']] }))![0], ['blocked', 0, 465, next]);
+  assert.deepEqual(lines(data([0, 465, 1200], { a: [[1, 3, 'blocked', null]] })), [['blocked', 0, 1200, 'last']]);
+  assert.deepEqual(lines(data([0, 465], { a: [[1, 1, 'blocked', null]] })), [['blocked', 0, 465, 'removed']]);
+  assert.deepEqual(lines(data([0, null, 465], { a: [[3, 3, 'blocked', null], [1, 1, 'blocked', null]] })), [['blocked', 0, 0, 'gap'], ['blocked', 465, 465, 'last']]);
+  assert.deepEqual(lines(data([0, 465, 900], { a: [[1, 3, 'blocked', null]] }, { closed: [2] })), [['blocked', 0, 465, 'closed'], ['blocked', 900, 900, 'last']]);
+});
+
+test('across a silence the whole plan is blocked only when nothing was in progress', () => {
+  const blocked = timelineView(data([0, 10, 475, 480], { a: [[4, 4, 'done', null], [2, 3, 'blocked', null], [1, 1, 'working', null]], b: [[1, 4, 'pending', null]] }))!;
+  assert.deepEqual(blocked.totals, { working: 10 * MIN, blocked: 470 * MIN, unknown: 0 });
+  assert.deepEqual(blocked.plan.map(p => [p.kind, (p.from - START) / MIN, (p.to - START) / MIN]), [['working', 0, 10], ['blocked', 10, 480]]);
+  assert.deepEqual(blocked.silences.map(s => s.blocked), [true]);
+  assert.equal(blocked.folds.length, 1, 'a long blocked part is still drawn short');
+  const mixed = timelineView(data([0, 10, 475, 480], { a: [[2, 4, 'blocked', null], [1, 1, 'pending', null]], b: [[4, 4, 'done', null], [1, 3, 'working', null]] }))!;
+  assert.deepEqual(mixed.totals, { working: 15 * MIN, blocked: 0, unknown: 465 * MIN });
+  assert.deepEqual(mixed.rows.map(r => [r.id, r.working / MIN, r.blocked / MIN]), [['b', 15, 0], ['a', 0, 470]]);
+  assert.deepEqual(mixed.silences.map(s => s.blocked), [false]);
+});
+
 test('a cut timeline says that its first stretch began earlier', () => {
   const d = data([null, null, 0, 10], { a: [[3, 4, 'working', null]] }, { oldest: 3 });
   assert.equal(timelineView(d)!.rows[0].stretches[0].earlier, true);

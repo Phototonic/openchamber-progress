@@ -28,12 +28,13 @@ const EN = {
   unknown: 'No reports', run: 'Sub-agent run', whole: 'Whole plan', loose: 'Sub-agent runs without a task',
   about: 'About the timeline',
   rules: [
-    `Only reports are drawn. If more than ${SILENCE_MS / 60_000} minutes pass between two reports, that time is hatched: nobody said what happened then.`,
+    `Only reports are drawn. If more than ${SILENCE_MS / 60_000} minutes pass between two reports, nobody said whether work went on, so that time is hatched.`,
+    'A blocked task stays blocked until a report changes it, however long that takes.',
     'A stretch that is not finished ends at the last report. Marks on the first line are reports; with many reports they are left out.',
     'The times at the top are for the whole plan. It counts as blocked only while no task was in progress.',
     'Sub-agent runs are recorded by OpenChamber. They stand under a task when their session was assigned to it.',
   ],
-  folded: 'Long stretches without reports are drawn shorter than they were.',
+  folded: 'Long stretches without reports are drawn shorter than they were, also where a task was blocked.',
   one: 'There is only one report so far. The timeline starts with the second one.',
   lone: 'Only one report of this plan can still be read, so there is nothing to draw.',
   none: 'The reports of this plan can no longer be read, so there is nothing to draw.',
@@ -51,6 +52,7 @@ const EN = {
   } as Record<Exclude<Stretch['end'], ItemStatus>, string>,
   then: (status: string) => `then ${status}`,
   silence: { silence: 'No reports', gap: 'An update that could not be read', closed: 'The plan was closed' } as Record<Silence['why'], string>,
+  quiet: 'no report during this time',
   steady: 'No long stretch without reports.',
   reason: 'Reason: ', now: 'moment of one report', lastReport: 'Last report: ',
   ran: { succeeded: 'Finished', failed: 'Failed', interrupted: 'Interrupted', running: 'Running at its last record', unknown: 'Outcome unknown' },
@@ -61,12 +63,13 @@ const RU: typeof EN = {
   unknown: 'Нет отчётов', run: 'Запуск субагента', whole: 'Весь план', loose: 'Запуски субагентов без задачи',
   about: 'О хронологии',
   rules: [
-    `Показано только то, что есть в отчётах. Если между двумя отчётами прошло больше ${SILENCE_MS / 60_000} минут, это время заштриховано: никто не сообщил, что тогда происходило.`,
+    `Показано только то, что есть в отчётах. Если между двумя отчётами прошло больше ${SILENCE_MS / 60_000} минут, никто не сообщил, шла ли работа, поэтому это время заштриховано.`,
+    'Заблокированная задача остаётся такой, пока отчёт это не изменит, сколько бы времени ни прошло.',
     'Незавершённый отрезок заканчивается на последнем отчёте. Отметки на первой строке — это отчёты; если их много, отметок нет.',
     'Время вверху относится ко всему плану. Он считается заблокированным, только пока ни одна задача не в работе.',
     'Запуски субагентов записывает OpenChamber. Они стоят под задачей, если их сессия была на неё назначена.',
   ],
-  folded: 'Долгие промежутки без отчётов показаны короче, чем были.',
+  folded: 'Долгие промежутки без отчётов показаны короче, чем были, в том числе у заблокированных задач.',
   one: 'Пока есть только один отчёт. Хронология начнётся со второго.',
   lone: 'Можно прочитать только один отчёт этого плана, поэтому показать нечего.',
   none: 'Отчёты этого плана больше нельзя прочитать, поэтому показать нечего.',
@@ -84,6 +87,7 @@ const RU: typeof EN = {
   },
   then: status => `затем «${status}»`,
   silence: { silence: 'Нет отчётов', gap: 'Обновление, которое не удалось прочитать', closed: 'План был закрыт' },
+  quiet: 'за это время отчётов не было',
   steady: 'Долгих промежутков без отчётов нет.',
   reason: 'Причина: ', now: 'момент одного отчёта', lastReport: 'Последний отчёт: ',
   ran: { succeeded: 'Завершён', failed: 'Ошибка', interrupted: 'Прерван', running: 'Выполнялся при последней записи', unknown: 'Результат неизвестен' },
@@ -94,12 +98,13 @@ const ZH: typeof EN = {
   unknown: '没有报告', run: '子代理运行', whole: '整个计划', loose: '未关联任务的子代理运行',
   about: '关于时间线',
   rules: [
-    `这里只画出报告过的内容。如果两次报告相隔超过 ${SILENCE_MS / 60_000} 分钟，这段时间会显示为斜线：没有人说明当时发生了什么。`,
+    `这里只画出报告过的内容。如果两次报告相隔超过 ${SILENCE_MS / 60_000} 分钟，就无人说明工作是否在继续，因此这段时间显示为斜线。`,
+    '受阻的任务在报告改变其状态之前一直算作受阻，无论过了多久。',
     '未结束的时段止于最后一次报告。第一行上的刻度表示报告；报告很多时不显示刻度。',
     '顶部的时间针对整个计划。只有在没有任务进行中时，才算作受阻。',
     '子代理运行由 OpenChamber 记录。会话被分配给某个任务时，运行会显示在该任务下方。',
   ],
-  folded: '较长的无报告时段画得比实际短。',
+  folded: '较长的无报告时段画得比实际短，受阻的任务也是如此。',
   one: '目前只有一次报告。有第二次报告后才会出现时间线。',
   lone: '此计划只有一次报告仍可读取，因此没有可显示的内容。',
   none: '此计划的报告已无法读取，因此没有可显示的内容。',
@@ -117,6 +122,7 @@ const ZH: typeof EN = {
   },
   then: status => `随后“${status}”`,
   silence: { silence: '没有报告', gap: '无法读取的更新', closed: '计划已关闭' },
+  quiet: '这段时间没有报告',
   steady: '没有较长的无报告时段。',
   reason: '原因：', now: '仅一次报告的时刻', lastReport: '最后一次报告：',
   ran: { succeeded: '已结束', failed: '失败', interrupted: '已中断', running: '最后一次记录时运行中', unknown: '结果未知' },
@@ -259,7 +265,7 @@ function body(o: TimelineBlock, v: TimelineView, t: typeof EN) {
 
   const total = (r: Pick<TimelineRow, 'working' | 'blocked' | 'stretches'>) => (['working', 'blocked'] as const).flatMap(k => r.stretches.some(s => s.kind === k) ? [`${statusLabel(k, locale)} ${elapsedText(r[k], locale)}`] : []);
   row('timeline-plan', t.whole, `${t.lastReport}${when(last)}`, track(v.plan, [], true), list => {
-    for (const s of v.silences) fact(list, s.why === 'closed' ? 'closed' : 'unknown', t.silence[s.why], s.from, s.to, []);
+    for (const s of v.silences) if (s.blocked) fact(list, 'blocked', statusLabel('blocked', locale), s.from, s.to, [t.quiet]); else fact(list, s.why === 'closed' ? 'closed' : 'unknown', t.silence[s.why], s.from, s.to, []);
     if (!v.silences.length) list.append(el('li', 'ap-muted', t.steady));
   });
   const titles = new Map(o.detail?.items.map(i => [i.id, i.title]));

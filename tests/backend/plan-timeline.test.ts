@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { createProgressServer } from '../../service/server.ts';
+import { blockedTiming } from '../../service/blocked-timing.ts';
 import { planTimeline } from '../../service/plan-timeline.ts';
 import { TIMELINE_LIMITS, type TimelineRequest } from '../../shared/plan-timeline.ts';
 import { USER_CANCEL_ACTOR } from '../../shared/user-cancel.ts';
@@ -107,6 +108,23 @@ test('large snapshots end a reply at the byte bound and every page still moves o
     const { data, pages } = all(f);
     assert.equal(pages, 7);
     assert.deepEqual(data.tasks.get('a')!.spans, [[1, 8, 'working', null]]);
+  } finally { f.cleanup(); }
+});
+
+test('a task blocked overnight has the same length here as its blocked time in the List', () => {
+  const f = timelineFixture();
+  try {
+    f.report(700, { op: 'start', title: 'Overnight', items: [{ id: 'a', kind: 'task', title: 'A', status: 'working' }, { id: 'b', kind: 'task', title: 'B' }] });
+    f.change(640, { id: 'a', status: 'blocked', blocker: { reason: 'Waiting for an answer' } });
+    f.change(100, { id: 'b', status: 'working' });
+    f.change(5, { id: 'b', status: 'done' });
+    const detail = f.store.detail(f.source.id, f.plan), last = new Date(detail.plan.reportedAt);
+    const { kind, since } = blockedTiming(f.store, detail, last).items.a;
+    const row = timelineView(all(f).data)!.rows.find(r => r.id === 'a')!;
+    assert.equal(kind, 'exact');
+    assert.deepEqual(row.stretches.filter(s => s.kind === 'blocked').map(s => [s.from, s.to]), [[Date.parse(since), last.getTime()]]);
+    assert.equal(row.blocked, last.getTime() - Date.parse(since));
+    assert.equal(row.blocked, 635 * 60_000);
   } finally { f.cleanup(); }
 });
 

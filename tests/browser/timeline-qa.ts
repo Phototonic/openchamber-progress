@@ -76,7 +76,7 @@ try {
   assert.deepEqual(rows, [
     { id: 'contract', text: 'In progress 45 min', bars: ['working'], runs: [] },
     { id: 'service', text: 'In progress 1 h · 1 sub-agent run', bars: ['working'], runs: ['succeeded'] },
-    { id: 'screen', text: 'In progress 1 h 33 min · Blocked 12 min · 1 sub-agent run', bars: ['working', 'blocked', 'blocked', 'working'], runs: ['failed'] },
+    { id: 'screen', text: 'In progress 1 h 33 min · Blocked 7 h 57 min · 1 sub-agent run', bars: ['working', 'blocked', 'working'], runs: ['failed'] },
     { id: 'review', text: 'In progress <1 min · Blocked 1 h 16 min', bars: ['blocked', 'working'], runs: [] },
   ]);
   assert.match(await guest(`return at('timeline-legend').textContent`), /No reports 7 h 45 min/);
@@ -112,14 +112,21 @@ try {
   await wait(`!at('timeline-stale')`);
   assert.equal(asked.length, failedAt + 1);
 
-  // A hidden frame drops its read; showing it again reads once more.
+  // A hidden frame drops its read and starts no other, whatever repaints it; showing it again reads once more.
   await evaluate(`qa.holds.push({tag:'slow',kind:'service',surface:'page',path:'/v1/plan-timeline'});true`);
   await click('history-updates'); await wait(`!!d.querySelector('.ap-history-row')`);
   f.change(.2, { id: 'docs', status: 'blocked', blocker: { reason: 'Needs a screenshot' } });
   await refresh();
   await click('history-timeline');
-  await evaluate(`(async()=>{for(let i=0;i<200&&!qa.held.length;i++)await new Promise(r=>setTimeout(r,20));qa.visible('page',false);qa.release('slow');await new Promise(r=>setTimeout(r,200));qa.visible('page',true)})()`);
+  await evaluate(`(async()=>{for(let i=0;i<200&&!qa.held.length;i++)await new Promise(r=>setTimeout(r,20));qa.visible('page',false);qa.release('slow');await new Promise(r=>setTimeout(r,200))})()`);
+  const hiddenAt = asked.length;
+  for (const width of [1190, 1200]) await evaluate(`qa.show('page',${width});qa.ready('page');new Promise(r=>setTimeout(()=>r(true),150))`);
+  assert.equal(asked.length, hiddenAt);
+  await evaluate(`qa.visible('page',true);true`);
   await wait(`at('timeline-task-docs')?.querySelectorAll('.ap-tl-bar[data-k="blocked"]').length===1`);
+
+  await evaluate(`new Promise(r=>setTimeout(()=>r(true),200))`);
+  assert.equal(asked.length, hiddenAt + 1);
 
   // A task's report history belongs to Updates.
   await click('plan-view-list'); await wait(`!!at('item-toggle-review')`);
@@ -130,7 +137,7 @@ try {
   // Rail, phone, dark, other languages and forced colours.
   for (const [on, width, locale, mobile] of [['panel', 320, 'en', false], ['panel', 320, 'ru', false], ['page', 390, 'zh-CN', true], ['page', 390, 'ru', true]] as const) {
     await open(on, width, locale, mobile); await timeline();
-    await click('timeline-task-screen'); await wait(`at('timeline-task-screen').querySelectorAll('.ap-tl-fact').length===5`);
+    await click('timeline-task-screen'); await wait(`at('timeline-task-screen').querySelectorAll('.ap-tl-fact').length===4`);
     await fits();
     assert.deepEqual(internalCopy(await guest(`return at('history-timeline-view').textContent`)), []);
     assert.equal(await guest(`return [...d.querySelectorAll('.ap-tl *')].filter(n=>n.scrollWidth>n.clientWidth+1&&w.getComputedStyle(n).overflow==='visible'&&n.clientWidth>0&&w.getComputedStyle(n).display!=='inline').length`), 0, 'nothing is cut off');

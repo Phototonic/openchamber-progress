@@ -35,9 +35,11 @@ export function historyTimeline<U>(vc: ViewContext<U>, plan: PlanView, runsRevis
     const current = () => own()?.loading === claim && document.visibilityState !== 'hidden' && !!document.querySelector('[data-testid="history-timeline-view"]');
     const request = { storeId: read.storeId, binding: read.binding, source: plan.sourceId, plan: plan.id, cleanupRev: plan.cleanup?.revision ?? 0, revision: target };
     // After this paint is attached: `current` asks whether the Timeline is still on screen.
-    queueMicrotask(() => void load().then(result => {
+    queueMicrotask(() => void load().then(function settle(result) {
       const now = own();
       if (now?.loading !== claim) return;
+      // Dropped while hidden: the claim stands, so no paint starts another read until the frame is visible again.
+      if (!result && document.visibilityState === 'hidden') { document.addEventListener('visibilitychange', () => settle(result), { once: true }); return; }
       const failure = result && 'failure' in result ? result.failure : null;
       reading.remember({ timeline: { ...now, loading: null, ...(failure ? { failed: { revision: target, failure } } : result ? { data: result as TimelineData, failed: null } : {}) } });
       vc.invalidate();
