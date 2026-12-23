@@ -1416,7 +1416,10 @@ turn the refusal into a version-check failure or a coverage gap.
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
-  page from the start. A document continuation is `p` plus an offset.
+  page from the start. A document continuation is `p` plus an offset, `~` and a
+  mark of the text it is a page of. When the file has changed since, the page is
+  not read (`file-unreadable`), so no text is put together from two versions; the
+  interface then reads the document once more from its start.
 
 ### Confinement
 
@@ -1852,6 +1855,9 @@ format in `service/project-plans-formats.ts`.
 An `id` is `{tool, path}`. The path is below the project folder and must have the
 form of that tool's plans, so a request can name no other file. A document is
 asked for by an id from the plan's own listing, which is made again for each page.
+Its `cursor` carries a mark of the text. When the file has changed since the page
+before, the reply has no page and the reason `file-unreadable`, and the interface
+reads the document once more from its start.
 
 | Tool | Plans | Items | Beside them |
 | --- | --- | --- | --- |
@@ -1879,11 +1885,15 @@ asked for by an id from the plan's own listing, which is made again for each pag
   process is started, nothing is written or kept, and no absolute path is in a
   reply. A path a tool wrote down counts only when it lies in this folder.
 - **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
-  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead;
+  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead,
+  and so does a file there that cannot be read;
   1,000 items of a plan and 60 plan files of a GSD phase, whose counts are still of all; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
   then steps, then items. Whatever was left out makes `complete` false or stands in
   `gaps`.
+- **Hostile text.** The files are parsed on the service's own thread, which no
+  deadline can interrupt. The work on a file therefore grows with its length alone,
+  whatever it holds, here and in the OpenSpec and Beads readers.
 - Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
   `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 

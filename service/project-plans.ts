@@ -3,7 +3,7 @@
 // reader of service/openspec-root.ts, follows no link, starts no process, writes nothing and keeps nothing between requests.
 // What the text means is decided in service/project-plans-formats.ts. The rules in words are in docs/contracts.md, "Project plan reading".
 import { createHash } from 'node:crypto';
-import { TEXT_CAPS, cleanLabel, isRelativePath, jsonBytes, takeWithinBudget, type FolderEntry } from '../shared/openspec.ts';
+import { TEXT_CAPS, cleanLabel, isRelativePath, jsonBytes, takeWithinBudget, trimTail, type FolderEntry } from '../shared/openspec.ts';
 import {
   PLAN_PLACES, PROJECT_PLAN_CURSOR, PROJECT_PLAN_GAPS, PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T, planPlaceOf, projectPlanKey,
   type PlanPlace, type ProjectPlanDocumentReply, type ProjectPlanDocumentRequest, type ProjectPlanGap, type ProjectPlanGapReason, type ProjectPlanId,
@@ -98,8 +98,8 @@ class Reading {
   }
   /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere. */
   below(text: string): string | null {
-    const P = pathOf(this.d.flavor), full = P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)).replace(/[\\/]+$/, '');
-    for (const root of [this.base, P.normalize(this.asked).replace(/[\\/]+$/, '')]) {
+    const P = pathOf(this.d.flavor), full = trimTail(P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)), '\\/');
+    for (const root of [this.base, trimTail(P.normalize(this.asked), '\\/')]) {
       if (full.length > root.length + 1 && samePath(this.d.flavor, full.slice(0, root.length), root) && full[root.length] === P.sep) {
         const relative = full.slice(root.length + 1).split(P.sep).join('/');
         return isRelativePath(relative) ? relative : null;
@@ -108,8 +108,8 @@ class Reading {
     return null;
   }
   isBase(text: string): boolean {
-    const P = pathOf(this.d.flavor), full = P.normalize(text).replace(/[\\/]+$/, '');
-    return samePath(this.d.flavor, full, this.base) || samePath(this.d.flavor, full, P.normalize(this.asked).replace(/[\\/]+$/, ''));
+    const P = pathOf(this.d.flavor), full = trimTail(P.normalize(text), '\\/');
+    return samePath(this.d.flavor, full, this.base) || samePath(this.d.flavor, full, trimTail(P.normalize(this.asked), '\\/'));
   }
 }
 
@@ -155,7 +155,8 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   const { path } = id;
   if (place.kind === 'file') {
     const before = r.gaps.length, text = await r.text(path);
-    if (text === null) return r.gaps.length > before ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    // In a folder other tools use too, a file that cannot be read may be anyone's: the list has the gap, not a plan.
+    if (text === null) return r.gaps.length > before && (full || place.folder !== 'docs/plans') ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
     if (place.tool === 'superpowers') {
       if (place.folder === 'docs/plans' && !namesSuperpowers(text)) return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
@@ -279,7 +280,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
           if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
             const files = place.kind === 'file' || Date.now() > rankUntil ? null : await r.modifiedFolder(tool, id.path);
             candidates.push({ id, place, at: files ?? await r.modified(id.path), files });
-          } else if (entry.kind === 'link') r.gap('file-linked', id.path);
+          } else if (entry.kind === 'link' && (place.kind === 'folder' || isMarkdown(entry))) r.gap('file-linked', id.path);
         }
       }
       candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
@@ -326,12 +327,15 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
       if (!wanted) return { page: null, reason: null };
       const before = r.gaps.length, text = await r.text(wanted.path);
       if (text === null) return { page: null, reason: r.gaps.slice(before)[0]?.reason ?? r.gaps.find(gap => gap.file === wanted.path || gap.file === null)?.reason ?? null };
+      // The file may have changed since the page before: then the offset stands for another place in another text.
+      const mark = createHash('sha256').update(text).digest('hex').slice(0, 8), after = cursor === null ? null : PROJECT_PLAN_CURSOR.exec(cursor);
+      if (cursor !== null && after?.[2] !== mark) return { page: null, reason: 'file-unreadable' };
       const splits = (at: number): boolean => at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]!) && /[\ud800-\udbff]/.test(text[at - 1]!);
-      let from = Math.min(cursor === null ? 0 : Number(PROJECT_PLAN_CURSOR.exec(cursor)?.[1] ?? 0), text.length);
+      let from = Math.min(Number(after?.[1] ?? 0), text.length);
       if (splits(from)) from--;
       let to = Math.min(text.length, from + TEXT_CAPS.documentPage);
       if (splits(to)) to--;
-      return { page: { document, path: wanted.path, text: text.slice(from, to), next: to < text.length ? `p${to}` : null }, reason: null };
+      return { page: { document, path: wanted.path, text: text.slice(from, to), next: to < text.length ? `p${to}~${mark}` : null }, reason: null };
     }),
   };
 }

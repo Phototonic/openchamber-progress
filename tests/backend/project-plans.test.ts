@@ -15,6 +15,7 @@ import {
   type ProjectPlanId, type ProjectPlanReading, type ProjectPlanTool,
 } from '../../shared/project-plans.ts';
 import { Store } from '../../shared/store.ts';
+import { readProjectPlanDocument, type ServiceHost } from '../../ui/shared/source.ts';
 import { snapshot, watchedDialect } from './beads-fixture.ts';
 
 // The plan files of five tools, read from synthetic folders. No tool is installed or started.
@@ -117,6 +118,54 @@ test('a long document comes in pages that never split a character', { skip: skip
   let whole = '', cursor: string | null = null, pages = 0;
   do { const { page } = await document(dir, id, wanted, cursor); assert.equal(Buffer.from(page!.text).toString(), page!.text); whole += page!.text; cursor = page!.next; pages++; } while (cursor !== null);
   assert.deepEqual([whole === text, pages > 1], [true, true]);
+});
+
+test('the pages of a document are of one text: a file that changes in between is read again from its start', { skip: skipWindows }, async () => {
+  const at = '.omo/plans/long.md', id: ProjectPlanId = { tool: 'omo', path: at }, lines = Array.from({ length: 3000 }, (_, n) => `- [ ] ${n + 1}. step ${n + 1}`).join('\n'), changed = `# New\n\nA line above.\n${lines}`, dir = folder({ [at]: lines });
+  const wanted = (await read(dir, id))!.documents[0]!.id, first = (await document(dir, id, wanted)).page!;
+  writeFileSync(path.join(dir, at), changed);
+  assert.deepEqual(await document(dir, id, wanted, first.next), { page: null, reason: 'file-unreadable' }, 'an offset into the text as it was is no place in this one');
+  // The interface puts the pages together. `edits` are the texts written before its second, third, … request.
+  const joined = async (edits: string[]) => {
+    writeFileSync(path.join(dir, at), lines);
+    let sent = 0;
+    const host = { isReadCurrent: () => true, serviceRequest: async (request: { body?: string }) => {
+      if (sent++ && edits.length) writeFileSync(path.join(dir, at), edits.shift()!);
+      const result = await plans.document(parseProjectPlanDocumentRequest(JSON.parse(request.body!))!);
+      assert.ok(result.ok);
+      return { status: 200, body: JSON.stringify(result.reply) };
+    } } as unknown as ServiceHost;
+    const got = await readProjectPlanDocument(host, { projectPlans: 1 }, { directory: dir, id, document: wanted });
+    assert.ok(got.ok);
+    return got.reply;
+  };
+  assert.deepEqual(await joined([]), { path: at, text: lines, complete: true, reason: null });
+  assert.deepEqual(await joined([changed]), { path: at, text: changed, complete: true, reason: null });
+  // One that keeps changing is not chased: the beginning that was read last, marked as not whole.
+  const endless = await joined(Array.from({ length: 9 }, (_, n) => `${n}\n${lines}`));
+  assert.deepEqual([endless.complete, endless.reason, `2\n${lines}`.startsWith(endless.text!) || `1\n${lines}`.startsWith(endless.text!)], [false, 'file-unreadable', true]);
+});
+
+test('a path that a tool wrote down is judged quickly, whatever it is', { skip: skipWindows }, async () => {
+  const slashes = `a${'\\'.repeat(120_000)}b`, dir = folder({
+    '.specify/feature.json': JSON.stringify({ feature_directory: slashes }), 'specs/001-a/tasks.md': '- [ ] T001 a',
+    'docs/superpowers/plans/a.md': `**Spec:** ${slashes}.md\n### Task 1: a\n- [ ] b\n`, '.omo/plans/a.md': '- [ ] a', '.omo/boulder.json': JSON.stringify({ active_plan: '.omo/plans/a.md', worktree_path: slashes }),
+    '.planning/phases/01-a/01-01-PLAN.md': `---\nphase: a${' '.repeat(250_000)}b\n---\n`,
+  }), started = performance.now(), reply = await list(dir);
+  assert.deepEqual([reply.plans.length, reply.gaps], [4, []]);
+  assert.ok(performance.now() - started < 3000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('in the folder other tools use too, a file that cannot be read is a gap and not a plan', { skip: skipWindows }, async () => {
+  const outside = folder({ 'note.md': SUPERPOWERS }), dir = folder({ 'docs/plans/roadmap.md': 'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes + 1), 'docs/plans/binary.md': 'a\0b', 'docs/plans/plain.md': '# Mine' });
+  linkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/note.md'));
+  symlinkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/linked.md'));
+  symlinkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/logo.png'));
+  const reply = await list(dir);
+  assert.deepEqual([reply.tools, reply.plans, reply.hidden], [[], [], 0]);
+  assert.deepEqual(reply.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted(), ['file-linked docs/plans/linked.md', 'file-not-text docs/plans/binary.md', 'file-oversized docs/plans/roadmap.md', 'file-unreadable docs/plans/note.md']);
+  // A plan that is open and can no longer be read is not said to be gone.
+  assert.equal((await read(dir, { tool: 'superpowers', path: 'docs/plans/roadmap.md' }))!.complete, false);
 });
 
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
