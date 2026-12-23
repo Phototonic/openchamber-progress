@@ -203,6 +203,7 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **WHEN** a complete read no longer holds an item whose open field has text
 - **THEN** its row stays in place, uncounted, says that it no longer waits, which is announced once, and offers the text to copy until the reader closes it
 - **AND** focus on its field or button stays there
+- **AND** when the answer stands in the map's details and the task itself leaves the plan, a notice offers the text to copy before the box goes
 
 #### Scenario: After acting
 - **WHEN** the reader has opened the session, or added or copied an answer, and no new report has arrived
