@@ -67,6 +67,8 @@ const TITLE = '.ap-tp-head .ap-plan-title';
 const cardOf = (tool: PlanningTool, key: string) => `[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(tool, key))}"]`;
 /** So many of the first unfinished plans are read for the small maps on their cards. */
 export const CARD_DRAWINGS = 6;
+/** The room kept between the open plan's card and the edge of its column, in CSS px. */
+const CARD_EDGE = 12;
 
 export class ToolPlans {
   private readonly hooks: ToolPlansHooks;
@@ -104,6 +106,8 @@ export class ToolPlans {
   private focus: string[] | null = null;
   /** A plan took the whole board's place: its head is brought into view after the next paint, wherever the cards were scrolled to. */
   private showHead = false;
+  /** The open plan whose card was brought into view in the column of cards, how far that scrolled it, and whether it is done with. */
+  private marked: { plan: string; top: number; settled: boolean } | null = null;
   /** The reader pressed Refresh beside the list, and what came of it was not said yet. */
   private asked = false;
   private batching = 0;
@@ -473,10 +477,33 @@ export class ToolPlans {
     for (const { tool, row } of this.painted.cards.slice(0, CARD_DRAWINGS)) if (row.draws && row.drawing === undefined && this.readerOf(tool)?.readCard(tool, row.key)) return;
   }
 
+  /**
+   * Beside an open plan its card is in view: once when the plan opens or the column comes back, and again only while the list is
+   * still being read and the reader has not scrolled it. Nothing but the column scrolls, and focus stays.
+   */
+  private revealCard(root: HTMLElement): void {
+    const { opened } = this, column = this.open && opened ? root.querySelector<HTMLElement>('.ap-tool-plans-column') : null;
+    if (!column || !opened) { this.marked = null; return; }
+    const plan = rowKey(opened.tool, opened.key);
+    if (this.marked?.plan !== plan) this.marked = { plan, top: column.scrollTop, settled: false };
+    const { marked } = this;
+    if (marked.settled) return;
+    if (Math.abs(column.scrollTop - marked.top) > 1) { marked.settled = true; return; }
+    const card = column.querySelector<HTMLElement>(cardOf(opened.tool, opened.key));
+    if (card) {
+      const at = card.getBoundingClientRect(), box = column.getBoundingClientRect(), top = Math.max(box.top, 0) + CARD_EDGE, bottom = Math.min(box.bottom, innerHeight) - CARD_EDGE;
+      const by = at.top < top || at.height > bottom - top ? at.top - top : Math.max(0, at.bottom - bottom);
+      if (by) column.scrollTop += by;
+    }
+    marked.top = column.scrollTop;
+    marked.settled = this.painted.whole;
+  }
+
   /** The frame attached its paint: a move of the reader's puts focus where it led. */
   afterPaint(root: HTMLElement): void {
     const wanted = this.focus, { showHead } = this;
     this.focus = null; this.showHead = false;
+    this.revealCard(root);
     if (!this.open) return;
     this.drawCards();
     for (const reader of this.readers) if (reader.afterPaint(root)) return;
