@@ -178,6 +178,7 @@ An opened item SHALL offer one answer field and one button that names what it do
 #### Scenario: Reader stays on the board
 - **WHEN** the board holds another unsent answer and the reader chooses to stay when the host asks
 - **THEN** both texts stay, the pressed one is offered to add again, and one notice says that it is not in the chat
+- **AND** the board and the side panel say the same of it, also when the host reports a failure of the hand-over or the other text is cleared meanwhile
 
 #### Scenario: Another folder
 - **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session

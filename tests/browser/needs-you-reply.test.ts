@@ -222,13 +222,19 @@ test('board: an item that did not reach the rail is copied instead; an unknown f
   });
 });
 
-for (const replaced of [false, true]) test(`board: when the person stays because of another unsent answer, the pressed one was not added, and nothing else is claimed${replaced ? ', also when the rail was quicker than the host' : ''}`, async t => {
-  const f = fixture(t, 'page', replaced ? { openSurface: () => { throw failure('HOST_UNAVAILABLE'); } } : {});
+for (const code of [null, 'HOST_UNAVAILABLE', 'HOST_TIMEOUT', undefined]) test(`board: when the person stays because of another unsent answer, the pressed one was not added, and nothing else is claimed${code === null ? '' : `, also when the host fails with ${code}`}`, async t => {
+  const f = fixture(t, 'page', code === null ? {} : { openSurface: () => { throw failure(code); } });
   f.replies.type(row('other'), 'JSON'); f.replies.type(row(), 'CSV');
   const { done } = f.start(); await f.pass(6100); await done;
   assert.deepEqual([f.view().state, f.view().text, f.view().button, f.view().line], ['typing', 'CSV', en.add, en.notAdded]);
   assert.deepEqual(f.of('toast'), [], 'the rail has said so');
   f.replies.type(row('other'), ''); assert.deepEqual(f.of('dirty').at(-1)[1], { dirty: true, reason: 'Unsent answer: “Choose task”' }, 'it counts for the leave guard again');
+});
+
+test('board: the other answer was cleared just after the person stayed, and the pressed one was still not added', async t => {
+  const f = fixture(t, 'page'); f.replies.type(row('other'), 'JSON'); f.replies.type(row(), 'CSV');
+  const { done } = f.start(); await f.pass(3000); f.replies.type(row('other'), ''); await f.pass(3100); await done;
+  assert.deepEqual([f.view().state, f.view().line], ['typing', en.notAdded]); assert.deepEqual(f.of('toast'), []);
 });
 
 test('another folder: the chat opens only after the copy worked', async t => {

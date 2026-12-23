@@ -231,6 +231,8 @@ export class Replies {
     if (v.route === 'chat') {
       if (this.deps.surface === 'panel') { await this.toChat(attempt, session, message); return; }
       const at = Date.now(), data = { reply: 1, at, session, row: row.rowKey, revision: revisionOf(row), draft: a!.draft, head, answer };
+      // Another answer went nowhere yet, so the host asks before it leaves this page for the chat. Read before the person can clear it.
+      const asked = this.reported;
       let delivered = JSON.stringify(data).length <= ITEM_DATA_MAX;
       if (delivered) try {
         await this.deps.host.openSurface(PANEL_SURFACE_ID, { item: { providerId: PANEL_ID, id: `reply-${at}`, title: 'Answer', url: SETUP_GUIDE_URL, data } });
@@ -240,13 +242,14 @@ export class Replies {
         // The rail begins by opening its own panel, and the host then gives up an item whose receipt is still on its way ("A newer
         // item replaced this one"), although the rail has it. The code is the same when no panel took the item: either way the page
         // first looks whether the chat opens.
-        if (delivered && code !== 'HOST_UNAVAILABLE') { this.finish(attempt, 'unsure', message); return; }
+        if (delivered && code !== 'HOST_UNAVAILABLE' && !asked) { this.finish(attempt, 'unsure', message); return; }
       }
       if (delivered) {
         // The rail opens the chat now, which ends this page.
         await new Promise(resolve => setTimeout(resolve, CLOSE_MS));
-        // Still here because of another unsent answer: the person chose to stay, so no chat opened, and the rail has said so.
-        if (this.reported) this.finish(attempt, 'notAdded', null); else this.finish(attempt, 'unsure', message);
+        // Still here because of another unsent answer: the person chose to stay, so no chat opened, and the rail has said so. Whatever
+        // the host said of the hand-over, a second and vaguer statement here would only contradict that one.
+        if (asked || this.reported) this.finish(attempt, 'notAdded', null); else this.finish(attempt, 'unsure', message);
         return;
       }
       if (a) a.undelivered = true;
