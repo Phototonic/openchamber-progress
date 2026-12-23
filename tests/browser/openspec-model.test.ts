@@ -374,10 +374,10 @@ test('document choices are ordered by kind, with spec deltas by capability and c
     d('4', 'tasks.md', 'tasks', null, null), d('3', 'specs/zeta/spec.md', 'spec', 'zeta', null), d('2', 'design.md', 'design', null, null, 'not-written'),
     d('5', 'specs/alpha‮/spec.md', 'spec', 'alpha‮', null, 'not-read', 'file-oversized'), d('1', 'proposal.md', 'proposal', null, null), d('6', 'notes.md', 'artifact', null, 'research-notes'),
   ]);
-  assert.deepEqual(choices.map(c => c.id), ['1', '2', '5', '3', '4', '6']);
-  assert.deepEqual(choices.map(c => c.selectable), [true, false, false, true, true, true]);
-  assert.equal(choices[2]!.name.text, 'alpha');
-  assert.equal(choices[2]!.reason, 'file-oversized');
+  assert.deepEqual(choices.map(c => c.id), ['1', '5', '3', '2', '4', '6']);
+  assert.deepEqual(choices.map(c => c.selectable), [true, false, true, false, true, true]);
+  assert.equal(choices[1]!.name.text, 'alpha');
+  assert.equal(choices[1]!.reason, 'file-oversized');
   assert.equal(choices[5]!.name.text, 'research-notes');
   assert.equal(choices[0]!.name.text, 'proposal.md');
 });

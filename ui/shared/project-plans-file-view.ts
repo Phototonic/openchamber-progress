@@ -201,7 +201,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
       after: line === null ? null : { named: null, counted: line },
       name: sentences([fullName(item), stateText(item, locale), waitsLine(item, plan, locale, Infinity) ?? '', marks ?? '', group ?? ''], locale),
       requires: [...new Set(item.waits)].filter(key => plan.byKey.has(key)).map(idOf), settled: item.state === 'done', skipped: false,
-      ...(bar ? { ticks: bar } : {}), 
+      ...(bar ? { ticks: bar } : {}),
       // An id of its own already says which one it is.
       ...(plan.linked || (item.label !== null && !own) ? {} : { number: i + 1 }),
     };

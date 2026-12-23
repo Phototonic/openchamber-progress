@@ -60,9 +60,9 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page' } =
     'ui/shared/source.ts': () => source,
     'ui/shared/openspec-board-view.ts': { boardView: { ...spy('board'), listFailed: () => 'not read', changesSection: (slot: any) => { slots.stage!.push(slot); slot.drafts(); return { tool: 'openspec' }; },
       changeRow: (change: any) => ({ key: identityId(change.identity), title: change.identity.name, word: null, count: null }), renderChangeHeader: view('header') }, identityId, BOARD_VIEW_CSS: '' },
-    'ui/shared/openspec-map-view.ts': { mapView: { ...spy('map'), renderMap: view('map') }, MAP_VIEW_CSS: '' },
+    'ui/shared/openspec-map-view.ts': { mapView: { ...spy('map'), renderMap: view('map'), drawing: (reply: any) => [{ id: reply.reading.identity.name, dependencies: [], mark: 'open' }] } },
     'ui/shared/openspec-reading-views.ts': { readingViews: { ...spy('reading'), renderList: view('list'), renderDocument: view('document'), renderHistory: view('history') }, READING_VIEWS_CSS: '' },
-    'ui/shared/openspec-drafts.ts': { drafts: { ...spy('drafts'), renderDrafts: (slot: unknown) => { slots.drafts!.push(slot); return null; } }, DRAFTS_CSS: '' },
+    'ui/shared/openspec-drafts.ts': { drafts: { ...spy('drafts'), renderDrafts: (slot: unknown) => { slots.drafts!.push(slot); return null; }, changeDrafts: (slot: any, change: unknown) => { slots.drafts!.push({ ...slot, change }); return null; } }, DRAFTS_CSS: '' },
   }, edits: options.entry === false ? { 'agent-progress-openspec-entry=on': 'agent-progress-openspec-entry=off' } : {} });
 
   const state = {
@@ -93,7 +93,7 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page' } =
   reading.attach({ openPlan: (plan: unknown) => { state.opened.push(plan); return state.openOutcome; } });
   const take = (kind: Pending['kind']) => pending.filter(p => p.kind === kind);
   const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
-  const frame = { placement: surface === 'panel' ? 'rail' : 'board', chooser: null, all: null, listAt: 0 };
+  const frame = { placement: surface === 'panel' ? 'rail' : 'board', all: null };
   /** What the shell does on a paint: the list's section, then the open change, if there is one. */
   const paint = (locale = 'en') => { reading.beforePaint(); reading.sections(locale); return reading.opened ? reading.renderPlan(locale, frame) : null; };
   const choose = (identity: ReturnType<typeof wt>) => reading.openRow('openspec', identityId(identity)) as boolean;
@@ -744,8 +744,8 @@ test('every slot gets the same callbacks and nothing else that reads or writes',
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
   same(keys(f.slots.header!.at(-1)), ['actions', 'calls', 'change', 'frame', 'fromPlan', 'locale', 'placement', 'scope', 'stage']);
-  same(keys(f.slots.stage!.at(-1)), ['drafts', 'locale', 'stage']);
-  same(keys(f.slots.drafts!.at(-1)), ['calls', 'change', 'locale', 'placement', 'scope', 'where']);
+  same(keys(f.slots.stage!.at(-1)), ['drafts', 'drawings', 'locale', 'stage']);
+  same(keys(f.slots.drafts!.at(-1)), ['calls', 'change', 'locale', 'placement', 'scope']);
 });
 
 test('a draft is appended once, never sent, and a refusal or an unknown answer is reported as such', async () => {
@@ -1195,7 +1195,45 @@ test('a change reading carries a key that names its folder, its repository and i
   b.choose(wt('add-export'));
   b.paint();
   assert.notEqual(b.slots.header!.at(-1).change.scopeKey, first, 'the same change name in another worktree is another reading');
-  same(Object.keys(a.slots.header!.at(-1).change).sort(), ['change', 'documents', 'evidence', 'identity', 'scopeKey', 'setUnfinished', 'setView', 'unfinished', 'view']);
+  same(Object.keys(a.slots.header!.at(-1).change).sort(), ['change', 'documents', 'evidence', 'groups', 'identity', 'scopeKey', 'select', 'selected', 'setUnfinished', 'setView', 'unfinished', 'view']);
+});
+
+test('a card\'s small map is one read of the change alone, kept with the list; the reader\'s own reads wait for it instead of being refused as busy', async () => {
+  const f = shellFixture();
+  f.reading.show(DIR);
+  assert.equal(f.reading.readCard('openspec', identityId(wt('add-export'))), false, 'nothing is read before the list is');
+  f.take('changes')[0]!.resolve(ok(listReply(['add-export', 'trim-notes'])));
+  await f.settle();
+  const key = identityId(wt('add-export')), drawn = () => { f.paint(); return [...f.slots.stage!.at(-1).drawings.keys()]; };
+  assert.equal(f.reading.readCard('openspec', key), true);
+  assert.equal(f.reading.cardBusy, true);
+  assert.equal(f.reading.readCard('openspec', identityId(wt('trim-notes'))), false, 'one at a time');
+  assert.equal(f.take('evidence').length, 0, 'agents are not asked about');
+  f.choose(wt('trim-notes')); await f.settle();
+  assert.equal(f.take('change').length, 1, 'the change that was opened waits for it');
+  f.take('change')[0]!.resolve(ok(changeReply('add-export')));
+  await f.settle();
+  same(f.take('change').map(at => (at.request as any).identity.name), ['add-export', 'trim-notes']);
+  same(drawn(), [key]);
+  assert.equal(f.reading.readCard('openspec', key), false, 'never twice for one reading of the list');
+  f.take('change')[1]!.resolve(ok(changeReply('trim-notes')));
+  await f.settle();
+  f.reading.leave();
+  // A failed one is not asked for again either, and says nothing.
+  assert.equal(f.reading.readCard('openspec', identityId(wt('trim-notes'))), true);
+  f.take('change')[2]!.resolve(failed('busy')); await f.settle();
+  assert.equal(f.reading.readCard('openspec', identityId(wt('trim-notes'))), false);
+  same(f.state.announced, []);
+  // The next list drops them, and a reply that was on its way for the last one.
+  f.reading.refreshList();
+  f.take('changes').at(-1)!.resolve(ok(listReply(['add-export'], 'root-2')));
+  await f.settle();
+  same(drawn(), []);
+  assert.equal(f.reading.readCard('openspec', key), true);
+  const late = f.take('change').at(-1)!;
+  same((late.request as any).token, 'root-2');
+  f.reading.close();
+  assert.equal(late.live(), false);
 });
 
 test('view modules may take optional lifecycle hooks: sync before painting, afterPaint, refreshed and retire', async () => {

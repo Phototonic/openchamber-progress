@@ -1,4 +1,4 @@
-// Slot: the changes as rows of Project plans, the header of an open one and its route line. Its words, its stylesheet text and
+// Slot: the changes as cards of Project plans, and the header of an open one with what its ⓘ says of its reading. Its words, its stylesheet text and
 // its renderers are this module's own; it reads only the slots the reader hands it and calls only their callbacks.
 import {
   INCOMPLETE_REASONS, ROUTE_REASONS, isPlainVersion, isVersionCheckFailure,

@@ -47,7 +47,7 @@ test('arrows run from what comes first, once for each pair, and only blocking li
   assert.ok(!arrows.some(([from, to]: any) => from === 'Show when the app is offline' && to === 'Settle two changes to the same note'), 'a related link is not an arrow');
   assert.deepEqual(model.legend.entries.map((entry: any) => entry.arrow), ['conditional', 'children']);
   assert.equal(mapOf(releaseRows(), 'app-30').model.legend, undefined, 'plain arrows need no legend');
-  assert.deepEqual(model.current.map((key: string) => tree.byKey.get(key)!.id).sort(), ['app-12', 'app-13', 'app-17', 'app-25']);
+  assert.deepEqual(model.current.map((key: string) => tree.byKey.get(key)!.id).sort(), ['app-12', 'app-13', 'app-17', 'app-24', 'app-25'], 'the gate a person has to open is where to look as well');
 });
 
 test('the selection goes by exact id, and one that is gone selects nothing', () => {

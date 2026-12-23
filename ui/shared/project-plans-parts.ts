@@ -233,7 +233,7 @@ export const PLAN_PARTS_CSS = `
 .ap-tp-about>p{margin:0}
 .ap-tp-unread{color:var(--oc-warning-text,var(--oc-warning))}
 .ap-tool-plans{display:flex;flex-direction:column;gap:12px;min-width:0}
-.ap-tp-result:has(>.ap-draft-result:only-child:empty),.ap-tp-result:empty{display:none}
+.ap-tp-result:has(>.ap-draft-result:is([data-state="none"],[data-state="pending"]):only-child),.ap-tp-result:empty{display:none}
 .ap-tp-plan .ap-view-row>.ap-surface-view-switch{flex-basis:200px}
 @media(min-width:700px){.ap[data-surface="panel"] .ap-tool-plans .ap-surface-view-switch:not(.ap-reading-switch){flex:0 1 auto;align-self:flex-start;width:auto}.ap[data-surface="panel"] .ap-tool-plans .ap-surface-view-switch:not(.ap-reading-switch) .oc-sdk-btn{padding-inline:16px}}
 .ap-tool-plans .ap-note{overflow-wrap:anywhere}

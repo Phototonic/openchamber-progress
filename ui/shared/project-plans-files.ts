@@ -268,17 +268,17 @@ export class FilePlansReading implements ToolReading {
   }
   listProblem(locale: InterfaceLanguage): string | null { return this.list.failed ? readFailureText(this.list.failed, 'list', locale) : null; }
 
+  /** A failed read is the shell's to say, once: the plans of all these tools are read together. */
   sections(locale: InterfaceLanguage): ToolSection[] {
     const { reply, busy, at, failed } = this.list;
     return PROJECT_PLAN_TOOLS.map((tool): ToolSection => {
       const base = { tool, busy, at: reply ? at : 0, how: null, rows: [], fold: null, notes: [], unread: [], empty: null };
-      const failure = failed ? [note(`tool-plans-failed-${tool}`, readFailureText(failed, 'list', locale))] : [];
-      if (!reply) return { ...base, state: failed ? 'failed' : 'reading', notes: failure };
+      if (!reply) return { ...base, state: failed ? 'failed' : 'reading' };
       const plans = reply.plans.filter(plan => plan.id.tool === tool), gaps = reply.gaps.filter(gap => toolOfFile(gap.file) === tool), files = unreadGaps(gaps);
-      if (!plans.length && !gaps.length && !reply.tools.includes(tool)) return { ...base, state: 'none', notes: failure, empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
+      if (!plans.length && !gaps.length && !reply.tools.includes(tool)) return { ...base, state: 'none', empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
       const over = plans.filter(isFinished), rows = plans.filter(plan => !isFinished(plan)).map(plan => this.row(plan, locale)), hidden = this.hiddenIn(tool);
       return {
-        ...base, state: 'read', how: psay('byFiles', locale), rows, notes: failure,
+        ...base, state: 'read', how: psay('byFiles', locale), rows,
         unread: [...unreadFiles(files, locale), ...(gaps.some(gap => gap.reason === 'bound-reached') || (files.length === 0 && plans.some(plan => !plan.complete)) ? [psay('mayBeIncomplete', locale)] : [])],
         empty: rows.length ? null : over.length ? psay('noOpen', locale) : gaps.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
         facts: hidden ? [psay('hidden', locale, { n: hidden })] : [],

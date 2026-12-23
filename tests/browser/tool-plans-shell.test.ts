@@ -1,5 +1,6 @@
 // The shell of Project plans with its real readers, list and details, on the fake page: which tools are read, what the one list
-// holds, one plan open at a time, one Refresh, the folder, and the way to a plan's OpenSpec change. Every reply comes from the
+// holds and in which order, what its cards draw and what that may read, the plan that opens by itself, one plan open at a time, one
+// Refresh, the folder, and the way to a plan's OpenSpec change. Every reply comes from the
 // synthetic projects and passes the contracts' own parsers. The map is a stand-in: Work Status has none either.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -14,13 +15,13 @@ const DIR = '/fixture/alpha', OTHER = '/fixture/beta', ALL = ['beads', 'gsd', 'o
 type Held = { path: string; body: any; release: (reply?: { status: number; body: string }) => void; live: () => boolean };
 const beads = () => beadsWorld(releaseRows(), { custom: RELEASE_CUSTOM });
 
-function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string, string>; uses?: Record<string, boolean | null>; health?: Record<string, number>; hold?: boolean; stores?: string[] } = {}) {
+function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string, string>; uses?: Record<string, boolean | null>; health?: Record<string, number>; hold?: boolean; stores?: string[]; single?: boolean } = {}) {
   const surface = options.surface ?? 'panel', page = surfacePage();
   const state = {
     account: 'a' as string | null, session: 's1' as string | null, directory: DIR as string | null, folders: [DIR, OTHER], wide: true, hold: options.hold ?? false,
     health: options.health ?? { openspecChanges: 1, beadsIssues: 1, projectPlans: 1 } as Record<string, number>, choices: { ...options.choices } as Record<string, string>, uses: { ...options.uses } as Record<string, boolean | null>,
     changed: 0, announced: [] as string[], asked: [] as { path: string; body: any }[], held: [] as Held[], composed: [] as string[], rechecked: 0, now: 1_000_000,
-    openspec: openspecWorld({ stores: options.stores ?? [] }) as { answer(path: string, body: string): { status: number; body: string } }, beads: beads() as { answer(path: string, body: string): { status: number; body: string } | null }, files: sampleWorld() as { answer(path: string, body: string): { status: number; body: string } },
+    openspec: openspecWorld({ stores: options.stores ?? [], single: options.single ?? false }) as { answer(path: string, body: string): { status: number; body: string } }, beads: beads() as { answer(path: string, body: string): { status: number; body: string } | null }, files: sampleWorld() as { answer(path: string, body: string): { status: number; body: string } },
     listeners: new Set<() => void>(),
   };
   const { exports } = loadUi('ui/shared/project-plans-shell.ts', { page });
@@ -52,13 +53,20 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
     plans.afterPaint(root);
     return parts;
   };
-  const open = async (directory: string | null = DIR) => { plans.show(directory); await settle(); return paint(); };
-  const row = (title: string) => root.hooks('tool-plans-row').find(at => at.querySelector('.ap-trow-title')!.textContent === title);
-  const pick = async (title: string) => { const found = row(title); assert.ok(found, `a row for ${title}`); found.click(); paint(); await settle(); return paint(); };
-  const sections = () => root.hook('tool-plans-list')!.children.find(at => at.className === 'ap-tp-sections')?.children.map(at => at.dataset.testid!.replace('tool-plans-', '')) ?? [];
+  /** Paint as often as something was read: until every card that gets a drawing has one. */
+  const drawn = async () => { for (let asked = -1; asked !== state.asked.length && !state.hold;) { asked = state.asked.length; paint(); await settle(); } return paint(); };
+  const open = async (directory: string | null = DIR) => { plans.show(directory); await settle(); return drawn(); };
+  const refresh = async () => { root.hook('tool-plans-refresh')!.click(); await settle(); return drawn(); };
+  const cards = () => root.hooks('tool-plans-row'), titleOf = (card: FakeElement) => card.querySelector('.ap-tp-card-title')!.textContent;
+  const row = (title: string) => cards().find(at => titleOf(at) === title);
+  const pick = async (title: string) => { const found = row(title); assert.ok(found, `a card for ${title}`); found.click(); paint(); await settle(); return drawn(); };
+  /** The unfinished plans in their order, and the tools whose plans are shown at all. */
+  const titles = () => (root.hook('tool-plans-cards')?.hooks('tool-plans-row') ?? []).map(titleOf), tools = () => [...new Set(cards().map(at => at.dataset.tool))].sort();
   const release = async (path: string) => { for (const held of state.held.splice(0)) if (held.path.startsWith(path)) held.release(); else state.held.push(held); await settle(); };
-  return { page, state, plans, root, paint, open, pick, row, sections, settle, release, paths: () => state.asked.map(at => at.path) };
+  const reads = (from = 0) => state.asked.slice(from).filter(at => LISTS.includes(at.path)).map(at => at.path).sort();
+  return { page, state, plans, root, paint, drawn, open, refresh, pick, row, cards, titles, tools, settle, release, reads, paths: () => state.asked.map(at => at.path) };
 }
+const LISTS: readonly string[] = ['/v1/beads/roots', '/v1/openspec/changes', PROJECT_PLAN_ROUTES.list], SORTED = [...ALL].sort();
 const text = (node: FakeElement | null | undefined) => node?.textContent ?? '';
 
 test('one entry stands for every tool the service can read and the settings offer', () => {
@@ -72,47 +80,56 @@ test('one entry stands for every tool the service can read and the settings offe
   assert.equal(offered({ health: { beadsIssues: 1 }, uses: { beads: false }, choices: { gsd: 'show' } }), false, 'a tool the service cannot read offers nothing');
 });
 
-test('the list has one section for each tool the folder uses, by name, with the same row for every plan', async () => {
+test('every plan is the same card in one grid, in the order of what is open, and with several tools each names its own quietly', async () => {
   const f = fixture();
   await f.open();
-  assert.deepEqual(f.sections(), ALL);
-  assert.deepEqual(f.root.querySelectorAll('h3').map(h => h.textContent), ['Beads · 2', 'GSD · 2', 'Oh My OpenAgent · 1', 'OmO-Slim · 1', 'OpenSpec · 2', 'Spec Kit · 1', 'Superpowers · 1']);
-  const said = Object.fromEntries(f.root.hooks('tool-plans-row').map(row => [row.querySelector('.ap-trow-title')!.textContent, [text(row.querySelector('.ap-tp-word')), text(row.querySelector('.ap-tp-count'))]]));
-  assert.deepEqual(said['Offline mode'], ['2 ready', '1/13']);
-  assert.deepEqual(said['trim-notes'], ['Planning', '0/2']);
-  assert.deepEqual(said['Phase 1: Base'], ['Verification found gaps', '2/2']);
-  assert.deepEqual(said.Billing, ['Paused', '1/4']);
-  assert.deepEqual(said.Sync, ['Progress not tracked', ''], 'no count where the file does not track progress');
-  assert.deepEqual(said['Share an album'], ['Current', '2/6']);
-  assert.ok(f.root.hooks('tool-plans-row').every(row => row.className === 'ap-tp-row' && row.tagName === 'BUTTON'));
+  assert.deepEqual(f.titles(), ['Phase 1: Base', 'Offline mode', 'Phase 2: Accounts', 'Billing', 'add-export', 'Share an album', 'Search', 'Faster search', 'Sync', 'trim-notes']);
+  assert.equal(f.root.querySelector('h3'), null, 'no headings of tools');
+  assert.deepEqual(f.cards().map(card => text(card.querySelector('.ap-tp-card-tool'))).filter(name => !name), []);
+  assert.equal(f.row('Billing')!.getAttribute('aria-label'), 'Billing. 1 of 4 done, Paused. Oh My OpenAgent.');
+  assert.equal(f.row('Share an album')!.getAttribute('aria-label'), 'Share an album. 2 of 6 done, Current. Spec Kit.');
+  const said = Object.fromEntries(f.cards().map(card => [text(card.querySelector('.ap-tp-card-title')), [text(card.querySelector('.ap-tp-count')), text(card.querySelector('.ap-tp-card-line'))]]));
+  assert.deepEqual(said['Offline mode'], ['1/13', '']);
+  assert.deepEqual(said['trim-notes'], ['', 'Still being written'], 'no count of tasks nobody wrote yet');
+  assert.deepEqual(said['Phase 1: Base'], ['2/2', 'Verification found gaps'], 'every task is done, and still it is not finished');
+  assert.deepEqual(said.Billing, ['1/4', 'Paused']);
+  assert.deepEqual(said.Sync, ['', 'Progress not tracked'], 'no count where the file does not track progress');
+  assert.ok(f.cards().every(card => card.tagName === 'BUTTON'));
   assert.equal(f.root.hooks('tool-plans-refresh').length, 1, 'one Refresh');
   assert.equal(f.root.querySelectorAll('time').length, 1, 'one reading time');
-  assert.match(text(f.root.hook('beads-loose')), /^3 issues outside any epic/);
-  // Finished plans are folded; only what is a listing of its own is read when it is opened.
-  assert.equal(text(f.root.hook('tool-plans-fold-toggle-speckit')), 'Finished · 1');
-  assert.equal(text(f.root.hook('tool-plans-fold-toggle-openspec')), 'Archived');
-  const before = f.state.asked.length, fold = f.root.hook('tool-plans-fold-openspec')!;
-  assert.equal(fold.open, false);
-  fold.open = true; fold.fire('toggle'); await f.settle(); f.paint();
-  assert.deepEqual(f.state.asked.slice(before).map(at => [at.path, at.body.archived]), [['/v1/openspec/changes', true]]);
-  assert.equal(text(f.root.hook('tool-plans-fold-toggle-openspec')), 'Archived · 1');
-  assert.equal(f.root.hook('tool-plans-fold-openspec')!.open, true, 'and stays open');
+  assert.match(text(f.root.hook('tool-plans-corner-about')), /3 issues outside any epic/, 'what is not listed on purpose is behind the ⓘ');
 });
 
-test('one tool alone needs no heading, and nothing is asked of a tool that is hidden or not used here', async () => {
+test('finished plans are one fold; only what is a listing of its own is read when it is opened', async () => {
+  const f = fixture();
+  await f.open();
+  assert.equal(f.root.hooks('tool-plans-fold').length, 1);
+  assert.equal(text(f.root.hook('tool-plans-fold-toggle')), 'Finished', 'no count before all of them were read');
+  const before = f.state.asked.length, fold = f.root.hook('tool-plans-fold')!;
+  assert.equal(fold.open, false);
+  fold.open = true; fold.fire('toggle'); await f.settle(); f.paint();
+  assert.deepEqual(f.state.asked.slice(before).map(at => [at.path, at.body.archived ?? at.body.closed]), [['/v1/beads/roots', true], ['/v1/openspec/changes', true]]);
+  assert.equal(f.root.hook('tool-plans-fold')!.open, true, 'and stays open');
+  const over = f.root.hook('tool-plans-fold')!.hooks('tool-plans-row');
+  assert.ok(over.some(card => card.textContent.includes('tidy-settings')) && over.some(card => card.textContent.includes('Albums')));
+  assert.equal(text(f.root.hook('tool-plans-fold-toggle')), `Finished · ${over.length}`);
+  assert.ok(over.every(card => card.dataset.small === '' && !card.querySelector('.ap-tp-thumb')), 'small, and never read for a drawing');
+});
+
+test('one tool alone is not named anywhere, and nothing is asked of a tool that is hidden or not used here', async () => {
   const f = fixture({ choices: { openspec: 'hide' }, uses: { beads: true, gsd: false, omo: false, slim: false, speckit: false, superpowers: false } });
   await f.open();
-  assert.deepEqual(f.sections(), ['beads']);
-  assert.equal(f.root.querySelector('h3'), null);
-  assert.equal(text(f.root.hook('tool-plans-only')), 'Beads', 'the reading line names it');
-  assert.deepEqual(f.paths(), ['/v1/beads/roots']);
-  // Always shown but not used: its section says so.
+  assert.deepEqual(f.tools(), ['beads']);
+  assert.equal(f.root.querySelector('.ap-tp-card-tool'), null);
+  assert.doesNotMatch(f.cards().map(card => card.getAttribute('aria-label')).join(' '), /Beads/);
+  assert.deepEqual(f.reads(), ['/v1/beads/roots']);
+  assert.ok(f.paths().every(path => path.startsWith('/v1/beads/')));
+  // Always shown but not used: the list says so.
   const g = fixture({ choices: { gsd: 'show' }, uses: Object.fromEntries(ALL.map(tool => [tool, false])) });
   g.state.files = filePlansWorld([]);
   await g.open();
   assert.deepEqual(g.paths(), [PROJECT_PLAN_ROUTES.list]);
-  assert.deepEqual(g.sections(), ['gsd']);
-  assert.equal(text(g.root.hook('tool-plans-empty-gsd')), 'No GSD plans in this folder.');
+  assert.equal(text(g.root.hook('tool-plans-empty')), 'No GSD plans in this folder.');
   const none = fixture({ health: { projectPlans: 1 } });
   none.state.files = filePlansWorld([]);
   await none.open();
@@ -122,47 +139,124 @@ test('one tool alone needs no heading, and nothing is asked of a tool that is hi
 test('no tool waits for another: what was read is shown while the rest is read', async () => {
   const f = fixture({ hold: true });
   await f.open();
-  assert.deepEqual(new Set(f.paths()), new Set(['/v1/beads/roots', '/v1/openspec/changes', PROJECT_PLAN_ROUTES.list]), 'all are asked at once');
+  assert.deepEqual(f.reads(), [...LISTS].sort(), 'all are asked at once');
   assert.ok(f.root.hook('state-loading'));
-  await f.release('/v1/beads/'); f.paint();
-  assert.deepEqual(f.sections(), ['beads']);
+  await f.release('/v1/beads/'); f.paint(); await f.settle();
+  assert.deepEqual(f.tools(), ['beads']);
   assert.ok(f.row('Offline mode'), 'its plans can be opened already');
-  assert.equal(text(f.root.querySelector('h3')), 'Beads · 2', 'more may follow, so it is named');
   assert.ok(f.root.hook('state-loading'));
+  assert.equal(f.state.asked.length, 3, 'and no card is read before the list is');
   await f.release('/v1/'); f.paint();
-  assert.equal(f.sections().length, 7);
+  assert.deepEqual(f.tools(), SORTED);
   assert.equal(f.root.hook('state-loading'), null);
 });
 
-test('a tool that failed says so in its own section, and the others stay', async () => {
+test('the first six cards are drawn: read once each, one after another, and never again by a paint', async () => {
+  const f = fixture({ hold: true }), plans = () => f.state.asked.filter(at => !LISTS.includes(at.path) && at.path !== '/v1/openspec/evidence');
+  await f.open();
+  assert.equal(plans().length, 0, 'the list comes first');
+  await f.release('/v1/'); f.paint(); await f.settle();
+  for (let i = 1; i <= 6; i++) {
+    for (let again = 0; again < 3; again++) { f.paint(); await f.settle(); }
+    assert.equal(plans().length, i, 'one at a time');
+    await f.release('/v1/');
+  }
+  for (let again = 0; again < 3; again++) { f.paint(); await f.settle(); }
+  assert.equal(plans().length, 6);
+  assert.equal(f.state.asked.some(at => at.path === '/v1/openspec/evidence'), false, 'a drawing asks nothing about agents');
+  const places = f.root.hook('tool-plans-cards')!.hooks('tool-plans-row').map(card => !!card.querySelector('.ap-tp-thumb'));
+  assert.deepEqual(places, [true, true, true, true, true, true, false, false, false, false], 'only a card that is read keeps a place for its drawing');
+  assert.ok(f.cards().slice(0, 6).every(card => card.querySelector('.ap-tp-thumb')!.getAttribute('aria-hidden') === 'true'));
+  // Opening a plan and coming back reads the plan, and no card again.
+  f.state.hold = false;
+  await f.pick('Billing');
+  const asked = f.state.asked.length;
+  f.plans.showList(); await f.drawn();
+  assert.equal(f.state.asked.length, asked);
+  // A Refresh drops the drawings with the list they belong to.
+  const before = plans().length;
+  await f.refresh();
+  assert.equal(plans().length - before, 6);
+});
+
+test('a card that cannot be read keeps its bar and is not asked for again; a tool that is alone reads no other', async () => {
+  const f = fixture({ health: { projectPlans: 1 } }), world = f.state.files;
+  f.state.files = { answer: (path: string, body: string) => path === PROJECT_PLAN_ROUTES.plan ? { status: 503, body: '{"error":"unavailable"}' } : world.answer(path, body) };
+  await f.open();
+  const asked = f.state.asked.filter(at => at.path === PROJECT_PLAN_ROUTES.plan).length;
+  assert.equal(asked, 6);
+  for (let i = 0; i < 4; i++) { f.paint(); await f.settle(); }
+  assert.equal(f.state.asked.filter(at => at.path === PROJECT_PLAN_ROUTES.plan).length, asked);
+  assert.equal(text(f.row('Billing')!.querySelector('.ap-tp-count')), '1/4');
+  assert.ok(f.row('Billing')!.querySelector('.ap-blocks'));
+  assert.doesNotMatch(text(f.root), /could not be read/, 'a missing drawing is no failure of the list');
+});
+
+test('exactly one unfinished plan opens at once, with the way back; more than one, or a list that may miss one, does not', async () => {
+  const f = fixture({ health: { openspecChanges: 1 }, single: true });
+  await f.open();
+  assert.equal(text(f.root.hook('openspec-change-name')), 'add-export');
+  assert.equal(f.state.asked.filter(at => at.path === '/v1/openspec/change').length, 1, 'read once, not for its card as well');
+  f.root.hook('tool-plans-all')!.click(); await f.drawn();
+  assert.deepEqual(f.titles(), ['add-export']);
+  await f.refresh();
+  assert.equal(f.plans.planOpen, false, 'the reader went back: nothing opens by itself again');
+  // Beside the list of the wide board as well.
+  const board = fixture({ surface: 'page', health: { openspecChanges: 1 }, single: true });
+  await board.open();
+  assert.equal(board.row('add-export')!.getAttribute('aria-current'), 'true');
+  const two = fixture({ health: { openspecChanges: 1 } });
+  await two.open();
+  assert.equal(two.plans.planOpen, false);
+  // Another tool failed, or files were not read: there may be another plan.
+  const failed = fixture({ health: { openspecChanges: 1, beadsIssues: 1 }, uses: { beads: true }, single: true });
+  failed.state.beads = { answer: () => ({ status: 503, body: '{"error":"unavailable"}' }) };
+  await failed.open();
+  assert.equal(failed.plans.planOpen, false);
+  const gaps = fixture({ health: { projectPlans: 1 } });
+  gaps.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { gaps: [{ reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
+  await gaps.open();
+  assert.equal(gaps.plans.planOpen, false);
+});
+
+test('a tool that failed says so, and the plans of the others stay', async () => {
   const f = fixture(), busy = { status: 503, body: '{"error":"unavailable"}' };
   f.state.openspec = { answer: () => busy };
   await f.open();
-  assert.ok(f.root.hook('tool-plans-openspec')!.hook('openspec-failed'));
-  assert.equal(f.sections().length, 7);
-  // The three routes of the plan files fail as one: one line where nothing was read, one in each section that keeps its last reading.
+  assert.match(text(f.root.hook('openspec-failed')), /OpenSpec/, 'by name: there are no sections to stand in');
+  assert.deepEqual(f.tools(), SORTED.filter(tool => tool !== 'openspec'));
   f.state.files = { answer: () => busy };
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
-  assert.equal(f.row('Billing') !== undefined, true, 'the last reading stays');
-  assert.match(text(f.root.hook('tool-plans-failed-omo')), /could not be read/);
+  await f.refresh();
+  assert.ok(f.row('Billing'), 'the last reading stays');
+  assert.equal(f.root.hooks('tool-plans-failed').length, 1, 'one line for the files that were read together');
+  assert.equal(text(f.root.hook('tool-plans-failed')), 'GSD, Oh My OpenAgent, OmO-Slim, Spec Kit, Superpowers: These plans could not be read.');
   assert.match(f.state.announced.at(-1)!, /could not be read/);
   const g = fixture(); g.state.files = { answer: () => busy };
   await g.open();
-  assert.deepEqual(g.sections(), ['beads', 'openspec']);
+  assert.deepEqual(g.tools(), ['beads', 'openspec']);
   assert.equal(g.root.hooks('tool-plans-failed').length, 1, 'which of the five tools are used is not known, so none is named');
 });
 
-test('what was not read is said with its reason, and a list that was cut is not called unread files', async () => {
-  const f = fixture({ uses: { beads: false, openspec: false, gsd: false, slim: false, speckit: false } });
-  f.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { tools: ['superpowers', 'omo'], gaps: [
-    { reason: 'bound-reached', file: 'docs/plans' }, { reason: 'file-linked', file: '.omo/plans/linked.md' }, { reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
+test('what was not read marks the ⓘ, in its name and first in what it holds; without a card it is said in the list', async () => {
+  const options = { uses: { beads: false, openspec: false, gsd: false, slim: false, speckit: false } }, gaps = [
+    { reason: 'bound-reached', file: 'docs/plans' }, { reason: 'file-linked', file: '.omo/plans/linked.md' }, { reason: 'file-unreadable', file: '.omo/plans/locked.md' }] as const;
+  const f = fixture(options);
+  f.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { tools: ['superpowers', 'omo'], gaps: [...gaps] });
   await f.open();
-  assert.equal(f.root.hook('tool-plans-unread-superpowers'), null);
-  assert.equal(text(f.root.hook('tool-plans-incomplete-superpowers')), 'The list may be incomplete.');
-  assert.equal(f.root.hook('tool-plans-empty-superpowers'), null, 'and nobody says that there is none');
-  assert.match(text(f.root.hook('tool-plans-unread-omo')), /^Files not read: 2\./);
-  assert.equal(f.root.hook('tool-plans-incomplete-omo'), null);
+  const about = f.root.hook('tool-plans-corner-about')!, info = f.root.querySelector('.ap-info')!;
   assert.ok(f.row('Billing'));
+  assert.equal(info.dataset.unread, '');
+  assert.match(info.querySelector('button')!.getAttribute('aria-label')!, /^About this list\. ./);
+  assert.match(text(about), /Files not read: 2\./);
+  assert.match(text(about), /The list may be incomplete\./);
+  assert.match(text(about), /linked\.md/);
+  assert.equal(f.root.hook('tool-plans-empty'), null);
+  const g = fixture(options);
+  g.state.files = filePlansWorld([], { tools: ['superpowers'], gaps: [gaps[0]] });
+  await g.open();
+  assert.match(g.root.hooks('tool-plans-empty').map(text).join(' '), /The list may be incomplete\./);
+  assert.equal(g.root.hook('tool-plans-none'), null, 'nobody says that there is none');
+  assert.doesNotMatch(text(g.root.hook('tool-plans-list')), /No Superpowers plans/);
 });
 
 test('Refresh reads every tool once, stays painted, and says once that it is done', async () => {
@@ -170,11 +264,11 @@ test('Refresh reads every tool once, stays painted, and says once that it is don
   await f.open();
   f.state.hold = true;
   const before = f.state.asked.length;
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
-  assert.deepEqual(f.paths().slice(before).sort(), ['/v1/beads/roots', '/v1/openspec/changes', PROJECT_PLAN_ROUTES.list].sort());
+  await f.refresh();
+  assert.deepEqual(f.reads(before), [...LISTS].sort());
   assert.equal(f.state.rechecked, 1, 'and looks again at which tools are used');
   assert.equal(f.root.hook('tool-plans-refresh')!.getAttribute('aria-busy'), 'true');
-  assert.equal(f.sections().length, 7, 'nothing leaves the page meanwhile');
+  assert.deepEqual(f.tools(), SORTED, 'nothing leaves the page meanwhile');
   await f.release('/v1/beads/'); f.paint();
   assert.deepEqual(f.state.announced, [], 'not before the last tool has answered');
   await f.release('/v1/'); f.paint(); f.paint();
@@ -183,21 +277,21 @@ test('Refresh reads every tool once, stays painted, and says once that it is don
   const g = fixture({ health: { projectPlans: 1 } });
   g.state.files = { answer: () => ({ status: 503, body: '{"error":"unavailable"}' }) };
   await g.open(); g.state.hold = true;
-  g.root.hook('tool-plans-refresh')!.click(); await g.settle(); g.paint();
+  await g.refresh();
   assert.equal(g.root.hook('tool-plans-refresh')?.getAttribute('aria-busy'), 'true');
 });
 
-test('one plan is open at a time, whichever tool it belongs to; All project plans leads back to its row', async () => {
+test('one plan is open at a time, whichever tool it belongs to; All project plans leads back to its card', async () => {
   const f = fixture();
   await f.open();
   await f.pick('Offline mode');
   assert.equal(text(f.root.hook('beads-epic-name')), 'Offline mode');
   assert.equal(f.root.hook('tool-plans-list'), null, 'on the rail the plan takes the place of the list');
-  assert.ok(f.root.hook('tool-plans-chooser'));
+  assert.equal(f.root.hook('tool-plans-all')!.getAttribute('aria-label'), 'All project plans');
   const epoch = f.plans.epoch;
   f.root.hook('tool-plans-all')!.click(); f.paint();
   assert.equal(f.root.hook('beads-epic-name'), null);
-  assert.equal(f.page.document.activeElement, f.row('Offline mode'), 'focus is on the row that was opened');
+  assert.equal(f.page.document.activeElement, f.row('Offline mode'), 'focus is on the card that was opened');
   assert.equal(f.plans.epoch, epoch, 'the reading is the same');
   for (const [title, name] of [['add-export', 'openspec-change-name'], ['Billing', 'tool-plan-name'], ['Offline mode', 'beads-epic-name']] as const) {
     await f.pick(title);
@@ -214,10 +308,10 @@ test('on the wide board the list stays beside the plan, and one Refresh reads bo
   await f.pick('Billing');
   assert.equal(f.row('Billing')!.getAttribute('aria-current'), 'true');
   assert.equal(f.root.querySelectorAll('[aria-current="true"]').length, 1);
-  assert.equal(f.root.hook('tool-plans-chooser'), null);
+  assert.equal(f.root.hook('tool-plans-all'), null);
   assert.equal(f.root.querySelectorAll('[data-testid$="-refresh"]').length, 1);
   const before = f.state.asked.length;
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
+  await f.refresh();
   assert.ok(f.paths().slice(before).includes(PROJECT_PLAN_ROUTES.plan), 'the open plan is read again too');
   await f.pick('Offline mode');
   assert.equal(f.root.hook('tool-plan-name'), null, 'the other tool’s plan is left');
@@ -232,15 +326,29 @@ test('on the wide board the list stays beside the plan, and one Refresh reads bo
   assert.equal(f.state.listeners.size, 0, 'nothing listens once it is closed');
 });
 
+test('the folder is a choice only where there is more than one', async () => {
+  const f = fixture({ surface: 'page' });
+  await f.open();
+  assert.ok(f.root.hook('tool-plans-scope'));
+  const one = fixture({ surface: 'page' }); one.state.folders = [DIR];
+  await one.open();
+  assert.equal(one.root.hook('tool-plans-scope'), null);
+  assert.match(text(one.root.hook('tool-plans-corner-about')), /Project folder alpha/, 'which one it is stays behind the ⓘ');
+  const rail = fixture();
+  await rail.open();
+  assert.equal(rail.root.hook('tool-plans-scope'), null, 'the rail shows the folder of its session');
+});
+
 test('another folder drops every tool’s reading; another account or session closes it', async () => {
   const f = fixture();
   await f.open();
   await f.pick('Billing');
   const epoch = f.plans.epoch, before = f.state.asked.length;
-  f.state.directory = OTHER; f.paint(); await f.settle(); f.paint();
+  f.state.directory = OTHER; f.paint(); await f.settle(); await f.drawn();
   assert.ok(f.plans.epoch > epoch);
   assert.equal(f.plans.planOpen, false);
-  assert.ok(f.state.asked.slice(before).every(at => at.body.directory === OTHER) && f.state.asked.length === before + 3);
+  assert.ok(f.state.asked.slice(before).every(at => at.body.directory === OTHER));
+  assert.equal(f.reads(before).length, 3);
   f.state.folders = [DIR]; f.paint();
   assert.equal(text(f.root.hook('tool-plans-unavailable')), 'This folder is no longer listed by OpenChamber.');
   assert.equal(f.root.hook('tool-plans-row'), null);
@@ -275,8 +383,9 @@ test('OpenSpec’s registered repositories are choices of the board, and hold Op
   assert.ok(option, 'offered beside the folders');
   assert.match(option.textContent, /registered OpenSpec repository/);
   option.click(); await f.settle(); f.paint();
-  assert.deepEqual(f.state.asked.slice(before).map(at => at.body.store), ['shared-specs'], 'and nothing else is read');
-  assert.deepEqual(f.sections(), ['openspec']);
+  assert.deepEqual(f.reads(before), ['/v1/openspec/changes'], 'and nothing else is read');
+  assert.ok(f.state.asked.slice(before).every(at => (at.body.store ?? at.body.identity?.origin.storeId) === 'shared-specs'));
+  assert.deepEqual(f.tools(), ['openspec']);
   assert.ok(f.row('add-export'));
   assert.equal(f.root.hook('openspec-failed'), null);
 });
@@ -292,51 +401,82 @@ test('a plan leads to the OpenSpec change it names only when this folder’s lis
   const g = fixture({ choices: { openspec: 'hide' } });
   await g.open(); await g.pick('Share an album');
   assert.equal(g.root.hook('tool-plan-openspec-open'), null, 'said, not linked');
-  assert.match(text(g.root.hook('tool-plan-openspec')), /OpenSpec change: add-export/);
+  assert.match(text(g.root.hook('tool-plan-corner-about')), /OpenSpec change\s*add-export/);
 });
 
-test('a plan of files opens in Map when it names prerequisites, else in List with the reason; its selection survives a Refresh', async () => {
+test('a plan of files opens in Map; one that names no prerequisites is numbered, and says that the numbers are no order to keep', async () => {
   const f = fixture({ surface: 'page' });
   await f.open(); await f.pick('Search');
   const pressed = () => f.root.hook('plan-view')!.querySelectorAll('button').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent);
-  assert.deepEqual(pressed(), ['List']);
-  assert.equal(text(f.root.hook('tool-plan-no-map')), 'This Superpowers plan names no prerequisites, so it has no map.');
+  assert.deepEqual(pressed(), ['Map']);
   await f.pick('Share an album');
   assert.deepEqual(pressed(), ['Map']);
   f.root.hook('plan-view-list')!.querySelector('button')!.click(); f.paint();
   const items = () => f.root.hooks('tool-item'), named = (id: string) => items().find(at => at.dataset.focusKey === id)!;
-  assert.deepEqual(named('T012').querySelectorAll('.ap-tp-line').map(at => at.textContent), ['Waits for T010, T011', 'story US1']);
-  assert.deepEqual(named('T010').querySelectorAll('.ap-tp-line').map(at => at.textContent), ['story US1, parallel'], 'a prerequisite that is done is not waited for, and nothing is called ready');
+  assert.deepEqual(named('T012').querySelectorAll('.ap-tp-line').map(at => at.textContent), ['Waits for T010, T011']);
+  assert.deepEqual(named('T010').querySelectorAll('.ap-tp-line').map(at => at.textContent), [], 'a prerequisite that is done is not waited for, and nothing is called ready');
   assert.doesNotMatch(text(f.root.hook('tool-plan')), /ready|in progress|running/i);
   named('T012').click(); f.paint();
   assert.equal(text(f.root.hook('tool-item-unresolved')), 'Names T099, not clearly found in this plan');
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
-  assert.equal(named('T012').getAttribute('aria-expanded'), 'true');
+  assert.match(text(f.root.hook('tool-item-details')), /US1/, 'its story is in its details');
+  await f.refresh();
+  assert.equal(named('T012').getAttribute('aria-expanded'), 'true', 'the selection survives a Refresh');
   // The task leaves the plan: said, and nothing is selected.
   f.state.files = filePlansWorld(samplePlans().map(plan => plan.title === 'Share an album' ? filePlanOf('speckit', plan.id.path, plan.title, [item('T001', 'Create the sharing module')]) : plan));
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
+  await f.refresh();
   assert.ok(f.root.hook('tool-plan-selection-gone'));
   assert.equal(f.root.hook('tool-item-details'), null);
   // The plan leaves the project: said in its place, and the list no longer has it.
   f.state.files = filePlansWorld(samplePlans().filter(plan => plan.title !== 'Share an album'));
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint(); await f.settle(); f.paint();
+  await f.refresh();
   assert.equal(text(f.root.hook('tool-plan-gone')), 'This plan is no longer in the project.');
   assert.equal(f.row('Share an album'), undefined);
+});
+
+test('a task document is sections with pictures of its boxes; finished ones are folded while others are open; its text is one switch away', async () => {
+  const f = fixture({ surface: 'page' });
+  await f.open(); await f.pick('Search');
+  const view = (name: string) => { f.root.hook(`plan-view-${name}`)!.querySelector('button')!.click(); f.paint(); }, before = f.state.asked.length;
+  view('document'); await f.settle(); f.paint();
+  const sections = () => f.root.hooks('tool-document-section');
+  assert.equal(f.state.asked.length, before, 'the sections are part of the plan as read');
+  assert.equal(sections().length, 3);
+  assert.deepEqual(sections().map(at => at.open), [false, true, true]);
+  assert.equal(text(sections()[0]!.querySelector('.ap-stamp')), 'DONE');
+  assert.equal(sections()[1]!.querySelector('.ap-stamp'), null);
+  const sheet = f.root.hook('tool-document-sheet')!;
+  assert.equal(sheet.querySelectorAll('input').length, 0, 'a box is a picture, never a control');
+  assert.match(text(sheet), /They cannot be changed here\./);
+  assert.match(text(sections()[1]!), /1 of 3 done/, 'and its count is said');
+  // A section the reader folded stays folded through a paint.
+  sections()[1]!.open = false; sections()[1]!.fire('toggle'); f.paint();
+  assert.deepEqual(sections().map(at => at.open), [false, false, true]);
+  f.root.hook('tool-document-mode-text')!.querySelector('button')!.click(); f.paint(); await f.settle(); f.paint();
+  assert.ok(f.root.hook('document-text'));
+  assert.equal(f.paths().filter(path => path === PROJECT_PLAN_ROUTES.document).length, 1);
+  assert.equal(f.root.hook('tool-document-sheet'), null);
+  // Everything ticked: every section stands open under its stamp.
+  const done = samplePlans().find(plan => plan.title === 'Search')!, all = { ...done, counts: { ...done.counts, done: 3 }, verification: 'gaps' as const, items: done.items.map(at => ({ ...at, state: 'done' as const, stepsDone: at.stepsTotal, steps: at.steps.map(step => ({ ...step, done: true })) })) };
+  const g = fixture({ surface: 'page', health: { projectPlans: 1 } }); g.state.files = filePlansWorld([all, ...samplePlans().filter(plan => plan.title === 'Sync')]);
+  await g.open(); await g.pick('Search');
+  g.root.hook('plan-view-document')!.querySelector('button')!.click(); g.paint();
+  assert.deepEqual(g.root.hooks('tool-document-section').map(at => [at.open, text(at.querySelector('.ap-stamp'))]), Array(3).fill([true, 'DONE']));
 });
 
 test('a document reply from before a Refresh is late: choosing the document again reads it again', async () => {
   const f = fixture({ surface: 'page' });
   await f.open(); await f.pick('Share an album');
-  const view = (name: string) => { f.root.hook(`plan-view-${name}`)!.querySelector('button')!.click(); f.paint(); };
+  const view = (name: string) => { (f.root.hook(`plan-view-${name}`) ?? f.root.hook(`tool-document-mode-${name}`))!.querySelector('button')!.click(); f.paint(); };
   const reads = () => f.paths().filter(path => path === PROJECT_PLAN_ROUTES.document).length;
   f.state.hold = true;
   view('document'); await f.settle();
+  view('text'); await f.settle();
   assert.equal(reads(), 1);
   const old = f.state.held.splice(0);
   assert.deepEqual(old.map(at => at.path), [PROJECT_PLAN_ROUTES.document]);
   view('list');
   f.state.hold = false;
-  f.root.hook('tool-plans-refresh')!.click(); await f.settle(); f.paint();
+  await f.refresh();
   assert.equal(old[0]!.live(), false, 'the Refresh retired it');
   old[0]!.release(); await f.settle(); f.paint();
   view('document'); await f.settle(); f.paint();

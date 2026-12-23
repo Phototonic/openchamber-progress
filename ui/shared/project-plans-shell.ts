@@ -13,8 +13,8 @@ import type { RetireReason } from './openspec.ts';
 import { OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, type OpenPlanOutcome, type PlanChange } from './openspec-shell.ts';
 import type { PlanRef } from '../../shared/openspec.ts';
 import { directoryKey } from './path.ts';
-import { TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
-import { psay } from './project-plans-copy.ts';
+import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
+import { colon, listOf, psay } from './project-plans-copy.ts';
 import { FilePlansReading } from './project-plans-files.ts';
 import { orderedCards, PLAN_LIST_CSS, PLAN_RANK, rowKey, toolPlanList, type PlanCard, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
 import { PLAN_PAGES_CSS } from './project-plans-pages.ts';
@@ -360,20 +360,22 @@ export class ToolPlans {
   private sections(locale: InterfaceLanguage): { shown: ToolSection[]; pending: boolean; notes: HTMLElement[]; unread: readonly string[] } {
     const { directory } = this.scope, listed = new Set(this.listed()), open = this.opened?.tool;
     const read = new Map(this.readers.filter(reader => reader.checked).flatMap(reader => reader.sections(locale)).map(section => [section.tool, section]));
-    const shown: ToolSection[] = [], unsure: ToolSection[] = [];
+    const shown: ToolSection[] = [];
     let pending = false;
     for (const tool of TOOLS_BY_NAME) {
       const section = read.get(tool);
       if (!section || (!listed.has(tool) && tool !== open)) continue;
       const always = this.hooks.tools.choice(tool).value === 'show', used = directory !== null && this.hooks.tools.uses(tool, directory) === true;
-      const alone = this.readerOf(tool)!.tools.length === 1;
-      if (section.state === 'none' ? always : section.state === 'read' || always || used || (section.state === 'failed' && alone)) shown.push(section);
+      const files = this.files.tools.includes(tool);
+      if (section.state === 'none' ? always : section.state === 'read' || always || used || (section.state === 'failed' && !files)) shown.push(section);
       else if (section.state === 'reading') pending = true;
-      else if (section.state === 'failed') unsure.push(section);
     }
-    // A failed read of plan files says nothing about which tools this folder uses: one line for all of them.
-    const notes = unsure.length ? [note('tool-plans-failed', this.files.listProblem(locale)!)] : [];
-    const unread = this.store === null && this.files.checked && this.files.tools.some(tool => listed.has(tool)) ? this.files.unread(locale) : [];
+    const asked = this.store === null && this.files.checked && this.files.tools.some(tool => listed.has(tool)), failed = asked ? this.files.listProblem(locale) : null;
+    // The plans of the tools that keep files are read together: one line for all of them. It names those known to be used here,
+    // unless they are all there is; a first read that failed says nothing about which they are.
+    const known = shown.filter(section => this.files.tools.includes(section.tool)), names = known.length < shown.length ? known.map(section => TOOL_NAMES[section.tool]) : [];
+    const notes = failed === null ? [] : [note('tool-plans-failed', names.length ? colon(listOf(names, locale), failed, locale) : failed)];
+    const unread = asked ? this.files.unread(locale) : [];
     return { shown, pending, notes, unread };
   }
 

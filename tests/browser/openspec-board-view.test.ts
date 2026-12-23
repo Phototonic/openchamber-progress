@@ -1,6 +1,6 @@
-// OpenSpec's changes as a section of Project plans, the header of an open change and its route line, rendered on the fake page
-// from synthetic slots: stage order, the stage not known, the closed Archived group, the empty and failed states, cleaned
-// labels, every route reason and the plain-words rule in three languages. The list itself: project-plans-list.test.ts.
+// OpenSpec's changes as cards of Project plans, the header of an open change and what its ⓘ says, rendered on the fake page
+// from synthetic slots: stage order, the stage not known, the closed fold of archived changes, the empty and failed states, cleaned
+// labels, every route reason and the plain-words rule in three languages. The list itself: tool-plans-shell.test.ts.
 // Synthetic names only: add-export, trim-notes, shared-specs, root /workspace/sample.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ type Language = typeof LANGUAGES[number];
 const { page: { el }, internalsOf } = loadUi('ui/shared/project-plans-shell.ts');
 const exports = internalsOf('ui/shared/openspec-board-view.ts');
 const { boardView, boardViewStrings, routeSentence, ROUTE_REASON_WORDS, uncheckedText } = exports;
-const { toolPlanList } = internalsOf('ui/shared/project-plans-list.ts');
+const { orderedCards, toolPlanList } = internalsOf('ui/shared/project-plans-list.ts');
 const S = boardViewStrings as Record<string, Record<Language, string>>;
 
 // --- synthetic slots --------------------------------------------------------------------------------
@@ -70,23 +70,22 @@ const sectionOf = (slot: unknown): any => boardView.changesSection(slot);
 function render(slot: any, o: { open?: string | null; fold?: boolean } = {}): FakeElement {
   const section = sectionOf(slot);
   return toolPlanList({
-    placement: 'rail', scope: { problem: null, label: 'sample', kind: 'worktree', value: null, options: null }, sections: [section], pending: false, busy: section.busy, asked: false, notes: [],
-    open: o.open ? { tool: 'openspec', key: o.open } : null, folds: new Map([['openspec', o.fold ?? false]]),
+    placement: 'rail', scope: { problem: null, label: 'sample', kind: 'worktree', value: null, options: null }, sections: [section], cards: orderedCards([section]), pending: false, busy: section.busy, asked: false, notes: [], unread: [],
+    open: o.open ? { tool: 'openspec', key: o.open } : null, foldOpen: o.fold ?? false, drawn: 6,
   }, { back() {}, refresh() {}, scope() {}, pick() {}, fold() {} }, slot.locale);
 }
 const rows = (board: FakeElement) => board.hooks('tool-plans-row');
-const titles = (board: FakeElement) => rows(board).map(r => r.querySelector('.ap-trow-title')!.textContent);
+const titles = (board: FakeElement) => rows(board).map(r => r.querySelector('.ap-tp-card-title')!.textContent);
+/** What the list's ⓘ says. */
+const aboutList = (board: FakeElement) => board.hook('tool-plans-corner-about')?.textContent ?? '';
 
 function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolean; identity?: any; reply?: any; loading?: boolean; store?: string | null; fromPlan?: boolean } = {}) {
   const c = calls();
   const identity = o.identity ?? wt('trim-notes'), placement = o.placement ?? 'rail';
   const reading = { ...change(identity, 'in-progress'), taskCounts: tracked(5, 12), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };
-  const chooser = placement === 'board' ? null : el('div'), all = placement === 'board' ? null : el('button', '', 'All plans');
-  if (chooser) chooser.dataset.testid = 'tool-plans-chooser';
-  if (all) all.dataset.testid = 'tool-plans-all';
   const slot = {
     locale: o.locale ?? 'en', placement, calls: c.calls, scope: { directory: DIRECTORY, store: o.store ?? null }, stage: changesSlot().slot.stage,
-    frame: { placement, chooser, all, listAt: 0 }, fromPlan: o.fromPlan ?? false, actions: null,
+    frame: { placement, all: placement === 'board' ? null : () => { c.log.push(['all']); } }, fromPlan: o.fromPlan ?? false, actions: null,
     change: {
       identity, change: o.loading ? { state: 'loading' } : ready(o.reply ?? { route: COMMAND, reading, completeness: { complete: true, reasons: [] } }),
       evidence: { state: 'loading' }, view: 'map', setView() {}, documents: {},
@@ -95,6 +94,8 @@ function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolea
   return { slot, log: c.log, header: () => boardView.renderChangeHeader(slot) as FakeElement };
 }
 
+/** What a change's ⓘ says, a line each: its stage and counts, then how it was read. */
+const aboutChange = (head: FakeElement) => { const box = head.hook('openspec-change-corner-about'); return box ? box.querySelectorAll('dd,p').map(at => at.textContent) : []; };
 /** All words a reader can meet: text, accessible names and tooltips. */
 function words(node: FakeElement): string[] {
   const own = [node.ownText, node.getAttribute('aria-label') ?? '', node.title].filter(Boolean);
@@ -109,54 +110,53 @@ test('every string has English, Russian and Chinese', () => {
   assert.equal(S.byFiles!.en, 'Files read directly, standard layout only');
 });
 
-test('changes are rows in stage order, each with its stage as the one word and its tasks as the count', () => {
+test('changes come in stage order, each with its stage as the one word and its tasks as the count', () => {
   const section = sectionOf(changesSlot().slot);
   assert.deepEqual([section.tool, section.state, section.openEnded], ['openspec', 'read', false]);
   assert.deepEqual(plain(section.rows).map((r: any) => [r.title, r.word, r.count ? `${r.count.done}/${r.count.total}` : r.noCount]), [
-    ['add-export', 'Planning', 'no tasks yet'], ['tidy-settings', 'Ready', '0/6'], ['no-list', 'Ready', 'no task list'], ['trim-notes', 'In progress', '5/12'],
+    ['add-export', 'Planning', 'Still being written'], ['tidy-settings', 'Ready', '0/6'], ['no-list', 'Ready', 'no task list'], ['trim-notes', 'In progress', '5/12'],
     ['rename-labels', 'Complete', '8/8'], ['split-reports', 'Stage not known', 'tasks/ui.md not read'],
   ], 'the service order inside a stage, the stage not known last');
   const board = render(changesSlot().slot), named = rows(board).map(r => r.getAttribute('aria-label'));
-  assert.equal(named[3], 'trim-notes. 5 of 12 done, In progress.');
-  assert.equal(named[5], 'split-reports. tasks/ui.md not read, Stage not known.', 'a file that was not read is named inside its change');
-  // Rows are keyed by full identity: the same name can be active, archived and in a registered repository at once.
-  assert.equal(rows(board)[5]!.dataset.focusKey, `openspec:${JSON.stringify([null, 'split-reports', null])}`);
+  assert.deepEqual(titles(board), ['trim-notes', 'tidy-settings', 'no-list', 'split-reports', 'add-export', 'rename-labels'], 'what is under way comes first, what has only to be archived last');
+  assert.equal(named[0], 'trim-notes. 5 of 12 done, In progress.');
+  assert.equal(named[3], 'split-reports. tasks/ui.md not read, Stage not known.', 'a file that was not read is named inside its change');
+  assert.equal(rows(board)[3]!.querySelector('.ap-tp-card-line')!.textContent, 'Stage not known', 'and it is seen that its stage is not known');
+  // Cards are keyed by full identity: the same name can be active, archived and in a registered repository at once.
+  assert.equal(rows(board)[3]!.dataset.focusKey, `openspec:${JSON.stringify([null, 'split-reports', null])}`);
   assert.equal(exports.identityId(repo('trim-notes')), JSON.stringify(['shared-specs', 'trim-notes', null]));
   assert.equal(exports.identityId(wt('old', '2026-01-02-old')), JSON.stringify([null, 'old', '2026-01-02-old']));
   assert.ok(board.hook('openspec-drafts'), 'its own helpers stand below its rows');
   for (const l of LANGUAGES) assert.deepEqual(sectionOf(changesSlot({ locale: l }).slot).rows.map((r: any) => r.word), ['stagePlanning', 'stageReady', 'stageReady', 'stageProgress', 'stageComplete', 'stageUnknown'].map(k => S[k]![l]));
-  const css = exports.BOARD_VIEW_CSS as string;
-  assert.match(css, /\.ap-meta>\.ap-os-count\{white-space:nowrap\}/);
-  assert.match(css, /\.ap-meta>\.ap-os-count-file\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/);
 });
 
-test('an opened Archived group qualifies its count when its own listing is incomplete or a file was not read', () => {
+test('the opened fold qualifies its count when its own listing is incomplete or a file was not read', () => {
   const archivedPage = (reasons: string[], changes: unknown[] = ARCHIVED) => page(changes, { reply: { ...page(changes).reply, completeness: { complete: reasons.length === 0, reasons } } });
   const note = (archived: unknown, locale: Language = 'en') => render(changesSlot({ locale, archived: ready(archived) }).slot, { fold: true }).hook('openspec-archived-note');
   // Linked archive folders were skipped: the active list is complete, the archive is not.
   const skipped = render(changesSlot({ archived: ready(archivedPage(['file-linked'])) }).slot, { fold: true });
-  assert.ok(!skipped.hook('openspec-notes')?.textContent.includes('may be incomplete'), 'the active list is complete');
-  const group = skipped.hook('tool-plans-fold-openspec')!, qualified = group.hook('openspec-archived-note')!;
-  assert.equal(group.hook('tool-plans-fold-toggle-openspec')!.textContent, 'Archived · 1');
-  assert.deepEqual(qualified.children.map(c => c.textContent), ['the list may be incomplete']);
+  assert.doesNotMatch(aboutList(skipped), /may be incomplete/, 'the active list is complete');
+  const group = skipped.hook('tool-plans-fold')!, qualified = group.hook('openspec-archived-note')!;
+  assert.equal(group.hook('tool-plans-fold-toggle')!.textContent, 'Finished · 1');
+  assert.equal(qualified.textContent, 'The list may be incomplete.');
   assert.ok(group.children.indexOf(qualified) < group.children.indexOf(group.querySelector('ul')!), 'before its rows');
   // A file not read in an archived change is counted, and the list stays whole.
   const unread = [change(wt('old-export', '2026-11-30-old-export'), 'archived', { tasks: { tracking: 'tracked', checked: 0, total: null, exact: false }, gaps: [{ reason: 'file-unreadable', file: 'changes/archive/2026-11-30-old-export/tasks.md' }] })];
-  assert.deepEqual(note(archivedPage(['file-unreadable'], unread))!.children.map(c => c.textContent), ['files not read: 1']);
+  assert.equal(note(archivedPage(['file-unreadable'], unread))!.textContent, 'Files not read: 1.');
   // A fact beside the reading is not a gap: an archive read from files, as on the command route, stays unqualified.
   assert.equal(note(archivedPage(['archived-from-files'])), null);
   assert.equal(note(archivedPage([])), null);
-  for (const l of LANGUAGES) assert.equal(note(archivedPage(['path-refused']), l)!.textContent, S.mayBeIncomplete![l]);
+  for (const l of LANGUAGES) assert.equal(note(archivedPage(['path-refused']), l)!.textContent.slice(1, -1), S.mayBeIncomplete![l]!.slice(1));
 });
 
-test('Archived claims no count before it is read; read, it lists its rows after the others', () => {
+test('the fold claims no count before the archive is read; read, it holds its changes after the others', () => {
   const closed = sectionOf(changesSlot().slot).fold;
-  assert.deepEqual([closed.label, closed.read, closed.rows.length, closed.empty], ['Archived', false, 0, null]);
-  assert.equal(render(changesSlot().slot).hook('tool-plans-fold-toggle-openspec')!.textContent, 'Archived');
-  assert.ok(render(changesSlot({ archived: { state: 'loading' } }).slot, { fold: true }).hook('tool-plans-fold-openspec')!.hook('state-loading'));
+  assert.deepEqual([closed.read, closed.rows.length, closed.empty], [false, 0, null]);
+  assert.equal(render(changesSlot().slot).hook('tool-plans-fold-toggle')!.textContent, 'Finished');
+  assert.ok(render(changesSlot({ archived: { state: 'loading' } }).slot, { fold: true }).hook('tool-plans-fold')!.hook('state-loading'));
 
-  const group = render(changesSlot({ archived: ready(page(ARCHIVED)) }).slot, { fold: true }).hook('tool-plans-fold-openspec')!;
-  assert.equal(group.hook('tool-plans-fold-toggle-openspec')!.textContent, 'Archived · 1');
+  const group = render(changesSlot({ archived: ready(page(ARCHIVED)) }).slot, { fold: true }).hook('tool-plans-fold')!;
+  assert.equal(group.hook('tool-plans-fold-toggle')!.textContent, 'Finished · 1');
   assert.deepEqual(titles(group), ['2026-11-30-old-export'], 'an archived change is named by its archive entry');
   assert.equal(rows(group)[0]!.querySelector('.ap-tp-count')!.textContent, '6/8', 'archived with tasks still unchecked');
 
@@ -185,15 +185,15 @@ test('empty and failed states say which, and a failure never says there is nothi
   assert.deepEqual([none.state, none.rows.length, none.fold], ['none', 0, null], 'the folder does not use OpenSpec');
 
   const noChanges = render(changesSlot({ active: ready(page([])) }).slot);
-  assert.equal(noChanges.hook('tool-plans-empty-openspec')!.textContent, S.noChanges!.en);
+  assert.equal(noChanges.hook('tool-plans-empty')!.textContent, S.noChanges!.en);
   assert.ok(noChanges.hook('openspec-drafts'), 'the drafts are how a first change is begun');
   assert.equal(sectionOf(changesSlot({ active: ready(page([])), archived: ready(page(ARCHIVED)) }).slot).empty, 'No active changes.');
 
   for (const active of [{ state: 'failed', reason: 'failed', failure: FAILURE }, ready(page([], { reply: { ...page([]).reply, root: { state: 'openspec-folder-unusable', token: null } } }))]) {
     const failed = render(changesSlot({ active }).slot);
     assert.equal(failed.hook('openspec-failed')!.textContent, 'OpenSpec changes could not be read.');
-    assert.equal(failed.hook('tool-plans-empty-openspec'), null);
-    assert.equal(failed.hook('tool-plans-fold-openspec'), null);
+    assert.equal(failed.hook('tool-plans-empty'), null);
+    assert.equal(failed.hook('tool-plans-fold'), null);
     assert.ok(failed.hook('tool-plans-refresh'), 'Refresh is the retry');
   }
   assert.ok(render(changesSlot({ active: { state: 'loading' } }).slot).hook('state-loading'));
@@ -210,9 +210,9 @@ test('unusual names get a cleaned, shortened label; the full cleaned wording sta
   const hostile = 'Draft\u202e Notes\n(copy)\u0007';
   const long = `improve-${'export-formats-'.repeat(12)}end`;
   const [bad, longRow] = rows(render(changesSlot({ active: ready(page([change(wt(hostile), 'planning', { nameValid: false }), change(wt(long), 'planning')])) }).slot));
-  assert.equal(bad!.querySelector('.ap-trow-title')!.textContent, 'Draft Notes (copy)');
+  assert.equal(bad!.querySelector('.ap-tp-card-title')!.textContent, 'Draft Notes (copy)');
   assert.doesNotMatch(bad!.getAttribute('aria-label')!, /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/u);
-  const title = longRow!.querySelector('.ap-trow-title')!;
+  const title = longRow!.querySelector('.ap-tp-card-title')!;
   assert.ok(title.textContent.length < long.length && title.textContent.endsWith('…'), 'a long label is shortened');
   assert.equal(title.title, long);
   assert.ok(longRow!.getAttribute('aria-label')!.startsWith(`${long}.`));
@@ -278,8 +278,8 @@ test('an archived change read from its files by design says so, with no failure 
   const identity = wt('old-export', '2026-11-30-old-export');
   const reading = { ...change(identity, 'archived'), taskCounts: tracked(6, 8), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };
   const head = headerSlot({ identity, reply: { route: archivedRoute, reading, completeness: { complete: false, reasons: ['archived-from-files'] } } }).header();
-  assert.equal(head.hook('openspec-change-route-text')!.textContent, 'Archived change: its files read directly, standard layout only');
-  assert.doesNotMatch(head.hook('openspec-change-route')!.textContent, /stopped with an error/);
+  assert.ok(aboutChange(head).includes('Archived change: its files read directly, standard layout only'));
+  assert.doesNotMatch(aboutChange(head).join(' '), /stopped with an error/);
 });
 
 test('how the changes were read: the command goes without saying, files read in its place, and why, do not; no approval is asked for', () => {
@@ -287,11 +287,11 @@ test('how the changes were read: the command goes without saying, files read in 
   const active = ready(page([change(wt('split-reports'), 'unknown', { gaps: [{ reason: 'file-unreadable', file: 'changes/split-reports/tasks/ui.md' }] })], { reply: { ...page([]).reply, route: FILES, completeness: { complete: false, reasons: ['budget-reached', 'file-unreadable'] } } }));
   const byFiles = sectionOf(changesSlot({ active }).slot), why = 'Files read directly, standard layout only: openspec was not found';
   assert.equal(byFiles.how, why);
-  const said = render(changesSlot({ active }).slot).hook('tool-plans-openspec')!.textContent;
-  for (const text of [why, 'files not read: 1', 'the list may be incomplete']) assert.ok(said.includes(text), text);
+  const said = aboutList(render(changesSlot({ active }).slot));
+  for (const text of [`OpenSpec: ${why}`, 'Files not read: 1.', 'The list may be incomplete.']) assert.ok(said.includes(text), text);
   const command = sectionOf(changesSlot({ active: ready(page(CHANGES.filter(c => !c.gaps.length))) }).slot);
-  assert.equal(command.how, 'Read by openspec 2.3.0', 'behind the reading line’s ⓘ');
-  assert.equal(command.notes.length, 0);
+  assert.equal(command.how, 'Read by openspec 2.3.0', 'behind the list’s ⓘ');
+  assert.deepEqual(plain([command.notes, command.unread]), [[], []]);
   assert.equal(command.at, NOW);
   for (const l of LANGUAGES) for (const reason of shared.ROUTE_REASONS) {
     const route = { kind: 'file', reason, version: reason === 'version-not-tested' ? '2.4.0' : null, limitedToDefaultSchema: true };
@@ -303,7 +303,7 @@ test('how the changes were read: the command goes without saying, files read in 
 
 test('the open change is marked current, by its full identity', () => {
   const id = exports.identityId, archived = ready(page(ARCHIVED));
-  const current = (open: string | null) => rows(render(changesSlot({ archived }).slot, { open, fold: true })).filter(r => r.getAttribute('aria-current') === 'true').map(r => r.querySelector('.ap-trow-title')!.textContent);
+  const current = (open: string | null) => rows(render(changesSlot({ archived }).slot, { open, fold: true })).filter(r => r.getAttribute('aria-current') === 'true').map(r => r.querySelector('.ap-tp-card-title')!.textContent);
   assert.deepEqual(current(id(wt('trim-notes'))), ['trim-notes']);
   assert.deepEqual(current(id(wt('old-export', '2026-11-30-old-export'))), ['2026-11-30-old-export']);
   assert.deepEqual(current(id(repo('trim-notes'))), [], 'the same name in a registered repository is another change');
@@ -314,8 +314,8 @@ test('continuation: Show more, its reading and its failure', () => {
   const s = changesSlot({ active: ready(page(CHANGES, { next: 'cursor-2' })) });
   const board = render(s.slot);
   assert.equal(sectionOf(s.slot).openEnded, true);
-  const section = board.hook('tool-plans-openspec')!.children;
-  assert.ok(section.indexOf(section.find(c => c.className === 'ap-os-more')!) < section.indexOf(board.hook('tool-plans-fold-openspec')!), 'Show more follows the active rows');
+  const section = board.children;
+  assert.ok(section.indexOf(section.find(c => c.className === 'ap-os-more')!) < section.indexOf(board.hook('tool-plans-fold')!), 'Show more follows the unfinished changes');
   board.hook('openspec-more')!.querySelector('button')!.click();
   assert.deepEqual(s.more, [false]);
   assert.ok(render(changesSlot({ active: ready(page(CHANGES, { next: 'cursor-2', more: 'loading' })) }).slot).hook('state-loading'));
@@ -329,26 +329,25 @@ test('continuation: Show more, its reading and its failure', () => {
   assert.deepEqual(a.more, [true]);
 });
 
-test('header: name, stage chip and both counts; the chooser and All plans only where the list is not beside it', () => {
+test('header: the name, how many tasks are done and the bar; the stage and the documents are behind the ⓘ; the way back only where the list is not beside it', () => {
   const wide = headerSlot({ placement: 'board' }).header();
-  assert.equal(wide.hook('tool-plans-chooser'), null);
   assert.equal(wide.hook('tool-plans-all'), null);
   assert.equal(wide.hook('openspec-change-name')!.tagName, 'H2');
   assert.equal(wide.hook('openspec-change-name')!.textContent, 'trim-notes');
-  assert.equal(wide.hook('openspec-stage-chip')!.textContent, 'In progress');
-  assert.equal(wide.hook('openspec-stage-chip')!.dataset.status, 'in-progress');
-  assert.deepEqual(wide.hook('openspec-change-counts')!.children.map(c => c.textContent), ['4/4 artifacts', '5/12 tasks']);
-  assert.equal(wide.hook('openspec-change-route-text')!.textContent, 'Read by openspec 2.3.0');
+  assert.equal(wide.hook('openspec-change-counts')!.querySelector('.ap-sr')!.textContent, '5 of 12 done');
+  assert.equal(wide.hook('openspec-stage-chip'), null, 'the bar says that it is under way');
+  assert.deepEqual(aboutChange(wide).slice(0, 3), ['In progress', '4/4 artifacts, 5/12 tasks', 'Read by openspec 2.3.0']);
   for (const placement of ['rail', 'board-narrow']) for (const l of LANGUAGES) {
-    const head = headerSlot({ placement, locale: l }).header();
-    assert.ok(head.hook('tool-plans-chooser'));
-    assert.ok(head.hook('openspec-change-route')!.hook('tool-plans-all'), 'the way to the list is on the reading line');
+    const h = headerSlot({ placement, locale: l }), head = h.header();
+    head.hook('tool-plans-all')!.click();
+    assert.deepEqual(plain(h.log), [['all']]);
     assert.equal(head.hook('openspec-change-name')!.tagName, placement === 'rail' ? 'H3' : 'H2');
-    assert.ok(head.hook('openspec-change-name')!.classList.contains('ap-sr'), 'the heading stays for assistive technology');
   }
   const archived = change(wt('old-export', '2026-11-30-old-export'), 'archived', { tasks: tracked(6, 8) });
   const reading = { ...archived, taskCounts: archived.tasks, artifactCounts: archived.artifacts, taskFiles: [] };
-  assert.deepEqual(headerSlot({ identity: archived.identity, reply: { route: COMMAND, reading, completeness: { complete: true, reasons: [] } } }).header().hook('openspec-change-counts')!.children.map(c => c.textContent), ['4/4 artifacts', '6/8 tasks', '2 tasks unchecked']);
+  const head = headerSlot({ identity: archived.identity, reply: { route: COMMAND, reading, completeness: { complete: true, reasons: [] } } }).header();
+  assert.equal(aboutChange(head)[1], '4/4 artifacts, 6/8 tasks, 2 tasks unchecked');
+  assert.equal(head.hook('openspec-stage-chip')!.textContent, 'Archived', 'a bar alone would not say it');
 });
 
 test('header: a change opened from a plan offers the way back in the place the plan offered the way here', () => {
@@ -371,7 +370,7 @@ test('the change header reads the change', () => {
   assert.deepEqual(h.log.at(-1), ['refresh']);
 });
 
-test('a change header Refresh that fails keeps the route line and Refresh, says so in place, and announces it once', () => {
+test('a change header Refresh that fails keeps what was said of the last reading and Refresh, says so in place, and announces it once', () => {
   for (const reason of ['busy', 'failed', 'malformed']) {
     const h = headerSlot({ placement: 'board', identity: wt(`refresh-${reason}`) });
     h.header().hook('openspec-change-refresh')!.click();
@@ -379,11 +378,9 @@ test('a change header Refresh that fails keeps the route line and Refresh, says 
     assert.ok(h.header().hook('openspec-change-refresh'));
     h.slot.change.change = { state: 'failed', reason, failure: FAILURE } as any;
     const head = h.header();
-    const line = head.hook('openspec-change-route')!;
-    assert.ok(line, `${reason}: the route line stays`);
-    assert.equal(line.hook('openspec-change-route-text')!.textContent, 'Read by openspec 2.3.0', 'the last reading is still named');
-    assert.equal(line.hook('openspec-change-route-failed')!.textContent, 'The change could not be read.');
-    const refresh = line.hook('openspec-change-refresh')!;
+    assert.ok(aboutChange(head).includes('Read by openspec 2.3.0'), `${reason}: the last reading is still named`);
+    assert.equal(head.hook('openspec-change-route-failed')!.textContent, 'The change could not be read.');
+    const refresh = head.hook('openspec-change-refresh')!;
     assert.ok(refresh, 'Refresh stays as the retry, under the same hook, so focus stays on it');
     assert.equal(refresh.getAttribute('aria-busy'), null);
     assert.deepEqual(h.log.filter(e => e[0] === 'announce').map(e => e[1]), ['The change could not be read.']);
@@ -395,18 +392,19 @@ test('a change header Refresh that fails keeps the route line and Refresh, says 
   // A change whose first reading failed still offers Refresh, without a reading to name.
   const first = headerSlot({ identity: wt('never-read') });
   first.slot.change.change = { state: 'failed', reason: 'failed', failure: FAILURE } as any;
-  const line = first.header().hook('openspec-change-route')!;
-  assert.equal(line.hook('openspec-change-route-text'), null);
-  assert.deepEqual(line.children.map(c => c.textContent), ['The change could not be read.', 'Refresh', 'All plans']);
+  const never = first.header();
+  assert.doesNotMatch(aboutChange(never).join(' '), /Read by/);
+  assert.equal(never.hook('openspec-change-route-failed')!.textContent, 'The change could not be read.');
+  assert.ok(never.hook('openspec-change-refresh') && never.hook('tool-plans-all'));
 });
 
-test('retiring the reading drops the held route lines and Refresh, so a reading opened later shows and announces nothing old', () => {
+test('retiring the reading drops what was held of the last one and its Refresh, so a reading opened later shows and announces nothing old', () => {
   const h = headerSlot({ identity: wt('retired-change') });
   h.header().hook('openspec-change-refresh')!.click();
   h.slot.change.change = { state: 'failed', reason: 'failed', failure: FAILURE } as any;
-  assert.ok(h.header().hook('openspec-change-route-text'), 'before retiring, the failed Refresh keeps the last reading');
+  assert.match(aboutChange(h.header()).join(' '), /Read by/, 'before retiring, the failed Refresh keeps the last reading');
   boardView.retire();
-  assert.equal(h.header().hook('openspec-change-route-text'), null);
+  assert.doesNotMatch(aboutChange(h.header()).join(' '), /Read by/);
   // A Refresh asked for, then the reading is retired before it settles: not announced by the next.
   const s = headerSlot({ identity: wt('retired-later') });
   s.header().hook('openspec-change-refresh')!.click();
@@ -419,32 +417,36 @@ test('retiring the reading drops the held route lines and Refresh, so a reading 
 test('the notes take the whole listing\'s completeness: a later page cut short makes the list possibly incomplete', () => {
   // The reader gathers the completeness of every page read into the held reply.
   const merged = page([...CHANGES, change(wt('later-page'), 'planning')], { next: null, reply: { ...page(CHANGES).reply, next: null, completeness: { complete: false, reasons: ['request-timed-out'] } } });
-  assert.ok(render(changesSlot({ active: ready(merged) }).slot).textContent.includes('the list may be incomplete'));
+  assert.match(aboutList(render(changesSlot({ active: ready(merged) }).slot)), /The list may be incomplete\./);
 });
 
 test('the stage list may be incomplete when the reader skipped entries, not for one change\'s own unread file', () => {
   const incomplete = (reasons: string[], changes: unknown[] = CHANGES) =>
-    render(changesSlot({ active: ready(page(changes, { reply: { ...page(changes).reply, completeness: { complete: false, reasons } } })) }).slot).textContent.includes('the list may be incomplete');
+    render(changesSlot({ active: ready(page(changes, { reply: { ...page(changes).reply, completeness: { complete: false, reasons } } })) }).slot).textContent.includes('The list may be incomplete.');
   assert.equal(incomplete(['file-linked']), true, 'a linked change folder was left out');
   assert.equal(incomplete(['path-refused']), true, 'a refused entry was left out');
   assert.equal(incomplete(['file-unreadable'], []), true, 'a listing that could not be read, with nothing to explain it');
   assert.equal(incomplete(['bound-reached']), true);
-  assert.equal(incomplete(['file-unreadable']), false, 'split-reports explains it, and the line counts it as a file not read');
-  assert.equal(render(changesSlot().slot).textContent.includes('the list may be incomplete'), false);
+  assert.equal(incomplete(['file-unreadable']), false, 'split-reports explains it, and the ⓘ counts it as a file not read');
+  assert.equal(render(changesSlot().slot).textContent.includes('may be incomplete'), false);
 });
 
-test('header while the change is read again keeps its row facts, and a reading not fully read gives no task number', () => {
+test('header while the change is read again keeps the facts of its card, and a reading not fully read gives no task number', () => {
   const loading = headerSlot({ loading: true }).header();
-  assert.equal(loading.hook('openspec-stage-chip')!.textContent, 'In progress');
-  assert.deepEqual(loading.hook('openspec-change-counts')!.children.map(c => c.textContent), ['4/4 artifacts', '5/12 tasks']);
+  assert.equal(loading.hook('openspec-change-counts')!.querySelector('.ap-sr')!.textContent, '5 of 12 done');
+  assert.deepEqual(aboutChange(loading).slice(0, 2), ['In progress', '4/4 artifacts, 5/12 tasks']);
   assert.ok(loading.hook('state-loading'));
   const identity = wt('split-reports');
   const reading = { ...change(identity, 'unknown'), taskCounts: { tracking: 'tracked', checked: 0, total: null, exact: false }, artifactCounts: arts(3, 4, false), gaps: [{ reason: 'file-unreadable', file: 'changes/split-reports/tasks/ui.md' }], taskFiles: [{ file: 'tasks/ui.md', state: 'not-read', reason: 'file-unreadable' }], schema: { name: null, resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], tasks: [], documents: [] };
   const head = headerSlot({ identity, reply: { route: COMMAND, reading, completeness: { complete: false, reasons: ['file-unreadable'] } } }).header();
   assert.equal(head.hook('openspec-stage-chip')!.textContent, 'Stage not known');
   assert.equal(head.hook('openspec-stage-chip')!.dataset.status, 'waiting-for-you');
-  assert.deepEqual(head.hook('openspec-change-counts')!.children.map(c => c.textContent), ['3+/4 artifacts', 'tasks not known'], 'a possibly low count carries the plus mark');
-  assert.deepEqual(head.hook('openspec-change-route')!.children.map(c => c.textContent).slice(0, 2), ['Read by openspec 2.3.0', 'files not read: 1'], 'its reason is on the route line, the file counted once');
+  assert.equal(head.hook('openspec-change-counts'), null, 'no count, and no bar that would be one');
+  const said = aboutChange(head);
+  assert.ok(said.includes('3+/4 artifacts, tasks not known'), 'a possibly low count carries the plus mark');
+  assert.equal(said[0], 'Files not read: 1.', 'the file is counted once, and said first');
+  assert.ok(said.includes('Read by openspec 2.3.0'));
+  assert.equal(head.querySelector('.ap-info')!.dataset.unread, '', 'and the ⓘ is marked');
 });
 
 test('plain words: no internal term in any visible string or accessible name, in any language or state', () => {
