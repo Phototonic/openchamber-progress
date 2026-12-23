@@ -43,24 +43,24 @@ Small maps SHALL be read for at most the first six cards, one after another, aft
 
 ### Requirement: The list takes an existing place on each surface
 
-On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the place of the plan list and the plan reading, with one action back to plans: the whole width while no plan is open, and at or above the 820 CSS pixel browse breakpoint the plan list's column beside an open one. Above its cards it SHALL show that return, its heading, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side on one last card for starting something new, also while there is no change.
+On the rail Project plans SHALL be a temporary panel under one line with the switch Plan | Project plans and More, without the reported plan's title. On the board it SHALL take the place of the plan list and the plan reading, under the same switch: the whole width while no plan is open, and at or above the 820 CSS pixel browse breakpoint the plan list's column beside an open one. Above its cards it SHALL show that switch, its heading for assistive technology, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side on one last card for starting something new, also while there is no change.
 
 #### Scenario: Rail
-- **WHEN** the reader chooses Project plans in the rail's More
-- **THEN** the list replaces the view below the plan header as a temporary panel with Back, as Sessions does
-- **AND** for a session without a plan the panel is shown in the same way without a plan header above it
+- **WHEN** the reader chooses Project plans in the rail's switch or in its More
+- **THEN** the list replaces the plan header and the view, under one line with the switch, the information control, Refresh and More; Plan in the switch, or an unhandled Escape, brings the plan back
+- **AND** a session without a plan has the same line and panel
 
 #### Scenario: Wide board
-- **WHEN** the reader chooses Project plans in the Plans menu on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the cards take the whole width in as many columns as fit, with Back to plans above their heading, and neither the plan list nor the previous plan reading is shown
+- **WHEN** the reader chooses Project plans in the switch on a board at or above the 820 CSS pixel browse breakpoint
+- **THEN** the cards take the whole width in as many columns as fit, with the switch above them, and neither the plan list nor the previous plan reading is shown
 - **AND** a chosen change opens in the detail column, with the cards in the list column beside it and focus on the chosen card
 
 #### Scenario: Narrow board
 - **WHEN** the reader chooses Project plans on a board below the 820 CSS pixel browse breakpoint
-- **THEN** the list takes the detail column, with Back to plans above its heading, and the plan chooser's row is not shown with it
+- **THEN** the list takes the detail column, with the switch above it, and the plan chooser's row is not shown with it
 
-#### Scenario: Back to plans from the board's list
-- **WHEN** the reader activates Back to plans
+#### Scenario: Back to the plans from the board's list
+- **WHEN** the reader chooses Plan in the switch
 - **THEN** the plan list and the plan reading are shown as they were left
 
 ### Requirement: The list is scoped to one worktree

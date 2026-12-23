@@ -85,12 +85,12 @@ Device records need `features.deviceStorage`. There is no browser-storage, insta
 
 ## Planning tools
 
-**Settings → Planning tools** decides whose plans [Project plans](project-plans.md) shows, and by that whether the menus have its row. `planning-tools.ts` holds the choices and what is known about the folders; `ToolPlansRow` in `progress-shell.ts` gives a menu the row.
+**Settings → Planning tools** decides whose plans [Project plans](project-plans.md) shows, and by that whether the switch and the rail's menu row are there. `planning-tools.ts` holds the choices and what is known about the folders; `ToolPlansRow` in `progress-shell.ts` gives the rail's More the row.
 
 - Each tool the service can read has a row in that menu, by name, with its choice; the row opens **Automatic** (default), **Always show** and **Hide**. Automatic counts when a folder uses the tool: the session's folder on the rail, any listed folder on the board. The service answers that ([contract](../contracts.md#planning-tools-in-use-additive-v2-read-revision-1)).
 - Project plans is offered when at least one tool is. Inside it, a tool set to Automatic is listed only in a folder that uses it.
 - Only tools set to Automatic are asked about, in one look for all, again after 60 seconds at the earliest and only with the frame's own refresh. At most 256 folders are looked at. A service that cannot read plan files is asked about OpenSpec and Beads only, because it refuses the other names.
-- **Doubt shows the row.** An older service or a look that failed hides nothing. Only a choice that is not read yet keeps the row away for that moment.
+- **Doubt shows the entry.** An older service or a look that failed hides nothing. Only a choice that is not read yet keeps the row away for that moment.
 - The row stays while Project plans is open, also after **Hide**. While a menu is open it neither comes nor goes; a late answer waits until the menu is closed.
 - Without device storage the choices are disabled and Automatic counts. A choice is shown as set only once the device has kept it.
 

@@ -859,6 +859,7 @@ function railFixture(options: { board?: boolean; locale?: string } = {}) {
   const panelClosed: string[] = [];
   const paint = (p: any = plan) => {
     const root = page.el('main'), rail = page.el('div');
+    if (!options.board) root.append(rail);
     const opts: any = options.board ? { board: true, renderPanel: () => page.el('div'), closePanel: (k: string) => panelClosed.push(k) }
       : { railActions: rail, renderPanel: (k: string) => k === 'tool-plans' ? vc.toolPlans.render().detail : page.el('div'), closePanel: (k: string) => panelClosed.push(k) };
     shell.reconcile(vc, p, opts);
@@ -894,7 +895,7 @@ test('rail More with one of them open drops the reported plan’s rows and keeps
   assert.equal(f.shell.activePanel, 'tool-plans');
 });
 
-test('the rail entry opens a temporary panel; Back returns to More and closes the reading', () => {
+test('the rail entry opens a temporary panel without a Back of its own; Escape and the switch lead back and close the reading', () => {
   const f = railFixture();
   const { menu } = f.paint();
   menu.onSelect('tool-plans');
@@ -904,7 +905,8 @@ test('the rail entry opens a temporary panel; Back returns to More and closes th
   assert.equal(panel.getAttribute('aria-label'), 'Project plans');
   assert.equal(panel.hook('surface-panel-heading')!.textContent, 'Project plans');
   assert.equal(panel.dataset.toolPlans, '');
-  panel.querySelector('[data-testid="surface-panel-back"] button')!.click();
+  assert.equal(panel.hook('surface-panel-back'), null, 'the switch above it is the way back');
+  panel.fire('keydown', { key: 'Escape' });
   assert.equal(f.shell.activePanel, null);
   same(f.panelClosed, ['tool-plans'], 'the surface is told the panel closed');
   assert.equal(f.paint().opened, false);
@@ -957,13 +959,13 @@ test('a plan that follows a change opens that change, and the panel comes only o
   f.reading.own = f.plan.key;
   assert.equal(segment(f.paint().root, 'openspec').getAttribute('aria-pressed'), 'true', 'its change is what is open');
   f.reading.own = null;
-  assert.deepEqual(['plan', 'openspec'].map(id => segment(f.paint().root, id).getAttribute('aria-pressed')), ['false', 'false'], 'another plan or the list is not its change');
+  assert.deepEqual(['plan', 'tool-plans'].map(id => segment(f.paint().root, id).getAttribute('aria-pressed')), ['false', 'true'], 'another plan or the list is not its change: the switch says Project plans');
   // Another plan in the reader's hands ends the wish.
   f.paint({ ...f.plan, key: 'src/other', id: 'other' });
   assert.equal(sought.still(), false);
 });
 
-test('under Setup, Troubleshooting and Project plans only the plan\'s title, its menu and the switch are left', () => {
+test('under Setup and Troubleshooting only the plan\'s title, its menu and the switch are left, and under Project plans not its title either', () => {
   const f = railFixture(), plan = (root: any) => ['state-word', 'counts', 'plan-progress', 'plan-status-line'].filter(id => root.hook(id));
   same(plan(f.paint().root), ['state-word', 'counts', 'plan-progress', 'plan-status-line']);
   for (const kind of ['setup', 'troubleshooting', 'tool-plans']) {
@@ -971,7 +973,9 @@ test('under Setup, Troubleshooting and Project plans only the plan\'s title, its
     const { root } = f.paint();
     assert.equal(f.shell.activePanel, kind);
     same(plan(root), [], `${kind}: one reading at a time`);
-    assert.equal(root.hook('surface-header')!.querySelector('.ap-meta'), null);
+    assert.equal(!!root.hook('plan-title'), kind !== 'tool-plans', `${kind}: a title only where it is not read as another plan's`);
+    assert.equal(root.hooks('reading-switch').length, 1);
+    assert.equal(root.querySelector('.ap-meta'), null);
     same(['plan', 'tool-plans'].map(id => segment(root, id).getAttribute('aria-pressed')), kind === 'tool-plans' ? ['false', 'true'] : ['false', 'false'], `${kind}: the switch does not call the plan shown`);
     segment(root, 'plan').click();
     assert.equal(f.shell.activePanel, null, `${kind}: Plan leads back`);
@@ -997,7 +1001,9 @@ test('the board offers the switch only for a plan that follows a change, and Hid
   assert.equal(board.reading.sought.length, 1);
   board.reading.sought[0].opened();
   assert.equal(board.shell.activePanel, null, 'the board shows the change in its own columns');
-  for (const f of [board, railFixture()]) {
+  const bare = railFixture();
+  assert.deepEqual(['plan', 'tool-plans'].map(id => segment(bare.paint(null).root, id).getAttribute('aria-pressed')), ['true', 'false'], 'a session without a plan has the way too');
+  for (const f of [board, bare]) {
     // With OpenSpec hidden no plan leads to a change, and with every tool hidden nothing is offered.
     f.reading.follows = null; f.reading.offered = false;
     assert.equal(switchOf(f.paint().root), null);
@@ -1039,13 +1045,14 @@ test('the rail More names the entry in Russian and Chinese through the reading',
 // --- the board's Plans menu ---------------------------------------------------------------------------------
 
 function plansMenuFixture(options: { cleanup?: boolean; insights?: boolean; toolPlans?: unknown; search?: unknown } = {}) {
-  const page = surfacePage(), { menus, stub } = recordMenus();
+  const page = surfacePage(), { menus, stub } = recordMenus(), handoffs: { to?: string }[] = [];
   const vc = viewContext({
+    handoff: (at: { to?: string }) => { handoffs.push(at); }, env: { locale: 'en', now: 0 },
     health: { planCleanup: options.cleanup ? 1 : 0, planInsights: options.insights ? 1 : 0 }, read: {}, ui: { insightsPage: null, search: options.search ?? null, archived: false },
     directory: DIR, toolPlans: options.toolPlans, setUi() {},
   });
   const { internals } = loadSurface('page', { page, state: { selectionChanged() {} }, stubs: { 'ui/shared/primitives.ts': stub } });
-  return { mount: () => internals.plansMenuMount(vc, page.root) as boolean, get menu() { return menus.at(-1); }, get mounted() { return !!page.root.hook('plans-menu'); } };
+  return { handoffs, plansSwitch: () => internals.plansSwitch(vc) as any, mount: () => internals.plansMenuMount(vc, page.root) as boolean, get menu() { return menus.at(-1); }, get mounted() { return !!page.root.hook('plans-menu'); } };
 }
 const reading = (state: { checked?: boolean } = {}) => {
   const calls: string[] = [];
@@ -1053,31 +1060,25 @@ const reading = (state: { checked?: boolean } = {}) => {
     show(directory: string | null) { calls.push(`show:${directory}`); state.checked = true; }, close() { calls.push('close'); state.checked = false; }, calls };
 };
 
-test('Plans menu: the entry is last and a checkbox; the order is Select plans, Tidy, Insights, Project plans', () => {
-  const r = reading();
-  const f = plansMenuFixture({ cleanup: true, insights: true, toolPlans: r });
-  assert.equal(f.mount(), true);
-  same(f.menu!.items.map((i: any) => i.testId), ['plans-select', 'tidy-open', 'board-insights', 'board-tool-plans']);
-  const entry = f.menu!.items.at(-1);
-  assert.equal(entry.label, 'Project plans');
-  assert.equal(entry.checked, false);
-  assert.equal(typeof entry.checked, 'boolean', 'a checked entry is a menuitemcheckbox');
-  f.menu!.onSelect('tool-plans');
+test('the board\'s plan list has the rail\'s switch: the same words, under a hook of its own, and only where the rail has it', () => {
+  const r = reading(), f = plansMenuFixture({ toolPlans: r });
+  const first = f.plansSwitch()!, part = (root: any, id: string) => root.hook(`plans-switch-${id}`)?.querySelector('button');
+  assert.equal(first.getAttribute('role'), 'group');
+  same(['plan', 'tool-plans'].map(id => [part(first, id).textContent, part(first, id).getAttribute('aria-pressed')]), [['Plan', 'true'], ['Project plans', 'false']]);
+  part(first, 'plan').click();
+  same(r.calls, [], 'the shown half does nothing');
+  part(first, 'tool-plans').click();
   same(r.calls, [`show:${DIR}`]);
-  f.mount();
-  assert.equal(f.menu!.items.at(-1).checked, true);
-  f.menu!.onSelect('tool-plans');
+  const open = f.plansSwitch()!;
+  same(['plan', 'tool-plans'].map(id => part(open, id).getAttribute('aria-pressed')), ['false', 'true']);
+  part(open, 'plan').click();
   same(r.calls, [`show:${DIR}`, 'close']);
+  same(f.handoffs.map(at => at.to), ['plans-switch-plan'], 'focus stays on the switch');
+  for (const toolPlans of [undefined, null, { offered: false, checked: false }]) assert.equal(plansMenuFixture({ toolPlans }).plansSwitch(), null);
 });
 
-test('Plans menu: with the entry advertised the menu exists with the entry alone', () => {
-  const f = plansMenuFixture({ toolPlans: reading() });
-  assert.equal(f.mount(), true);
-  same(f.menu!.items.map((i: any) => i.id), ['tool-plans']);
-});
-
-test('Plans menu: without the entry both menus are as before, and an empty Plans menu is still absent', () => {
-  for (const toolPlans of [undefined, null, { offered: false, checked: false, entryText: () => { throw new Error('unused'); } }]) {
+test('Plans menu: Project plans has no row there, and an empty Plans menu is absent', () => {
+  for (const toolPlans of [undefined, null, reading(), null, { offered: false, checked: false, entryText: () => { throw new Error('unused'); } }]) {
     const empty = plansMenuFixture({ toolPlans });
     assert.equal(empty.mount(), false);
     assert.equal(empty.mounted, false);

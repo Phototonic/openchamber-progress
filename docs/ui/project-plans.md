@@ -8,7 +8,7 @@ This page holds what they share and how plans kept in files are shown. What only
 - **Seen before read.** A map, bars and ticked boxes come first. How and when something was read, and what was not, is one step away behind an ⓘ. A failure is always said in the open.
 - **Not progress.** These plans are what files and tools say. They are never counted as reported work, and Work Status never has the entry.
 
-![The wide board in dark theme with Project plans and nothing open: a grid of cards over the whole width, each with a small map of its plan, the title, done of total and a bar with a block for each task; Offline mode has a Needs you chip, small lines name the tool of each card, and the last card is Start something new with Explore an idea and Propose a change (synthetic example)](../images/project-plans-board.png)
+![The wide board in dark theme with Project plans and nothing open: the switch Plan and Project plans above a grid of cards over the whole width, each with a small map of its plan, the title, done of total and a bar with a block for each task; Offline mode has a Needs you chip, small lines name the tool of each card, and the last card is Start something new with Explore an idea and Propose a change (synthetic example)](../images/project-plans-board.png)
 
 ## Modules
 
@@ -27,15 +27,16 @@ Each tool's reader (`openspec-shell.ts`, `beads-shell.ts`, `project-plans-files.
 
 ## Entry and leaving
 
-- **Project plans** is a row in **More** on the rail and the last row of the Plans menu on the board. It shows when the service can read at least one tool that [Planning tools](shared.md#planning-tools) offers.
-- **Rail.** The entry opens a temporary panel. **Back** on the list, and Escape, return focus to **More**. An open plan has a way back to all plans in **Back**'s place; the switch above it leads to the reported plan. Of the plan only its [title, More and the switch](plan-header.md#header-line) stay, so its progress is not read as the other plan's. While a plan is open here, the reported plan's rows in More, its summary dialog and Finish as cancelled are absent. Choosing the entry again returns to the list.
-- **Board.** The list replaces the plan list, its menu and the open plan; **Back to plans** returns both with search, filters and selection untouched. Focus goes to the menu, or to the list's heading if the menu went with its last row. Changing Current/Archived, the filters, the submitted search or the Insights page closes it. Selecting another plan does not.
+- **Plan | Project plans** (`readingSwitch`) is the way in and back on both surfaces: at the top of the board's plan column, and in the rail's [plan header](plan-header.md#header-line). It says which of the two is shown, keeps its place and focus when pressed, and is there when the service can read at least one tool that [Planning tools](shared.md#planning-tools) offers; otherwise nothing hints at it. The rail also has a row in **More**. The board's Plans menu has none, since it would say the same twice.
+- **Rail.** The entry opens a temporary panel. The switch takes the place of the reported plan's title, with More beside it and, over the list, the ⓘ and Refresh: a greyed title over another plan would only ask whose it is. **Plan**, or Escape, leads back; there is no other Back. Of the reported plan nothing else stays, so its progress is not read as the other plan's: its rows in More, its summary dialog and Finish as cancelled are absent. Choosing the row in More again returns to the list.
+- **Board.** The list replaces the plan list, its menu and the open plan; **Plan** returns them with search, filters and selection untouched. Changing Current/Archived, the filters, the submitted search or the Insights page closes it. Selecting another plan does not.
+- **The place is remembered** while the page is open: Project plans returns to the folder and the plan it was left on, for the same account and session. Everything is read again; only the place is kept, in the frame's memory, never on the device. A plan that is gone leaves the list.
 - With no plan open the cards have the whole width, in as many columns as fit. At 820 px and wider an open plan stands beside them: they become one column of smaller cards at the left, and focus stays on the chosen card there. Below that, and on the rail, the plan takes their place. Everywhere **All project plans** (an arrow beside the plan's title) leads back to the cards, with focus on the one it was opened from.
-- **The only unfinished plan opens by itself** when Project plans is opened, with the way back to all plans. That needs every list read whole: after a failure, or where something may be missing, the list is shown instead. It happens once for each opening, never after a Refresh or another choice of the reader's.
+- **The only unfinished plan opens by itself** when Project plans is opened, with the way back to all plans. That needs every list read whole: after a failure, or where something may be missing, the list is shown instead. It happens once for each opening, never when a remembered plan is returned to, after a Refresh or another choice of the reader's.
 
 ### The way to and from a plan
 
-**Plan | OpenSpec** in the plan header leads to the OpenSpec change the plan follows, and back ([rules](openspec.md#from-a-plan)). On the rail a plan that follows none has **Plan | Project plans** instead. **Open plan** on a change leads the [other way](openspec.md#opening-a-plan-from-a-change). A plan kept in files that names an OpenSpec change links to it when this folder's list has that change; otherwise the name stands as plain text.
+**Plan | OpenSpec** in the plan header leads to the OpenSpec change the plan follows, and back ([rules](openspec.md#from-a-plan)). On the rail that takes the place of **Plan | Project plans**, which every other plan has. **Open plan** on a change leads the [other way](openspec.md#opening-a-plan-from-a-change). A plan kept in files that names an OpenSpec change links to it when this folder's list has that change; otherwise the name stands as plain text.
 
 ### Folder
 
@@ -45,7 +46,7 @@ Each tool's reader (`openspec-shell.ts`, `beads-shell.ts`, `project-plans-files.
 
 ### Retiring a reading
 
-- The frame offers its context on every paint and before it accepts each reply. A different account or session, a cache reset, disposal and Back close everything. Another folder drops what was read and reads the list there. A tool the service stops advertising loses its reader.
+- The frame offers its context on every paint and before it accepts each reply. A different account or session, a cache reset, disposal and leaving close everything. Another folder drops what was read and reads the list there. A tool the service stops advertising loses its reader.
 - Starting a read retires the older read of the same thing. A late reply paints nothing.
 
 ## List
@@ -60,7 +61,7 @@ Each tool's reader (`openspec-shell.ts`, `beads-shell.ts`, `project-plans-files.
 - **No tool waits for another.** What was read is shown while the rest is read. A tool that failed is named above the cards with the reason, keeps its last reading and empties no other. The five tools that keep files are one read, so their failure is said once. There is no polling; nothing is read before the entry is opened.
 - A repaint or a Refresh moves neither scroll, focus, the open plan nor what is unfolded.
 
-![Project plans on the rail in dark theme: Back, the heading with the information control and Refresh, then one card under another, each with a small map, the title, done of total, a bar and the name of its tool; the first has a Needs you chip (synthetic example)](../images/project-plans-rail.png)
+![Project plans on the rail in dark theme: the switch Plan and Project plans with the information control, Refresh and More on one line, then one card under another, each with a small map, the title, done of total, a bar and the name of its tool; the first has a Needs you chip (synthetic example)](../images/project-plans-rail.png)
 
 ## Plans kept in files
 

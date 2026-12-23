@@ -9,7 +9,6 @@ export const projectPlansStrings = {
   entry: t('Project plans', 'Планы проекта', '项目计划'),
   entryHint: t('Show the plans this project keeps in its planning tools', 'Показать планы, которые проект ведёт в инструментах планирования', '显示此项目在规划工具中保存的计划'),
   allPlans: t('All project plans', 'Все планы проекта', '全部项目计划'),
-  backToPlans: t('Back to plans', 'К планам', '返回计划'),
   scopeLabel: t('Show plans of', 'Показать планы для', '显示计划来自'),
   scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
   scopeWorktree: t('worktree', 'рабочее дерево', '工作树'),

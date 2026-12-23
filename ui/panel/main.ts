@@ -113,7 +113,11 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'tool-plans') vc.toolPlans?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
-      if (kind === 'tool-plans') return vc.toolPlans?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
+      if (kind === 'tool-plans') {
+        const parts = vc.toolPlans?.render(resolveLanguage('auto', vc.env.locale));
+        if (parts?.corner) chooser.querySelector('[data-testid="reading-switch"]')?.after(parts.corner);
+        return parts?.detail ?? el('div');
+      }
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);

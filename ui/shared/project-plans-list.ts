@@ -1,7 +1,7 @@
 // The one list of a project's plans: a grid of cards, the same for every planning tool. Each tool's reader hands over its plans as
 // data (`ToolSection`); this view alone decides how the list looks and in which order the plans stand.
 import { mountSelect, type SelectOption } from '@openchamber/sdk/ui';
-import { button, el, testid } from './components.ts';
+import { el, testid } from './components.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { loadingBlock } from './notices.ts';
 import { icon, statusMark } from './primitives.ts';
@@ -104,7 +104,7 @@ export interface PlanListModel {
   drawn: number;
 }
 export interface PlanListCalls {
-  back(): void; refresh(): void; scope(id: string): void;
+  refresh(): void; scope(id: string): void;
   pick(tool: PlanningTool, key: string): void;
   fold(open: boolean): void;
 }
@@ -205,20 +205,25 @@ function scopeChoice(scope: PlanListModel['scope'], calls: PlanListCalls, locale
   return holder;
 }
 
-export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement {
+/**
+ * `lead`: on the board, the switch back to agents' plans, first in the list's own line. `corner`: on the rail, a place outside the
+ * list for its ⓘ and Refresh, since the switch stands on the frame's line there.
+ */
+export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage, slots: { lead?: HTMLElement | null; corner?: HTMLElement | null } = {}): HTMLElement {
   const { scope, placement, sections, cards } = model, box = testid(el('section', 'ap-tp-list'), 'tool-plans-list'), rail = placement === 'rail';
   if (model.beside) box.dataset.beside = '';
-  // On the rail the temporary panel paints the return and the heading; the corner stands beside them.
-  const head = rail ? box : el('div', 'ap-tp-list-head');
-  if (!rail) {
-    button(box, 'tool-plans-back', psay('backToPlans', locale), calls.back, 'ghost');
-    const heading = testid(el('h2', 'ap-h ap-tp-heading', psay('entry', locale)), 'tool-plans-heading');
-    heading.tabIndex = -1;
-    head.append(heading);
-    box.append(head);
-  }
+  // One line: the switch, whose pressed half is what a heading would say again, the folder and the corner.
+  const head = el('div', 'ap-tp-list-head');
   // One folder is nothing to choose. A folder that is gone is left by choosing another, or by the only one there is.
-  if (scope.options && (scope.options.length > 1 || (scope.options.length === 1 && scope.options[0]!.id !== scope.value))) box.append(scopeChoice(scope, calls, locale));
+  const choice = scope.options && (scope.options.length > 1 || (scope.options.length === 1 && scope.options[0]!.id !== scope.value)) ? scopeChoice(scope, calls, locale) : null;
+  if (!rail) {
+    const heading = testid(el('h2', 'ap-sr', psay('entry', locale)), 'tool-plans-heading');
+    heading.tabIndex = -1;
+    head.append(heading, ...(slots.lead ? [slots.lead] : []));
+    box.append(head);
+    // In the narrow column the folder has a line of its own.
+    if (choice) (model.beside ? box : head).append(choice);
+  }
   if (scope.problem === 'waiting') { box.append(loadingBlock(locale)); return box; }
   if (scope.problem) { box.append(note('tool-plans-unavailable', psay(scope.problem === 'removed' ? 'folderGone' : 'notKnownFolder', locale))); return box; }
 
@@ -230,7 +235,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   if (at || !model.busy || model.asked) {
     const how = read.filter(section => section.how).map(section => colon(TOOL_NAMES[section.tool], section.how!, locale));
     const place = scope.label ? [psay(scope.kind === 'worktree' ? 'worktreeLine' : scope.kind === 'repository' ? 'repoLine' : 'projectLine', locale, { name: scope.label })] : [];
-    head.append(quietCorner({
+    (rail ? slots.corner ?? box : head).append(quietCorner({
       id: 'tool-plans-corner', info: { key: 'tool-plans-how', label: psay('aboutList', locale) }, at, busy: model.busy, unread, lines: [...place, ...how, ...sections.flatMap(section => section.facts ?? [])],
       refresh: { id: 'tool-plans-refresh', run: calls.refresh },
     }, locale));
@@ -260,16 +265,18 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
 export const PLAN_LIST_CSS = `
 .ap-board.ap-tool-plans-board>.ap-plan-list.ap-tool-plans-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 .ap-board.ap-tool-plans-board.ap-tool-plans-whole{grid-template-columns:minmax(0,1fr)}
-.ap-surface-panel[data-tool-plans]{position:relative}
-.ap-surface-panel[data-tool-plans] .ap-tool-plans{margin-top:4px}
-/* An open plan has its own title and its own way back to the plans; the switch at the top leads to the agent's plan. */
-.ap-surface-panel[data-plan-open]>[data-testid="surface-panel-back"]{display:none}
-.ap-surface-panel[data-plan-open]>[data-testid="surface-panel-heading"]{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Without a plan the cards stand on the board itself, so the switch is where the plan list has it. */
+.ap-board.ap-tool-plans-whole>.ap-detail:has(>[data-testid="tool-plans-listing"]){padding:0;border:0;background:none;box-shadow:none}
+/* The rail's plans stand on the rail itself: a frame around cards would only take their width. */
+.ap-surface-panel[data-tool-plans]{position:relative;display:block;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.ap-rail-chooser[data-switch]{justify-content:flex-start}
+.ap-rail-chooser[data-switch]>.ap-reading-switch{order:0;margin-inline-start:0}
+.ap-rail-chooser[data-switch]>:last-child{margin-inline-start:auto}
 .ap-tp-list{display:flex;flex-direction:column;gap:14px;min-width:0}
 .ap-tp-list>p{margin:0}
-.ap-tp-list-head{display:flex;align-items:center;gap:8px;min-width:0}
-.ap-tp-list-head>.ap-tp-heading{margin:0;font-size:16px;text-transform:none;letter-spacing:0;color:var(--oc-fg)}
-.ap-tool-plans[data-placement="rail"]>.ap-tp-list>.ap-tp-corner{position:absolute;top:6px;inset-inline-end:12px;margin:0}
+.ap-tp-list-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-width:0}
+.ap-tp-list-head>.ap-reading-switch{order:0;margin-inline-start:0}
+.ap-tool-plans>.ap-reading-switch{align-self:flex-start;margin-inline-start:0}
 .ap-tool-plans ul.ap-tp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:16px;margin:0;padding:0;list-style:none}
 .ap-tp-cell{display:flex;min-width:0}
 /* A card without a picture is as high as its words, also beside one with a picture. */

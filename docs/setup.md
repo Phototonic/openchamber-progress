@@ -664,8 +664,8 @@ comparison is an equality.
 ## Beads issues: command and private copy
 
 Agent Progress can show the [Beads](https://github.com/gastownhall/beads) issues of a project: its epics, and for one
-epic a map and a list of what is ready, what waits and for what. They are in **Project plans**, under **More** in
-the side panel and in the **Plans** menu on the board. It only reads: it never claims, closes, edits,
+epic a map and a list of what is ready, what waits and for what. They are in **Project plans**: the switch
+above the plan in the side panel, and above the plan list on the board. It only reads: it never claims, closes, edits,
 migrates or syncs an issue, and it installs nothing. Beads states are not plan progress.
 
 - **What you need.** `bd` 1.4.0, 1.4.1 or 1.4.2 as a native program on the search path of OpenChamber, and
@@ -700,7 +700,7 @@ has three choices under **Settings → Planning tools** (the gear on the board, 
   project has no `openspec` folder of its own.
 - **Hide**: the tool is not listed, and nothing is looked for.
 
-When no tool is listed, the menus have no **Project plans** row.
+When no tool is listed, there is no **Project plans** switch and no such row in **More**.
 
 The choice is kept on this device. It changes only what the menus show: the permissions OpenChamber asks you to
 approve are the same.

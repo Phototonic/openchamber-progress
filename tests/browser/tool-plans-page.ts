@@ -113,7 +113,7 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
       const image = await c.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(options.artifacts, `${name}.png`), Buffer.from(image.data, 'base64'));
     },
-    /** A fresh page on one surface, in a project of two listed folders. A board without the entry may have no Plans menu. */
+    /** A fresh page on one surface, in a project of two listed folders. The entry is a row of the rail's More menu and a switch on the board. */
     async fresh(at: Case, offered = true): Promise<void> {
       page.placement = at.placement; page.surface = at.placement === 'rail' ? 'panel' : 'page'; page.touch = !!at.coarse; page.width = at.width;
       const locale = at.locale ?? 'en', coarse = !!at.coarse;
@@ -127,15 +127,24 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
         qa.context(${js(SESSION)});${at.dark ? 'qa.dark();' : ''}
         qa.ready(undefined,{locale:${js(locale)},directory:${js(PROJECT)},device:{formFactor:${js(coarse ? 'phone' : 'desktop')},pointer:${js(coarse ? 'coarse' : 'fine')}}});
         qa.show(${js(page.surface)},${at.width});${at.height ? `frame(${js(page.surface)}).style.height='${at.height}px';` : ''}return true})()`);
-      await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : offered ? 'plans-trigger' : 'board-filters-trigger'));
+      await page.exists(at.placement === 'rail' ? hook('more-trigger') : offered ? page.half('tool-plans') : hook('board-filters-trigger'));
       // The plan that arrives closes an open menu, so nothing is pressed before it is here.
       if (at.placement === 'rail') await page.exists(hook('plan-view'));
       await page.wait(`!d.querySelector('[data-testid="detail-loading"]')`, 'the reported plan was read');
     },
+    /** The two halves of the switch between agents' plans and Project plans, wherever the shown surface has it. */
+    half: (to: 'plan' | 'tool-plans') => `${hook(`${page.placement === 'rail' ? 'reading-switch' : 'plans-switch'}-${to}`)} button`,
+    /** Chooses Project plans: the rail's row in More, the board's switch. */
+    async chooseEntry(): Promise<void> {
+      if (page.placement === 'rail') { await page.click(hook('more-trigger'), `!!d.querySelector(${js(hook('more-tool-plans'))})`); await page.click(hook('more-tool-plans')); }
+      else await page.click(page.half('tool-plans'));
+    },
+    /** Plan leads back from wherever the reader is, and focus stays on the switch. */
+    async leave(): Promise<void> {
+      await page.click(page.half('plan'), `!d.querySelector('[data-testid="tool-plans-list"],.ap-tp-head')`);
+    },
     async openEntry(): Promise<void> {
-      const [trigger, entry] = page.placement === 'rail' ? ['more-trigger', 'more-tool-plans'] : ['plans-trigger', 'board-tool-plans'];
-      await page.click(hook(trigger), `!!d.querySelector(${js(hook(entry))})`);
-      await page.click(hook(entry));
+      await page.chooseEntry();
       await page.exists(hook('tool-plans-list'));
       await page.settled();
     },

@@ -90,14 +90,14 @@ export class ProgressShell {
   private awaited: { context: string; store: string } | null = null;
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
-  private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
+  private focus: 'heading' | 'switch' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
   /** Preview completions was chosen: the unavailable note, if that is what List shows, takes focus once. */
   private noteFocus = false;
   private previousView: Exclude<DetailView, 'document'> = 'list';
   /** The board paints a Settings gear of its own; the rail's Settings is an entry of More. */
   private board = false;
   /** The control that opened the panel shown, which Back and Escape return focus to. */
-  private opener: 'more' | 'settings' = 'settings';
+  private opener: 'more' | 'settings' | 'switch' = 'settings';
   /** This paint's view change, as the segments use it: More switches to List through it. */
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
@@ -175,7 +175,7 @@ export class ProgressShell {
       root.querySelector<HTMLElement>('[data-testid="preview-unavailable"]')?.focus({ preventScroll: true });
     }
     const target = this.focus && {
-      heading: '[data-testid="surface-panel-heading"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
+      heading: '[data-testid="surface-panel-heading"]', switch: '[data-testid="reading-switch"] button[aria-pressed="true"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
       document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
     }[this.focus];
     this.focus = null;
@@ -190,8 +190,8 @@ export class ProgressShell {
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
   }
   /**
-   * The rail's Project plans: the list of the session's folder as a temporary panel, or, with a plan open, back to that list.
-   * Back and Escape return to More, as for Sessions.
+   * The rail's Project plans: the list of the session's folder as a temporary panel, or, with a plan open, back to that list. Focus
+   * goes to the switch at its top, which leads back; Escape returns to More, as for Sessions.
    */
   private openToolPlans<U>(vc: ViewContext<U>, key: string) {
     const reading = vc.toolPlans;
@@ -200,33 +200,36 @@ export class ProgressShell {
     this.opener = 'more';
     // The reading is shown before the panel is, so the panel's own close (a replaced panel) retires it.
     reading.show(vc.directory);
-    this.setPanel('tool-plans'); this.focus = 'heading'; vc.setUi({});
+    this.setPanel('tool-plans'); this.focus = 'switch'; vc.setUi({});
   }
   /**
    * The way to the OpenSpec change this plan follows, and back (docs/ui/openspec.md From a plan), or null. The rail also offers it for
-   * a plan that follows none, where More offers Project plans: it then opens the list. On the rail it stays while the panel is
-   * open, so there it is the same control; on the board the change's own header paints the way back. Focus stays on it. While
-   * another panel is open it shows neither, and Plan leads back.
+   * a plan that follows none, and where there is no plan, while More offers Project plans: it then opens the list. On the rail it
+   * stands at the top of that panel too and is its way back; on the board the change's own header paints that, and the list of
+   * plans has its own switch. Focus stays on it. While another panel is open it shows neither, and Plan leads back.
    */
-  private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
+  private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView | null, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
     const reading = vc.toolPlans, rail = !!options.railActions;
     if (!reading) return null;
-    const change = reading.changeOf(plan.document.path), open = rail && this.panel === 'tool-plans';
-    // With a change, its button is pressed only while that change is what is open, not the list or another plan.
-    const shown = open ? !change || reading.openFor(plan.key) ? 'other' : null : ownSubject(this.panel) ? null : 'plan';
+    const open = rail && this.panel === 'tool-plans', followed = plan && reading.changeOf(plan.document.path);
+    // With the list or another plan open the switch says where the reader is, not where the plan's change would be.
+    const change = followed && (!open || reading.openFor(plan.key)) ? followed : null;
+    const shown = open ? 'other' : ownSubject(this.panel) ? null : 'plan';
     if (!change && !open && !(rail && this.toolRow.offered(vc, !!this.menu?.isOpen()))) return null;
     const show = () => {
       vc.overlay.close(SUMMARY_DIALOG, false);
       if (!rail) return;
-      this.opener = 'more';
+      this.opener = 'switch';
+      // The control moves to the panel's own line; focus goes with it, unless the reader has moved on while the change was found.
+      if (document.activeElement?.closest('[data-testid="reading-switch"]')) this.focus = 'switch';
       this.setPanel('tool-plans');
     };
     return readingSwitch({
-      shown, change: change?.name ?? null, busy: reading.seekingFor(plan.key),
-      plan: () => { if (this.key !== key || shown === 'plan') return; this.setPanel(null); vc.setUi({}); },
+      shown, change: change?.name ?? null, busy: !!plan && reading.seekingFor(plan.key),
+      plan: () => { if (this.key !== key || shown === 'plan') return; if (open) this.focus = 'switch'; this.setPanel(null); vc.setUi({}); },
       other: () => {
         if (this.key !== key) return;
-        if (change) reading.openPlanChange(plan.key, change, () => this.key === key, show);
+        if (change) reading.openPlanChange(plan!.key, change, () => this.key === key, show);
         else if (!open) { reading.show(vc.directory); show(); vc.setUi({}); }
       },
     }, resolveLanguage('auto', vc.env.locale));
@@ -381,7 +384,20 @@ export class ProgressShell {
       menu.mount(options.railActions ?? holder);
     }
     const context = ownSubject(this.panel);
-    if (plan && context) {
+    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
+    const escapes = (part: HTMLElement) => part.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
+    // The rail's own Project plans, or no plan to head: the switch takes the title's place on the chooser line (docs/ui/project-plans.md).
+    if (rail && (this.panel === 'tool-plans' || (!plan && !this.panel && vc.read))) {
+      const change = this.readingSwitch(vc, plan, options, key), line = options.railActions!;
+      if (change) {
+        for (const child of [...line.children]) if (child !== this.menu?.root) child.remove();
+        line.dataset.switch = '';
+        line.prepend(change);
+        if (this.panel) escapes(change);
+      }
+    }
+    if (this.panel === 'tool-plans') { /* Its plans have titles of their own: the reported plan's would be read as theirs. */ }
+    else if (plan && context) {
       const change = this.readingSwitch(vc, plan, options, key);
       // The switch keeps the place it has at the end of the plan's state line.
       const lead = change ? el('div', 'ap-plan-status-line') : null;
@@ -471,13 +487,13 @@ export class ProgressShell {
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
     const panelName = kind === 'tool-plans' ? vc.toolPlans?.entryText(resolveLanguage('auto', vc.env.locale)).entry ?? '' : t[kind];
-    if (kind === 'tool-plans') { box.dataset.toolPlans = ''; if (vc.toolPlans?.planOpen) box.dataset.planOpen = ''; }
+    if (kind === 'tool-plans') box.dataset.toolPlans = '';
     box.setAttribute('aria-label', panelName);
-    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
-    button(box, 'surface-panel-back', t.back, back, 'ghost');
-    const h = testid(el('h2', 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
+    // The switch above it leads back from Project plans, and its pressed half says the heading.
+    if (kind !== 'tool-plans') button(box, 'surface-panel-back', t.back, back, 'ghost');
+    const h = testid(el('h2', kind === 'tool-plans' ? 'ap-h ap-sr' : 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
     box.append(h, options.renderPanel(kind));
-    box.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
+    escapes(box);
     root.append(box);
     return true;
   }

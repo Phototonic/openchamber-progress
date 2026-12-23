@@ -139,7 +139,9 @@ async function journey() {
   /** Refresh, then what it must bring: the state before the press can look settled too. */
   const refresh = async (surface: Surface, outcome: string, label: string) => { await press(surface, surface === 'panel' ? hook('beads-epic-refresh') : hook('tool-plans-refresh')); await until(surface, outcome, label, 30_000); await settled(surface); };
   const openBeads = async (surface: Surface) => {
-    const [trigger, entry] = surface === 'panel' ? ['more-trigger', 'more-tool-plans'] : ['plans-trigger', 'board-tool-plans'];
+    const half = `${hook(`${surface === 'panel' ? 'reading' : 'plans'}-switch-tool-plans`)} button`;
+    if (surface === 'page') { if (await read(surface, `document.querySelector(${literal(half)})?.getAttribute('aria-pressed')!=='true'`)) await press(surface, half); await settled(surface); return; }
+    const [trigger, entry] = ['more-trigger', 'more-tool-plans'];
     await guestClick(surface, hook(entry), async () => { if (await read(surface, `document.querySelector(${literal(hook(trigger))})?.getAttribute('aria-expanded')==='false'`)) await guestClick(surface, hook(trigger)); });
     await settled(surface);
   };
@@ -164,13 +166,15 @@ async function journey() {
   /** Automatic offers Project plans, because a project here uses Beads; then each choice as a person makes it. */
   const planningTools = async (surface: Surface, where: string) => {
     stage = `${where}: planning tools`;
-    const [trigger, prefix] = surface === 'panel' ? ['more-trigger', 'more'] : ['plans-trigger', 'board'], open = '[role="menu"]:not([hidden])';
+    const trigger = 'more-trigger', open = '[role="menu"]:not([hidden])';
     const expanded = (id: string) => read<boolean>(surface, `document.querySelector(${literal(hook(id))})?.getAttribute('aria-expanded')==='true'`);
     const toggle = async (id: string, to: boolean) => { if (!!await expanded(id) !== to) await press(surface, hook(id)); await wait(async () => !!await expanded(id), now => now === to, `${id} is ${to ? 'open' : 'closed'}`); };
     const offered = async () => {
+      // The board has the switch above its plans, the rail a row in More.
+      if (surface === 'page') return !!await read<boolean>(surface, `!!document.querySelector(${literal(hook('plans-switch-tool-plans'))})`);
       if (!await read(surface, `!!document.querySelector(${literal(hook(trigger))})`)) return false;
       await toggle(trigger, true);
-      const found = await read<boolean>(surface, `!!document.querySelector(${literal(open)}+' [data-testid="${prefix}-tool-plans"]')`);
+      const found = await read<boolean>(surface, `!!document.querySelector(${literal(open)}+' [data-testid="more-tool-plans"]')`);
       await toggle(trigger, false);
       return !!found;
     };
@@ -277,9 +281,9 @@ async function journey() {
 
   stage = 'the end';
   await ui.selectSession('Managed acceptance');
-  // The side panel still shows the epic that was open; Back returns to the plan.
+  // The side panel still shows the epic that was open; the switch returns to the plan.
   await openRail();
-  await press('panel', `${hook('surface-panel-back')} button`);
+  await press('panel', `${hook('reading-switch-plan')} button`);
   await ui.view('panel', 1, 2, 2, 'end-panel');
   check('no Beads state became progress', history() === 2);
   // --- a plan reported from an OpenSpec change, and the switch between the two -------------------------------------

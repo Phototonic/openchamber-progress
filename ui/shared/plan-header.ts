@@ -239,15 +239,16 @@ export function surfaceViewSwitch(view: DetailView, change: (view: DetailView) =
 /**
  * The way between a plan and the OpenSpec change it follows (docs/ui/openspec.md From a plan): the same two buttons in the plan's
  * header and in the change's, so that one place on the screen goes both ways and focus stays on it. `change` is the change's own
- * name, or null where the plan follows none and the second button opens Project plans. `shown` is null while something else is open.
+ * name, or null where the second button opens Project plans: the board's plan list has that one too, under a hook of its own, since
+ * a change's header beside it may have the first. `shown` is null while something else is open.
  */
-export function readingSwitch(o: { shown: 'plan' | 'other' | null; change: string | null; busy?: boolean; plan(): void; other(): void }, language: InterfaceLanguage) {
+export function readingSwitch(o: { shown: 'plan' | 'other' | null; change: string | null; busy?: boolean; hook?: string; plan(): void; other(): void }, language: InterfaceLanguage) {
   const t = READING_SWITCH[language];
-  const box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), 'reading-switch');
+  const hook = o.hook ?? 'reading-switch', box = testid(el('div', 'ap-surface-view-switch ap-reading-switch'), hook);
   box.setAttribute('role', 'group');
   box.setAttribute('aria-label', o.change === null ? t.both : t.label);
   for (const [id, shown, text, run] of [['plan', 'plan', t.plan, o.plan], [o.change === null ? 'tool-plans' : 'openspec', 'other', o.change === null ? t.plans : 'OpenSpec', o.other]] as const) {
-    const b = button(box, `reading-switch-${id}`, text, run, o.shown === shown ? 'outline' : 'ghost').querySelector('button')!;
+    const b = button(box, `${hook}-${id}`, text, run, o.shown === shown ? 'outline' : 'ghost').querySelector('button')!;
     b.setAttribute('aria-pressed', String(o.shown === shown));
     if (shown !== 'other') continue;
     if (o.change !== null) { const name = t.change.replace('{name}', () => o.change!); b.title = name; b.setAttribute('aria-label', name); }

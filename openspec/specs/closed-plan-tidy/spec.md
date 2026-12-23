@@ -118,8 +118,8 @@ The board SHALL offer one Tidy entry in its Plans menu, outside any project's fo
 
 #### Scenario: Project plans or a change shown
 - **WHEN** Project plans or a change is shown on the board
-- **THEN** the Plans menu, and the Tidy entry in it, returns with Back to plans
-- **AND** the heading row of Project plans keeps no Plans menu trigger
+- **THEN** the Plans menu, and the Tidy entry in it, returns when the reader chooses Plan in the switch
+- **AND** the line of Project plans keeps no Plans menu trigger
 
 ### Requirement: Tidy covers every closed plan in the board's scope
 

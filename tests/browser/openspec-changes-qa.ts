@@ -413,7 +413,7 @@ try {
       ${options.session === null ? '' : `qa.context(${js(options.session ?? SESSION)});`}${options.dark ? 'qa.dark();' : ''}
       qa.ready(undefined,{locale:${js(locale)},directory:${js(options.directory)},device:{formFactor:${js(cs.coarse ? 'phone' : 'desktop')},pointer:${js(cs.coarse ? 'coarse' : 'fine')}}});
       qa.show(${js(surface)},${cs.width});return true})()`);
-    await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+    await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-switch-tool-plans'));
   }
   /** Switch the shown folder: the rail follows its session's folder, the board its scope choice. */
   async function moveTo(directory: string, boardLabel: string, name: string) {
@@ -428,7 +428,7 @@ try {
   async function openEntry() {
     const begin = Date.now();
     if (placement === 'rail') { await click(hook('more-trigger'), `!!${by(hook('more-tool-plans'))}`); await click(hook('more-tool-plans')); }
-    else { await click(hook('plans-trigger'), `!!${by(hook('board-tool-plans'))}`); await click(hook('board-tool-plans')); }
+    else await click(`${hook('plans-switch-tool-plans')} button`);
     await wait(`!!${by(hook('openspec-change'))}||(!!${by(hook('tool-plans-list'))}&&${stageReady})`, 'the list was read');
     const ms = Date.now() - begin;
     // The only unfinished change is opened by itself: these checks start from the list.
@@ -477,9 +477,9 @@ try {
     await gone(hook('openspec-change'));
   }
   async function leave() {
-    if (placement === 'rail' && await present(hook('openspec-change'))) await backToList();
-    if (placement === 'rail') await click(`${hook('surface-panel-back')} button`, `!${by(hook('surface-panel-tool-plans'))}`);
-    else await click(`${hook('tool-plans-back')} button`, `!${by(hook('tool-plans-list'))}`);
+    // From the list, so that the next opening starts there too: the switch leads back to the plan that was open.
+    if (await present(hook('openspec-change'))) { await click(hook('tool-plans-all'), `!!${by(hook('tool-plans-list'))}`); await gone(hook('openspec-change')); }
+    await click(`${hook(placement === 'rail' ? 'reading-switch-plan' : 'plans-switch-plan')} button`, `!${by(hook('tool-plans-list'))}`);
     await gone(hook('tool-plans-list'));
     await gone(hook('openspec-change'));
   }
@@ -940,7 +940,7 @@ try {
       const mark = (await requests()).length;
       await evaluate(`qa.reload(${js(surface)})`);
       await sleep(800);
-      await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+      await exists(hook(placement === 'rail' ? 'more-trigger' : 'plans-switch-tool-plans'));
       await sleep(1500);
       assert.equal(await present(hook('tool-plans-list')) || await present(hook('openspec-change')), false, `${phase}: a reload ends the reading`);
       assert.equal((await openspecRequests(mark)).length, 0, `${phase}: nothing is read until the entry is chosen`);
@@ -1053,7 +1053,6 @@ try {
       await exists(hook('reading-switch'));
       assert.equal(await guest<boolean>(`return ${pressed('plan')}`), true);
       await fits('plan');
-      const place = () => guest<number[]>(`const r=${by(hook('reading-switch'))}.getBoundingClientRect();return [r.right,r.top].map(Math.round)`), before = await place();
       await shot(`${label}-plan`);
 
       await click(segment('openspec'));
@@ -1066,9 +1065,13 @@ try {
       if (placement === 'board') await wait(stageReady, 'the list beside it was read');
       else await exists(hook('tool-plans-all'));
       await fits('change');
-      // One reading at a time: the plan's state, count and bar are gone, and on the rail the switch has not moved.
+      // One reading at a time: the plan's state, count and bar are gone, and on the rail its title, whose line the switch takes.
       for (const id of ['state-word', 'plan-progress']) assert.equal(await present(hook(id)), false, `${phase}: ${id} does not stand over the change`);
-      if (placement === 'rail') assert.deepEqual(await place(), before, `${phase}: the switch stays where it was pressed`);
+      if (placement === 'rail') {
+        assert.equal(await present(hook('plan-title')), false, `${phase}: the plan's title does not stand over the change`);
+        const line = await guest<{ apart: number; gap: number }>(`const at=${by(hook('reading-switch'))}.getBoundingClientRect(),more=${by(hook('more-trigger'))}.getBoundingClientRect(),head=${by(hook('openspec-change-name'))}.getBoundingClientRect();return {apart:Math.abs((at.top+at.bottom)-(more.top+more.bottom))/2,gap:head.top-Math.max(at.bottom,more.bottom)}`);
+        assert.ok(line.apart <= 2 && line.gap >= 0 && line.gap <= 40, `${phase}: the switch, More and then the change, without an empty line ${JSON.stringify(line)}`);
+      }
       await shot(`${label}-change`);
 
       await click(segment('plan'));
@@ -1222,11 +1225,11 @@ try {
       await fresh(cs, { directory: main.realRoot });
       await openEntry();
       // The list: how it was read and Refresh, a card for each change, the drafts for a new one, then the finished ones.
-      const stageOrder = await focusOrder(placement === 'rail' ? hook('surface-panel-heading') : `${hook('tool-plans-back')} button`, 8);
-      const expectedStage = ['info-trigger', 'tool-plans-refresh', 'tool-plans-row:add-export', 'tool-plans-row:outline-only', 'tool-plans-row:trim-notes', 'openspec-draft-explore', 'openspec-draft-propose', 'tool-plans-fold-toggle'];
+      const stageOrder = await focusOrder(`${hook(placement === 'rail' ? 'reading-switch-tool-plans' : 'plans-switch-tool-plans')} button`, placement === 'rail' ? 9 : 8);
+      const expectedStage = ['info-trigger', 'tool-plans-refresh', ...(placement === 'rail' ? ['more-trigger'] : []), 'tool-plans-row:add-export', 'tool-plans-row:outline-only', 'tool-plans-row:trim-notes', 'openspec-draft-explore', 'openspec-draft-propose', 'tool-plans-fold-toggle'];
       assert.deepEqual(stageOrder, expectedStage, `${phase}: list order ${JSON.stringify(stageOrder)}`);
       let names = await axNames();
-      for (const [role, pattern] of [['button', /^Explore an idea$/], ['button', /^Propose a change$/], ['button', /^Refresh$/], ['button', /^add-export\. 2 of 4 done, In progress/], ['button', /^outline-only\. .*Planning/], ['button', /^Back/]] as const) {
+      for (const [role, pattern] of [['button', /^Explore an idea$/], ['button', /^Propose a change$/], ['button', /^Refresh$/], ['button', /^add-export\. 2 of 4 done, In progress/], ['button', /^outline-only\. .*Planning/], ['button', /^Plan$/]] as const) {
         assert.ok(names.some((n) => n.role === role && pattern.test(n.name.replace(/\s+/g, ' '))), `${phase}: a ${role} named ${pattern} in ${JSON.stringify(names.filter((n) => n.role === 'button').map((n) => n.name))}`);
       }
       assert.deepEqual(names.filter((n) => NAMED.has(n.role) && n.name.trim() === ''), [], `${phase}: every control has a name`);
@@ -1234,7 +1237,7 @@ try {
       await openFromBoard('add-export');
       await settled();
       await exists(PART_CARD);
-      const start = placement === 'board' ? `${hook('tool-plans-back')} button` : placement === 'rail' ? hook('surface-panel-heading') : `${hook('tool-plans-back')} button`;
+      const start = `${hook(placement === 'rail' ? 'reading-switch-tool-plans' : 'plans-switch-tool-plans')} button`;
       const changeOrder = await focusOrder(start, placement === 'board' ? 20 : 14);
       const at = (id: string) => changeOrder.findIndex((s) => s === id || s.startsWith(`${id}:`));
       const sequence = ['tool-plans-all', 'openspec-draft-apply', 'openspec-draft-archive', 'openspec-change-refresh', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history'];

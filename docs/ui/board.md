@@ -20,10 +20,11 @@
 
 - From 820 px the list sits beside the detail. Below it, rows collapse into a chooser named by plan title and active count. Selecting a plan there brings its detail into view once, unless the reader has scrolled or moved focus.
 - The bar has search, **Filters**, **Needs you** and **Settings** (Language, [Planning tools](shared.md#planning-tools), Setup, Troubleshooting). Settings stays available in empty, setup and failed states. Setup or Troubleshooting opened before there is a plan stays open when the first list or the first plan arrives. Another account, store, list or plan closes it.
-- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos), [Today](#today) and [Project plans](project-plans.md), each only when it is offered, Project plans as [Planning tools](shared.md#planning-tools) says. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- The **Plans menu** ends the list header: Select plans, Tidy, Insights, [Plans & to-dos](#plans--to-dos) and [Today](#today), each only when it is offered. It is painted only with the plan list. The plan's **More** holds plan actions only.
+- **Plan | Project plans** stands first in the plan column, over the list's heading and beside the Plans menu, and leads to [Project plans](project-plans.md#entry-and-leaving) and back. A project without a planning tool has no such line.
 - During search the results own navigation and the chooser is absent.
 
-![The board's Plans menu open from the plan list header in dark theme: Select plans, Archive closed plans…, Insights, Plans & to-dos and, last, Project plans (synthetic example)](../images/board-plans-menu-project-plans.png)
+![The top of the board's plan list in dark theme: the switch Plan and Project plans, and beside it the open Plans menu with Select plans, Archive closed plans…, Insights and Plans & to-dos (synthetic example)](../images/board-plans-menu-project-plans.png)
 
 ## Plans & to-dos
 

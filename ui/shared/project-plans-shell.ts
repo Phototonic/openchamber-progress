@@ -23,7 +23,6 @@ import { note, PLAN_PARTS_CSS, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, type FrameContext, type Placement } from './project-plans-scope.ts';
 import { PLAN_VISUALS_CSS } from './project-plans-visuals.ts';
-import { button } from './components.ts';
 import type { ServiceHost } from './source.ts';
 
 export interface ToolPlansHooks {
@@ -57,8 +56,11 @@ export interface ToolPlansHooks {
   now?(): number;
 }
 
-/** The two columns of the wide board with a plan open; elsewhere `column` is null and the detail holds whichever part is shown. */
-export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElement }
+/**
+ * The two columns of the wide board with a plan open; elsewhere `column` is null and the detail holds whichever part is shown.
+ * `corner`: on the rail, the list's ⓘ and Refresh, for the line that already holds the switch and More.
+ */
+export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElement; corner: HTMLElement | null }
 
 export const TOOL_PLANS_CSS = PLAN_VISUALS_CSS + PLAN_LIST_CSS + PLAN_PARTS_CSS + PLAN_PAGES_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
 const TITLE = '.ap-tp-head .ap-plan-title';
@@ -84,12 +86,20 @@ export class ToolPlans {
   private from: string | null = null;
   /** Project plans was just opened: with one unfinished plan that plan is shown at once. Any move of the reader's ends it. */
   private arriving = false;
+  /**
+   * Where the reader was when they went over to the agents' plans: the folder, and the plan if one was open. The switch leads back
+   * there. Only the place is kept, in this frame; everything is read again.
+   */
+  private left: { account: string | null; session: string | null; directory: string; plan: { tool: PlanningTool; key: string } | null } | null = null;
+  /** Whose reading this is: the account and, on the rail, the session it was opened in. */
+  private at: { account: string | null; session: string | null } = { account: null, session: null };
+  /** The plan that was left, until its list has been read again. */
+  private returning: { tool: PlanningTool; key: string } | null = null;
   /** The cards of the last paint, and whether all of the list had been read then. */
   private painted: { cards: readonly PlanCard[]; whole: boolean } = { cards: [], whole: false };
   private open = false;
   /** Moves on whenever the reading is left or its folder changes. */
   private lifetime = 0;
-  private onBack: (() => void) | null = null;
   /** Where focus goes after the next paint: the first of these that is painted. */
   private focus: string[] | null = null;
   /** A plan took the whole board's place: its head is brought into view after the next paint, wherever the cards were scrolled to. */
@@ -138,9 +148,8 @@ export class ToolPlans {
   get placement(): Placement { return this.hooks.surface === 'panel' ? 'rail' : this.hooks.wide?.matches() === false ? 'board-narrow' : 'board'; }
   entryText(locale: InterfaceLanguage) { return { entry: psay('entry', locale), hint: psay('entryHint', locale) }; }
 
-  /** The surface says how a plan is opened from a change, and what it does when the reader goes back to plans. */
-  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome>; back?(): void }): void {
-    this.onBack = surface.back ?? null;
+  /** The surface says how a plan is opened from a change. */
+  attach(surface: { openPlan(plan: PlanRef): OpenPlanOutcome | Promise<OpenPlanOutcome> }): void {
     this.openspec?.attach({ openPlan: surface.openPlan, close: () => this.close() });
   }
 
@@ -168,7 +177,7 @@ export class ToolPlans {
     // A board opened before the host had listed any folder starts as soon as it has.
     if (why === 'workspace' && this.scope.directory === null) this.scope.begin(this.startingFolder(this.from));
     if (why === 'account' || why === 'session') { this.close(); return why; }
-    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving &&= waited; if (why === 'worktree') { this.store = null; this.folded = false; } }
+    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving &&= waited; if (!this.arriving) this.returning = null; if (why === 'worktree') { this.store = null; this.folded = false; } }
     for (const reader of this.readers) reader.observe();
     this.ensure();
     this.settleRefresh();
@@ -197,21 +206,30 @@ export class ToolPlans {
     }
   }
 
-  /** Once every list was read whole: exactly one unfinished plan is opened as if the reader had chosen it. */
+  /**
+   * The plan the reader had left opens as soon as its list has it again. Else, once every list was read whole: exactly one
+   * unfinished plan is opened as if the reader had chosen it.
+   */
   private arrive(): void {
     if (!this.arriving) return;
     if (this.scope.problem === 'waiting') return;
     if (this.planOpen || this.scope.problem !== null) { this.arriving = false; return; }
+    const { shown, pending, notes, unread } = this.sections(this.hooks.language()), back = this.returning;
+    if (back && orderedCards(shown).some(({ tool, row }) => tool === back.tool && row.key === back.key)) { this.reach(back.tool, back.key); return; }
     if (this.busy()) return;
-    const { shown, pending, notes, unread } = this.sections(this.hooks.language());
     if (pending || shown.some(section => section.state === 'reading')) return;
     this.arriving = false;
+    // A plan that is gone leaves the reader at the list, as they would have been.
+    if (back) { this.returning = null; return; }
     // Where a tool failed, or something may be missing, there may be others: the list says so.
     if (notes.length || unread.length || shown.some(section => section.state === 'failed' || section.openEnded || section.notes.length || section.unread.length)) return;
     const left = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over);
-    if (left.length !== 1) return;
-    const active = document.activeElement, elsewhere = active !== null && active !== document.body && !active.closest('[data-testid="tool-plans-listing"],[data-testid="surface-panel-heading"]');
-    this.pick(left[0]!.tool, left[0]!.row.key);
+    if (left.length === 1) this.reach(left[0]!.tool, left[0]!.row.key);
+  }
+  /** Opens a plan that the reader did not press just now: focus follows only from what this replaces. */
+  private reach(tool: PlanningTool, key: string): void {
+    const active = document.activeElement, elsewhere = active !== null && active !== document.body && (!!active.closest('.ap-reading-switch') || !active.closest('[data-testid="tool-plans-listing"],[data-testid="surface-panel-heading"]'));
+    this.pick(tool, key);
     if (elsewhere) this.focus = null;
   }
 
@@ -231,9 +249,13 @@ export class ToolPlans {
     if (this.open) { this.showList(); return; }
     this.batch(() => {
       this.from = directory;
-      this.scope.begin(this.startingFolder(directory));
+      const { account, session } = this.hooks.context(), start = this.startingFolder(directory), { left } = this;
+      this.at = { account, session };
+      const kept = left && left.account === account && left.session === session && (this.hooks.surface === 'panel' ? start !== null && directoryKey(start) === directoryKey(left.directory) : this.scope.workspace().some(entry => entry.directory === left.directory)) ? left : null;
+      this.scope.begin(kept ? kept.directory : start);
       this.open = true;
-      this.arriving = true;
+      this.returning = kept?.plan ?? null;
+      this.arriving = !kept || kept.plan !== null;
       this.ensure();
       this.changed();
     });
@@ -242,17 +264,20 @@ export class ToolPlans {
   showList(): void {
     const { opened } = this;
     if (!opened) return;
-    this.arriving = false;
+    this.arriving = false; this.returning = null;
     this.batch(() => {
       for (const reader of this.readers) reader.leave();
       this.focus = [cardOf(opened.tool, opened.key), '[data-testid="tool-plans-heading"]', '[data-testid="surface-panel-heading"]'];
       this.changed();
     });
   }
-  /** Back to plans. Everything in flight is retired. Nothing of the plan reading was touched, so it is as it was left. */
+  /** Back to the agents' plans. Everything in flight is retired. Nothing of the plan reading was touched, so it is as it was left. */
   close(): void {
     this.openspec?.stopSeeking();
     if (!this.open) return;
+    const { opened } = this, { directory } = this.scope;
+    this.left = this.store !== null || directory === null || this.scope.problem !== null ? null
+      : { account: this.at.account, session: this.at.session, directory, plan: opened ? { tool: opened.tool, key: opened.key } : this.returning };
     this.batch(() => {
       this.open = false;
       this.reset();
@@ -263,19 +288,19 @@ export class ToolPlans {
   }
   private reset(): void {
     this.lifetime++;
-    this.store = null; this.focus = null; this.asked = false; this.arriving = false; this.folded = false;
+    this.store = null; this.focus = null; this.asked = false; this.arriving = false; this.returning = null; this.folded = false;
     this.painted = { cards: [], whole: false };
     for (const reader of this.readers) reader.close();
   }
   /** The frame's caches were reset (another account, store or binding). */
-  retire(): void { this.close(); this.stores.clear(); }
+  retire(): void { this.close(); this.left = null; this.stores.clear(); }
   dispose(): void { this.disposed = true; this.open = false; this.lifetime++; for (const reader of this.readers) reader.dispose(); this.unwatch(); }
 
   /** Open a listed plan. Whatever else is open is left. */
   private pick(tool: PlanningTool, key: string): void {
     const reader = this.readerOf(tool);
     if (!reader) return;
-    this.arriving = false;
+    this.arriving = false; this.returning = null;
     const whole = this.placement === 'board' && !this.planOpen;
     this.batch(() => {
       if (!reader.openRow(tool, key)) return;
@@ -315,8 +340,8 @@ export class ToolPlans {
     this.openspec!.openPlanChange(plan, change, still, () => {
       const stays = this.open && this.store === null && this.scope.directory !== null && directoryKey(this.scope.directory) === directoryKey(change.directory);
       for (const reader of this.readers) if (reader !== this.openspec) { if (stays) reader.leave(); else reader.close(); }
-      if (!stays) { this.lifetime++; this.store = null; this.folded = false; this.scope.begin(change.directory); this.open = true; }
-      this.focus = null; this.asked = false; this.arriving = false;
+      if (!stays) { this.lifetime++; this.store = null; this.folded = false; this.scope.begin(change.directory); this.open = true; const { account, session } = this.hooks.context(); this.at = { account, session }; }
+      this.focus = null; this.asked = false; this.arriving = false; this.returning = null;
       opened?.();
     });
   }
@@ -333,7 +358,7 @@ export class ToolPlans {
     this.batch(() => {
       if (this.scope.problem === 'not-known') this.scope.settle();
       this.hooks.tools.recheck();
-      this.asked = true; this.arriving = false;
+      this.asked = true; this.arriving = false; this.returning = null;
       for (const reader of this.readers) if (reader.checked) reader.refreshList();
       // A change has a Refresh of its own beside what its command said.
       const { opened } = this;
@@ -398,8 +423,8 @@ export class ToolPlans {
     return { shown, pending, notes, unread };
   }
 
-  /** What the open reading draws, or null when nothing is shown. */
-  render(locale: InterfaceLanguage): ToolPlansParts | null {
+  /** What the open reading draws, or null when nothing is shown. `lead`: the board's way back to agents' plans, first in whatever is shown. */
+  render(locale: InterfaceLanguage, lead: HTMLElement | null = null): ToolPlansParts | null {
     if (!this.open) return null;
     this.watch();
     for (const reader of this.readers) reader.beforePaint?.();
@@ -413,6 +438,8 @@ export class ToolPlans {
       box.append(...children);
       return box;
     };
+    const corner = placement === 'rail' && !opened ? document.createElement('div') : null;
+    if (corner) corner.className = 'ap-tool-plans ap-tp-line-corner';
     const list = () => {
       const { directory, problem } = this.scope, options = this.scopeChoices();
       return part('listing', toolPlanList({
@@ -422,18 +449,18 @@ export class ToolPlans {
           label: this.store ?? this.scope.label, kind: this.store !== null ? 'repository' : this.scope.worktree ? 'worktree' : 'project',
         },
       }, {
-        back: () => { this.close(); this.onBack?.(); }, refresh: () => this.refreshList(), scope: id => this.chooseScope(id), pick: (tool, key) => this.pick(tool, key),
-        fold: open => { this.folded = open; this.arriving = false; if (open) for (const tool of this.listed()) this.readerOf(tool)?.openFold?.(); },
-      }, locale));
+        refresh: () => this.refreshList(), scope: id => this.chooseScope(id), pick: (tool, key) => this.pick(tool, key),
+        fold: open => { this.folded = open; this.arriving = false; this.returning = null; if (open) for (const tool of this.listed()) this.readerOf(tool)?.openFold?.(); },
+      }, locale, { lead, corner }));
     };
     const detail = opened ? (() => {
       const frame: PlanFrame = { placement, all: () => this.showList() }, box = part('plan');
-      if (placement === 'board-narrow') button(box, 'tool-plans-back', psay('backToPlans', locale), () => { this.close(); this.onBack?.(); }, 'ghost');
+      if (placement === 'board-narrow' && lead) box.append(lead);
       box.append(opened.reader.renderPlan(locale, frame));
       return box;
     })() : null;
     // With nothing open the cards have the whole board; beside an open plan they are its column.
-    return detail && placement === 'board' ? { column: list(), detail } : { column: null, detail: detail ?? list() };
+    return detail && placement === 'board' ? { column: list(), detail, corner } : { column: null, detail: detail ?? list(), corner };
   }
 
   /**

@@ -49,11 +49,9 @@ async function flow() {
     say(`flow ${at.placement}`);
     state.world = release(); state.health = {}; state.answer = null;
     await page.fresh(at, false);
-    const [trigger, entry] = at.placement === 'rail' ? ['more-trigger', 'more-tool-plans'] : ['plans-trigger', 'board-tool-plans'];
-    // A board without entries takes its Plans menu away, at times only after the first paint: open it if it is still there.
-    await page.guest(`const n=d.querySelector(${JSON.stringify(hook(trigger))});(n?.matches('button')?n:n?.querySelector('button'))?.click()`);
-    await page.wait(`!d.querySelector(${JSON.stringify(hook(trigger))})||!!d.querySelector('[role="menu"]')`, 'the menu opens, or there is none');
-    assert.equal(await page.present(hook(entry)), false, `${page.phase}: no entry unless the service offers it`);
+    // The rail has it in More and beside the plan, the board above its plans.
+    if (at.placement === 'rail') await page.click(hook('more-trigger'), `!!d.querySelector('[role="menu"]')`);
+    for (const entry of [hook('more-tool-plans'), page.half('tool-plans')]) assert.equal(await page.present(entry), false, `${page.phase}: no entry unless the service offers it`);
 
     state.health = { beadsIssues: 1 };
     await page.fresh(at);
@@ -119,10 +117,8 @@ async function flow() {
     // Leaving, and the other reading. Until then the plan's state and progress do not stand over the epic's.
     await page.openEpic(EPIC);
     for (const id of ['state-word', 'plan-progress']) assert.equal(await page.present(hook(id)), false, `${page.phase}: ${id} does not stand over the epic`);
-    if (at.placement === 'rail') await page.click(hook('tool-plans-all'), `!!d.querySelector('[data-testid="tool-plans-row"]')`);
-    const back = at.placement === 'rail' ? 'surface-panel-back' : 'tool-plans-back';
-    await page.click(`${hook(back)} button`, `!d.querySelector('[data-testid^="beads-"],[data-testid="tool-plans-list"]')`);
-    assert.equal((await page.focused()).id, trigger, `${page.phase}: Back returns to the menu`);
+    await page.leave();
+    assert.equal(await page.guest(`return d.activeElement===d.querySelector(${js(page.half('plan'))})`), true, `${page.phase}: focus stays on the switch`);
     if (at.placement === 'rail') assert.equal(await page.present(hook('state-word')), true, `${page.phase}: the plan says its state again`);
     done('epics, List, Refresh, replaced data, no polling');
   }
@@ -152,7 +148,7 @@ async function flow() {
     await page.fresh(at);
     await hostLists(false);
     await page.evaluate(`qa.reload(${js(page.surface)})`);
-    await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : 'plans-trigger'));
+    await page.exists(page.half('tool-plans'));
     await page.openEntry();
     await page.exists(hook('tool-plans-row'));
     assert.deepEqual(JSON.parse((await page.requests())[0]!.body).listed.toSorted(), [TREE, other], `${page.phase}: the other folders are exactly what the host did list`);

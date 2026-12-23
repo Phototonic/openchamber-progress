@@ -48,8 +48,8 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
   /** One paint of the frame, as app.ts does it. */
   const paint = () => {
     plans.observe();
-    const parts = plans.render('en') as { column: FakeElement | null; detail: FakeElement } | null;
-    root.replaceChildren(...parts ? [parts.column, parts.detail].filter((part): part is FakeElement => part !== null) : []);
+    const parts = plans.render('en') as { column: FakeElement | null; detail: FakeElement; corner: FakeElement | null } | null;
+    root.replaceChildren(...parts ? [parts.corner, parts.column, parts.detail].filter((part): part is FakeElement => part !== null) : []);
     plans.afterPaint(root);
     return parts;
   };
@@ -243,6 +243,68 @@ test('exactly one unfinished plan opens at once, with the way back; more than on
   gaps.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { gaps: [{ reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
   await gaps.open();
   assert.equal(gaps.plans.planOpen, false);
+});
+
+test('going over to the agents\' plans keeps the place: the folder and the open plan, read again, and nothing of another account or session', async () => {
+  for (const surface of ['panel', 'page'] as const) {
+    const f = fixture({ surface });
+    await f.open();
+    await f.pick('Billing');
+    f.plans.close();
+    assert.equal(f.paint(), null);
+    const asked = f.state.asked.length;
+    await f.open();
+    assert.ok(f.plans.planOpen, `${surface}: the plan that was left is open again`);
+    assert.equal(text(f.root.hook('tool-plan-name')), 'Billing');
+    assert.ok(f.reads(asked).length > 0, 'read again, not kept');
+    // Left at the list, it is the list again.
+    f.plans.showList(); await f.drawn(); f.plans.close(); await f.open();
+    assert.equal(f.plans.planOpen, false);
+    // Left before its list had it back, the wish stands.
+    await f.pick('Billing'); f.plans.close(); f.plans.show(DIR); f.plans.close(); await f.open();
+    assert.equal(f.plans.planOpen, true, surface);
+    f.plans.close();
+    f.state.account = 'b'; await f.open();
+    assert.equal(f.plans.planOpen, false, 'another account starts at the list');
+  }
+  const rail = fixture();
+  await rail.open(); await rail.pick('Billing'); rail.plans.close();
+  rail.state.session = 's2'; await rail.open();
+  assert.equal(rail.plans.planOpen, false, 'another session');
+  const moved = fixture();
+  await moved.open(); await moved.pick('Billing'); moved.plans.close();
+  moved.state.directory = OTHER; await moved.open(OTHER);
+  assert.equal(moved.plans.planOpen, false, 'another folder');
+  // A plan that is gone leaves the reader at the list, also when only one other is unfinished.
+  const gone = fixture({ health: { projectPlans: 1 } });
+  gone.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'));
+  await gone.open(); if (!gone.plans.planOpen) await gone.pick('Billing'); gone.plans.close();
+  gone.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'superpowers').slice(0, 1));
+  await gone.open();
+  assert.equal(gone.plans.planOpen, false);
+});
+
+test('the board has its switch in the list\'s own line, or above the plan where that takes the whole width; the rail has the ⓘ and Refresh for its line', async () => {
+  const f = fixture({ surface: 'page' }), lead = () => { const at = f.page.el('div'); at.dataset.testid = 'lead'; return at; };
+  await f.open();
+  const cards = f.plans.render('en', lead())!;
+  assert.equal(cards.detail.hook('lead')!.parentElement, cards.detail.querySelector('.ap-tp-list-head'));
+  assert.equal(cards.corner, null);
+  await f.pick('Billing');
+  const beside = f.plans.render('en', lead())!;
+  assert.ok(beside.column!.hook('lead'));
+  assert.equal(beside.detail.hook('lead'), null, 'once');
+  f.state.wide = false;
+  const whole = f.plans.render('en', lead())!;
+  assert.equal(whole.column, null);
+  assert.equal(whole.detail.children[0].dataset.testid, 'lead');
+  const rail = fixture();
+  await rail.open();
+  const parts = rail.plans.render('en')!;
+  assert.ok(parts.corner!.hook('tool-plans-refresh') && parts.corner!.hook('tool-plans-corner'));
+  assert.equal(parts.detail.hook('tool-plans-refresh'), null);
+  await rail.pick('Billing');
+  assert.equal(rail.plans.render('en')!.corner, null, 'an open plan has its own');
 });
 
 test('a tool that failed says so, and the plans of the others stay', async () => {

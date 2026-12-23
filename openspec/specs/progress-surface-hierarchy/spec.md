@@ -103,11 +103,11 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 
 #### Scenario: No planning tool offered
 - **WHEN** the service can read no planning tool that the settings offer
-- **THEN** More has no Project plans row on either surface and no separator added for one, and its other rows and their order are unchanged
+- **THEN** neither surface has a switch that names Project plans, the rail's More has no Project plans row and no separator added for one, and the other rows and their order are unchanged
 
 #### Scenario: Panels replace the view
-- **WHEN** the reader opens Sessions, Setup or Troubleshooting, or the list from the rail's Project plans
-- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces and for the rail's Project plans; for Setup or Troubleshooting, More on the rail and Settings on the board
+- **WHEN** the reader opens Sessions, Setup or Troubleshooting
+- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces; for Setup or Troubleshooting, More on the rail and Settings on the board
 - **AND** opening Setup reads status only and leaving it retires its presentation without authorizing another step
 
 #### Scenario: Menu keyboard use
@@ -396,7 +396,7 @@ Destinations longer than 2,048 characters or containing a username or password M
 
 ### Requirement: Library controls belong to the board
 
-The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos, Today and Project plans. No second search or bank of controls SHALL appear above the rows.
+The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos and Today. Above them a visible two-way switch, Plan | Project plans, SHALL lead to Project plans and back while Project plans is offered. No second search or bank of controls SHALL appear above the rows.
 
 #### Scenario: Browse and narrow a multi-project library
 - **WHEN** the reader opens Filters and changes Hide quiet plans, or expands a project's Finished group
@@ -412,25 +412,28 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 - **WHEN** the reader opens the Plans menu
 - **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the scope and effect its former button had
 - **AND** Select plans and Insights are listed under their existing eligibility, the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, and Escape returns focus to the menu's trigger
-- **AND** the menu is absent when it would be empty, and it is never empty while Project plans is offered
+- **AND** the menu is absent when it would be empty, and it has no row for Project plans
 - **AND** while the reader is selecting, the selection bar's Done control stays visible and leaves Select mode
 
-#### Scenario: Project plans in the Plans menu
-- **WHEN** Project plans is offered and the reader opens the Plans menu
-- **THEN** Project plans is the last row and, like Insights, a checked entry whose state says whether its view is shown
-- **AND** the keyboard reaches the rows in the order Select plans, the Tidy entry, Insights, Plans & to-dos, Today, Project plans, each present under its own rule
-- **AND** choosing it shows the list of the project's plans in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and hides the browse list, a shown search and its results included
-- **AND** Back to plans restores the list, its header row and the Plans menu, and the search and filter the reader had, scope included
+#### Scenario: Switch between plans and Project plans
+- **WHEN** Project plans is offered on the board, or on the rail for a plan that follows no OpenSpec change
+- **THEN** a switch with the same two words, Plan and Project plans, says which of the two is shown and is reached and worked by keyboard as the switch of the plan's views is
+- **AND** choosing Project plans shows the project's plans in the plan list's place on the board, or in the view's place on the rail, with the switch still there and focus still on it; choosing Plan brings back the list, its menu, the search, the filter and the selection the reader had
+- **AND** no second control beside it does the same: no Back, and on the board no menu row
 
-#### Scenario: Plans menu with only Project plans
-- **WHEN** Project plans is offered while every other entry is unavailable, and the browse list's header row is shown
-- **THEN** the Plans menu is present and holds Project plans alone
-- **AND** while the library is loading or has failed the board still mounts no Plans menu, as before
-- **AND** when Project plans is not offered the menu has no such row, its other rows are unchanged, and it is absent when it would be empty
+#### Scenario: The place in Project plans is remembered
+- **WHEN** the reader leaves Project plans with a plan open and returns to it in the same page, account and session
+- **THEN** that folder and that plan are shown again, read anew, and a plan that is no longer there leaves the list
+- **AND** nothing about the choice is stored on the device
+
+#### Scenario: Board without a plan or a menu
+- **WHEN** Project plans is offered while the library that was read has no plan, or every entry of the Plans menu is unavailable
+- **THEN** the switch is there on its own, and no empty Plans menu is mounted
+- **AND** while the library is loading or has failed the board mounts neither, as before
 
 #### Scenario: Narrow board header
 - **WHEN** the board is below the 820 CSS pixel browse breakpoint
-- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row, which is not shown while Project plans or a plan opened from it takes the detail column
+- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row under the switch, which is not shown while Project plans or a plan opened from it takes the detail column
 - **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
 
 #### Scenario: Search results read like browse rows

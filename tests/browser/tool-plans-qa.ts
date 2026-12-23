@@ -180,12 +180,17 @@ async function flow() {
     for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(80); }
     assert.equal(await page.reads(), count, `${page.phase}: no polling`);
 
-    // Back to plans: focus on the menu it came from. On the rail an open plan leads to the others first.
-    if (at.placement === 'rail') await toList();
-    const back = at.placement === 'rail' ? 'surface-panel-back' : 'tool-plans-back';
-    await page.click(button(back), `!d.querySelector('[data-testid="tool-plan"],[data-testid="tool-plans-list"]')`);
-    assert.equal((await page.focused()).id, at.placement === 'rail' ? 'more-trigger' : 'plans-trigger', `${page.phase}: Back returns to the menu`);
-    done('one list, one plan open, Map, List, Document, Refresh, Back');
+    // Plan leads back from the open plan, and Project plans to that plan again, with focus on the switch both ways.
+    const kept = await page.text('.ap-tp-head .ap-plan-title'), onSwitch = (half: string) => page.guest<boolean>(`return d.activeElement===d.querySelector(${js(half)})`);
+    assert.equal(await page.present(`${hook('tool-plans-back')},${hook('surface-panel-back')}`), false, `${page.phase}: no second way back beside the switch`);
+    await page.leave();
+    assert.equal(await onSwitch(page.half('plan')), true, `${page.phase}: focus stays on the switch`);
+    await page.click(page.half('tool-plans'), `d.querySelector('.ap-tp-head .ap-plan-title')?.textContent===${js(kept)}`);
+    assert.equal(await onSwitch(page.half('tool-plans')), true, `${page.phase}: and does so when the plan that was left is back`);
+    // On the rail Escape is the same way back, to the control the panel was opened with.
+    if (at.placement === 'rail') { await page.press('Escape'); await page.gone('.ap-tp-head'); assert.equal(await onSwitch(page.half('plan')), true, page.phase); }
+    else await page.leave();
+    done('one list, one plan open, Map, List, Document, Refresh, and the switch there and back');
   }
 
   for (const at of [RAIL, BOARD]) {
@@ -209,8 +214,7 @@ async function flow() {
     everything();
     await page.fresh(at);
     await page.evaluate(`qa.holds.push({tag:'slow',kind:'service',path:'/v1/openspec/changes'})`);
-    await page.click(hook(at.placement === 'rail' ? 'more-trigger' : 'plans-trigger'), `!!d.querySelector('${hook(at.placement === 'rail' ? 'more-tool-plans' : 'board-tool-plans')}')`);
-    await page.click(hook(at.placement === 'rail' ? 'more-tool-plans' : 'board-tool-plans'));
+    await page.chooseEntry();
     await page.exists(page.planRow('beads', 'Offline mode')); await page.exists(page.planRow('superpowers', 'Search'));
     assert.equal(await page.present(page.planRow('openspec', 'add-export')), false, page.phase);
     await page.evaluate(`qa.release('slow')`);
@@ -310,10 +314,10 @@ async function setting() {
   const row = (id: string) => `${OPEN} [data-menu-id="${id}"]`, inMenu = (id: string) => `!!d.querySelector('${row(id)}')`;
   const closeMenu = async () => { for (let i = 0; i < 4 && await page.present(OPEN); i++) { await page.press('Escape'); await sleep(60); } await page.gone(OPEN); };
   for (const at of [RAIL, BOARD, NARROW]) {
-    const rail = at.placement === 'rail', trigger = hook(rail ? 'more-trigger' : 'plans-trigger'), entry = hook(rail ? 'more-tool-plans' : 'board-tool-plans');
-    /** Whether the closed menu would offer the entry; a board without any may have no Plans menu. */
+    const rail = at.placement === 'rail', trigger = hook('more-trigger'), entry = hook('more-tool-plans');
+    /** Whether the board's switch, or the rail's closed menu, offers the entry. */
     const offered = async () => {
-      if (!await page.present(trigger)) return false;
+      if (!rail) return page.present(page.half('tool-plans'));
       await page.click(trigger, menu);
       const found = await page.present(`${OPEN} ${entry}`);
       await closeMenu();
@@ -355,8 +359,8 @@ async function setting() {
     // Hidden while the list is open, the entry stays until the list is left; then focus is not lost.
     await choose('gsd', 'hide');
     assert.equal(await page.present(hook('tool-plans-list')), true, `${page.phase}: the open list stays`);
-    await page.click(button(rail ? 'surface-panel-back' : 'tool-plans-back'), `!d.querySelector('[data-testid="tool-plans-list"]')`);
-    assert.equal((await page.focused()).id, rail ? 'more-trigger' : 'plan-list-heading', `${page.phase}: focus is on More, or on the list's heading when the menu has gone`);
+    await page.leave();
+    if (!rail) assert.equal((await page.focused()).id, 'plan-list-heading', `${page.phase}: focus is on the list's heading, since the switch has gone`);
     await until(false, 'left, nothing is offered');
     done('automatic, always show and hide');
   }

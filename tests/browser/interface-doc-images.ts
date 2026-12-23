@@ -287,12 +287,13 @@ try {
   await wait('panel', `d.querySelectorAll('[data-testid="openspec-agent-line"]').length>=2`);
   await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-tool-plans'), { width: 390, height: 520 });
 
-  // Board: the Plans menu with OpenChamber's own plans, which a host that offers them adds, and Project plans last; then the list beside an open change's Map.
+  // Board: the switch above the plans and the Plans menu with OpenChamber's own plans, which a host that offers them adds; then the list beside an open change's Map.
   await place('page', 1280, 900);
   await wait('page', `${has('plans-trigger')}&&!!d.querySelector('[data-testid="map-card-task-b"]')`);
-  await press('page', hook('plans-trigger'), has('board-tool-plans'));
-  await keep('page', 'board-plans-menu', has('board-tool-plans'), '.ap-plan-list .ap-more-popup:not([hidden])', { width: 640, height: 360 });
-  await press('page', hook('board-tool-plans'), has('tool-plans-list'));
+  await press('page', hook('plans-trigger'), has('board-project-plans'));
+  await keep('page', 'board-plans-menu', has('board-project-plans'), '.ap-plan-list .ap-more-popup:not([hidden])', { width: 640, height: 360 });
+  await press('page', hook('plans-trigger'), `!${has('board-project-plans')}||d.querySelector('.ap-plan-list .ap-more-popup').hidden`);
+  await press('page', `${hook('plans-switch-tool-plans')} button`, has('tool-plans-list'));
   await wait('page', stageRead);
   await openRow('page', 'add-export');
   await view('page', 'map');

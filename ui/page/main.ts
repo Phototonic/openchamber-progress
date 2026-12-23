@@ -8,9 +8,9 @@ import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansLin
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
 import { recoveredHeading, advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';
-import { planPicker } from '../shared/plan-header.ts';
+import { planPicker, readingSwitch } from '../shared/plan-header.ts';
 import { peopleBlock } from '../shared/plan-links.ts';
-import { ProgressShell, ToolPlansRow } from '../shared/progress-shell.ts';
+import { ProgressShell } from '../shared/progress-shell.ts';
 import { revealCurrentTask } from '../shared/task-rows.ts';
 import type { DigestPanel } from '../shared/change-digest.ts';
 import { CaptureController } from '../shared/capture-comparison.ts';
@@ -419,7 +419,7 @@ startView<Ui>({
     // The map belongs to the selected plan's reading; graph work runs only while Map is the shown tab.
     const mapPlan = read ? selectedPlan(vc) : null;
     // A plan opened from an OpenSpec change is the board's selection when the list holds it.
-    vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref), back: () => backToList(vc) });
+    vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
     // While Project plans is shown no plan is painted, so the shell's reading is the board's own (no plan): reconciling with the
     // plan here and with none in the footer would flip its key twice a paint and dispose the Settings menu just mounted.
     const readingShown = otherReading(vc);
@@ -488,7 +488,7 @@ startView<Ui>({
       root.append(p);
     }
     // Project plans replaces the browse list, a shown search included; nothing of either is touched.
-    const toolPlans = vc.toolPlans?.render(resolveLanguage('auto', env.locale));
+    const toolPlans = vc.toolPlans?.checked ? vc.toolPlans.render(resolveLanguage('auto', env.locale), plansSwitch(vc)) : null;
     if (toolPlans) { toolPlansBoard(root, vc, toolPlans); footer(root, vc, null); return; }
     if (showingToday(vc)) { root.append(todayBoard(vc)); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
@@ -825,13 +825,26 @@ function selectionControl(vc: ViewContext<Ui>) {
 }
 
 /**
+ * Plan | Project plans, the rail's switch, at the top of the plan list and of Project plans: between the reports of agents and what the
+ * project keeps in its planning tools. It is there under the rule the rail has it, so a project without such a tool has none.
+ */
+function plansSwitch(vc: ViewContext<Ui>) {
+  const { toolPlans } = vc, epoch = boardEpoch;
+  if (!toolPlans || !(toolPlans.checked || toolPlans.offered)) return null;
+  return readingSwitch({
+    hook: 'plans-switch', change: null, shown: toolPlans.checked ? 'other' : 'plan',
+    plan: () => { if (boardEpoch !== epoch || !toolPlans.checked) return; vc.handoff({ to: 'plans-switch-plan', heading: regionHeading }); toolPlans.close(); },
+    other: () => { if (boardEpoch !== epoch || toolPlans.checked) return; closeReadings(vc); toolPlans.show(vc.directory); },
+  }, resolveLanguage('auto', vc.env.locale));
+}
+
+/**
  * The Plans menu: Select plans, the Tidy entry and Insights. One instance outlives repaints, so a
  * poll never closes it. Each entry keeps the eligibility, scope and effect of the button it replaced;
  * the Tidy entry needs the cleanup capability only and is disabled, not hidden, while a run is pending, a failure shows or a
  * submitted search must be refreshed; with nothing eligible it stays enabled and its panel says so.
  */
 let plansMenu: ReturnType<typeof moreMenu> | null = null;
-const toolRow = new ToolPlansRow();
 function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const tidy = tidyCopy(vc.env.locale);
   const cleanup = vc.health?.planCleanup === 1 && !!vc.read;
@@ -865,14 +878,8 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
     const active = showingToday(vc);
     add('today', todayEntry(vc).label, () => { if (active) { closeToday(); vc.setUi({}); } else { closeReadings(vc); openToday(vc); } }, { testId: 'board-today', checked: active, description: todayEntry(vc).description });
   }
-  // Last, a checked entry like Insights; with an entry offered the menu exists even when nothing else is in it.
-  const { toolPlans } = vc;
-  if (toolPlans && toolRow.offered(vc, !!plansMenu?.isOpen())) {
-    const text = toolPlans.entryText(resolveLanguage('auto', vc.env.locale));
-    add('tool-plans', text.entry, () => { if (toolPlans.checked) toolPlans.close(); else { closeReadings(vc); toolPlans.show(vc.directory); } }, { testId: 'board-tool-plans', checked: toolPlans.checked, description: text.hint });
-  }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
-  const options = { label: tidy.plansMenu, identity: 'plans', onClose: () => toolRow.closed(vc), items, onSelect: (id: string) => runs.get(id)?.() };
+  const options = { label: tidy.plansMenu, identity: 'plans', items, onSelect: (id: string) => runs.get(id)?.() };
   plansMenu ??= moreMenu(options);
   plansMenu.setOptions(options);
   plansMenu.mount(parent);
@@ -886,7 +893,7 @@ const closeReadings = (vc: ViewContext<Ui>) => { closeToday(); if (vc.toolPlans?
 /**
  * Project plans in the board's place. Wide with a plan open: the list takes the list column and the plan the detail column.
  * Otherwise either of them has the whole width, and the list column is not painted. The search, filters and selection are not
- * touched, so Back to plans finds them as they were left.
+ * touched, so the switch finds them as they were left.
  */
 function toolPlansBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: ToolPlansParts) {
   const board = el('div', 'ap-board ap-tool-plans-board');
@@ -925,12 +932,13 @@ function todayBoard(vc: ViewContext<Ui>) {
   return board;
 }
 
-/** The library's header row: its heading (and chooser), Select mode's bar and the Plans menu. */
+/** The library's header: its heading (and chooser), Select mode's bar and the Plans menu, which shares a first line with the switch to Project plans where there is one. */
 function libraryHead(vc: ViewContext<Ui>, ...lead: HTMLElement[]) {
-  const row = el('div', 'ap-row ap-plan-list-head');
+  const row = el('div', 'ap-row ap-plan-list-head'), plans = plansSwitch(vc);
+  if (plans) { row.append(plans); plansMenuMount(vc, row); }
   row.append(...lead);
   const bar = selectionControl(vc); if (bar) row.append(bar);
-  plansMenuMount(vc, row);
+  if (!plans) plansMenuMount(vc, row);
   return row.childElementCount ? row : null;
 }
 
