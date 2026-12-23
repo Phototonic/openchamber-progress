@@ -43,6 +43,7 @@ import type { InboxRowView } from '../shared/model.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { copy, messages, PLAN_NOUN, said } from './board-copy.ts';
 import { board, boardEpoch, boardFocus, boardFor, derivedBoard, focusNext, frame, nextReveal, ownerOf, quietKeys, resetBoard, retireBoardPaint, selection, selectionChanged, selectionEpoch, showFrame, visiblePlans, type Tab, type Ui } from './board-state.ts';
+import { closeToday, openToday, refreshToday, restoreTodayPlace, retireToday, showingToday, todayEntry, todayOffered, todayView, todayVisit } from './today.ts';
 import { insightLabels, insightsPage, retireInsights, showingInsights } from './insights.ts';
 import { activeCount, focusRegroupedPlan, planList, readRows, retainBoardList, rowPlans, trusted } from './plan-list.ts';
 /** The filters the board displayed when a Tidy/selection was last opened (never while one runs or shows its result). */
@@ -59,9 +60,10 @@ let pendingDetailReveal: { token: number; owner: string; top: number; focus: Ele
  * History) for complete current detail of the same plan at the listed revision; a task no longer in
  * it is announced there, keeping the recorded context. `search`: wait on Progress for complete
  * current detail of the hit's plan (same run, identity and archive mode). `reveal`: on Progress,
- * reveal its canonical row once complete detail is painted.
+ * reveal its canonical row once complete detail is painted. `open`: a plan opened from Today, which
+ * goes on to `reveal` as soon as the plan is the selection and its List is chosen.
  */
-let pendingTask: { key: string; item: string; title: string; stage: 'detail' | 'reveal' | 'search'; run?: number; origin: 'search' | 'history' } | null = null;
+let pendingTask: { key: string; item: string; title: string; stage: 'open' | 'detail' | 'reveal' | 'search'; run?: number; origin: 'search' | 'history' | 'today' } | null = null;
 let shownDigest: DigestPanel | null = null;
 
 // Board search: one controller per frame. Typing never requests; only explicit actions do.
@@ -253,6 +255,10 @@ startView<Ui>({
     const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
     const settling = plan ? viewChoice.identify(viewReadingKey(vc, readingScope(vc), plan)).pending : false;
     let decision = resolveDefaultView(viewChoice, vc, readingScope(vc), plan);
+    if (plan && pendingTask?.stage === 'open' && pendingTask.key === plan.key) {
+      decision = viewChoice.choose(viewReadingKey(vc, readingScope(vc), plan), 'list');
+      pendingTask = { ...pendingTask, stage: 'reveal' };
+    }
     if (plan && settling && !decision.pending && !decision.explicit && decision.view === 'map' && narrowSurface()) decision = viewChoice.choose(viewReadingKey(vc, readingScope(vc), plan), 'list');
     const tab = decision.view === 'list' ? 'progress' : decision.view;
     return vc.ui.tab === tab ? null : { tab };
@@ -388,9 +394,10 @@ startView<Ui>({
   },
   // While results are shown, the poll revalidates them (and the selection) instead of the list.
   freshness: (vc) => (isSearching(vc) && search.freshKeys().length ? (service) => search.revalidate(service, vc.health?.needsYouInbox === 1 ? { demand: 'rows', mono: () => performance.now() } : undefined, vc.health?.planRelations === 1) : null),
-  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
-  get refreshed() { return boardMap.refreshed; },
-  retire: (reason) => { quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } retireInsights(); if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
+  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller), while a map is shown.
+  // Today asks on the same cadence whether its day still stands.
+  get refreshed() { const map = boardMap.refreshed; return (vc: ViewContext<Ui>) => { map?.(vc); refreshToday(vc); }; },
+  retire: (reason) => { retireToday(reason); quietFocus = false; plansMenu?.close(); if (reason === 'dispose') { plansMenu?.dispose(); plansMenu = null; } retireInsights(); if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); resetBoard(); if (reason === 'dispose') linked = null; } captures.retire(); reporting.retire(); boardMap.retire(reason); if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
   // Search run + selection, also for plans outside the loaded list: a change retires their part reads.
   partsKey: (vc) => (isSearching(vc) ? JSON.stringify([vc.ui.search!.key, vc.ui.selected]) : null),
   // While searching, part caches hold the selection and the few results opened just before it.
@@ -483,6 +490,7 @@ startView<Ui>({
       const reading = vc[kind], parts = reading?.available && reading.checked ? reading.render(resolveLanguage('auto', env.locale)) : null;
       if (parts) { readingBoard(root, vc, kind, parts); footer(root, vc, null); return; }
     }
+    if (showingToday(vc)) { root.append(todayBoard(vc)); footer(root, vc, null); return; }
     if (v) { root.append(searchStrip(v)); searchBoard(root, vc, v); footer(root, vc, selectedPlan(vc)); return; }
     if (insights) { root.append(insightsPage(vc, heading => libraryHead(vc, heading), p => openHistory(vc, p))); footer(root, vc, null); return; }
     if (empty && !knowledge) {
@@ -540,6 +548,7 @@ startView<Ui>({
     if (caret && input && document.activeElement === input) input.setSelectionRange(caret[0], caret[1]);
     revealBoardDetail(root, vc, previousPageScroll, previousFocus);
     currentTask(root, vc);
+    restoreTodayPlace(root);
     boardMap.afterPaint(root, vc, vc.read ? selectedPlan(vc) : null, progressTab);
     // Once: the Filters trigger or heading after it closed or opened, or a fold's own toggle (its
     // shared hook would otherwise restore to the first project's).
@@ -568,7 +577,7 @@ function revealBoardDetail(root: HTMLElement, vc: ViewContext<Ui>, previousPageS
   const owner = ownerOf(vc);
   const detail = root.querySelector<HTMLElement>('[data-testid="plan-detail"]');
   // Task hits have their own canonical reveal; the pane scroll must not override it.
-  const taskHit = pendingTask?.origin === 'search' && pendingTask.key === selected;
+  const taskHit = (pendingTask?.origin === 'search' || pendingTask?.origin === 'today') && pendingTask.key === selected;
   const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
   const canReveal = detail && plan && plan.key === selected && !shell.activePanel && !taskHit
     && !window.matchMedia('(min-width: 820px)').matches
@@ -852,6 +861,10 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
       openKnowledge(vc, project.startsWith('p:') ? project.slice(2) : null);
     }, { testId: 'board-project-plans', checked: active, description: entry.description, disabled: selection.mode && vc.cleanup.pending });
   }
+  if (todayOffered(vc)) {
+    const active = showingToday(vc);
+    add('today', todayEntry(vc).label, () => { if (active) { closeToday(); vc.setUi({}); } else { closeReadings(vc); openToday(vc); } }, { testId: 'board-today', checked: active, description: todayEntry(vc).description });
+  }
   // Last, a checked entry like Insights; with an entry offered the menu exists even when nothing else is in it.
   for (const kind of ['openspec', 'beads'] as const) {
     const reading = vc[kind];
@@ -872,9 +885,9 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   return true;
 }
 
-/** OpenSpec changes or Beads issues stand in the board's place; only one of them does at a time. */
-const otherReading = (vc: ViewContext<Ui>) => !!vc.openspec?.checked || !!vc.beads?.checked;
-const closeReadings = (vc: ViewContext<Ui>) => { if (vc.openspec?.checked) vc.openspec.close(); if (vc.beads?.checked) vc.beads.close(); };
+/** Today, OpenSpec changes or Beads issues stand in the board's place; only one of them does at a time. */
+const otherReading = (vc: ViewContext<Ui>) => !!vc.openspec?.checked || !!vc.beads?.checked || showingToday(vc);
+const closeReadings = (vc: ViewContext<Ui>) => { closeToday(); if (vc.openspec?.checked) vc.openspec.close(); if (vc.beads?.checked) vc.beads.close(); };
 
 /**
  * Such a reading in the board's place. Wide: its list takes the list column and a change or an epic (or a neutral empty state) the detail
@@ -895,6 +908,26 @@ function readingBoard(root: HTMLElement, vc: ViewContext<Ui>, kind: 'openspec' |
   detail.append(parts.detail);
   if (parts.detail.childElementCount) board.append(detail);
   root.append(board);
+}
+
+/** Today in the board's place, in one column of its own: it belongs to no plan and has no list beside it. */
+function todayBoard(vc: ViewContext<Ui>) {
+  const board = el('div', 'ap-board ap-today-board');
+  board.dataset.retainKey = 'board';
+  const detail = el('div', 'ap-detail');
+  detail.append(todayView(vc, {
+    leave: () => { closeToday(); backToList(vc); vc.setUi({}); },
+    open: async (ref, task) => {
+      const outcome = await openLinkedPlan(vc, ref, {
+        held: todayVisit(), task,
+        // A task takes focus itself once its row is there.
+        leave: () => { closeToday(); if (!task) vc.handoff({ heading: root => root.querySelector('[data-testid="plan-title"]') }); },
+      });
+      return outcome === 'opened' ? null : outcome === 'gone' ? 'gone' : 'unread';
+    },
+  }));
+  board.append(detail);
+  return board;
 }
 
 /** The library's header row: its heading (and chooser), Select mode's bar and the Plans menu. */
@@ -963,37 +996,45 @@ function searchBoard(root: HTMLElement, vc: ViewContext<Ui>, v: SearchViewState)
 }
 
 /**
- * A plan chosen from an OpenSpec change is shown whatever the board lists. During a search it is the search's own selection when
+ * A plan chosen from an OpenSpec change, or from Today, is shown whatever the board lists. During a search it is the search's own selection when
  * it is among the results. A plan the board's list holds is selected; any other is read first (the evidence links plans of both archive
  * states and of any place in the verified source), and the board moves to the mode it needs, with its filters cleared and the search
  * left, before selecting it. The answer says whether it was opened: a plan that is gone, or cannot be read, moves nothing.
  */
 function openPlanFromOpenSpec(vc: ViewContext<Ui>, ref: { source: string; plan: string }): OpenPlanOutcome | Promise<OpenPlanOutcome> {
+  // The reading the reader pressed Open plan in. Closing it retires this move for good, even if OpenSpec is opened again.
+  const epoch = vc.openspec?.epoch, held = () => { const now = (frame ?? vc).openspec; return !!now?.checked && now.epoch === epoch; };
+  return openLinkedPlan(vc, ref, { held });
+}
+/** `held`: whether what the plan is opened from still stands. `leave` runs right before the board moves; `task` is then revealed in the plan's List. */
+interface LinkedOpening { held: () => boolean; leave?: () => void; task?: { id: string; title: string } | null }
+function openLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, from: LinkedOpening): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const key = `${ref.source}/${ref.plan}`;
   const turn = ++linkTurn;
   const v = searching(vc);
   const hit = v?.page.hits.find(h => h.plan.key === key);
-  if (v && hit) { linked = null; openHit(vc, v, hit, null); return 'opened'; }
+  if (v && hit) { linked = null; from.leave?.(); openHit(vc, v, hit, from.task ?? null); return 'opened'; }
   if (vc.read && derivedBoard(vc).plans.some(p => p.key === key)) {
-    linked = null;
-    if (v) { endSearch(); vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: nextReveal(), insightsPage: null }); return 'opened'; }
+    linked = null; from.leave?.();
+    if (v) endSearch();
+    awaitTask(key, from.task);
+    if (v) { vc.setUi({ search: null, draft: NO_DRAFT, problem: null, selected: key, reveal: nextReveal(), insightsPage: null }); return 'opened'; }
     vc.setUi({ selected: key, reveal: nextReveal(), insightsPage: null });
     return 'opened';
   }
-  return resolveLinkedPlan(vc, ref, key, turn);
+  return resolveLinkedPlan(vc, ref, key, turn, from);
 }
+function awaitTask(key: string, task: LinkedOpening['task']) { if (task) pendingTask = { key, item: task.id, title: task.title, stage: 'open', origin: 'today' }; }
 
-function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number): OpenPlanOutcome | Promise<OpenPlanOutcome> {
+function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: string }, key: string, turn: number, from: LinkedOpening): OpenPlanOutcome | Promise<OpenPlanOutcome> {
   const read = vc.read;
-  if (!read || !vc.openspec?.checked) return 'unread';
-  // The reading the reader pressed Open plan in. Closing it retires this move for good, even if OpenSpec is opened again.
-  const epoch = vc.openspec.epoch;
+  if (!read || !from.held()) return 'unread';
   const owner = ownerOf(vc);
   const own = () => turn === linkTurn && !!frame && ownerOf(frame) === owner && frame.read?.storeId === read.storeId;
   return readPlanHead(vc.service(own), { sourceId: ref.source, id: ref.plan }).then((head): OpenPlanOutcome => {
     const now = frame;
-    // The reader may have left OpenSpec (Back to plans) while the plan was read: nothing moves then.
-    if (!own() || !now?.openspec?.checked || now.openspec.epoch !== epoch) return 'unread';
+    // The reader may have gone Back to plans while the plan was read: nothing moves then.
+    if (!own() || !now || !from.held()) return 'unread';
     if (!head.ok) return head.status === 404 ? 'gone' : 'unread';
     const e = head.envelope;
     // The same store, binding and verified source the list was read from, as a plan's detail is.
@@ -1002,7 +1043,9 @@ function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: str
     const archived = head.plan.cleanup?.state === 'archived';
     if (archived !== now.ui.archived && now.health?.ready && !now.health.planCleanup) return 'unread';
     linked = { key, plan: head.plan, owner };
+    from.leave?.();
     if (searching(now)) endSearch();
+    awaitTask(key, from.task);
     const select = { insightsPage: null, selected: key, reveal: nextReveal(), search: null, draft: NO_DRAFT, problem: null };
     // Leaving Current plans for Archived plans (or back) is the list's own mode change: its filters start again.
     now.setUi(archived === now.ui.archived ? select : { ...select, archived, filters: NO_FILTERS });
@@ -1011,7 +1054,7 @@ function resolveLinkedPlan(vc: ViewContext<Ui>, ref: { source: string; plan: str
 }
 
 /** Opening a hit is read-only: select its plan; a task waits for complete current detail, then is revealed once. */
-function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, task: SearchHitView['task']) {
+function openHit(vc: ViewContext<Ui>, v: SearchViewState, hit: SearchHitView, task: { id: string; title: string } | null) {
   search.select(hit.plan.key);
   const previous = vc.ui.selected;
   if (previous && previous !== hit.plan.key) opened = [...opened.filter((k) => k !== previous && k !== hit.plan.key), previous].slice(-RECENT_OPENED);
@@ -1115,6 +1158,8 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
     intent = pendingTask = { ...intent, stage: 'reveal' };
   }
   const plan = selectedPlan(vc);
+  // Between Current and Archived plans the list is read first; the choice made in Today waits for it.
+  if (!plan && intent.origin === 'today' && vc.ui.selected === intent.key) return;
   if (!plan || plan.key !== intent.key) { pendingTask = null; return; }
   if (intent.stage === 'detail') {
     const d = vc.detail(plan);
@@ -1135,7 +1180,7 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
   const article = [...root.querySelectorAll<HTMLElement>('article.ap-plan[data-reading]')].find((a) => a.dataset.testid === `plan-${plan.id}` && a.dataset.source === plan.sourceId);
   if (!article?.querySelector('.ap-tasks[data-complete]')) return;
   pendingTask = null;
-  revealCurrentTask(article, plan, intent.item, intent.origin === 'search' ? copy(vc.env.locale).searchTask(intent.title) : copy(vc.env.locale).historyTask(intent.title));
+  revealCurrentTask(article, plan, intent.item, intent.origin === 'today' ? '' : intent.origin === 'search' ? copy(vc.env.locale).searchTask(intent.title) : copy(vc.env.locale).historyTask(intent.title));
 }
 
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).

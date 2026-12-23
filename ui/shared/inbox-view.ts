@@ -171,7 +171,7 @@ export function inboxSummary(m: InboxModel, locale: string) {
   return n ? t.summaryAtLeast(n) : t.noneYet;
 }
 
-function categoryTag(row: InboxRowView, locale: string) {
+export function categoryTag(row: InboxRowView, locale: string) {
   const t = inboxCopy(locale), b = row.blocker;
   const tag = testid(el('span', 'ap-ny-cat ap-inbox-cat'), 'needs-you-category');
   const kind = b.state !== 'reported' ? b.state : b.category === null ? 'unknown' : b.category;
@@ -183,7 +183,7 @@ function categoryTag(row: InboxRowView, locale: string) {
 }
 
 /** Waiting time from the window's reported history, anchored like the per-plan wait (label ticker). */
-function waitLabel(row: InboxRowView, m: InboxModel, env: Env) {
+export function waitLabel(row: InboxRowView, m: InboxModel, env: Env) {
   const t = inboxCopy(env.locale);
   const wrap = testid(el('span', 'ap-inbox-wait'), 'needs-you-wait');
   const a = row.wait;
