@@ -198,3 +198,19 @@ test('the routes are bounded POSTs with fixed refusals, and Automatic sees each 
   assert.equal(projectPlansEnabled(await (await fetch(`${without}/health`, { headers })).json()), false);
   assert.notEqual((await post(without, PROJECT_PLAN_ROUTES.list, { directory: dir }))[0], 200);
 });
+
+test('the plans that are listed first are those whose files changed last, not whose folder did', async () => {
+  const many = PROJECT_PLAN_LIMITS.plansPerTool + 1, number = (n: number) => String(n + 1).padStart(3, '0');
+  for (const [tool, plan, extra] of [
+    ['speckit', (n: number) => [`specs/${number(n)}-a`, 'tasks.md'], { '.specify/feature.json': '{}' }],
+    ['gsd', (n: number) => [`.planning/phases/${number(n)}-a`, `${number(n)}-01-PLAN.md`], {}],
+  ] as const) {
+    const all = Array.from({ length: many }, (_, n) => plan(n)), dir = folder({ ...extra, ...Object.fromEntries(all.map(at => [at.join('/'), '- [ ] T001 a\n'])) });
+    // The folder made first is the oldest one; then only its file is edited.
+    all.forEach(([name], n) => utimesSync(path.join(dir, name!), 1_700_000_000 + n, 1_700_000_000 + n));
+    utimesSync(path.join(dir, ...all[0]!), 1_700_009_999, 1_700_009_999);
+    const reply = await list(dir);
+    assert.deepEqual([reply.plans.length, reply.hidden, reply.plans[0]!.id], [many - 1, 1, { tool, path: all[0]![0] }]);
+    assert.ok(!reply.plans.some(at => at.id.path === all[1]![0]), 'the oldest of the others is left out');
+  }
+});

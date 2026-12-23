@@ -120,6 +120,12 @@ const OMO = `# billing - Work Plan
 ## Success criteria
 - [ ] Not a task
 `;
+test('a box marked [~] is stopped, not open, for a task that is only a box', () => {
+  for (const plan of [readSpecKitTasks('- [~] T001 Blocked\n- [ ] T002 b\n'), readSuperpowersPlan('- [~] Blocked\n- [ ] b\n')]) {
+    assert.deepEqual([plan.items.map(item => item.state), plan.counts], [['stopped', 'open'], { total: 2, done: 0, stopped: 1, unknown: 0 }]);
+  }
+});
+
 test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker comes from the task or the table', () => {
   const plan = readOmoPlan(OMO);
   assert.deepEqual([plan.title, plan.goal], ['billing', 'Invoices by email.']);
@@ -169,6 +175,8 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(brief(plan), ['U1 done Store', 'U2 open Queue', 'U10 stopped Merge', 'U11 unknown Ship']);
   assert.deepEqual(waits(plan), { U2: ['U1'], U10: ['U1', 'U2', '"U1, U2; schema frozen"'], U11: ['U10', '?U99'] });
   assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
+  const hash = readSlimPlan('| # | Outcome | Prerequisites |\n|--|--|--|\n| 1 | Store | none |\n| 2 | Queue | 1 |\n');
+  assert.deepEqual([hash.items.map(item => item.title), hash.items[1]!.waits], [['Store', 'Queue'], [hash.items[0]!.key]]);
   assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
   assert.deepEqual(readSlimRouter('status: active\nslug: sync-engine\n'), { slug: 'sync-engine', state: 'active' });
   assert.equal(readSlimRouter('status: active\n'), null);

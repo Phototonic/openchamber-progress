@@ -80,6 +80,21 @@ class Reading {
     const found = await locate(this.d, this.base, path.split('/'), null).catch(() => null);
     return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1]!.modifiedMs)) : 0;
   }
+  /**
+   * When a plan that is a folder last changed. Editing a file leaves the folder's own time as it was, so the
+   * files count too. What cannot be looked at is not reported here: reading the plan does that.
+   */
+  async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number> {
+    let names = tool === 'speckit' ? ['spec.md', 'plan.md', 'tasks.md'] : ['progress.md'];
+    if (tool === 'gsd') {
+      const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
+      const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
+      names = listed?.ok ? listed.entries.filter(isMarkdown).map(entry => entry.name).filter(name => [GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE].some(form => form.test(name))).slice(0, L.filesPerPlan) : [];
+    }
+    let at = await this.modified(path);
+    for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
+    return at;
+  }
   /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere. */
   below(text: string): string | null {
     const P = pathOf(this.d.flavor), full = P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)).replace(/[\\/]+$/, '');
@@ -240,6 +255,8 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
   }
 
   async function list(r: Reading, around: Around): Promise<ProjectPlanListReply> {
+    // Finding the order may take a part of the time only; after it a folder's own time has to do.
+    const rankUntil = Date.now() + deadlineMs / 4;
     const tools = new Set<ProjectPlanTool>(), plans: ProjectPlanSummary[] = [];
     let hidden = 0;
     // `specs` is a common name: only a project set up for Spec Kit has the folder beside it.
@@ -253,8 +270,10 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
         if (place.folder !== 'docs/plans') tools.add(tool);
         for (const entry of entries) {
           const id = { tool, path: `${place.folder}/${entry.name}` };
-          if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) candidates.push({ id, place, at: await r.modified(id.path) });
-          else if (entry.kind === 'link') r.gap('file-linked', id.path);
+          if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
+            const at = place.kind === 'file' || Date.now() > rankUntil ? await r.modified(id.path) : await r.modifiedFolder(tool, id.path);
+            candidates.push({ id, place, at });
+          } else if (entry.kind === 'link') r.gap('file-linked', id.path);
         }
       }
       candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));

@@ -190,7 +190,7 @@ export function readSpecKitTasks(text: string): PlanContent {
     let rest = [box.text, ...more].join(' ');
     const label = SPECKIT_LABEL.exec(rest);
     if (label) rest = rest.slice(label[0].length);
-    const item = raw(label?.[1] ?? null, '', box.mark === 'done' ? 'done' : 'open', 'checkbox');
+    const item = raw(label?.[1] ?? null, '', box.mark, 'checkbox');
     item.steps = steps;
     for (let mark = /^\[([^\]]*)\]\s*/.exec(rest); mark && /^(?:P|US\d+)$/i.test(mark[1]!); mark = /^\[([^\]]*)\]\s*/.exec(rest)) {
       if (/^p$/i.test(mark[1]!)) item.parallel = true; else item.story = mark[1]!.toUpperCase();
@@ -243,7 +243,7 @@ export function readSuperpowersPlan(text: string): PlanContent {
     }
     if (!box) continue;
     if (task) { close(); task.item.steps.push(step(box)); }
-    else if (box.indent === 0) { const item = raw(null, box.text, box.mark === 'done' ? 'done' : 'open', 'checkbox'); item.group = group; loose.push(item); }
+    else if (box.indent === 0) { const item = raw(null, box.text, box.mark, 'checkbox'); item.group = group; loose.push(item); }
   }
   close();
   for (const item of items) if (item.steps.length) { item.state = item.steps.every(at => at.done) ? 'done' : 'open'; item.evidence = 'steps'; }
@@ -381,7 +381,9 @@ function tablesOf(lines: readonly Line[]): Table[] {
   }
   return tables;
 }
-const SLIM_FIRST = /^(?:ids?|#|units?|components?|tasks?|work units?)\b/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+/** A text as a pattern that matches only itself. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
 export function readSlimPlan(text: string): PlanContent {
   const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
   const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
@@ -396,9 +398,9 @@ export function readSlimPlan(text: string): PlanContent {
   });
   const labels = rows.map(at => at.label).sort((a, b) => b.length - a.length);
   // Ids of one form (U1, U2, …) are one pattern, however many there are.
-  const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(at => at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(literal);
   // Also the ids of the same form that the table does not have, so that a wrong one is said and not lost.
-  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${at.replace(/[.-]/g, '\\$&')}\\d+`);
+  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${literal(at)}\\d+`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
   return finish(rows.map(({ row, label, rest }) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
