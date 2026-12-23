@@ -57,7 +57,8 @@ At about 390 CSS pixels, board and rail SHALL remain one column. Board controls 
 
 #### Scenario: Needs you and its actions
 - **WHEN** the reader opens the board count or the rail's Needs you footer entry in English, Russian or Simplified Chinese
-- **THEN** items, scope choice and applicable Open session, Copy reply and Hide actions are operable by tap and keyboard with visible focus and no whole-page horizontal overflow
+- **THEN** items, scope choice and the answer field, its button and Hide are operable by tap and keyboard with visible focus and no whole-page horizontal overflow
+- **AND** while the answer field has focus, the whole field and its button stay visible above the on-screen keyboard
 
 #### Scenario: More, Tidy and the indicator
 - **WHEN** the reader uses More, the board's Settings, the Plans menu's Tidy entry, Undo or the incomplete-count indicator

@@ -104,6 +104,18 @@ Both need OpenChamber 2.10.2 and one new approval; see
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.
 
+### Answers in Needs you
+
+[Answering](ui/needs-you.md#answering) needs no new permission and no newer host than 2.10.2. Measured in isolated
+OpenChamber 2.10.2 and 2.11.1 with a probe, before the feature was built:
+
+- A draft added after the host names the opened chat as visible lands there, after a draft that is already in it.
+- The full page closes 20 to 30 ms after it opens a chat. A draft it adds later is lost; one added earlier lands in the chat before.
+  An item handed to the side panel arrives, several times, whether the panel was open, closed or never opened.
+- On desktop the side panel reloads when a chat of another project or worktree opens, and a draft added then is lost without an error.
+- A sub-agent chat has no message box. The host keeps the draft and puts it into the next chat that is opened.
+- Hosts with the page guard (`pageDirtyGuard`) ask before they leave a full page that holds an unsent answer.
+
 ### Turn observation approval
 
 An update from a version without the turn subscription widens **Run a local service**: OpenChamber may

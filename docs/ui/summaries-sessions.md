@@ -50,7 +50,7 @@ A row after Handoff note in the rail's More menu (`continue-session`). It opens 
 - **Never the wrong chat.** `compose` writes into the chat on screen. The text goes out only once the host names the new session as the visible one, within 5 seconds. Otherwise, or when the draft is refused, a message says that the handoff was not added and points to **Insert handoff**. The draft of the earlier chat stays.
 - **One press, one session.** The row is disabled while it works. Nothing is retried. When the host does not answer in time, the message asks to check the session list first.
 - The session is named **Continue: _plan title_**. The host starts a session only from a linked item with an address, so the request links the setup guide, the interface's only fixed address, and removes that link afterwards. If the removal fails, the link stays on the session and does no harm.
-- It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it.
+- It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it. Its last step, `composeWhenVisible`, waits for the chat and adds the draft once; [answers in Needs you](needs-you.md#answering) use the same step, and only one of the two runs at a time.
 
 ## Steps again
 
