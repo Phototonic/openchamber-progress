@@ -82,19 +82,19 @@ class Reading {
     return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1]!.modifiedMs)) : 0;
   }
   /**
-   * When a plan that is a folder last changed. Editing a file leaves the folder's own time as it was, so the
-   * files count too. What cannot be looked at is not reported here: reading the plan does that.
+   * When the files of a plan that is a folder last changed; the folder's own time stays as it was when one is edited.
+   * Null when it has none of the tool's files. What cannot be looked at is not reported here: reading the plan does that.
    */
-  async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number> {
+  async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number | null> {
     let names = tool === 'speckit' ? ['spec.md', 'plan.md', 'tasks.md'] : ['progress.md'];
     if (tool === 'gsd') {
       const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
       const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
       names = listed?.ok ? listed.entries.filter(isMarkdown).map(entry => entry.name).filter(name => [GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE].some(form => form.test(name))).slice(0, L.filesPerPlan) : [];
     }
-    let at = await this.modified(path);
+    let at = 0;
     for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
-    return at;
+    return at || null;
   }
   /** A path a tool wrote down, as a path below this folder. Null for one that leads elsewhere. */
   below(text: string): string | null {
@@ -216,11 +216,11 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   };
 }
 
-function summaryOf(r: Reading, id: ProjectPlanId, found: Found): ProjectPlanSummary {
+function summaryOf(id: ProjectPlanId, found: Found, changedAt: number | null): ProjectPlanSummary {
   const { content, beside } = found;
   return {
     id, title: content.title ?? cleanLabel(nameOf(id.path).replace(/\.md$/i, ''), T.title).text, counts: content.counts, work: beside.work ?? null, current: beside.current ?? false,
-    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt: r.changedAt, complete: content.complete && !found.cut,
+    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut,
   };
 }
 const documentsOf = (found: Found) => [...new Set(found.documents)].filter(path => isRelativePath(path)).slice(0, L.documentsPerPlan).map(path => ({ id: documentId(path), path }));
@@ -265,7 +265,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     // `specs` is a common name: only a project set up for Spec Kit has the folder beside it.
     const specKit = (await locate(d, r.base, ['.specify'], 'directory')).ok;
     for (const tool of [...new Set(PLAN_PLACES.map(place => place.tool))]) {
-      const candidates: { id: ProjectPlanId; place: PlanPlace; at: number }[] = [];
+      const candidates: { id: ProjectPlanId; place: PlanPlace; at: number; /** When its files changed; null when that is not known. */ files: number | null }[] = [];
       for (const place of PLAN_PLACES) {
         if (place.tool !== tool || (tool === 'speckit' && !specKit)) continue;
         const entries = await r.folder(place.folder);
@@ -274,21 +274,25 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
         for (const entry of entries) {
           const id = { tool, path: `${place.folder}/${entry.name}` };
           if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
-            const at = place.kind === 'file' || Date.now() > rankUntil ? await r.modified(id.path) : await r.modifiedFolder(tool, id.path);
-            candidates.push({ id, place, at });
+            const files = place.kind === 'file' || Date.now() > rankUntil ? null : await r.modifiedFolder(tool, id.path);
+            candidates.push({ id, place, at: files ?? await r.modified(id.path), files });
           } else if (entry.kind === 'link') r.gap('file-linked', id.path);
         }
       }
       candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
       let kept = 0;
-      for (const { id, place } of candidates) {
-        if (kept >= L.plansPerTool || r.over) { hidden++; continue; }
+      for (const { id, place, files } of candidates) {
+        if (kept >= L.plansPerTool || r.over) {
+          // Without reading it, not every entry is known to be a plan of the tool.
+          if (tool === 'gsd' || files !== null || (place.kind === 'file' && place.folder !== 'docs/plans')) hidden++; else r.gap('bound-reached', place.folder);
+          continue;
+        }
         r.changedAt = null;
         const found = await readPlan(r, around, id, place, false);
         if (found === null) continue;
         kept++;
         tools.add(tool);
-        const summary = summaryOf(r, id, found);
+        const summary = summaryOf(id, found, files ?? r.changedAt);
         plans.push({ ...summary, sessions: summary.sessions.slice(-5) });
       }
     }
@@ -308,9 +312,10 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     plan: ({ directory, id }) => run(directory, async (r, around) => {
       const place = await placed(r, id), found = place && await readPlan(r, around, id, place, true);
       if (!found) return { plan: null };
+      const read = r.changedAt, changedAt = place.kind === 'file' ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
       const { content } = found, documents = documentsOf(found);
       if (documents.length < new Set(found.documents).size) r.gap('bound-reached', null);
-      return { plan: fitted({ ...summaryOf(r, id, found), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
+      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
     }),
     document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
       // The documents are found again for every page; an id is never turned into a path.

@@ -290,12 +290,13 @@ export function readOmoPlan(text: string): PlanContent {
       const body = line.text.trim();
       if (body === '') { open = null; continue; }
       if (!/^[ \t]/.test(line.text)) { current = null; continue; }
-      const order = /^(?:[-*]\s+)?\**(Can Run In Parallel|Parallel Group|Blocks|Sequential)\b\**\s*:/i.exec(body);
-      if (order || /\bBlocked By\b/i.test(body) || /^\W*Paralleli[sz]ation\b/i.test(body)) {
+      // Only a field of its own says what a task waits for, not an instruction that has the same words in it.
+      const order = /^(?:[-*]\s+)?\**(Can (?:Run In )?Parallel|Parallel Group|Paralleli[sz]ation|Blocks|Blocked By|Sequential)\b\**\s*:/i.exec(body);
+      if (order) {
         open = null;
         const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
         if (wave) current.wave = Number(wave[1]);
-        if (/^can/i.test(order?.[1] ?? '') && /\byes\b/i.test(body)) current.parallel = true;
+        if (/\bCan (?:Run In )?Parallel\b\**\s*:\**\s*yes\b/i.test(body)) current.parallel = true;
         if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
         continue;
       }

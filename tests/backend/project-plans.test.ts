@@ -231,3 +231,19 @@ test('a linked file inside a plan is not followed and not taken for a missing on
   const tasks = feature!.documents.find(at => at.path === 'specs/001-a/tasks.md')!;
   assert.deepEqual(await document(dir, { tool: 'speckit', path: 'specs/001-a' }, tasks.id), { page: null, reason: 'file-linked' });
 });
+
+test('a plan is as new as its newest file, whichever that is, in the list and when it is opened', async () => {
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/tasks.md': '- [ ] T001 a\n', 'specs/002-b/tasks.md': '- [ ] T001 b\n', 'specs/003-c/plan.md': '# Plan', 'specs/001-a/spec.md': '# Spec' });
+  const reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.path, plan.changedAt]), [['specs/001-a', 1_700_000_004_000], ['specs/003-c', 1_700_000_003_000], ['specs/002-b', 1_700_000_002_000]]);
+  assert.equal((await read(dir, { tool: 'speckit', path: 'specs/001-a' }))!.changedAt, 1_700_000_004_000);
+});
+
+test('only what is known to be a plan is counted as hidden', async () => {
+  const many = PROJECT_PLAN_LIMITS.plansPerTool, plan = '> Use superpowers:executing-plans\n### Task 1: a\n- [ ] a\n';
+  const of = (place: string, count: number) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`${place}/${n}.md`, plan]));
+  const shared = await list(folder({ 'docs/plans/mine.md': '# Mine\n', ...of('docs/plans', many) }));
+  assert.deepEqual([shared.plans.length, shared.hidden, shared.gaps], [many, 0, [{ reason: 'bound-reached', file: 'docs/plans' }]]);
+  const own = await list(folder(of('docs/superpowers/plans', many + 2)));
+  assert.deepEqual([own.plans.length, own.hidden, own.gaps], [many, 2, []]);
+});

@@ -145,6 +145,9 @@ test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker 
   assert.deepEqual([waits(nested), nested.items[0]!.parallel, nested.items[0]!.wave, nested.items[0]!.details], [{ 2: ['1'] }, true, 3, [{ name: 'What to do', text: '- Add: x' }]]);
   // The table fills in for a task that does not say, never for one that says it waits for nothing.
   assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  Blocked By: none\n- [ ] 3. c\n- [ ] 4. d\n  Blocked By: <tasks>\n\n## Order\n| Task | Depends On |\n|--|--|\n| 2 | 1 |\n| 3 | 1 |\n| 4 | 1 |\n')), { 3: ['1'], 4: ['1'] });
+  // Words of an instruction are not a field.
+  const prose = readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  What to do: Show Blocked By: 1 in the example\n- [ ] 3. c\n  **Parallelization**: Can Parallel: YES | Wave 2 | Blocks: none | Blocked By: 1\n');
+  assert.deepEqual([waits(prose), prose.items[1]!.details, prose.items[2]!.parallel, prose.items[2]!.wave], [{ 3: ['1'] }, [{ name: 'What to do', text: 'Show Blocked By: 1 in the example' }], true, 2]);
   // Without the sections, or with nothing counted in them, every box at the margin is a task.
   assert.deepEqual(brief(readOmoPlan('# x\n- [ ] one\n  - [ ] inner\n* [x] two\n')), ['- open one', '- done two']);
   assert.deepEqual(brief(readOmoPlan('## TODOs\n- [ ] no number\n')), ['- open no number']);
