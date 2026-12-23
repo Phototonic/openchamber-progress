@@ -2,6 +2,7 @@
 
 ## Plan document
 
+- **Document** is among the views only when the plan has one: a capture, or one that could not be read. A plan without a linked document does not offer an empty page. A Document view that is open when the link goes away says so until the reader leaves it; focus that would return to the missing choice goes to the current view.
 - The view shows the saved capture, never the live file. It loads when opened. The current file is always described as not rechecked; age never proves that it is out of date. The shown age is the capture time, not the last check or report. A retained earlier capture is labelled.
 - A saved `.md` path shows a formatted preview with read-only checklist marks. Other files, and Markdown too complex to preview, show as literal text. HTML is inert and images show only their alternative text. Only an explicit press on a valid absolute HTTP(S) link asks the host to open it ([document rules](../contracts.md#dto-meanings)). A refusal shows an error toast.
 - Text belongs to its capture. A later revision with the same capture keeps the text without a read. A new capture replaces it after a loading state; a body never appears as another capture's. If a newer capture lands during a read, the text says that it is the earlier one.
@@ -28,6 +29,7 @@ Only the board's Document has **Compare versions**. The rail and Work Status nev
 
 ## Revisions and Activity
 
+- Where the [timeline](#timeline) is drawn, everything in this section stands under **All updates and details**, closed at first, with the board's digest; the short [updates](#updates) are above it. Opening a task's report history opens it. With an older service, or a timeline that cannot be read, it is shown directly.
 - History shows the newest 250 updates through the listed revision, newest first, and says when older ones are not shown. The suffix must be contiguous and end at that revision; otherwise the read fails. The first row of a cut suffix is never called the first report. Later reports wait for the list.
 - **Activity** is a closed section under Revisions. It reads up to 20 updates only when opened, pinned to the listed revision ([contract](../contracts.md#plan-activity-additive-revision-1)). It is never polled, retried automatically or saved. It never marks History reviewed. **Try again** returns focus to itself after another failure and to the section's heading after a read. Task IDs are those named in the report, even if since removed. They stay hidden until **Show task IDs**.
 - **Scope and completions** charts up to 250 revisions with the header's counting rules. Missing observations break the lines and a notice says so. A row shows a count only where it changed; full totals are in its accessible text. They are also visible on the oldest shown row and after a missing revision. The plot is hidden from screen readers; the rows are its text form, and their **Inspect revision** buttons do what its points do.
@@ -45,7 +47,7 @@ Only the board's Document has **Compare versions**. The rail and Work Status nev
 
 ## Timeline
 
-History opens on **Updates**. Where the service has the [timeline read](../contracts.md#plan-timeline), a second choice, **Timeline**, shows on the rail and the board when each task was in progress and when it was blocked. The choice lasts for this reading of the plan and is not stored. Opening a task's report history returns to Updates. With an older service there is no choice and History is as before.
+Where the service has the [timeline read](../contracts.md#plan-timeline), History on the rail and the board opens with a drawing of when each task was in progress and when it was blocked, then the [updates](#updates). The [strip under the map](#replay) draws the same reading. With an older service History is only its revisions, and the map has no strip.
 
 - **Only reports are drawn.** A stretch lasts from the report that put a task in progress or blocked it until the report that changed it. An unfinished stretch ends at the last report and says so; nothing is drawn up to now. Nothing is estimated, scored or predicted.
 - **Silence is not work.** When two reports are more than 60 minutes apart, the time between them is hatched, never coloured as work and never counted as work. A task that stays in progress across it has two stretches. The 60 minutes are a display rule of this page, not a recorded fact.
@@ -54,10 +56,29 @@ History opens on **Updates**. Where the service has the [timeline read](../contr
 - Long silent parts are drawn at a small fixed width, blocked bars included, and the page says so. A part in which a sub-agent run is recorded keeps its scale.
 - **Whole plan** is in progress while any task is, and blocked only while a task is blocked and none is in progress. Across a silence it is blocked by the same rule, but unknown if a task was in progress. **No reports** counts only the unknown time. Its marks are the reports, left out above 60 reports. The amounts at the top are this row's.
 - **Sub-agent runs** stand under a task when their session was assigned to it while they ran. If the session was named only with a later report, its latest run before that report does. A session with several tasks shows under each. Other runs are in a row of their own. A run without a recorded end stops at its last record and says so. A failed run also says so in words.
-- **Reading it without the drawing.** Each row names its times in words, and opens to every stretch with start, end, length, blocker reason and what came next. The drawing itself is hidden from screen readers. In progress is solid and blocked is striped, so colour is never the only sign; forced colours keep the difference.
+- **Reading it without the drawing.** Each row names its times in words, and opens to every stretch with start, end, length, blocker reason and what came next. The drawing itself is hidden from screen readers. In progress is solid, green once the task is done, and blocked is striped, so colour is never the only sign; forced colours keep the difference.
 - Tasks are in order of their first stretch, 60 at a time. A sentence counts the tasks that were never in progress or blocked.
-- **One bounded read**, only while the Timeline is shown: up to the newest 250 revisions in at most 40 replies, drawn once all are in. If there are more, the page says that earlier ones are missing. A refresh reads only what is newer and keeps the timeline on screen, with its open rows, focus and scroll. A hidden frame drops its read and starts no other until it is visible again. A failed refresh keeps what is shown with **Try again** and is not repeated by itself until the plan moves on.
+- **One bounded read**, only while the timeline or the strip is shown, and shared by both: up to the newest 250 revisions in at most 40 replies, drawn once all are in. If there are more, the page says that earlier ones are missing. A refresh reads only what is newer and keeps the timeline on screen, with its open rows, focus and scroll. A hidden frame drops its read and starts no other until it is visible again. A failed refresh keeps what is shown with **Try again** and is not repeated by itself until the plan moves on.
 - One report, a history that can no longer be read, and reports without any task in progress or blocked are each one sentence instead of an empty drawing.
+
+### Updates
+
+**What changed** lists the reports that changed a task, newest first, 20 at a time: the state's mark, the task, the new state and the clock time, with a line for each day when there are several. A row names three tasks and counts the others. Added and removed tasks and a closed or reopened plan are said too. Reports that changed no task's state have no row here; they are among the revisions.
+
+A row is a button that shows [the map as that report had it](#replay), at its first task. Where the plan has no map, rows are text.
+
+### Replay
+
+Under the plan's map, `plan-replay.ts` draws the timeline as a strip: one lane per task, in order of first stretch, on the timeline's own scale. A lane selects its task on the map and scrolls into view when its task is selected.
+
+- **Winding back.** A labelled slider over the lanes shows the plan as the last report at or before that point had it: map, count, bar and lanes follow together. The strip says which moment is shown and its place in the order, and dims what came later. **Back to now**, for a closed plan **Back to the end**, returns, as does the slider's right end.
+- **Play** goes from the first report, or from the handle, to now in about seven seconds. Only reported states are drawn, each from its report on; nothing is filled in between them. A task the plan did not have yet is faded.
+- **Keys.** The arrows go one report, Page Up and Page Down a tenth, Home and End to the ends. The slider's text says the moment, its place and the count. Nothing is announced while it plays.
+- **Reduced motion.** Nothing plays by itself: the button becomes **Next update** and goes one report on.
+- **New reports** do not move the reader: they stay at the report they wound back to while the scale grows. Another plan, view or panel, and a hidden frame, end the replay and its timers. It is never stored.
+- It waits until the state of every task is known: the timeline leaves out tasks that never changed, and their state comes from complete detail at the same revision.
+- **No strip**, and the room for the map, when there is nothing to draw: an older service, fewer than two readable reports, no task in progress or blocked, or a failed first read. The failure and its **Try again** are in History.
+
 
 ## Change digests
 

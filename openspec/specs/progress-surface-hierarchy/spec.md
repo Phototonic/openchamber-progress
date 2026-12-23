@@ -7,7 +7,7 @@ Give the rail and board a shared reading order, with the map first when applicab
 
 ### Requirement: Map-first plan reading order
 
-The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a bar with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
+The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a segmented bar led by the count and with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. Document SHALL be offered only when the plan has a linked document, one that could not be read included, or while it is the current view. The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
 
 #### Scenario: Plan with prerequisites
 - **WHEN** complete supported detail includes a task-to-task prerequisite in a new reading at least 320 CSS pixels wide
@@ -19,17 +19,17 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 
 #### Scenario: Very narrow frame
 - **WHEN** a new reading opens below 320 CSS pixels
-- **THEN** it starts on List; all four views remain reachable without whole-page horizontal scrolling
+- **THEN** it starts on List; every offered view remains reachable without whole-page horizontal scrolling
 
 #### Scenario: Wide board
 - **WHEN** a plan is selected
-- **THEN** the header shows its title, the state label, the whole-plan count and plan More on one line, with one compact metadata line beneath for location, session link, linked chips and the plan's source, age and span facts, which wrap as whole items
+- **THEN** the header shows its title, the state label and plan More on one line, with one compact metadata line beneath for location, session link, linked chips and the plan's source, age and span facts, which wrap as whole items, and then the whole-plan count leading the bar
 - **AND** when summaries are available, Copy update and Handoff note are entries of plan More; each opens its preview and only explicit Copy copies the displayed text
 - **AND** at 820 CSS pixels or wider the board's list is a left column with per-plan attention counts and this header belongs to the detail column
 
 #### Scenario: Plan actions on the rail
 - **WHEN** the rail shows a selectable plan
-- **THEN** its first line holds the plan chooser, which shows the selected plan's title, and one More trigger; no Settings gear, quiet switch or labelled summary button shares the header. The next line holds the state label, linked chips when present and the whole-plan count. The four view segments form one full-width group.
+- **THEN** its first line holds the plan chooser, which shows the selected plan's title, and one More trigger; no Settings gear, quiet switch or labelled summary button shares the header. The next line holds the state label and linked chips when present, and the whole-plan count leads the bar. The view segments form one full-width group.
 - **AND** the metadata facts a plan carries stay visible on the rail beside or beneath that line, wrapping as whole items: the quiet or stale update age, a closed plan's reported span, "From another OpenCode setup", "OpenCode install not connected" and the turn-observation note
 - **AND** the plan's literal title stays the surface's title heading and the focus target for a recovered read and the return-summary fallback; it is visually hidden when a chooser shows the title and is the visible title when there is a single plan
 - **AND** with a single plan the same line shows its title as text without a chooser; a long title shortens visibly while its full text stays in the accessible name, tooltip and options, and More provides at least a 44 × 44 CSS px touch target on coarse pointers
@@ -38,7 +38,17 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 #### Scenario: Counts without a counts line
 - **WHEN** task detail is loaded for the selected plan
 - **THEN** no counts line follows the bar; List group headings carry the per-state counts and the bar's accessible summary states all of them
-- **AND** on a non-archived plan the state label and the whole-plan count share one header line
+- **AND** the whole-plan count stands directly before the bar
+
+#### Scenario: One block per task
+- **WHEN** complete task detail is loaded and the blocks are wide enough to press
+- **THEN** the bar shows one block per task sorted by state, skipped apart and never as done; each block names its task and state and selects it on Map or reveals it in List, and the whole bar is one Tab stop with arrow keys
+- **AND** with counts only it is a drawing, and where blocks would be too narrow to tell apart it shows one proportional part per state, both with the same accessible summary
+
+#### Scenario: Plan without a document
+- **WHEN** the selected plan has no linked document
+- **THEN** no Document segment is offered
+- **AND** when its document is linked but could not be read, the segment is offered and the view states the failure
 
 #### Scenario: Board sub-agent line
 - **WHEN** the board's selected plan has sub-agent activity, records or notices
@@ -59,10 +69,16 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 - **AND** on the board its eligible pinned digest stays above Revisions, with explicit Refresh, Mark reviewed and View current task; opening History alone never acknowledges review
 - **AND** on the rail History shows recorded revisions without reading a digest or review point or offering review actions
 - **AND** on both surfaces the collapsed Activity section follows Revisions and stays a separate on-demand reading
+- **AND** when the service offers the plan timeline, its drawing and the short updates come first, and digest, Revisions and Activity stand under one control that is closed at first
+
+#### Scenario: Wind the map back
+- **WHEN** the reader moves the slider under the map, plays the replay or chooses an update in History
+- **THEN** map, count and bar show the plan as the last report at that moment had it, the moment is named, and one control returns to now
+- **AND** only reported states are drawn; new reports do not move the reader; reduced motion plays nothing by itself; leaving the view or hiding the frame returns to now
 
 ### Requirement: One More menu for secondary content
 
-Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available. The rail's More SHALL add OpenSpec changes when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Single-plan cleanup SHALL stay in its contextual controls, and hidden items SHALL stay reachable in Needs you.
+Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available, and for a closed or archived plan its single-plan cleanup. The rail's More SHALL add OpenSpec changes when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Hidden items SHALL stay reachable in Needs you.
 
 #### Scenario: Entries by surface
 - **WHEN** the reader opens More for a selected plan on the rail and on the board
@@ -71,7 +87,7 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 
 #### Scenario: Order of the rail's More
 - **WHEN** the reader opens the rail's More for a selected plan
-- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and OpenSpec changes; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, each row present under its own rule
+- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and OpenSpec changes; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, or for a closed plan Archive or Restore and then Delete permanently, each row present under its own rule
 - **AND** OpenSpec changes comes directly after Sessions and before the separator that precedes Hide quiet plans
 
 #### Scenario: OpenSpec changes without a plan
@@ -847,7 +863,7 @@ An opened card SHALL list up to three labelled facts that are never inferred fro
 
 ### Requirement: Task rows and history rows show facts, not placeholders
 
-A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
+A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. A closed row SHALL be one line with the state mark, title, a bar comparing reported time, one time or readiness word and an assignee badge that names the assignee in accessible text. An opened task SHALL say, under About this report, who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
 
 #### Scenario: Row without a chevron
 - **WHEN** a keyboard or pointer reader activates a task row
@@ -867,7 +883,7 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 #### Scenario: Nothing recorded
 - **WHEN** an opened task has no recorded assignee and no linked session
 - **THEN** no assignee line is shown
-- **AND** Needs first still says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
+- **AND** About this report, a fold in the opened task that is closed at first, says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
 - **AND** a linked session without a recorded assignment still says so, and unknown values on a blocked task or a waiting task's prerequisites keep their existing wording
 
 #### Scenario: Revision rows
