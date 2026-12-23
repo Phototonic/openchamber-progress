@@ -626,7 +626,7 @@ try {
       parent.qa.responses.some(r=>r.request>=${opening} && r.surface===${js(surface)} && r.path==='/v1/setup' && r.status===200)`);
     const summary = '[data-testid="setup-details-summary"]';
     const lead = await guest(surface, `const h=d.querySelector('[data-testid="setup-status-heading"]'),details=d.querySelector('[data-testid="setup-details"]');return {
-      title:h.textContent, action:h.nextElementSibling.textContent, before:!!(h.compareDocumentPosition(details)&4),
+      title:h.textContent, action:h.closest('.ap-setup-hero').nextElementSibling.textContent, before:!!(h.compareDocumentPosition(details)&4),
       closed:!details.open, loadHidden:!details.querySelector('[data-testid="managed-load-observation"]').checkVisibility()
     }`);
     check(`${id}-status-and-action-first`, lead.title === words.unverified && lead.action === words.conflict && lead.before && lead.closed && lead.loadHidden, lead);

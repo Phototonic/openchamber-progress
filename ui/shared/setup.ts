@@ -6,7 +6,9 @@ import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './view-context.ts';
 import { button, el, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
-import { partState, setupRecovery } from './notices.ts';
+import { partState, setupHeading, setupRecovery } from './notices.ts';
+import { icon, statusMark, type IconName, type MarkStatus } from './primitives.ts';
+import { setupCopy } from './setup-copy.ts';
 import type { SetupTargets, SetupView } from './model.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { freshFolderCopy, freshFolderRefusalText, managedCopy, managedErrorText, managedFamilyStepCopy, managedFreshCopy } from './managed-copy.ts';
@@ -284,8 +286,22 @@ function facts(rows: [string, string][]) {
   return dl;
 }
 
-/** The setup surface. `compact` is used inside the rail. */
-export function setupBlock<U>(vc: Host<U>, options: { compact?: boolean } = {}) {
+/** What a screen's badge says beside its heading; the words always say it too. */
+type Badge = { tone: 'primary' | 'success' | 'warning' | 'quiet'; icon: IconName } | { tone: 'primary' | 'success' | 'warning' | 'quiet'; mark: MarkStatus };
+/** The head of every Setup screen: one badge, one heading and at most one line under it. */
+function hero(heading: HTMLElement, badge: Badge, lead?: HTMLElement | null) {
+  const head = el('div', 'ap-setup-hero'), sign = el('span', 'ap-setup-badge'), words = el('div', 'ap-setup-words');
+  head.dataset.tone = badge.tone;
+  sign.setAttribute('aria-hidden', 'true');
+  sign.append('icon' in badge ? icon(badge.icon) : statusMark(badge.mark, { decorative: true }));
+  words.append(heading);
+  if (lead) words.append(lead);
+  head.append(sign, words);
+  return head;
+}
+
+/** The setup surface. `showPlans` closes it once setup has finished; a surface without plans to show leaves it out. */
+export function setupBlock<U>(vc: Host<U>, options: { showPlans?: () => void } = {}) {
   return managedSetupBlock(vc, options);
 }
 
@@ -313,7 +329,7 @@ export function reloadNote<U>(vc: Host<U>) {
   if (!info?.delivery) return null;
   const d = info.delivery;
   const stepped = d.managedMigrationSteps === 1 || d.managedFreshSteps === 1 ? currentProgress(stepDriver?.state.progress ?? null, d.freshProgress ?? d.migrationProgress) : null;
-  if ((stepped && stepped.state !== 'complete') || info.delivery.migration === 'available' || info.delivery.migration === 'pending' || info.delivery.migration === 'conflict' || info.delivery.migration === 'unavailable') return managedSetupBlock(vc,{compact:true});
+  if ((stepped && stepped.state !== 'complete') || info.delivery.migration === 'available' || info.delivery.migration === 'pending' || info.delivery.migration === 'conflict' || info.delivery.migration === 'unavailable') return managedSetupBlock(vc,{});
   if (info.delivery.observation === 'different') {
     const warning = testid(el('div'), 'managed-integrity-warning');
     mountBanner(warning, {tone:'warning', title:managedCopy(locale).different, body:managedCopy(locale).warning+' '+managedCopy(locale).observation});
@@ -393,16 +409,15 @@ export function lastMigrationText(action: NonNullable<SetupView['lastAction']>, 
   return `${label}: ${action.stage} · ${action.code}. ${setupErrorText(action.code,locale)}`;
 }
 /** One inspect, then one explicit consent. No managed action is inferred from legacy booleans. */
-function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
+function managedSetupBlock<U>(vc: Host<U>, options: {showPlans?: () => void}) {
   const locale = vc.env.locale;
-  const text = managedCopy(locale);
+  const text = managedCopy(locale), own = setupCopy(locale);
   ensureSetupStyle();
   const s = vc.ui.setup;
   const wrap = testid(el('section','ap-setup'),'setup-panel');
   wrap.setAttribute('aria-busy',String(s.busy));
   const heading = testid(el('h3','ap-setup-title',text.title),'setup-status-heading');
   heading.tabIndex = -1;
-  wrap.append(heading);
   const state = vc.setup;
   const lastAction=s.actionFailure===undefined?(state?.state==='ready'?state.value.lastAction:undefined):s.actionFailure;
   if(lastAction){
@@ -415,13 +430,14 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     const known = stepDriver?.state.progress;
     const details = known && known.state !== 'complete' ? setupStatusDetails(locale) : null;
     if (known && details) wrap.append(migrationCard(vc, stepsFor(vc), known, details));
+    else wrap.prepend(hero(heading, { tone: 'primary', icon: 'plan' }));
     wrap.append(partState('setup-loading',text.title,state,vc.requestSetup,vc.env.locale,setupRecovery));
     if (details) wrap.append(details);
     return wrap;
   }
   const info = state.value;
   const d = info.delivery;
-  if (!d) { wrap.dataset.phase='unsupported'; wrap.append(el('p','ap-note',text.unsupported)); return wrap; }
+  if (!d) { wrap.dataset.phase='unsupported'; wrap.prepend(hero(heading, { tone: 'warning', icon: 'warning' })); wrap.append(el('p','ap-note',text.unsupported)); return wrap; }
   wrap.dataset.phase = d.configuration;
   wrap.dataset.migration = d.migration;
   // Each step family only when the service advertises it. Migration steps keep older services on the
@@ -430,7 +446,11 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
   const driver = migrationSteps || freshSteps ? stepsFor(vc) : null;
   // A refused fresh observation overrides this frame's cached resumable journal.
   const freshRefused=d.planKind==='fresh'&&(d.migration==='unavailable'||d.migration==='conflict'||d.configuration==='invalid');
-  const progress = driver && !freshRefused ? currentProgress(driver.state.progress, d.freshProgress ?? d.migrationProgress) : null;
+  const observed = driver && !freshRefused ? currentProgress(driver.state.progress, d.freshProgress ?? d.migrationProgress) : null;
+  // A finished setup keeps its card for the visit that finished it. Later visits show the ordinary status,
+  // unless recording is still unconfirmed, which that card explains and can check.
+  const settled = observed?.state === 'complete' && observed.capture.state !== 'unknown' && d.configuration === 'configured' && finishedVisit !== setupVisit && !driver?.state.busy;
+  const progress = settled ? null : observed;
   const unfinished = !!progress && progress.state !== 'complete';
   // A fresh operation reuses the coarse pending/complete status; it is never described as a legacy switch.
   const freshShown = isFreshProgress(progress) || !!d.freshProgress || d.planKind==='fresh'&&d.migration!=='none';
@@ -441,7 +461,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
   if (driver) { wrap.dataset.steps = '1'; if (driver.state.busy) wrap.setAttribute('aria-busy','true'); }
   if (freshSteps) wrap.dataset.freshSteps = '1';
   const set = (patch: Partial<SetupUi>) => vc.updateUi(u => ({setup:{...u.setup,...patch}}) as Partial<U & {setup:SetupUi}>);
-  const back = (opener:string) => vc.handoff({to:opener,heading:root=>root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]')});
+  const back = (opener:string) => vc.handoff({to:opener,heading:setupHeading});
   const ownsFocus = (id:string) => document.hasFocus() && !!document.activeElement?.closest(`[data-testid="${id}"]`);
   const run = async (action: Extract<SetupAction, `managed-${string}`>, opener:string, review?: SetupView) => {
     if (migrationSteps && action === 'managed-migrate') return; // negotiated step flow: no old-route fallback
@@ -490,7 +510,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
         } else patch.error=inspected?.migration === 'conflict' ? 'managed-migration-conflict' : inspected?.migration === 'unavailable' ? 'managed-migration-unavailable' : 'managed-review-stale';
       } else {
         patch.managedReview=null; patch.ack=false;
-        if (result.ok) patch.notice='done'; else patch.error=result.code;
+        if (result.ok) { patch.notice='done'; finishedVisit=-1; } else patch.error=result.code;
         if (ownsFocus(review ? 'setup-confirm' : opener)) back(opener);
         // An uncertain response is never an automatic retry. Re-read actual partial/control state.
         if (!result.ok) vc.requestSetup();
@@ -502,39 +522,49 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     const message = managedErrorText(s.error,vc.env.locale,family) ?? `${text.failed} ${setupErrorText(s.error,vc.env.locale,family)}`;
     const alert = testid(el('p','ap-doc-warn',message),'setup-error'); alert.setAttribute('role','alert'); alert.dataset.code=diagnosticCode(s.error); wrap.append(alert);
   }
-  if (s.notice) { const notice=testid(el('p','ap-note',text.done),'setup-notice'); notice.setAttribute('role','status'); wrap.append(notice); }
+  if (s.notice) { const notice=testid(el('p','ap-note',driver ? own.saved : text.done),'setup-notice'); notice.setAttribute('role','status'); wrap.append(notice); }
   if (driver && !freshRefused) {
     const review = stepReviewCard(vc, driver);
     if (review) { wrap.append(review); return wrap; }
-    if (progress) wrap.append(migrationCard(vc, driver, progress, details, progress === d.freshProgress && info.diagnostics.length > 0));
+    if (progress) wrap.append(migrationCard(vc, driver, progress, details, progress === d.freshProgress && info.diagnostics.length > 0, options.showPlans));
     else if (driver.state.busy === 'run' || driver.state.busy === 'control') wrap.append(startingCard(vc, driver));
-    else if (!initialFresh) stepOutcome(wrap, driver, null, locale);
-    if (driver.state.busy === 'inspect') wrap.append(inspectingLine(vc, driver));
+    else if (!initialFresh) stepOutcome(wrap, driver, observed, locale);
   }
+  const inspecting = driver && !freshRefused && driver.state.busy === 'inspect' ? inspectingLine(vc, driver) : null;
   const r = s.managedReview;
   const captureReview = !!driver && (r?.action === 'managed-enable' || r?.action === 'managed-disable');
   const reviewed = r?.result.delivery?.review ?? (captureReview && r?.result.targets ? {targets:r.result.targets} : null);
   if (r && reviewed) {
     const card = testid(el('div','ap-setup-card'),'setup-review'); card.dataset.action=r.action;
     const migration = r.action === 'managed-migrate';
-    card.append(el('h3','ap-setup-title', migration ? text.migrate : r.action === 'managed-enable' ? text.enable : r.action === 'managed-disable' ? text.disable : text.configure));
-    card.append(facts([[text.configRoot,reviewed.targets.configRoot],[text.dataRoot,reviewed.targets.dataRoot],[text.store,reviewed.targets.storeRoot]]));
-    for (const body of [text.privilege,text.lifecycle,text.reach,migration ? text.switchEffect : r.action === 'managed-configure' ? text.choose : text.controlEffect]) card.append(el('p','ap-note',body));
+    // Turning recording on or off says its consequence in one line; the full folders and effects stay one disclosure away.
+    const turning = r.action === 'managed-enable' || r.action === 'managed-disable';
+    const verb = migration ? text.migrate : r.action === 'managed-enable' ? text.enable : r.action === 'managed-disable' ? text.disable : text.configure;
+    card.append(hero(el('h3','ap-setup-title',verb),{tone:'primary',icon:turning?'record':'plan'},turning ? el('p','ap-setup-lead',r.action === 'managed-enable' ? own.turnOn : own.turnOff) : null));
+    const full = turning ? setupDisclosure(own.exact) : card;
+    full.append(facts([[text.configRoot,reviewed.targets.configRoot],[text.dataRoot,reviewed.targets.dataRoot],[text.store,reviewed.targets.storeRoot]]));
+    for (const body of [text.privilege,text.lifecycle,text.reach,migration ? text.switchEffect : r.action === 'managed-configure' ? text.choose : text.controlEffect]) full.append(el('p','ap-note',body));
+    if (turning) card.append(full);
     if (r.result.delivery?.migration === 'pending') card.append(el('p','ap-doc-warn',text.pending));
     const ack=testid(el('div'),'setup-ack');
-    mountCheckbox(ack,{label:text.ack,checked:s.ack,onChange:checked=>{if(!s.busy)set({ack:checked});}}); card.append(ack);
+    mountCheckbox(ack,{label:turning?own.turnAck:text.ack,checked:s.ack,onChange:checked=>{if(!s.busy)set({ack:checked});}}); card.append(ack);
     const row=el('div','ap-row');
-    button(row,'setup-confirm',text.confirm,()=>{if(!vc.ui.setup.busy&&vc.ui.setup.ack)void run(r.action,r.opener,r.result);},'default',!s.ack);
+    button(row,'setup-confirm',turning?verb:text.confirm,()=>{if(!vc.ui.setup.busy&&vc.ui.setup.ack)void run(r.action,r.opener,r.result);},'default',!s.ack);
     row.querySelector('button')?.setAttribute('aria-disabled',String(s.busy||!s.ack));
     const cancel=()=>{if(s.busy)return;back(r.opener);set({managedReview:null,ack:false,error:null});};
     button(row,'setup-cancel',text.cancel,cancel,'ghost',s.busy);card.append(row);
     card.addEventListener('keydown',event=>{if(event.key==='Escape'&&!s.busy){event.preventDefault();cancel();}});
     wrap.append(card);return wrap;
   }
+  let folderChoice: HTMLElement | null = null;
   const unverified = d.configuration === 'configured' && !info.verified;
   const blocked = d.configuration === 'invalid' || d.migration === 'conflict' || d.migration === 'unavailable';
-  if (!progress) {
-    heading.textContent = unverified ? text.unverified : blocked ? text.attention : d.configuration === 'configured' ? text.ready : text.title;
+  const ready = d.configuration === 'configured' && !unverified && !blocked;
+  // A step card has a heading of its own; every other screen starts with the status.
+  if (!progress && !(driver?.state.busy === 'run' || driver?.state.busy === 'control')) {
+    heading.textContent = unverified ? text.unverified : blocked ? text.attention : ready ? text.ready : text.title;
+    wrap.prepend(hero(heading, unverified || blocked ? { tone: 'warning', icon: 'warning' } : ready ? info.captureEnabled === false ? { tone: 'quiet', icon: 'pause' } : { tone: 'success', mark: 'done' } : { tone: 'primary', icon: 'plan' },
+      initialFresh ? el('p', 'ap-setup-lead', own.lead) : null));
   }
   const configuration = d.configuration === 'invalid' ? freshShown ? freshText.invalid : text.invalid : d.configuration === 'configured' ? text.configured : text.unconfigured;
   if (d.migration === 'pending' && !unfinished && !freshShown) wrap.append(testid(el('p','ap-doc-warn',text.pending),'setup-recovery'));
@@ -565,7 +595,13 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
   const slim = d.configuration === 'configured';
   if (!slim) details.append(el('p','ap-note',text.observation));
   // A step card owns recording state while unfinished and after fresh completion.
-  if (!unfinished && !isFreshProgress(progress)) wrap.append(testid(el('p','ap-note ap-setup-recording',info.captureEnabled === true ? text.on : info.captureEnabled === false ? text.off : text.controlUnknown),'managed-capture-control'));
+  const recording = !unfinished && !isFreshProgress(progress) ? testid(el('p','ap-setup-recording',info.captureEnabled === true ? text.on : initialFresh ? freshText.recording.off : info.captureEnabled === false ? text.off : text.controlUnknown),'managed-capture-control') : null;
+  // Recording and its control share one box; so do the actions of every other state.
+  const status = el('div',recording ? 'ap-setup-status' : 'ap-setup-status ap-setup-plain');
+  if (recording && !initialFresh) {
+    status.append(recording);
+    if (ready && info.captureEnabled !== null) status.append(el('p','ap-note',info.captureEnabled ? own.recordingOn : own.recordingOff));
+  }
   for (const diagnostic of diagnostics) if (diagnostic !== guidance && diagnostic !== configuration) {
     // Unavailable inspection needs its underlying failure in view to guide Retry inspection.
     (d.migration === 'unavailable' ? wrap : details).append(el('p','ap-note',diagnostic));
@@ -573,7 +609,14 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
   // The store choice belongs to a fresh review that can actually run: not while one is unfinished or
   // when the service cannot negotiate fresh steps.
   if (initialFresh) {
-    wrap.append(el('p','ap-note',text.choose));
+    const adds = el('ul','ap-setup-adds'); adds.setAttribute('aria-label',own.adds); adds.setAttribute('role','list');
+    for (const [name,part] of [['folder',own.folder],['plug',own.connect],['record',own.record]] as const) {
+      const item = el('li'), words = el('div');
+      words.append(el('p','ap-setup-add-title',part.title),el('p','ap-note',part.body));
+      if (name === 'record' && recording) words.append(recording);
+      item.append(icon(name),words); adds.append(item);
+    }
+    wrap.append(adds);
     const words = freshFolderCopy(locale);
     const holder=testid(el('div'),'setup-storeRoot');
     const help = el('p','ap-note',text.helper);
@@ -604,8 +647,15 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     holder.append(hint); descriptions.push(hint.id);
     input?.setAttribute('aria-describedby',descriptions.join(' '));
     showHint(s.form.storeRoot);
-    wrap.append(holder);
-    if (driver) stepOutcome(wrap, driver, null, locale, true);
+    const refused = driver ? stepOutcome(wrap, driver, null, locale, true) : null;
+    // The recommended folder suits nearly everyone, so the choice waits behind a disclosure. A refusal of a folder opens it for good.
+    if (refused && freshFolderRefusalText(refused.code, locale)) folderChoice = holder;
+    else {
+      const other = testid(el('details','ap-setup-details ap-setup-other'),'setup-folder-choice');
+      other.append(testid(el('summary','',own.otherFolder),'setup-folder-choice-summary'),holder);
+      other.open = !!s.form.storeRoot;
+      folderChoice = other;
+    }
   }
   const row=el('div','ap-row');
   const action=(id:string,label:string,kind:Extract<SetupAction, `managed-${string}`>)=>{button(row,id,label,()=>{if(!vc.ui.setup.busy)void run(kind,id);},'outline');row.lastElementChild?.querySelector('button')?.setAttribute('aria-disabled',String(s.busy));};
@@ -628,22 +678,30 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     else if (d.configuration === 'unconfigured') {
       if (freshSteps && driver) {
         if (!unfinished && !freshShown) {
-          button(row,'setup-inspect',text.review,()=>{
+          button(row,'setup-inspect',own.next,()=>{
             const st = vc.ui.setup;
             if (driver.state.busy || st.busy) return;
             const store = st.form.storeRoot.trim();
             if (freshFolderInputIssue(store) === 'relative') return;
             if (st.error) set({error:null});
             void driver.inspect('begin', {family:'fresh', ...(store ? {storeRoot:store} : {})});
-          },'outline');
+          },'default');
           row.lastElementChild?.querySelector('button')?.setAttribute('aria-disabled',String(s.busy || !!driver.state.busy));
         }
       } else if (d.migration === 'none') wrap.append(testid(el('p','ap-doc-warn',managedFreshCopy(vc.env.locale).unsupported),'setup-fresh-unsupported'));
     }
-    else if (info.captureEnabled === false && !unfinished && (!freshShown || progress?.state==='complete')) action('setup-enable',text.enable,'managed-enable');
+    else if (info.captureEnabled === false && !unfinished && (!freshShown || observed?.state==='complete')) action('setup-enable',text.enable,'managed-enable');
   }
   if (d.migration === 'unavailable') recovers(button(row,'setup-retry',text.retry,vc.requestSetup,'outline',s.busy),setupRecovery);
-  if (row.childElementCount) wrap.append(row);
+  if (row.childElementCount) status.append(row);
+  if (initialFresh) {
+    if (inspecting) status.append(inspecting); else if (row.childElementCount) status.append(el('p','ap-note',own.nextNote));
+    status.classList.add('ap-setup-start');
+  }
+  if (status.childElementCount) wrap.append(status);
+  if (!initialFresh && inspecting) wrap.append(inspecting);
+  if (folderChoice) wrap.append(folderChoice);
+  if (ready && !progress && info.targets?.storeRoot) wrap.append(facts([[text.store,info.targets.storeRoot]]));
   const disclosure=testid(el('div','ap-setup-disclose'),'setup-disclosure');
   if (slim) {
     const tail = setupStatusTail({mode:d.mode,observation:unresolved ? 'unknown' : d.observation},locale);
@@ -652,7 +710,7 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
     if (guide) disclosure.append(guide);
   } else for (const body of [text.privilege,text.lifecycle,text.reach]) disclosure.append(el('p','ap-note',body));
   details.append(disclosure);
-  const storage = slim && info.verified && !unfinished ? storageSection(vc, info.reportingIdentity?.storeId) : null;
+  const storage = slim && info.verified && !progress ? storageSection(vc, info.reportingIdentity?.storeId) : null;
   if (storage) wrap.append(storage);
   wrap.append(details);
   return wrap;
@@ -663,6 +721,8 @@ function managedSetupBlock<U>(vc: Host<U>, _options: {compact?: boolean}) {
 let stepView: Host<unknown> | null = null;
 let stepDriver: SetupStepDriver | null = null;
 let setupVisit = 0;
+/** The visit in which this frame saw setup finish; its card then says what to do next. */
+let finishedVisit = -1;
 /** Called on panel close, visibility loss or disposal, without waiting for the next paint. */
 export function retireSetupSteps() { setupVisit++; stepDriver?.retire(); retireStorage(); }
 /** Alert keys already announced in this frame, so a full repaint does not repeat them. */
@@ -671,7 +731,6 @@ const announced = new Set<string>();
 const stepContext = (vc: Host<unknown>) => document.visibilityState === 'hidden' ? null
   : JSON.stringify([vc.ctx?.connection?.account ?? '', vc.ctx?.surface ?? '', vc.session?.id ?? null, vc.directory ?? null]);
 const ACTION_HOOK: Record<NonNullable<StepAction>, string> = { continue: 'setup-migration-continue', resume: 'setup-migration-resume', review: 'setup-migration-review-capture', status: 'setup-migration-status' };
-const migrationHeading = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-testid="setup-migration-heading"]') ?? root.querySelector<HTMLElement>('[data-testid="setup-status-heading"]');
 
 function readProgress(vc: Host<unknown>) {
   const info = vc.setup?.state === 'ready' ? vc.setup.value : null;
@@ -684,9 +743,9 @@ function stepHandoff(vc: Host<unknown>, stop: StepStop) {
   const st = stepDriver!.state;
   if (stop.reason === 'held') return;
   const opener = OPENER_HOOK[st.family];
-  if (stop.reason === 'review') { vc.handoff({ to: st.review ? 'setup-cancel' : opener, heading: migrationHeading }); return; }
+  if (stop.reason === 'review') { vc.handoff({ to: st.review ? 'setup-cancel' : opener, heading: setupHeading }); return; }
   const next = nextAction(readProgress(vc));
-  vc.handoff({ to: st.outcome?.uncertain ? ACTION_HOOK.status : next ? ACTION_HOOK[next] : opener, heading: migrationHeading });
+  vc.handoff({ to: st.outcome?.uncertain ? ACTION_HOOK.status : next ? ACTION_HOOK[next] : opener, heading: setupHeading });
 }
 function stepsFor<U>(vc: Host<U>): SetupStepDriver {
   ensureSetupStyle();
@@ -697,6 +756,7 @@ function stepsFor<U>(vc: Host<U>): SetupStepDriver {
     changed: (stop) => {
       const v = stepView;
       if (!v) return;
+      if (stop?.reason === 'complete') finishedVisit = setupVisit;
       if (stop) stepHandoff(v, stop);
       v.updateUi((u) => ({ setup: { ...u.setup } }));
     },
@@ -793,24 +853,33 @@ function captureWarning(p: ManagedSetupStepProgress, locale: string, readUnavail
 const staysText = (p: ManagedSetupStepProgress, locale: string) =>
   isFreshProgress(p) ? managedFreshCopy(locale).stays[p.storeMode][p.capture.state] : managedFamilyStepCopy('migration', locale).stays[p.capture.state];
 
-function freshGroupList(plan: readonly ManagedFreshStepRef[], locale: string, p?: ManagedFreshStepProgress, driving = false) {
+const GROUP_MARK: Record<'pending' | 'running' | 'paused' | 'abandoned' | 'failed' | 'complete', MarkStatus> = { pending: 'pending', running: 'working', paused: 'waiting', abandoned: 'skipped', failed: 'blocked', complete: 'done' };
+/** The plain groups of a frozen plan: numbered in a review (`folder` names the reviewed one), marked with their state once started. */
+function freshGroupList(plan: readonly ManagedFreshStepRef[], locale: string, p?: ManagedFreshStepProgress, driving = false, folder?: string) {
   const f = managedFreshCopy(locale);
-  const list = testid(el('ol', 'ap-fresh-steps'), 'setup-fresh-groups');
+  const list = testid(el('ol', 'ap-setup-groups'), 'setup-fresh-groups');
+  list.setAttribute('role', 'list');
   for (const group of freshStepGroups(plan, p)) {
     const current = p?.step ? group.steps.some(s => s.name === p.step!.name) : !p && driving && group.id === 'folder';
     const state = current && driving ? 'running' : group.state;
-    const row = testid(el('li', '', f.groups[group.existingFolder ? 'existing' : group.id]), `setup-fresh-group-${group.id}`);
+    const row = testid(el('li'), `setup-fresh-group-${group.id}`), words = el('div', 'ap-setup-group-words');
+    const sign = el('span', 'ap-setup-group-sign'); sign.setAttribute('aria-hidden', 'true');
+    words.append(el('span', 'ap-setup-group-name', f.groups[group.existingFolder ? 'existing' : group.id]));
+    if (p || driving) sign.append(statusMark(GROUP_MARK[state], { decorative: true }));
+    if (folder && group.id === 'folder') words.append(testid(el('code', 'ap-setup-group-folder', folder), 'setup-review-folder'));
+    row.append(sign, words);
     row.dataset.state = state;
     if (current) row.setAttribute('aria-current', 'step');
-    if (p || driving) row.append(el('span', 'ap-fresh-group-state', f.groupStates[state]));
+    // The mark already shows waiting and finished groups; only the group that matters now says it in words as well.
+    if (p || driving) words.append(el('span', state === 'pending' || state === 'complete' ? 'ap-sr' : 'ap-fresh-group-state', f.groupStates[state]));
     list.append(row);
   }
   return list;
 }
 
-function setupDisclosure(locale: string) {
+function setupDisclosure(label: string) {
   const details = testid(el('details', 'ap-setup-details'), 'setup-changes');
-  details.append(testid(el('summary', '', managedFreshCopy(locale).disclosure), 'setup-changes-summary'));
+  details.append(testid(el('summary', '', label), 'setup-changes-summary'));
   return details;
 }
 
@@ -820,7 +889,7 @@ function setupStatusDetails(locale: string) {
   return details;
 }
 
-function migrationCard<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupStepProgress, details: HTMLElement, readUnavailable = false) {
+function migrationCard<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupStepProgress, details: HTMLElement, readUnavailable = false, showPlans?: () => void) {
   const locale = vc.env.locale;
   const family = progressFamily(p);
   const t = managedFamilyStepCopy(family, locale);
@@ -834,27 +903,33 @@ function migrationCard<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupS
   const heading = testid(el('h4', 'ap-setup-title', t.titles[title]), 'setup-migration-heading');
   heading.tabIndex = -1; heading.id = 'ap-migration-heading';
   card.setAttribute('aria-labelledby', heading.id);
-  card.append(heading);
   const showCaptureWarning = p.capture.state !== 'on' && (!isFreshProgress(p) ? p.state !== 'complete' : !driving || !!st.confirm || st.pauseAfter);
   const showReadWarning = showCaptureWarning && isFreshProgress(p) && p.state === 'complete' && p.capture.state === 'unknown' && readUnavailable;
+  const step = p.state === 'complete' ? null : testid(el('p', 'ap-migration-step', migrationStepText(p, locale)), 'setup-migration-step');
+  step?.setAttribute('role', 'status');
+  const recording = isFreshProgress(p) ? showCaptureWarning ? null : testid(el('p', 'ap-setup-recording', managedFreshCopy(locale).recording[p.capture.state]), 'setup-recording-state')
+    : p.state !== 'complete' && !showCaptureWarning ? el('p', 'ap-setup-recording', managedCopy(locale).on) : null;
+  const finished = p.state === 'complete';
+  card.append(hero(heading, driving || title === 'active' ? { tone: 'primary', mark: 'working' } : finished ? p.capture.state === 'on' ? { tone: 'success', mark: 'done' } : { tone: 'warning', icon: 'warning' }
+    : title === 'failed' || title === 'interrupted' || title === 'review' ? { tone: 'warning', icon: 'warning' } : { tone: 'quiet', icon: 'pause' }, step ?? recording));
+  const stateLine = testid(el('p', 'ap-note', pausing ? t.status.pausing : driving ? t.status.running : t.status[title]), 'setup-migration-state');
+  if (!finished) card.append(stateLine);
+  // Failed and interrupted sentences already say the result is unknown.
+  if (!driving && p.effect === 'uncertain' && title !== 'failed' && title !== 'interrupted' && !finished) card.append(el('p', 'ap-note', t.status.uncertain));
+  const outcome = driving ? null : stepOutcome(card, driver, p, locale);
+  // After an unknown reply only a status check is offered; drop the state's own next-step advice.
+  if (outcome?.uncertain) stateLine.remove();
   if (showCaptureWarning) {
     // Running fresh setup uses a plain line; every stopped state retains the warning.
     const warning = testid(el('div'), 'setup-migration-capture-warning');
     warning.dataset.capture = p.capture.state;
-    const kept = isFreshProgress(p) && p.state === 'complete' && p.storeMode === 'retain' && p.capture.state === 'off';
+    const kept = isFreshProgress(p) && finished && p.storeMode === 'retain' && p.capture.state === 'off';
     const body = kept ? testid(el('div'), 'setup-fresh-kept') : warning;
     if (kept) warning.append(body);
     mountBanner(body, { tone: 'warning', ...captureWarning(p, locale, showReadWarning) });
     const key = `capture:${p.operationId}:${p.capture.state}`;
     if (announced.has(key)) warning.querySelector('[role]')?.removeAttribute('role'); else announced.add(key);
     card.append(warning);
-  }
-  if (isFreshProgress(p) && !showCaptureWarning) card.append(testid(el('p', 'ap-note ap-setup-recording', managedFreshCopy(locale).recording[p.capture.state]), 'setup-recording-state'));
-  if (!isFreshProgress(p) && p.state !== 'complete' && !showCaptureWarning) card.append(el('p', 'ap-note ap-setup-recording', managedCopy(locale).on));
-  if (p.state !== 'complete') {
-    const step = testid(el('p', 'ap-migration-step', migrationStepText(p, locale)), 'setup-migration-step');
-    step.setAttribute('role', 'status');
-    card.append(step);
   }
   const dl = el('dl', 'ap-facts ap-setup-facts');
   dl.append(el('dt', '', t.last), el('dd', '', p.lastCompleted ? t.part(stageLabel(p.lastCompleted.name, locale, family), partOf(p.lastCompleted)) : t.none));
@@ -865,23 +940,14 @@ function migrationCard<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupS
     for (const ref of p.plan) internal.append(testid(el('li', '', stageLabel(ref.name, locale, 'fresh')), `setup-fresh-plan-${ref.name}`));
     details.append(internal);
     if (p.diagnostic) details.append(el('code', 'ap-migration-code', `${p.diagnostic.stage} · ${p.diagnostic.code}`));
+    card.append(freshGroupList(p.plan, locale, p, driving));
   } else details.append(dl);
-  const stateLine = testid(el('p', 'ap-note', pausing ? t.status.pausing : driving ? t.status.running : t.status[title]), 'setup-migration-state');
-  if (title !== 'complete') card.append(stateLine);
-  // Failed and interrupted sentences already say the result is unknown.
-  if (!driving && p.effect === 'uncertain' && title !== 'failed' && title !== 'interrupted' && title !== 'complete') card.append(el('p', 'ap-note', t.status.uncertain));
-  const outcome = driving ? null : stepOutcome(card, driver, p, locale);
-  // After an unknown reply only a status check is offered; drop the state's own next-step advice.
-  if (outcome?.uncertain) stateLine.remove();
-  if (st.confirm) {
-    card.append(stepConfirm(vc, driver, p));
-    if (isFreshProgress(p)) card.append(freshGroupList(p.plan, locale, p, driving));
-    return card;
-  }
+  if (step && recording) card.append(recording);
+  if (st.confirm) { card.append(stepConfirm(vc, driver, p)); return card; }
   const row = el('div', 'ap-row');
   if (driving) {
     stepButton(row, 'setup-migration-pause', pausing ? t.pausing : t.pause, () => { vc.handoff({ to: 'setup-migration-cancel' }); driver.requestPause(); }, 'outline', pausing);
-  } else if (p.state !== 'complete') {
+  } else if (!finished) {
     const busy = !!st.busy;
     const action = outcome?.uncertain ? 'status' : nextAction(p);
     const go = (fn: () => Promise<void>) => () => { vc.handoff({ to: 'setup-migration-pause' }); void fn(); };
@@ -892,9 +958,14 @@ function migrationCard<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupS
     if (action !== 'status' && canAbandon(p)) stepButton(row, 'setup-migration-abandon', t.abandon, () => { vc.handoff({ to: 'setup-migration-cancel' }); driver.requestAbandon(p); }, 'ghost', busy);
   } else if (isFreshProgress(p) && p.capture.state !== 'on') {
     stepButton(row, ACTION_HOOK.status, t.check, () => { void driver.status(p); }, 'outline', !!st.busy);
+  } else if (isFreshProgress(p)) {
+    // Setup is done and recording: what to do next, not a promise that a companion is loaded.
+    const own = setupCopy(locale), next = testid(el('div', 'ap-setup-next'), 'setup-next');
+    next.append(el('p', 'ap-setup-add-title', own.tryTitle), el('p', '', own.tryBody), el('p', 'ap-note', own.tryHelp));
+    card.append(next);
+    if (showPlans) button(row, 'setup-show-plans', own.showPlans, showPlans, 'default');
   }
   if (row.childElementCount) card.append(row);
-  if (isFreshProgress(p)) card.append(freshGroupList(p.plan, locale, p, driving));
   return card;
 }
 
@@ -917,9 +988,9 @@ function startingCard<U>(vc: Host<U>, driver: SetupStepDriver) {
   const label = groups ? managedFreshCopy(locale).groups[groups[0].existingFolder ? 'existing' : groups[0].id] : stageLabel('prepare', locale, family);
   const step = testid(el('p', 'ap-migration-step', t.step(1, total, label, null)), 'setup-migration-step');
   step.setAttribute('role', 'status');
-  card.append(heading, step, testid(el('p', 'ap-note', pausing ? t.status.pausing : t.status.running), 'setup-migration-state'));
+  card.append(hero(heading, { tone: 'primary', mark: 'working' }, step), testid(el('p', 'ap-note', pausing ? t.status.pausing : t.status.running), 'setup-migration-state'));
   if (plan) {
-    card.append(freshGroupList(plan, locale, undefined, true), testid(el('p', 'ap-note', managedFreshCopy(locale).recording.unknown), 'setup-recording-state'));
+    card.append(freshGroupList(plan, locale, undefined, true), testid(el('p', 'ap-setup-recording', managedFreshCopy(locale).recording.unknown), 'setup-recording-state'));
     if (st.confirm || pausing) card.append(testid(el('p', 'ap-doc-warn', managedFreshCopy(locale).stays[plan.some(s => s.name === 'create-store') ? 'create' : 'retain'].unknown), 'setup-migration-capture-warning'));
   }
   if (st.confirm) {
@@ -931,8 +1002,8 @@ function startingCard<U>(vc: Host<U>, driver: SetupStepDriver) {
     const stays = plan ? managedFreshCopy(locale).stays[plan.some(s => s.name === 'create-store') ? 'create' : 'retain'].unknown : t.stays.on;
     box.append(title, el('p', 'ap-note', t.pauseBody), el('p', 'ap-note', stays));
     const row = el('div', 'ap-row');
-    const cancel = () => { vc.handoff({ to: 'setup-migration-pause', heading: migrationHeading }); void driver.cancelConfirm(null); };
-    stepButton(row, 'setup-migration-confirm', t.pause, () => { vc.handoff({ to: 'setup-migration-pause', heading: migrationHeading }); void driver.confirmStop(null); }, 'default', false);
+    const cancel = () => { vc.handoff({ to: 'setup-migration-pause', heading: setupHeading }); void driver.cancelConfirm(null); };
+    stepButton(row, 'setup-migration-confirm', t.pause, () => { vc.handoff({ to: 'setup-migration-pause', heading: setupHeading }); void driver.confirmStop(null); }, 'default', false);
     stepButton(row, 'setup-migration-cancel', t.keepGoing, cancel, 'ghost', false);
     box.append(row);
     box.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } });
@@ -957,12 +1028,12 @@ function stepConfirm<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupSte
   const back = kind === 'pause' ? 'setup-migration-pause' : 'setup-migration-abandon';
   const cancel = () => {
     const next = nextAction(p);
-    vc.handoff({ to: driver.state.busy ? 'setup-migration-pause' : next ? ACTION_HOOK[next] : back, heading: migrationHeading });
+    vc.handoff({ to: driver.state.busy ? 'setup-migration-pause' : next ? ACTION_HOOK[next] : back, heading: setupHeading });
     void driver.cancelConfirm(p);
   };
   const row = el('div', 'ap-row');
   stepButton(row, 'setup-migration-confirm', kind === 'pause' ? t.pause : t.abandon, () => {
-    vc.handoff({ to: driver.state.busy ? 'setup-migration-pause' : undefined, heading: migrationHeading });
+    vc.handoff({ to: driver.state.busy ? 'setup-migration-pause' : undefined, heading: setupHeading });
     void driver.confirmStop(p);
   }, kind === 'pause' ? 'default' : 'destructive', false);
   stepButton(row, 'setup-migration-cancel', kind === 'pause' ? t.keepGoing : t.cancel, cancel, 'ghost', false);
@@ -975,9 +1046,9 @@ function stepConfirm<U>(vc: Host<U>, driver: SetupStepDriver, p: ManagedSetupSte
  * the actual frozen plan in order. Proposed identities stay private to the review. */
 function freshReviewBody(card: Element, r: ManagedFreshReview, locale: string) {
   const text = managedCopy(locale), f = managedFreshCopy(locale), t = managedFamilyStepCopy('fresh', locale);
-  card.append(el('p', 'ap-note', f.purpose), freshGroupList(r.plan, locale));
-  card.append(testid(el('p', 'ap-note', r.storeMode === 'create' ? f.recording.off : f.stays.retain[r.capture.state]), 'setup-recording-state'));
-  const details = setupDisclosure(locale);
+  card.append(freshGroupList(r.plan, locale, undefined, false, r.targets.storeRoot));
+  card.append(testid(el('p', 'ap-setup-recording', r.storeMode === 'create' ? f.recording.off : f.stays.retain[r.capture.state]), 'setup-recording-state'));
+  const details = setupDisclosure(f.disclosure);
   details.append(facts([[text.configRoot, r.targets.configRoot], [text.dataRoot, r.targets.dataRoot], [text.store, r.targets.storeRoot]]));
   details.append(facts([[f.rows.store, r.storeId], [f.rows.source, r.sourceId]]));
   // Plain-language consequences, not paths: ordinary text rather than the monospace path style.
@@ -1013,7 +1084,8 @@ function stepReviewCard<U>(vc: Host<U>, driver: SetupStepDriver) {
   const freshBegin = r.kind === 'begin' && isFreshReview(r.review) ? r.review : null;
   card.dataset.action = r.kind === 'capture' ? `capture-${r.progress.step!.name}` : freshBegin ? 'managed-fresh' : 'managed-migrate';
   if (freshBegin) Object.assign(card.dataset, { storeMode: freshBegin.storeMode, sourceMode: freshBegin.sourceMode, total: String(freshStepGroups(freshBegin.plan).length) });
-  card.append(el('h3', 'ap-setup-title', capture ? t.captureTitle : freshBegin ? managedFreshCopy(locale).reviewTitle[freshBegin.storeMode] : text.migrate));
+  card.append(hero(el('h3', 'ap-setup-title', capture ? t.captureTitle : freshBegin ? managedFreshCopy(locale).reviewTitle[freshBegin.storeMode] : text.migrate),
+    capture ? { tone: 'warning', icon: 'record' } : { tone: 'primary', icon: 'plan' }, freshBegin ? el('p', 'ap-setup-lead', managedFreshCopy(locale).purpose) : null));
   const enable = r.kind === 'capture' && r.progress.step!.name === 'enable';
   if (freshBegin) freshReviewBody(card, freshBegin, locale);
   else {
@@ -1032,10 +1104,10 @@ function stepReviewCard<U>(vc: Host<U>, driver: SetupStepDriver) {
   const row = el('div', 'ap-row');
   stepButton(row, 'setup-confirm', capture ? t.confirmCapture : freshBegin ? managedFreshCopy(locale).start : text.confirm, () => {
     if (!driver.state.ack) return;
-    vc.handoff({ to: 'setup-migration-pause', heading: migrationHeading });
+    vc.handoff({ to: 'setup-migration-pause', heading: setupHeading });
     void (capture ? driver.confirmCapture() : driver.confirmBegin());
   }, 'default', busy || !driver.state.ack);
-  const cancel = () => { if (busy) return; vc.handoff({ to: capture ? ACTION_HOOK.review : OPENER_HOOK[family], heading: migrationHeading }); driver.cancelReview(); };
+  const cancel = () => { if (busy) return; vc.handoff({ to: capture ? ACTION_HOOK.review : OPENER_HOOK[family], heading: setupHeading }); driver.cancelReview(); };
   stepButton(row, 'setup-cancel', text.cancel, cancel, 'ghost', busy);
   card.append(row);
   card.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !busy) { event.preventDefault(); cancel(); } });

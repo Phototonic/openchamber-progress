@@ -472,7 +472,12 @@ try {
     await wait(`d.querySelector('[data-testid="setup-review"][data-action="managed-fresh"]')`, 'fresh review');
   };
   const folderInput = '[data-testid="setup-storeRoot"] input';
+  /** The folder field waits behind its disclosure until a folder was refused. */
+  const showFolder = async () => {
+    if (!await guest(`return d.querySelector(${literal(folderInput)}).checkVisibility()`)) await click('[data-testid="setup-folder-choice-summary"]');
+  };
   const enterFolder = async (value:string) => {
+    await showFolder();
     await click(folderInput);
     await guest(`d.querySelector(${literal(folderInput)}).select();return true`);
     await send('Input.insertText',{text:value});
@@ -481,6 +486,9 @@ try {
     await openFresh('en','dark',width,844);
     check(`folder-${form}:read-only-recommendation`, await guest(`return d.querySelector(${literal(folderInput)}).value==='' &&
       d.querySelector('[data-testid="setup-default-folder"] code')?.textContent===${literal(defaultFolder)}`) && freshPosts().length===0);
+    check(`folder-${form}:choice-starts-closed`, await guest(`return d.querySelector('[data-testid="setup-folder-choice"]').open===false`));
+    await shot(`first-visit-${form}`, true);
+    await showFolder();
     await releaseShot(`25-setup-folder-empty-${form}`,width);
     await enterFolder('my-progress');
     check(`folder-${form}:relative-hint`, await guest(`return d.querySelector('[data-testid="setup-folder-hint"]').textContent.includes('full (absolute)') &&
@@ -694,12 +702,15 @@ try {
   await confirmByKeyboard();
   await wait(`d.querySelector('[data-testid="setup-enable"]')`, 'capture off observed');
   check('fresh-capture:bodyless-disable', log.slice(controlAt).filter(l => l.method === 'POST').map(l => l.path).join() === '/v1/capture/disable' && captureControl === false);
+  await wait(`!d.querySelector('[data-testid="setup-migration-progress"]')&&d.querySelector('[data-testid="setup-status-heading"]')`, 'ordinary status after a recording change');
+  await shot('fresh-configured-off', true);
   check('fresh-capture:disable-keeps-setup-open', await guest(`return !!d.querySelector('[data-testid="surface-panel-setup"]')`));
   await click('[data-testid="setup-enable"] button');
   await wait(`d.querySelector('[data-testid="setup-review"][data-action="managed-enable"]')`, 'capture on confirmation');
   await confirmByKeyboard();
   await wait(`d.querySelector('[data-testid="setup-disable"]')`, 'capture on observed');
   check('fresh-capture:enable-keeps-setup-open', await guest(`return !!d.querySelector('[data-testid="surface-panel-setup"]')`) && captureControl === true);
+  await shot('fresh-configured-on', true);
   check('fresh-capture:bodyless-enable', log.slice(controlAt).filter(l => l.method === 'POST').map(l => l.path).join() === '/v1/capture/disable,/v1/capture/enable');
 
   // Capability mismatch: a service without managedFreshSteps gets update-together guidance, no requests.
@@ -753,6 +764,11 @@ try {
   await waitComplete('desktop continue completes');
   check('fresh-desktop:explicit-continue-completes', freshEng.requests[sentBeforeClose]?.action === 'advance' && freshEng.progress?.state === 'complete');
   await shot('fresh-desktop-complete');
+  check('fresh-desktop:finished-says-what-next', await guest(`return d.querySelector('[data-testid="setup-next"]').checkVisibility()&&!d.querySelector('[data-testid="setup-needed"]')`));
+  const doneAt = freshPosts().length;
+  await click('[data-testid="setup-show-plans"] button');
+  await wait(`!d.querySelector('[data-testid="surface-panel-setup"]')`, 'show plans closes setup');
+  check('fresh-desktop:show-plans-only-closes', freshPosts().length === doneAt);
 
   // Matching desktop dark evidence of the simplified review and every stopped/running state.
   await openFresh('en', 'dark', 1280, 900);

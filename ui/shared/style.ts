@@ -578,6 +578,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 @media(pointer:coarse){.ap-activity button{min-height:44px}}
 
 /* Setup */
+.ap-section[data-testid="setup-needed"]>p:first-child{font-size:14px;font-weight:600}
 .ap-setup{display:flex;flex-direction:column;gap:12px;min-width:0}
 .ap-setup-title{font-size:14px;font-weight:600}
 .ap-setup-card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--oc-radius,10px);background:var(--oc-muted-surface)}

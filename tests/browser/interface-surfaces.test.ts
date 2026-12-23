@@ -270,11 +270,13 @@ for (const surface of ['panel', 'status', 'page'] as const) test(`${surface}: ac
   const vc = emptyContext(surface, { env: { locale: 'ru' }, health: { ready: false } }), { ui } = vc, before = JSON.stringify(ui);
   // Setup itself belongs to the shared setup renderer; this test covers entry-owned content.
   h.paint(vc);
-  assert.match(rendered(), surface === 'page' ? /Текущие планы/ : /Сессия не выбрана/);
+  assert.match(rendered(), surface === 'page' ? /Текущие планы/ : surface === 'panel' ? /ещё не настроен/ : /Сессия не выбрана/);
   vc.env.locale = 'en';
   h.paint(vc);
-  assert.match(rendered(), surface === 'page' ? /Current plans/ : /No session selected/);
-  assert.doesNotMatch(rendered(), /Сессия не выбрана|Текущие планы/);
+  assert.match(rendered(), surface === 'page' ? /Current plans/ : surface === 'panel' ? /is not set up yet/ : /No session selected/);
+  // On the rail setup comes before choosing a session.
+  if (surface === 'panel') assert.doesNotMatch(rendered(), /No session selected/);
+  assert.doesNotMatch(rendered(), /Сессия не выбрана|Текущие планы|ещё не настроен/);
   assert.equal(JSON.stringify(ui), before);
   assert.equal(vc.ui, ui);
 });
@@ -298,10 +300,10 @@ for (const surface of ['panel', 'page'] as const) for (const [locale, words] of 
   actions[0]!.click();
   assert.equal(h.internals.shell.activePanel, 'setup');
   assert.equal(statusReads, 1, 'Setup status is requested: a read, no setup mutation');
-  // Setup open: the notice stays, without a button that would do nothing.
-  const notice = h.paint(vc).hook('setup-needed');
-  assert.ok(notice);
-  assert.equal(notice.querySelector('button'), null);
+  // Setup open: it says the same itself, so the notice is not painted a second time.
+  const open = h.paint(vc);
+  assert.equal(open.hook('setup-needed'), null);
+  assert.ok(open.hook('surface-panel-setup'));
 });
 
 test('panel: a pinned scope offers a localized Show current session that hands focus off before resetting', () => {

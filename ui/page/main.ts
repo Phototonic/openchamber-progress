@@ -6,7 +6,7 @@ import type { ViewContext } from '../shared/view-context.ts';
 import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import { closeProjectPlans, openProjectPlans, projectPlansEntry, projectPlansLink, projectPlansOffered, projectPlansProject, projectPlansView, showingProjectPlans } from './project-plans.ts';
 import { button, el, narrowSurface, testid } from '../shared/components.ts';
-import { advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
+import { recoveredHeading, advancedDetails, emptyBlock, failureBlock, failureFacts, loadingBlock, partState, retryRead, staleBlock, quietCheck, quietEmpty, quietNotice } from '../shared/notices.ts';
 import { planPane } from '../shared/plan-pane.ts';
 import { planPicker } from '../shared/plan-header.ts';
 import { peopleBlock } from '../shared/plan-links.ts';
@@ -433,7 +433,7 @@ startView<Ui>({
       root.append(boardTop(vc, null, modes, null, false));
       root.append(cleanupNotice(vc));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale));
-      else if (vc.health && !vc.health.ready) root.append(setupNeeded(vc, t));
+      else if (vc.health && !vc.health.ready) { if (shell.activePanel !== 'setup') root.append(setupNeeded(vc, t)); }
       else if (!(ui.archived && vc.health?.ready && !vc.health.planCleanup)) root.append(loadingBlock(env.locale));
       footer(root, vc, null);
       return;
@@ -1117,10 +1117,10 @@ function currentTask(root: HTMLElement, vc: ViewContext<Ui>) {
 }
 
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
- * Hidden while Setup is already open, so the board never shows a button that does nothing. */
+ * Not painted while Setup is open: Setup then says it. */
 function setupNeeded(vc: ViewContext<Ui>, t: ReturnType<typeof copy>) {
   const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
-  return emptyBlock('setup-needed', t.setup, t.setupHelp, false, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+  return emptyBlock('setup-needed', t.setup, t.setupHelp, false, { label: t.setUp, onClick: open });
 }
 
 /** Footer zone: collapsed Setup and Details, after the progress story. */
@@ -1185,7 +1185,7 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null) 
     ...(isSearching(vc) ? { turn: plan ? search.selectedTurn(plan.key) : null } : {}),
     closePanel: kind => { if (kind === 'setup') retireSetupSteps(); },
     renderPanel: kind => {
-      if (kind === 'setup') return setupBlock(vc);
+      if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
       if (kind === 'troubleshooting') {
         const p = reportingClaim(vc, plan); if (!p.open) p.toggle();
         const body = advancedDetails(vc, plan, [[t.loaded, String(vc.read?.plans.length ?? 0)], [t.watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);

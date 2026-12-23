@@ -2,6 +2,23 @@
 
 What the Setup panel must show, send and refuse. The routes and their replies are in the [contract](../contracts.md#managed-delivery-revision-1), the installation lifecycle is in the [setup guide](../setup.md), and step recovery is in [managed steps](../../setup/managed-steps.md).
 
+## Screens
+
+Every Setup screen starts the same way: one badge, one heading and at most one line under it. The badge never carries meaning that the words do not. The board shows Setup as a centred card; the rail and narrow boards use the full width. While Setup is open, neither the board nor the rail also paints "not set up yet" or, on the rail, "No session selected".
+
+| State | Shows, in order |
+| --- | --- |
+| First visit | what Agent Progress is for; the three things that Setup adds (folder, connection, recording) with the recording state; **Continue** (`setup-inspect`); **Use a different folder** (`setup-folder-choice`, closed); Details |
+| Review | the numbered steps with the reviewed folder (`setup-review-folder`); the recording state; the full facts, closed; consent; **Start setup** and Cancel |
+| Running or stopped | the current step; what the state means; a failure; the recording warning; every step with its mark; the actions; Details |
+| Just finished | recording is on; the finished steps; what to try next (`setup-next`); **Show plans** (`setup-show-plans`), which only closes Setup |
+| Set up earlier | recording and its control in one box; the progress folder; Storage; Details |
+| Needs attention | what is wrong and what to do; the recovery action; Details |
+
+The finished card belongs to the visit that finished setup. A later visit, or a change of recording, shows the ordinary status, except while recording is unconfirmed. Its text does not claim that a companion is loaded: it says what to do when no plan appears.
+
+The words of these screens are in `ui/shared/setup-copy.ts`; copy that reviews, Troubleshooting and Reporting health share stays in `managed-copy.ts`.
+
 ## Managed setup
 
 - **Gate.** Only `delivery.kind: managed` at revision 1 enables managed controls. Missing, old or unknown delivery metadata is unsupported: no managed mutation, and no fallback to a global installation.
@@ -9,7 +26,7 @@ What the Setup panel must show, send and refuse. The routes and their replies ar
 - **Status reads.** Status is read again with a successful visible list or search-freshness refresh. There is no other polling loop. A new store or binding retires old setup replies and asks for new status.
 - **One request at a time.** An explicit Setup action waits for a passive status read already pending in the same frame, and the frame starts no passive read over an action. A queued step still needs the view that started it. The guest never retries. Other frames and callers are independent: the service lets one action wait briefly for a status read they started ([setup workers](../backend.md#setup-workers)), and can still refuse for other contention.
 - **Consent.** A review explains full-user plugin and service privileges and the conditional lifecycle. After acknowledgement, a fresh start sends wire 2, a client operation ID, the opaque expected review identity and `confirmed: true`. It sends no paths and no replacement identities.
-- **Capture controls.** Negotiated controls use the same review, acknowledgement and Confirm/Cancel, then send the enable or disable route without a body and read status again. The server validates the current binding afresh. Older services keep the flow that echoes the reviewed store and nonce.
+- **Capture controls.** The review says the consequence in one line and keeps the folders and the full wording in a closed disclosure (`setup-changes`). Negotiated controls use the same review, acknowledgement and Confirm/Cancel, then send the enable or disable route without a body and read status again. The server validates the current binding afresh. Older services keep the flow that echoes the reviewed store and nonce.
 - **Never supplied.** The guest sends no executable bytes, no arbitrary roots and no global configuration edit.
 - **Pending controls** keep focus and use `aria-disabled` and busy semantics with guarded activation, so a second press sends nothing.
 
@@ -63,8 +80,8 @@ A verified managed Setup of a service with [`storageCare:1`](../contracts.md#sto
 
 - Opening or reopening only reads status. A capability never starts work.
 - Without fresh support, the fresh action gives update-together guidance. It sends no mutation and does not fall back to an old route, on any system.
-- **Progress folder** starts empty and recommends leaving it empty. The path from read-only status is shown but not prefilled or sent back. A custom choice needs an absolute path to a private folder in the person's account. A relative path gets an inline hint and is not sent. A bare drive or filesystem root gets advice, and the service decides. A refusal keeps its fixed code beside the field.
-- **Fresh review** shows a purpose sentence, up to four plain groups, an unchecked account-access consent and Start setup. The disclosure "What Setup changes on this computer" (`setup-changes`, `setup-changes-summary`) holds folders, proposed identities, version, store and source choices, the frozen plan, the capture consequence and delivery facts. Opening it is optional, grants nothing and does not change the review token. Stale reviewed facts still refuse.
+- **Progress folder** is behind **Use a different folder**, which a refused folder replaces with the open field. It starts empty and recommends leaving it empty. The path from read-only status is shown but not prefilled or sent back. A custom choice needs an absolute path to a private folder in the person's account. A relative path gets an inline hint and is not sent. A bare drive or filesystem root gets advice, and the service decides. A refusal keeps its fixed code beside the field.
+- **Fresh review** shows a purpose sentence, up to four plain groups, the reviewed progress folder, an unchecked account-access consent and Start setup. The disclosure "What Setup changes on this computer" (`setup-changes`, `setup-changes-summary`) holds folders, proposed identities, version, store and source choices, the frozen plan, the capture consequence and delivery facts. Opening it is optional, grants nothing and does not change the review token. Stale reviewed facts still refuse.
 - A retained store omits creation and capture effects, and a matching source omits registration. Setup leaves a retained store's recording setting as it was. The retained review shows the observed capture setting, or unknown. Proposed identities are not authority for a configured store.
 - Fresh progress comes only from `delivery.freshProgress`; migration progress only from `migrationProgress`. Without a durable journal there is no progress. An absent fresh store reads unknown capture with partial-setup guidance, not corruption.
 
