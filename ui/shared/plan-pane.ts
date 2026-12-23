@@ -85,7 +85,7 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     const { strip, moment } = shell.replay.paint({
       timeline: plan.revision > 1 ? planTimeline(vc, plan, null) : null, plan, detail, locale: env.locale, progress: shell.progress,
       pill: shell.pill, asks: !!bound?.verified && bound.sourceId === plan.sourceId,
-      pick: id => { map.revealTask(id); }, show: map.showMoment, camera: map.camera, history: () => change('history'),
+      pick: id => { map.revealTask(id); }, show: map.showMoment, say: map.say, camera: map.camera, history: () => change('history'),
     });
     // Without a timeline to draw, the row says what is under way and what can start.
     const row = strip ?? nowNext({ plan, detail, own: !!bound?.verified && bound.sourceId === plan.sourceId, locale: env.locale, pick: id => { map.revealTask(id); } });

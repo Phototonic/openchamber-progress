@@ -48,7 +48,7 @@ Phone reads SHALL retain the existing source/account/runtime/session retirement 
 
 ### Requirement: Simple-by-default surfaces at phone width
 
-At about 390 CSS pixels, board and rail SHALL remain one column. Board controls reflow above its plan chooser; the rail retains the chooser and keeps Needs you and sub-agents in its footer bar. Both SHALL keep one view group, plan actions, sub-agents and incomplete-count indicator reachable. The view group and map tools MAY occupy separate rows. New coarse-pointer targets SHALL be at least 44 CSS pixels and require no hover or long press; no warning SHALL exist only in a tooltip.
+At about 390 CSS pixels, board and rail SHALL remain one column. Board controls reflow above its plan chooser; the rail retains the chooser and keeps Needs you and sub-agents in its footer bar. Both SHALL keep one view group, plan actions, sub-agents and incomplete-count indicator reachable. The view group and map tools MAY occupy separate rows. New coarse-pointer targets SHALL be at least 44 CSS pixels and require no hover or long press, except the lanes of the strip under the map, which MAY be 28 CSS pixels high because each task can also be chosen on its card; no warning SHALL exist only in a tooltip.
 
 #### Scenario: Map on a phone
 - **WHEN** a plan with prerequisites opens on a phone-width rail

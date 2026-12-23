@@ -23,14 +23,14 @@ const PATCH_MS = 50;
 const LANES = 120;
 
 const COPY = {
-  en: { going: 'How it’s going', went: 'How it went', at: (t: string) => `As it was at ${t}`, of: (i: number, n: number) => `update ${i} of ${n}`,
-    play: 'Replay', pause: 'Pause', playHint: 'Watch the plan from its first report', again: 'Play again', next: 'Next update', now: 'Back to now', end: 'Back to the end',
+  en: { going: 'How it’s going', went: 'How it went', at: (t: string) => `As of ${t}`, of: (i: number, n: number) => `update ${i} of ${n}`, ofLast: (i: number, n: number) => `update ${i} of the last ${n}`,
+    play: 'Replay', pause: 'Pause', playHint: 'Watch the plan from its first report', cutHint: 'Watch the plan from the oldest report shown here', again: 'Play again', first: 'First update', next: 'Next update', now: 'Back to now', end: 'Back to the end',
     range: 'Wind the plan back', current: 'Now', last: 'The end', lanes: 'Tasks by time', more: (n: number) => `${n} more in History`, loading: 'Loading the timeline…' },
-  ru: { going: 'Как идёт работа', went: 'Как шла работа', at: (t: string) => `Как было в ${t}`, of: (i: number, n: number) => `обновление ${i} из ${n}`,
-    play: 'Повтор', pause: 'Пауза', playHint: 'Посмотреть план с первого отчёта', again: 'Ещё раз', next: 'Следующее обновление', now: 'Вернуться к текущему', end: 'Вернуться к концу',
+  ru: { going: 'Как идёт работа', went: 'Как шла работа', at: (t: string) => `Состояние на ${t}`, of: (i: number, n: number) => `обновление ${i} из ${n}`, ofLast: (i: number, n: number) => `обновление ${i} из последних ${n}`,
+    play: 'Повтор', pause: 'Пауза', playHint: 'Посмотреть план с первого отчёта', cutHint: 'Посмотреть план с самого раннего из показанных отчётов', again: 'Ещё раз', first: 'Первое обновление', next: 'Следующее обновление', now: 'Вернуться к текущему', end: 'Вернуться к концу',
     range: 'Отмотать план назад', current: 'Сейчас', last: 'Конец', lanes: 'Задачи по времени', more: (n: number) => `Ещё в истории: ${n}`, loading: 'Загрузка хронологии…' },
-  'zh-CN': { going: '进展过程', went: '过程回顾', at: (t: string) => `${t} 时的状态`, of: (i: number, n: number) => `第 ${i} 次更新，共 ${n} 次`,
-    play: '回放', pause: '暂停', playHint: '从第一次报告开始观看计划', again: '再播一次', next: '下一次更新', now: '回到现在', end: '回到结尾',
+  'zh-CN': { going: '进展过程', went: '过程回顾', at: (t: string) => `${t} 时的状态`, of: (i: number, n: number) => `第 ${i} 次更新，共 ${n} 次`, ofLast: (i: number, n: number) => `最近 ${n} 次更新中的第 ${i} 次`,
+    play: '回放', pause: '暂停', playHint: '从第一次报告开始观看计划', cutHint: '从这里显示的最早一次报告开始观看计划', again: '再播一次', first: '第一次更新', next: '下一次更新', now: '回到现在', end: '回到结尾',
     range: '回退计划', current: '现在', last: '结尾', lanes: '按时间排列的任务', more: (n: number) => `历史中还有 ${n} 个`, loading: '正在加载时间线…' },
 } satisfies Record<InterfaceLanguage, Record<string, unknown>>;
 
@@ -49,6 +49,8 @@ export interface ReplayPaint {
   progress: { line: ProgressLine; facts: ProgressFacts } | null;
   /** The plan's state word; null puts back the one of now. */
   pill: ((status: PlanStatus | null) => void) | null;
+  /** Tells a screen reader what a press did. */
+  say(text: string): void;
   /** The reader is the person these reports waited for: this plan is recorded by the connected OpenCode. */
   asks: boolean;
 }
@@ -89,7 +91,8 @@ export class PlanReplay {
   private atEnd = false;
   private drawn: Drawn | null = null;
   private painted = false;
-  private steady: { scope: string; map: ReadonlyMap<string, ItemStatus>; revision: number } | null = null;
+  /** `map`: the tasks the timeline leaves out. `tasks`: every task of that detail, in its order. */
+  private steady: { scope: string; map: ReadonlyMap<string, ItemStatus>; tasks: readonly { id: string; title: string }[]; revision: number } | null = null;
   private memo: { data: TimelineData; steady: unknown; moments: TimelineMoments } | null = null;
   private shown: { index: number; time: number } | null = null;
   private late = 0;
@@ -103,8 +106,10 @@ export class PlanReplay {
   moments(timeline: TimelineReading | null, detail: PlanDetail | null): TimelineMoments | null {
     const data = timeline?.data;
     if (!timeline || !data) return null;
-    if (detail?.revision === data.revision && (this.steady?.scope !== timeline.scope || this.steady.revision !== data.revision))
-      this.steady = { scope: timeline.scope, revision: data.revision, map: new Map(detail.items.filter(i => i.kind === 'task' && !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
+    if (detail?.revision === data.revision && (this.steady?.scope !== timeline.scope || this.steady.revision !== data.revision)) {
+      const tasks = detail.items.filter(i => i.kind === 'task');
+      this.steady = { scope: timeline.scope, revision: data.revision, tasks: tasks.map(({ id, title }) => ({ id, title })), map: new Map(tasks.filter(i => !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
+    }
     // Newer reports arrive before the timeline is read again: what was constant until then still was.
     if (this.steady?.scope !== timeline.scope) return null;
     if (this.memo?.data !== data || this.memo.steady !== this.steady.map) this.memo = { data, steady: this.steady.map, moments: timelineMoments(data, this.steady.map) };
@@ -130,6 +135,8 @@ export class PlanReplay {
     const { timeline } = input;
     const data = timeline?.data ?? null, view = data ? lanesOf(data) : null;
     if (timeline && this.scope !== timeline.scope) { this.halt(); this.ended = this.telling = false; this.at = null; this.scope = timeline.scope; }
+    // Nothing read yet: this plan's reading has begun again, as in another session, and so does the strip.
+    if (timeline && !data) { this.halt(); this.ended = this.telling = false; this.at = this.steady = null; this.surface?.removeAttribute('data-past'); }
     const drawable = !!view && view.reports.length > 1 && view.rows.length > 0 && view.to > view.from;
     if (!timeline || !drawable) {
       // Only a strip on screen is read for, so the place of one is held while there may be something to draw.
@@ -151,7 +158,12 @@ export class PlanReplay {
         if (this.at.position === null || before?.view !== view) this.at.position = this.drawn.positions[index];
         this.at.revision = moments.reports[index].revision;
       }
-      if (this.at && this.playing && !this.playing.sweep && before?.view !== view) { this.playing.pace = this.pace(this.drawn); this.playing.start = null; }
+      if (this.at && this.playing && before?.view !== view) {
+        const { sweep } = this.playing;
+        this.playing.pace = this.pace(this.drawn, sweep);
+        // On its way back it goes on; from there it plays the new reports too.
+        if (!sweep) this.playing.start = null;
+      }
     }
     this.apply(true);
     const moment = this.moment();
@@ -172,17 +184,21 @@ export class PlanReplay {
     const index = d.moments.reports.findIndex(r => r.revision === at.revision);
     if (index < 0) return null;
     const t = COPY[d.input.locale], label = t.at(dayTime(d.moments.reports[index].at, d.view, d.input.locale));
-    return { index, label, words: t.of(index + 1, d.moments.reports.length), states: d.moments.states(index) };
+    return { index, label, words: (this.cut(d) ? t.ofLast : t.of)(index + 1, d.moments.reports.length), states: d.moments.states(index) };
   }
+
+  /** Reports before the oldest one here are missing. */
+  private cut(d: Drawn) { return (d.input.timeline!.data!.reports.at(-1)?.revision ?? 1) > 1; }
 
   private halt() { if (this.playing) { cancelAnimationFrame(this.playing.frame); this.watch(false); } this.playing = null; if (this.late) clearTimeout(this.late); this.late = 0; }
 
-  /** Puts the handle at a place on the scale: the last report at or before it is shown. The right end is now. */
+  /** Puts the handle at a place on the scale: the last report at or before it is shown. The right end is now. A replay ends here. */
   private move(position: number) {
-    const d = this.drawn; if (!d?.moments) return;
+    const d = this.drawn, played = !!this.playing; this.halt(); if (!d?.moments) return;
     this.ended = this.telling = false;
     if (position >= 1) this.at = null; else this.at = { revision: d.moments.reports[this.reportAt(d, position)].revision, position: Math.max(0, position) };
-    this.apply(!this.at);
+    // The strip changes with a replay that stops, also where the report stays.
+    this.apply(!this.at || played);
   }
   private reportAt(d: Drawn, position: number) {
     let index = 0;
@@ -205,6 +221,7 @@ export class PlanReplay {
       const to = index === undefined ? 0 : d.stops.find(i => i > index) ?? Infinity;
       d.input.camera.begin(); this.land(to);
       if (this.at) d.input.camera.show(this.places(d, to), 0);
+      this.say();
       return;
     }
     if (this.playing) { this.halt(); this.apply(true); return; }
@@ -215,9 +232,11 @@ export class PlanReplay {
     this.apply(true);
     this.tick();
   }
-  /** From the handle to the end; from now, the whole plan. */
-  private pace(d: Drawn) {
-    const index = this.moment()?.index;
+  /** One deliberate press, one message: what the slider would say of where the strip stands now. */
+  private say() { const d = this.drawn, words = d?.range.getAttribute('aria-valuetext'); if (words) d!.input.say(words); }
+  /** From the handle to the end; from now, or while it winds back, the whole plan. */
+  private pace(d: Drawn, whole = false) {
+    const index = whole ? undefined : this.moment()?.index;
     return replayPace(d.positions, d.stops, index === undefined ? { index: 0, position: 0 } : { index, position: this.at!.position ?? 0 },
       // From now it first goes to what was under way at the start.
       groups => d.input.camera.moves([index === undefined ? this.places(d, 0) : [], ...groups.map(stops => this.changed(d, stops))]).slice(1));
@@ -234,10 +253,10 @@ export class PlanReplay {
         const t = ms / SWEEP_MS, position = 1 - (t < .5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
         this.at = { revision: d.moments.reports[this.reportAt(d, position)].revision, position };
         // The lanes wind back with the line.
-        d.scroller.scrollTop = position * (d.scroller.scrollHeight - d.scroller.clientHeight);
+        if (!run.free) d.scroller.scrollTop = position * (d.scroller.scrollHeight - d.scroller.clientHeight);
       } else {
         if (run.sweep) { run.sweep = false; run.start += SWEEP_MS; ms -= SWEEP_MS; arrived = true; }
-        if (ms >= run.pace.total) { this.halt(); this.at = null; this.telling = false; this.ended = true; this.apply(true); this.home(true); return; }
+        if (ms >= run.pace.total) { this.halt(); this.at = null; this.telling = false; this.ended = true; this.apply(true); if (!run.free) this.home(true); return; }
         const { index, position, now, next } = run.pace.at(ms);
         this.at = { revision: d.moments.reports[index].revision, position };
         this.told = now?.stops ?? [];
@@ -258,9 +277,9 @@ export class PlanReplay {
     const position = moment ? this.at!.position ?? 0 : 1;
     d.body.style.setProperty('--ap-at', String(position));
     d.range.value = String(Math.round(position * 1000));
-    const icons = calm() ? 'step' : this.playing ? 'pause' : this.ended ? 'again' : 'play', name = { step: t.next, pause: t.pause, again: t.again, play: t.play }[icons];
-    if (d.play.dataset.icon !== icons) {
-      d.play.dataset.icon = icons; d.play.replaceChildren(icon(icons)); d.play.setAttribute('aria-label', name); d.play.title = icons === 'play' ? t.playHint : name;
+    const icons = calm() ? 'step' : this.playing ? 'pause' : this.ended ? 'again' : 'play', name = { step: moment ? t.next : t.first, pause: t.pause, again: t.again, play: t.play }[icons];
+    if (d.play.dataset.icon !== icons || d.play.getAttribute('aria-label') !== name) {
+      d.play.dataset.icon = icons; d.play.replaceChildren(icon(icons)); d.play.setAttribute('aria-label', name); d.play.title = icons === 'play' ? this.cut(d) ? t.cutHint : t.playHint : name;
       if (icons === 'again') d.play.append(el('span', '', name));
     }
     const index = moment?.index ?? -1, time = performance.now();
@@ -345,8 +364,11 @@ export class PlanReplay {
   private facts(d: Drawn, states: ReadonlyMap<string, ItemStatus>): ProgressFacts {
     const n = { done: 0, working: 0, blocked: 0, pending: 0, skipped: 0 } satisfies Record<ItemStatus, number>, tasks: BarTask[] = [], seen = new Set<string>();
     const add = (id: string, title: string) => { const status = states.get(id); if (!status || seen.has(id)) return; seen.add(id); n[status]++; tasks.push({ id, title, status }); };
-    for (const item of d.input.detail?.items ?? []) if (item.kind === 'task') add(item.id, item.title);
+    // Until the tasks of a new revision are read, those of the one before stand in: the timeline does not name a task that never changed.
+    const before = this.steady?.tasks ?? [];
+    for (const task of d.input.detail?.items.filter(i => i.kind === 'task') ?? before) add(task.id, task.title);
     for (const task of d.input.timeline!.data!.tasks.values()) add(task.id, task.title);
+    for (const task of before) add(task.id, task.title);
     const total = n.done + n.working + n.blocked + n.pending;
     const summary: PlanSummary = { done: n.done, total, remaining: total - n.done, skipped: n.skipped, working: n.working, blocked: n.blocked, percent: total ? Math.round(n.done / total * 100) : null };
     return { summary, tasks, pending: n.pending };
@@ -406,21 +428,21 @@ export class PlanReplay {
     const head = el('div', 'ap-strip-head'), play = button('ap-strip-play', 'replay-play', () => this.toggle());
     const title = testid(el('strong', 'ap-strip-title'), 'replay-title'), count = testid(el('span', 'ap-strip-count'), 'replay-count');
     // Focus stays in the strip when this button goes.
-    const now = button('ap-strip-now', 'replay-now', () => { play.focus({ preventScroll: true }); this.land(Infinity); this.home(true); });
+    const now = button('ap-strip-now', 'replay-now', () => { play.focus({ preventScroll: true }); this.land(Infinity); this.home(true); this.say(); });
     now.textContent = input.plan.lifecycle === 'active' ? t.now : t.end;
     head.append(play, title, count, now);
 
     const body = el('div', 'ap-strip-body'), range = testid(el('input', 'ap-strip-range'), 'replay-range');
     Object.assign(range, { type: 'range', min: '0', max: '1000', step: '1' });
     range.setAttribute('aria-label', t.range);
-    range.addEventListener('input', () => { const value = Number(range.value); this.halt(); this.move(value / 1000); });
+    range.addEventListener('input', () => { this.move(Number(range.value) / 1000); });
     range.addEventListener('pointerdown', () => { if (this.playing) { this.halt(); this.apply(true); } });
     range.addEventListener('keydown', e => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const at = this.at?.position ?? 1, act = ({
         ArrowRight: () => this.step(1), ArrowUp: () => this.step(1), ArrowLeft: () => this.step(-1), ArrowDown: () => this.step(-1),
-        PageUp: () => { this.halt(); this.move(at + .1); }, PageDown: () => { this.halt(); this.move(Math.max(0, at - .1)); },
-        Home: () => { this.halt(); this.move(0); }, End: () => { this.halt(); this.move(1); },
+        PageUp: () => this.move(at + .1), PageDown: () => this.move(Math.max(0, at - .1)),
+        Home: () => this.move(0), End: () => this.move(1),
       } as Record<string, () => void>)[e.key];
       if (act) { e.preventDefault(); act(); }
     });
@@ -481,6 +503,9 @@ function waiting(locale: InterfaceLanguage) {
   lanes.setAttribute('aria-hidden', 'true'); root.append(head, lanes);
   return root;
 }
+
+/** What a finger needs, under one condition. */
+const coarse = (when: string) => `${when} .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}${when} .ap-strip-body{--ap-lane:28px}${when} .ap-strip-now{min-height:30px}${when} .ap-strip-more{min-height:44px}${when} :is(.ap-strip-play,.ap-strip-now){position:relative}${when} :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px}`;
 
 export const STRIP_CSS = `
 .ap-strip{box-sizing:border-box;height:100%;min-width:0;display:flex;flex-direction:column;gap:8px;padding:12px 14px 8px;border:1px solid var(--oc-border);border-radius:12px;background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg));container:ap-strip/inline-size;user-select:none;-webkit-user-select:none}
@@ -545,7 +570,9 @@ button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--
 }
 @container ap-strip (max-width:300px){.ap-strip-mid{display:none}}
 @container ap-strip (min-width:520px){.ap-strip-body{--ap-lab:clamp(130px,26%,210px);--ap-lane:22px}.ap-strip-name{display:block}}
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-strip{--ap-coarse:1}html:not([data-device-pointer="fine"]) .ap-strip-range{--ap-thumb:22px;height:44px;margin-block:-14px -8px}html:not([data-device-pointer="fine"]) .ap-strip-body{--ap-lane:28px}html:not([data-device-pointer="fine"]) .ap-strip-now{min-height:30px}html:not([data-device-pointer="fine"]) .ap-strip-play,html:not([data-device-pointer="fine"]) .ap-strip-now{position:relative}html:not([data-device-pointer="fine"]) :is(.ap-strip-play,.ap-strip-now)::after{content:"";position:absolute;inset:-7px -4px}}
+/* A lane is a second way to its card, so on touch it is lower than the other targets. The host's hint comes first, then the media query. */
+${coarse('html[data-device-pointer="coarse"]')}
+@media(pointer:coarse){${coarse('html:not([data-device-pointer="fine"])')}}
 @media(prefers-reduced-motion:reduce){.ap-strip *{transition:none!important}}
 @media(forced-colors:active){
   .ap-strip-body{--ap-tl-known:Canvas;--ap-tl-hatch:repeating-linear-gradient(135deg,CanvasText 0 1px,Canvas 1px 6px);--ap-tl-stripe:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}
