@@ -2,7 +2,7 @@
 // task that opens in place, its links and facts, and a document's text. Each tool's own view brings the words; none of them imports another's.
 import { mountSpinner } from '@openchamber/sdk/ui';
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
-import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown } from './document-markdown.ts';
+import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown, withoutMarkup } from './document-markdown.ts';
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark, type MarkStatus } from './primitives.ts';
@@ -208,10 +208,10 @@ export function factList(facts: readonly (readonly [string, string | HTMLElement
 // Documents
 // ---------------------------------------------------------------------------------------------
 
-/** A document's text as inert Markdown, or as it is. `key` names one document as read at one time: Find and the scroll position keep to it. */
+/** A document's text as inert Markdown without what is written for programs, or as it is. `key` names one document as read at one time: Find and the scroll position keep to it. */
 export function documentText(wrap: HTMLElement, o: { path: string; text: string; key: string; openUrl(url: string): void }, locale: InterfaceLanguage): void {
   wrap.dataset.findKey = o.key;
-  const tokens = isMarkdownDocument(o.path) ? parseDocumentMarkdown(o.text) : null;
+  const tokens = isMarkdownDocument(o.path) ? parseDocumentMarkdown(withoutMarkup(o.text)) : null;
   const body = testid(tokens ? el('div', 'ap-doc-markdown') : el('pre', 'ap-tp-plain'), 'document-text');
   body.tabIndex = 0;
   body.dataset.scrollKey = `plan-doc-${o.key}`;
