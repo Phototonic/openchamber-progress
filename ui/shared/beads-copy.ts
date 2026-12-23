@@ -114,6 +114,10 @@ export const beadsStrings = {
   factLabels: t('Labels', 'Метки', '标签'),
   assignee: t('Beads: {name}', 'Beads: {name}', 'Beads：{name}'),
   why: t('Why', 'Почему', '原因'),
+  // The draft of a ready issue. {id} is the only thing put in, and only when `draftId` admits it.
+  draftPrompt: t('Draft prompt', 'Черновик запроса', '起草提示词'),
+  draftText: t('First read the Beads issue {id} with `bd show {id}`, then work on it.', 'Сначала прочитай задачу Beads {id} командой `bd show {id}`, затем выполни её.', '请先用 `bd show {id}` 阅读 Beads 事项 {id}，然后处理该事项。'),
+  noDraftId: t('No draft for this issue: its id is too long or has characters a draft cannot carry.', 'Черновик для этой задачи недоступен: её идентификатор слишком длинный или содержит недопустимые символы.', '此事项不提供草稿：其 ID 过长或包含草稿无法使用的字符。'),
   epicView: t('Epic view', 'Вид эпика', '史诗视图'),
   // Map
   map: t('Beads issue map', 'Карта задач Beads', 'Beads 事项依赖图'),

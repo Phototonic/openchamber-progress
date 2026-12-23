@@ -2,7 +2,7 @@
 
 The rail and the board can read the Beads issues of a project. They show its epics and, for one epic, Map and List: what can be picked up now, what waits and for what, and what finishing an issue would release. Work Status never has the entry. The two reads, their bounds and the meaning of every state are in the [contract](../contracts.md#beads-issue-reading-additive-v2-read-revision-1).
 
-- **Read-only.** No view claims, closes or edits an issue, and nothing is stored on the device.
+- **Read-only.** No view claims, closes or edits an issue, and nothing is stored on the device. [Draft prompt](#draft-prompt) puts a sentence in the chat box and sends nothing; what an agent then does with the issue is between the person and the agent.
 - **Beads' own states.** An issue's state is the one `bd` gave, never calculated here. It is never a plan's progress and never counts as reported work. `dependency-derivation.ts` decides nothing on this map.
 - **Gate.** The entry shows only while ready health advertises `beadsIssues: 1`, and as [Planning tools](shared.md#planning-tools) says. If the service stops advertising it, the entry goes and the reading closes.
 
@@ -16,6 +16,7 @@ The rail and the board can read the Beads issues of a project. They show its epi
 | `beads-epics-view.ts` | List of epics, chooser, header, the reading line |
 | `beads-list-view.ts`, `beads-map-view.ts` | List, and the words of Map |
 | `beads-details.ts` | One issue in full, the same in List and Map |
+| `beads-draft.ts` | The draft of a ready issue; its row and result are `compose-draft.ts`'s, which OpenSpec changes use too |
 
 Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec changes ([Dependency map](map.md#maps-with-supplied-states)). The Beads and OpenSpec views never import each other; the shell takes the reading gate and the folder rules from the OpenSpec shell.
 
@@ -54,6 +55,14 @@ Map is drawn by `dependency-map-supplied*.ts`, which it shares with OpenSpec cha
 - A long reason takes a second line on its card before it is shortened. It takes the place of the line below it, unless that line says how many more waits there are. The accessible name and the details always say all of it.
 - Cards without an arrow stand in rows below the linked ones, so a flat epic does not become one tall column.
 - Map and List share the selected issue. When the issues wait for each other in a circle, Map says so and offers List.
+
+## Draft prompt
+
+- The details of an issue that `bd` calls ready have **Draft prompt**, in List and in Map. No other state has it. It is not on the closed rows, where one button for each ready issue would outweigh the titles.
+- It appends one fixed sentence to the active chat's composer: read the issue with `bd show <id>` first, then work on it. Nothing is sent. How the draft is added, refused or left uncertain is as for [workflow drafts](openspec.md#workflow-drafts), and so is the active chat, which can work in another folder than the one shown.
+- **The id is the only thing from Beads in the sentence.** Titles, descriptions and names are written by others and could carry instructions, so none of them enters a draft, nor a path or a count.
+- An id needs 1 to 64 letters, digits, `.`, `_` or `-`, with a letter or digit at both ends; `app-a3f8.1.2` is one. `bd` allows any text, and another id could read as an option of the command. Such an issue gets no draft and the details say so.
+- List and Map share the result. Another issue, a state that is no longer ready, or leaving the epic drops it.
 
 ## Waiting and releasing
 

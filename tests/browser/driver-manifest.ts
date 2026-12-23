@@ -20,6 +20,7 @@ export interface BrowserDriver {
 const SOURCE = ['--source'];
 
 export const DRIVERS: BrowserDriver[] = [
+  { id: 'beads-draft', file: 'beads-qa.ts', args: [...SOURCE, '--only', 'draft'], seconds: 20, timeout: 180 },
   { id: 'beads-fit', file: 'beads-qa.ts', args: [...SOURCE, '--only', 'fit'], seconds: 60, timeout: 240 },
   { id: 'beads-flow', file: 'beads-qa.ts', args: [...SOURCE, '--only', 'flow'], seconds: 40, timeout: 180 },
   { id: 'beads-map', file: 'beads-qa.ts', args: [...SOURCE, '--only', 'map'], seconds: 30, timeout: 180 },

@@ -91,7 +91,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 
 ## Workflow drafts
 
-- **Explore** and **Propose** are on the stage board; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. This is the only call that changes anything outside the interface. Nothing is sent, started, run or written. The person sends the draft.
+- **Explore** and **Propose** are on the stage board; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. This and the [draft of a Beads issue](beads.md#draft-prompt) are the only calls of the two readings that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft. The row of buttons and the outcomes are in `compose-draft.ts`, which both use.
 - There is one template per action and language. It names the upstream skill and, for Apply and Archive, the change and the registered repository's ID. No file content, task text, path or count enters a draft.
 - **Apply** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
 - If an apply list was cut to fit, Archive stays, Apply is withheld and the header says that not all prerequisites are shown.

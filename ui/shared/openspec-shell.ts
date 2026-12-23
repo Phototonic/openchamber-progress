@@ -24,7 +24,8 @@ import {
   readOpenSpecChange, readOpenSpecChanges, readOpenSpecDocumentText, readOpenSpecEvidence,
   type OpenSpecDocumentText, type OpenSpecFailureReason, type OpenSpecRead, type ReadFailure, type ServiceHost,
 } from './source.ts';
-import { drafts, DRAFTS_CSS } from './openspec-drafts.ts';
+import { composeDraft, type DraftOutcome } from './compose-draft.ts';
+import { drafts } from './openspec-drafts.ts';
 import { boardView, BOARD_VIEW_CSS } from './openspec-board-view.ts';
 import { mapView, MAP_VIEW_CSS } from './openspec-map-view.ts';
 import { readingViews, READING_VIEWS_CSS } from './openspec-reading-views.ts';
@@ -103,9 +104,6 @@ export type Read<T> =
   | { state: 'loading' }
   | { state: 'ready'; value: T; at: number }
   | { state: 'failed'; reason: OpenSpecFailureReason; failure: ReadFailure };
-
-/** What happened to a draft the reader asked for. The only host call the views can cause is compose in append mode. */
-export type DraftOutcome = 'added' | 'refused' | 'uncertain';
 
 /** The fixed callbacks every slot receives. No slot gets anything that reads or writes elsewhere. */
 export interface OpenSpecCalls {
@@ -264,7 +262,7 @@ export interface ReadingViewsModule extends ViewLifecycle {
 export interface DraftsModule extends ViewLifecycle { renderDrafts(slot: DraftsSlot): HTMLElement | null }
 
 /** The stylesheet text of the shell and its views, appended to the frame's stylesheet. */
-export const OPENSPEC_CSS = OPENSPEC_SHELL_CSS + BOARD_VIEW_CSS + MAP_VIEW_CSS + READING_VIEWS_CSS + DRAFTS_CSS;
+export const OPENSPEC_CSS = OPENSPEC_SHELL_CSS + BOARD_VIEW_CSS + MAP_VIEW_CSS + READING_VIEWS_CSS;
 
 // ---------------------------------------------------------------------------------------------
 // The reading
@@ -848,13 +846,7 @@ export class OpenSpecReading {
       refresh: () => this.refresh(),
       refreshList: () => this.refreshList(),
       chooseChange: identity => this.chooseChange(identity),
-      composeDraft: async text => {
-        try { await this.hooks.compose(text); return 'added'; } catch (error) {
-          // A refusal the host answered is a refusal; no answer in time, or anything else, is not known.
-          const code = (error as { code?: unknown } | null)?.code;
-          return typeof code === 'string' && code !== 'HOST_TIMEOUT' ? 'refused' : 'uncertain';
-        }
-      },
+      composeDraft: text => composeDraft(this.hooks.compose, text),
     };
   }
 

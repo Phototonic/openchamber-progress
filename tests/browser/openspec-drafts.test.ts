@@ -21,7 +21,8 @@ const { page, exports } = loadUi('ui/shared/openspec-drafts.ts', { globals: { na
 const { document, body } = page;
 /** Presses the button inside a hook's holder. */
 const press = (box: FakeElement, id: string) => box.querySelector(`[data-testid="${id}"] button`)!.click();
-const { drafts, draftsStrings, draftText, draftNames, availability, DRAFTS_CSS } = exports;
+const { drafts, draftsStrings, draftText, draftNames, availability } = exports;
+const { COMPOSE_DRAFT_CSS } = loadUi('ui/shared/compose-draft.ts').exports;
 const S = draftsStrings as Record<string, Record<Language, string>>;
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
@@ -334,7 +335,7 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
   }
   clipboard.fail = false;
   // The whole sentence shows: the box takes its content's height, and else a row per 28 characters (what 320 px fits).
-  assert.match(DRAFTS_CSS, /\.ap-os-draft-text\{[^}]*field-sizing:content/);
+  assert.match(COMPOSE_DRAFT_CSS, /\.ap-draft-text\{[^}]*field-sizing:content/);
   const longest = changeSlot({ locale: 'ru', identity: repo('a'.repeat(64), 'b'.repeat(64)), answer: async () => 'refused' });
   const tall = paint(longest.slot)!;
   press(tall, 'openspec-draft-apply'); await settle();
@@ -389,13 +390,18 @@ test('an answer that arrives after the reading ended, or for another change, pai
 // --- the host call and the layout -------------------------------------------------------------------
 
 test('the only way out is the shell\'s compose callback: no host, send, session, file, model or storage call', () => {
-  const code = read('ui/shared/openspec-drafts.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const source = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const code = source('ui/shared/openspec-drafts.ts'), row = source('ui/shared/compose-draft.ts');
   const imports = [...code.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]);
-  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts']);
+  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './compose-draft.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts']);
   assert.match(code, /^import type \{[^}]*\} from '\.\/openspec-shell\.ts'/m, 'only types from the seam');
-  assert.equal([...code.matchAll(/composeDraft\(/g)].length, 1);
-  assert.doesNotMatch(code, /\bhost\b|\.compose\(|\bfetch\(|serviceRequest|sendMessage|\.send\(|createSession|storage|localStorage|indexedDB|openUrl\(|refresh\(|chooseChange\(|openPlan\(/);
-  assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML|outerHTML/, 'text only');
+  assert.deepEqual([...row.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]), ['./components.ts', './i18n.ts'], 'the shared row knows neither reading');
+  assert.equal([...row.matchAll(/calls\.composeDraft\(/g)].length, 1, 'one place asks');
+  assert.equal([...row.matchAll(/\bcompose\(/g)].length, 1);
+  for (const text of [code, row]) {
+    assert.doesNotMatch(text, /\bhost\b|\.compose\(|\bfetch\(|serviceRequest|sendMessage|\.send\(|createSession|storage|localStorage|indexedDB|openUrl\(|refresh\(|chooseChange\(|openPlan\(/);
+    assert.doesNotMatch(text, /innerHTML|insertAdjacentHTML|outerHTML/, 'text only');
+  }
 });
 
 test('the stage board gets one row of exactly two buttons, with the notice and the copy text under it and nothing more', async () => {
@@ -410,11 +416,11 @@ test('the stage board gets one row of exactly two buttons, with the notice and t
   press(box, 'openspec-draft-propose'); await settle();
   assert.deepEqual(order(), ['openspec-draft-row', 'ap-sr', 'openspec-draft-result'], 'the result sits under the row');
   const result = box.hook('openspec-draft-result')!;
-  assert.deepEqual(result.children.map(c => c.dataset.testid ?? c.className), ['openspec-draft-notice', 'openspec-draft-text', 'ap-row ap-os-draft-copy']);
+  assert.deepEqual(result.children.map(c => c.dataset.testid ?? c.className), ['openspec-draft-notice', 'openspec-draft-text', 'ap-row ap-draft-copy']);
   assert.equal(box.querySelectorAll('button').length, 3, 'the two draft buttons and Copy; no other bank of controls');
-  assert.match(DRAFTS_CSS, /\.ap-os-draft-row\{gap:8px\}/);
-  assert.match(DRAFTS_CSS, /@media\(pointer:coarse\)\{html:not\(\[data-device-pointer="fine"\]\) \.ap-os-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}\}/);
-  assert.match(DRAFTS_CSS, /html\[data-device-pointer="coarse"\] \.ap-os-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /\.ap-draft-row\{gap:8px\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /@media\(pointer:coarse\)\{html:not\(\[data-device-pointer="fine"\]\) \.ap-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /html\[data-device-pointer="coarse"\] \.ap-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}/);
   drafts.retire('close');
 });
 

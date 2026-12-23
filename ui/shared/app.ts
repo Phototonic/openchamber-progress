@@ -58,6 +58,7 @@ import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { BEADS_CSS, BeadsReading } from './beads-shell.ts';
+import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
 import { PlanningTools } from './planning-tools.ts';
 import { incompleteZeroShown, listedFolder, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
 import { createPlanDocuments } from './plan-documents.ts';
@@ -436,6 +437,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     service: (current: () => boolean) => guardedHost(current),
     context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: listedFolders(ctx?.connection?.account ?? null) }),
     changed: () => bump(),
+    /** The one host call the two readings can cause: a draft for the person to send. */
+    compose: (text: string) => host.compose({ text, mode: 'append' }),
     announce: (text: string) => announceStatus(() => text),
     language: () => language.snapshot().language,
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
@@ -451,7 +454,6 @@ export function startView<U>(spec: ViewSpec<U>) {
     ...readingHooks,
     health: () => health as { readonly openspecChanges?: unknown } | null,
     evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
-    compose: text => host.compose({ text, mode: 'append' }),
     openUrl: openWebUrl,
     sessionLabel: id => sessionLabel(id, live.snapshot, language.snapshot().language),
     // A press that could not do what it names: the status line for assistive technology and a toast for everyone else.
@@ -1229,7 +1231,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
     if (!document.getElementById('ap-style')) {
-      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
+      const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (openspec || beads ? COMPOSE_DRAFT_CSS : '') + (openspec ? OPENSPEC_CSS : '') + (beads ? BEADS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
       document.head.append(style);
     }

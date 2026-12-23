@@ -3,6 +3,7 @@
 import { groupNodes, markOfNode, nodeName, type BeadsGroup, type BeadsNode } from './beads.ts';
 import { bsay, colon, GROUP_KEY, listOf, pathText, releasesText, sentences, stateSentence, stateWord, waitRest } from './beads-copy.ts';
 import { issueDetails } from './beads-details.ts';
+import { issueDrafts } from './beads-draft.ts';
 import type { BeadsViewModule, EpicSlot } from './beads-shell.ts';
 import { el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import { icon, statusMark } from './primitives.ts';
@@ -38,7 +39,7 @@ function issueRow(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): HTMLEleme
   row.append(statusMark(markOfNode(node), { decorative: true }), words);
   row.addEventListener('click', () => calls.select(open ? null : node.id));
   item.append(row);
-  if (open) item.append(issueDetails(node, tree, locale, id => calls.select(id, { focus: true })));
+  if (open) item.append(issueDetails(node, tree, locale, id => calls.select(id, { focus: true }), issueDrafts.render(node, slot)));
   return item;
 }
 

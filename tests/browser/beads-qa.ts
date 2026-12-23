@@ -2,12 +2,13 @@
 //
 //   flow   entry, epics, Refresh, a renamed or replaced project, late replies, and that nothing is read by itself.
 //   map    cards, arrows and their styles, keyboard, the shared selection, a circle, and an epic of 500 issues.
+//   draft  Draft prompt of a ready issue: what the host is given, its answers, focus, languages and pictures.
 //   setting  Planning tools in Settings: which rows the menus have, what each choice does, and that it is kept.
 //   fit    280 px to a wide page, touch, three languages, long names, plain wording, forced colours, reduced motion; pictures.
 //
 // Synthetic SDK host and fresh Chromium only: no service, command, store, profile, model or network.
 //
-// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|setting|fit]
+// Usage: node --experimental-strip-types tests/browser/beads-qa.ts --artifacts <dir> --chromium <path> [--source] [--only flow|map|draft|setting|fit]
 import type nodeAssert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +26,7 @@ const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
 mkdirSync(artifacts, { recursive: true });
 const only = option('--only');
-if (only !== undefined && !['flow', 'map', 'setting', 'fit'].includes(only)) throw Error('--only takes flow, map, setting or fit');
+if (only !== undefined && !['flow', 'map', 'draft', 'setting', 'fit'].includes(only)) throw Error('--only takes flow, map, draft, setting or fit');
 const wants = (part: string) => only === undefined || only === part;
 const counted = countedAssertions(), assert: typeof nodeAssert = counted.assert;
 const checks: string[] = [], measurements: Record<string, unknown>[] = [];
@@ -275,6 +276,71 @@ const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-
 const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
+/** Draft prompt: exactly one append to the composer for each press, its three answers, and focus that stays. */
+async function draft() {
+  const PROMPT = `${hook('beads-draft-prompt')} button`, NOTICE = hook('beads-draft-notice'), sent = () => page.evaluate<{ text: string; mode: string }[]>('window.__drafts');
+  /** `answer`: the host adds the draft, refuses it, or never says. */
+  const host = (answer: 'added' | 'refused' | 'silent') => page.evaluate(`(()=>{window.__drafts??=[];qa.answer=(s,m,to)=>{if(m.type!=='compose')return false;window.__drafts.push({text:m.payload.text,mode:m.payload.mode});${answer === 'added' ? 'to.result()' : answer === 'refused' ? 'to.reject()' : ''};return true};return true})()`);
+  const cases: Case[] = [{ placement: 'rail', width: 380, height: 900, dark: true }, { placement: 'rail', width: 280, height: 900, locale: 'ru', coarse: true }, { placement: 'board', width: 1360, height: 900 }, { placement: 'board-narrow', width: 390, height: 844, coarse: true, locale: 'zh-CN' }];
+  for (const at of cases) {
+    const locale = at.locale ?? 'en', text = bsay('draftText', locale, { id: 'app-12' }), name = `draft-${at.placement}-${at.width}-${locale}`;
+    say(`draft ${at.placement} ${at.width} ${locale}`);
+    state.world = release(); state.answer = null; state.health = { beadsIssues: 1 };
+    await open(at); await host('added');
+    const store = (await page.keyOf(STORE))!, send = (await page.keyOf(SEND))!, reads = (await page.requests()).length;
+    const fitting = async (what: string) => {
+      await sleep(150);
+      assert.deepEqual(await fits(PARTS), [], `${page.phase}: ${what} fits`);
+      if (at.coarse) assert.deepEqual(await small(), [], `${page.phase}: ${what} can be pressed by a finger`);
+    };
+    // Map: a waiting issue has no draft, a ready one has it, by keyboard.
+    await page.guest(`d.querySelector('.ap-map-card[data-task="${send}"]').click();return 1`); await page.exists(hook('map-inspector'));
+    assert.equal(await page.present(hook('beads-draft')), false, `${page.phase}: a waiting issue offers none`);
+    await page.guest(`d.querySelector('.ap-map-card[data-task="${store}"]').click();return 1`); await page.exists(PROMPT);
+    await page.guest(`d.querySelector(${js(PROMPT)}).focus();return 1`); await page.press('Enter');
+    await page.wait(`d.querySelector(${js(NOTICE)})?.textContent.length>0`, 'the result is shown');
+    assert.deepEqual(await sent(), [{ text, mode: 'append' }], `${page.phase}: the host is given the sentence once, to append`);
+    assert.equal((await page.focused()).id, 'beads-draft-prompt', `${page.phase}: focus stays on the button`);
+await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>n.textContent===d.querySelector(${js(NOTICE)}).textContent)`, 'the result is spoken');
+    // Another size draws the map again under the focused button.
+    await resize(-16); await sleep(150);
+    assert.equal((await page.focused()).id, 'beads-draft-prompt', `${page.phase}: also when the map is measured again`);
+    await resize(0); await sleep(150);
+    await fitting('Map with a draft');
+    await page.guest(`d.querySelector(${js(PROMPT)}).scrollIntoView({block:'center'});return 1`); await page.shot(`${name}-map-added`);
+    // List shows the same issue and the same result; pressing again is a new draft, refused this time.
+    await page.view('list'); await page.exists(PROMPT);
+    await page.guest('w.scrollTo(0,0);return 1'); await fitting('List with a draft'); await page.shot(`${name}-list-added`);
+    await host('refused');
+    await page.click(PROMPT, `!!d.querySelector('[data-testid="beads-draft-text"]')`);
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]').value`), text, `${page.phase}: the same text to copy`);
+    await page.click(again()); await idle();
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]')?.value??null`), text, `${page.phase}: a Refresh keeps it`);
+    await page.guest('w.scrollTo(0,0);return 1'); await fitting('a refused draft'); await page.shot(`${name}-list-refused`);
+    assert.equal((await sent()).length, 2, `${page.phase}: nothing is tried again by itself`);
+    // The host is still thinking: the button says so and a second press does nothing.
+    await host('silent');
+    await page.click(PROMPT, `d.querySelector('[data-testid="beads-draft"]').getAttribute('aria-busy')==='true'`);
+    await page.click(PROMPT); await sleep(80);
+    assert.equal((await sent()).length, 3, `${page.phase}: one draft at a time`);
+    // An issue that waits has none in List either, and coming back shows no old result.
+    await page.click(page.row(send), `d.querySelector(${js(page.row(send))})?.getAttribute('aria-expanded')==='true'`);
+    assert.equal(await page.present(hook('beads-draft')), false, page.phase);
+    await page.click(page.row(store), `!!d.querySelector(${js(PROMPT)})`);
+    assert.equal(await page.text(NOTICE), '', page.phase);
+    assert.equal((await page.requests()).length, reads + (page.placement === 'board' ? 2 : 1), `${page.phase}: a draft reads nothing; only Refresh did`);
+    done('one append for each press, three answers, focus');
+  }
+  say('draft, an id a draft cannot carry');
+  state.world = release({}, [...releaseRows(), row('--json', 'An issue with an odd id', { parent: EPIC })]);
+  await open({ placement: 'rail', width: 280, height: 900 }); await page.view('list');
+  await page.click(page.row((await page.keyOf('An issue with an odd id'))!), `!!d.querySelector('[data-testid="beads-draft-none"]')`);
+  assert.equal(await page.present(hook('beads-draft-prompt')), false, page.phase);
+  assert.deepEqual(await fits(PARTS), [], `${page.phase} fits`);
+  await page.guest(`d.querySelector('[data-testid="beads-draft-none"]').scrollIntoView({block:'center'});return 1`); await page.shot('draft-rail-280-odd-id');
+  done('says why there is none');
+}
+
 /** Planning tools: Automatic, Always show and Hide, as a person uses them. */
 async function setting() {
   const TOOLS = '/v1/planning-tools', OPEN = '[role="menu"]:not([hidden])', menu = `!!d.querySelector('${OPEN}')`;
@@ -447,6 +513,7 @@ async function fit() {
 try {
   if (wants('flow')) await flow();
   if (wants('map')) await map();
+  if (wants('draft')) await draft();
   if (wants('setting')) await setting();
   if (wants('fit')) await fit();
   assert.deepEqual(page.errors, [], 'no browser errors');
