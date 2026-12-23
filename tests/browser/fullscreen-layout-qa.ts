@@ -18,7 +18,7 @@ const setRows = (fx: Fixture, rows: number) => fx.reportMap('P-map', {
     })),
   ],
 });
-const heights: Record<string, number> = {}, spare: Record<string, number> = {};
+const heights: Record<string, number> = {}, spare: Record<string, number> = {}, room: Record<string, number> = {};
 await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, click, hook, node, guest, screenshot, key, enableTouch, consoleErrors }) => {
   const card = hook('map-card-1'), viewport = hook('map-viewport'), region = hook('map-region');
   const mapButton = hook('plan-view-map') + ' button';
@@ -30,6 +30,8 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
     heights[name] = (await bounds(viewport)).height;
     // How far the row under the canvas ends from the frame's end: negative means the page scrolls.
     spare[name] = await guest(`w.innerHeight - w.scrollY - ${node('.ap-map-under')}.getBoundingClientRect().bottom`);
+    // In a narrow frame a selected task's details take the place of the strip.
+    room[name] = await guest(`w.innerHeight - w.scrollY - ${node(viewport)}.getBoundingClientRect().bottom`);
   };
   const capture = async (name: string) => {
     if (process.env.BOARD_LAYOUT_ARTIFACTS) {
@@ -125,12 +127,12 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
   await measure('empty');
 }, { width: 2160 });
 
-console.log({ heights, spare });
+console.log({ heights, spare, room });
 // With a mouse the canvas takes the height that is left, whatever the plan's size, and the row under it ends near the frame's end.
 for (const name of ['wideAgain', 'twoRows', 'capped']) assert.equal(heights[name], heights.wide, `${name}: the canvas does not follow the plan's size`);
 for (const name of ['wide', 'taller']) assert.ok(spare[name] >= 0 && spare[name] <= 96, `${name}: the page is used to its end, without a page scroll`);
 assert.ok(Math.abs(heights.taller - heights.wide - 300) <= 1, 'a frame 300 px taller has a canvas 300 px taller');
 for (const name of ['shortWide', 'scrollRoom']) assert.ok(heights[name] === 280 && spare[name] < 0, `${name}: a short frame keeps a usable canvas and scrolls`);
-for (const name of ['narrow', 'rail']) assert.ok(heights[name] >= 320 && spare[name] >= 190, `${name}: a selected task's details have room below the canvas`);
+for (const name of ['narrow', 'rail']) assert.ok(heights[name] >= 320 && spare[name] >= 0 && room[name] >= 190, `${name}: a selected task's details have room below the canvas`);
 assert.ok(heights.coarseWide <= Math.min(480, .56 * 900), 'a touch canvas keeps the page as scroll handles');
 assert.ok(heights.empty <= 180, 'an empty plan has a low canvas');

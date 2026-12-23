@@ -157,9 +157,19 @@ try {
     if (mobile) assert.deepEqual(await short('[data-testid="replay-play"],[data-testid="replay-range"],[data-testid="replay-now"]'), [], 'the replay can be touched');
     // A lane is a second way to its card, so it may be lower.
     if (mobile) assert.deepEqual(await short('[data-testid^="strip-lane-"]', 28), [], 'a lane can be touched');
+    const places = () => guest<number[]>(`return ['map','list','history'].flatMap(v=>{const r=at('plan-view-'+v).getBoundingClientRect();return [r.left,r.width,r.top+w.scrollY]})`), tabs = await places();
     for (const view of ['list', 'history']) { await click(`plan-view-${view}`); await wait(view === 'list' ? `!!at('item-toggle-queue')` : `!!at('history-updates')`); await pause(200); await fits(); await shot(`${view}-${name}`);
+      // The chosen one is set in bold, which is a little wider.
+      const now = await places(); assert.ok(now.every((x, i) => Math.abs(x - tabs[i]) <= 5), `${name}, ${view}: the views keep their places: ${tabs} / ${now}`);
       if (mobile) assert.deepEqual(await short('[data-testid^="item-toggle-"]>summary,.ap-update-body,.ap-tl-line'), [], 'every row can be touched'); }
   }
+
+  // The host may tell the pointer after the bar was drawn: blocks too small for a finger stop being buttons.
+  assert.ok(await guest(`return !!at('progress-bar').querySelector('button')`));
+  await guest(`w.__pointer=d.documentElement.dataset.devicePointer;d.documentElement.dataset.devicePointer='coarse';return true`);
+  await wait(`at('progress-bar').children.length===10&&!at('progress-bar').querySelector('button')`);
+  await guest(`if(w.__pointer===undefined)delete d.documentElement.dataset.devicePointer;else d.documentElement.dataset.devicePointer=w.__pointer;return true`);
+  await wait(`!!at('progress-bar').querySelector('button')`);
 
   // An older service: no strip, no error, and History as it was.
   oldService = true;

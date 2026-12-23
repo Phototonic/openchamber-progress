@@ -148,8 +148,13 @@ try {
       await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k === ' ' ? 'Space' : k, modifiers, windowsVirtualKeyCode: codes[k] ?? 0 });
     }
   };
+  /** Where to press it: in sight in its frame and in the shell. A repaint may replace the element meanwhile. */
   const pointFor = async (f: string, selector: string) => {
-    const point = await evaluate<[number, number] | null>(`(async()=>{const fr=frame('${f}'),d=fr.contentDocument,s=${javascriptLiteral(selector)};d.querySelector(s)?.scrollIntoView({block:'nearest'});fr.scrollIntoView({block:'nearest'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const n=d.querySelector(s);if(!n)return null;const at=()=>fr.getBoundingClientRect().y+n.getBoundingClientRect().y;if(at()<40||at()>innerHeight-40){scrollBy(0,at()-innerHeight/2);await new Promise(r=>requestAnimationFrame(r))}const a=n.getBoundingClientRect(),o=fr.getBoundingClientRect(),x=a.x+Math.min(16,a.width/2),y=a.y+a.height/2;return n.contains(d.elementFromPoint(x,y))?[o.x+x,o.y+y]:null})()`);
+    const point = await evaluate<[number, number] | null>(`(async()=>{const fr=frame('${f}'),d=fr.contentDocument,s=${javascriptLiteral(selector)},next=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      for(let i=0;i<10;i++){d.querySelector(s)?.scrollIntoView({block:'nearest'});fr.scrollIntoView({block:'nearest'});await next();let n=d.querySelector(s);if(!n)continue;
+        const y=fr.getBoundingClientRect().y+n.getBoundingClientRect().y;if(y<40||y>innerHeight-40){scrollBy(0,y-innerHeight/2);await next();n=d.querySelector(s);if(!n)continue}
+        const a=n.getBoundingClientRect(),o=fr.getBoundingClientRect(),px=a.x+Math.min(16,a.width/2),py=a.y+a.height/2;if(n.contains(d.elementFromPoint(px,py)))return [o.x+px,o.y+py]}
+      return null})()`);
     if (!point) throw new Error(`missing or covered ${selector} in ${f}`);
     return point;
   };

@@ -32,8 +32,15 @@ let observer: ResizeObserver | null = null;
 /** Draws again when the bar's own width changes; a replaced bar reports a size of nothing and is let go. */
 function watch(node: Element, draw: () => void) {
   if (typeof ResizeObserver !== 'function') return;
+  if (!observer) pointerChanges();
   observer ??= new ResizeObserver(entries => { for (const { target } of entries) if (target.isConnected) draws.get(target)?.(); else if (!target.clientWidth) observer!.unobserve(target); });
   draws.set(node, draw); observer.observe(node);
+}
+/** What can be hit depends on the pointer, which the host may tell after the first drawing. */
+function pointerChanges() {
+  const again = () => { for (const bar of document.querySelectorAll('.ap-seg')) draws.get(bar)?.(); };
+  if (typeof MutationObserver === 'function') new MutationObserver(again).observe(document.documentElement, { attributes: true, attributeFilter: ['data-device-pointer'] });
+  globalThis.matchMedia?.('(pointer: coarse)').addEventListener?.('change', again);
 }
 /** A bar drawn again with the same facts changes nothing. */
 const put = (node: Element, name: string, value: string) => { if (node.getAttribute(name) !== value) node.setAttribute(name, value); };

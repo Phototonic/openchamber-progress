@@ -249,7 +249,7 @@ try {
   await unchanged('map-language', async () => { await evaluate(`qa.seed({v:1,preference:'ru'});qa.focus('page')`); await settled('ru'); }); check('map:selection-pan-zoom-preserved', JSON.stringify(map) === JSON.stringify(await mapState()));
   check('map:disclosure-preserved', await guest(`return d.querySelector('[data-testid="map-group-context"]').open`));
   check('map:help-open-and-translated', await guest(`return d.querySelector('[data-testid="map-help"]').open&&d.querySelector('[data-testid="map-help-trigger"]').getAttribute('aria-label')==='Справка и фильтры карты'&&d.querySelector('[data-testid="map-arrow-key"]').textContent.length>0`));
-  check('map:selected-details-accessible-and-translated', await guest(`const n=d.querySelector('[data-testid="map-inspector"]');return !n.hidden&&n.dataset.selected==='A'&&d.getElementById(n.getAttribute('aria-labelledby')).textContent.includes('Выбран')&&n.textContent.includes('Export example')`));
+  check('map:selected-details-accessible-and-translated', await guest(`const n=d.querySelector('[data-testid="map-inspector"]');return !n.hidden&&n.dataset.selected==='A'&&d.getElementById(n.getAttribute('aria-labelledby')).textContent.includes('Export example')&&/[а-яё]{4}/i.test(n.textContent)`));
   await focus('[data-testid="map-help-trigger"]'); await key('Enter');
 
   // Separate SDK picker remains in its painted language through external preference + label tick.

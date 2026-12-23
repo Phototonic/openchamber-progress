@@ -225,7 +225,7 @@ function rowMeta(p: Paint, row: ProgressRow) {
   else if (row.state === 'waiting') {
     const facts = p.dependencyTasks?.get(item.id)?.prerequisites ?? [];
     const open = new Set(facts.filter(f => f.kind !== 'task' || f.status !== 'done').map(prerequisiteKey)).size;
-    meta.append(open ? el('span', 'ap-muted', say('Waits on {n}', locale, { n: open })) : word(say(STATE_WORD.pending, locale)));
+    meta.append(open ? el('span', 'ap-muted', say('Waits for {n}', locale, { n: open })) : word(say(STATE_WORD.pending, locale)));
   }
   else meta.append(word(statusLabel(item.status, locale)));
   return meta;

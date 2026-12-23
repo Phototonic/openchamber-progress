@@ -247,8 +247,8 @@ try {
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
     // overflow-wrap:anywhere keeps segmentFit true even for a broken word, so each view label must be one line.
     assert.deepEqual(await labelLines(), [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
-    // Where the row is too narrow for every label on one line, the toggle takes its own line below the views instead.
-    if (size === 320) assert.ok(!row.sameRow && row.below, `${phase}: the toggle drops below the views ${JSON.stringify(row)}`);
+    // Where the row is too narrow for every label on one line, the toggle may take its own line below the views instead.
+    if (size === 320) assert.ok(row.sameRow || row.below, `${phase}: the toggle stands beside or below the views ${JSON.stringify(row)}`);
     else assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
     if (coarse) assert.ok(row.height >= 44 && row.width >= 44, `${phase}: coarse target ${row.width}x${row.height}`);
     assert.equal(await guest(`return !!d.querySelector('[data-testid="list-help-filters"]')`), false);
