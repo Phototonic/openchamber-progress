@@ -2460,6 +2460,8 @@ try {
         }
         const measured = stats(values); metrics[label] = { ...measured, rootRenderCpuMs: renders }; budget(`${surface}:${label}`, measured, 500);
       }
+      // The Needs you entry leaves once every open plan was looked through, which moves the rows under a timed press.
+      if (surface === 'panel') await wait(surface, `!d.querySelector('[data-testid="needs-you-toggle"]')`, 'the footer has settled', 15000);
       const toggle = () => click(surface, unfinished);
       await action('unfinished', () => setUnfinished(surface, false), toggle, modeIs(true));
       check(`large:${surface}:filter-hides-completed`, await guest<boolean>(surface, `return d.querySelector('${node('item-T-00-01')}').hidden&&!d.querySelector('${node('item-T-01-00')}').hidden`));
