@@ -261,7 +261,7 @@ export const PLAN_LIST_CSS = `
 .ap-tp-card-tool{margin-top:auto;font-size:11.5px;color:var(--oc-muted)}
 .ap-tool-plans[data-placement="board"] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
 .ap-tool-plans[data-placement="board"] .ap-tp-thumb{height:92px}
-.ap-tool-plans[data-placement="board"] .ap-tp-person[data-edge]{top:82px}
+.ap-tool-plans[data-placement="board"] .ap-tp-person[data-edge]{top:77px}
 .ap-tool-plans[data-placement="board"] .ap-tp-card-body{gap:7px;padding:11px 12px}
 .ap-tp-fold>:not(summary){margin-top:10px}
 .ap-tool-plans button.ap-tp-card[data-small]:not([aria-current="true"]){background:none}

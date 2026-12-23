@@ -232,7 +232,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tp-sheet{display:flex;flex-direction:column;gap:14px;box-sizing:border-box;min-width:0;max-width:720px;margin:0 auto;padding:28px 34px 34px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated,var(--oc-bg));box-shadow:0 8px 30px color-mix(in srgb,var(--oc-fg) 5%,transparent)}
 .ap-tool-plans .ap-tp-sheet .ap-doc-title{margin:0;font-size:19px;font-weight:600;line-height:1.3;color:var(--oc-fg)}
 .ap-tool-plans .ap-tp-sheet>.ap-doc{display:flex;flex-direction:column;gap:10px;min-width:0}
-.ap-tp-sheet [data-testid="document-text"]{padding:0;border:0;background:none}
+.ap-tool-plans .ap-tp-sheet .ap-doc [data-testid="document-text"]{padding:0;border:0;background:none}
 .ap-tp-sheet-body{display:flex;flex-direction:column;gap:14px;min-width:0}
 .ap-tp-part{border:1px solid var(--oc-border);border-radius:9px;min-width:0}
 .ap-tp-part[data-done]{border-color:color-mix(in srgb,var(--oc-success) 50%,var(--oc-border));background:color-mix(in srgb,var(--oc-success) 9%,transparent)}

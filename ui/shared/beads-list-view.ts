@@ -13,7 +13,7 @@ import { openingRow } from './project-plans-parts.ts';
 /** Whether Done is open, per epic, while the reading is held. */
 const doneOpen = new Set<string>();
 
-/** The lines under a title. The state word is left out where the section already says all of it. */
+/** What is said of an issue beside its title, the first of it under the title and the rest in its details. The state word is left out where the section already says all of it. */
 function linesOf(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): string[] {
   const { locale } = slot, tree = slot.epic.tree!, word = stateWord(node, tree, locale);
   const state = word === bsay(GROUP_KEY[group], locale) ? null : listOf([word, waitRest(node, locale) ?? ''].filter(Boolean), locale);
@@ -26,10 +26,10 @@ function linesOf(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): string[] {
 
 function issueRow(node: BeadsNode, group: BeadsGroup, slot: EpicSlot): HTMLElement {
   const { locale, epic, calls } = slot, tree = epic.tree!, open = epic.selected === node.id, name = nodeName(node), lines = linesOf(node, group, slot);
-  // The name says every wait in full; the lines shorten them.
+  // The name says every wait in full and everything else; the line under the title only the first of it.
   const state = stateSentence(node, tree, locale);
   return openingRow({
-    id: 'beads-row', key: node.key, group, open, mark: statusMark(markOfNode(node), { decorative: true }), name, lines,
+    id: 'beads-row', key: node.key, group, open, mark: statusMark(markOfNode(node), { decorative: true }), name, lines: lines.slice(0, 1),
     label: sentences([name, state, ...(lines[0] !== undefined && lines[0].startsWith(stateWord(node, tree, locale)) ? lines.slice(1) : lines)], locale),
     toggle: () => calls.select(open ? null : node.id),
     body: () => issueDetails(node, tree, locale, id => calls.select(id, { focus: true }), issueDrafts.render(node, slot)),

@@ -40,7 +40,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which every tool's plans share ([
 ## List
 
 - One line for each issue, grouped by state in a fixed order: Needs a person, Ready, In progress, Waiting, On hold, Unknown, Not tasks, Outside this epic, Done. Empty groups take no room and Done is folded.
-- Details open in place. They say first what it waits for, or **Finishing this releases…**, then the issue it belongs to and its assignee. An assignee is always marked as the one in Beads.
+- Under the title is one line: what it waits for, or **Finishing this releases…**, else the issue it belongs to and its assignee, always marked as the one in Beads. The accessible name and the details, which open in place, have all of it.
 - Every issue named in its details leads to that issue's row, which is opened and focused.
 
 ## Map

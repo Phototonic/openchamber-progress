@@ -17,7 +17,7 @@ import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
 import { cleanName, documentName, fullName, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
 import { documentPages, planStrip, taskSheet, type NextCard, type PlanPage } from './project-plans-pages.ts';
 import { busyLine, documentText, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
-import { taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
+import { groupMark, taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
 
 let renderer: SuppliedMapRenderer | null = null;
 /** The rail and the board register the map they draw, so Work Status carries no map code. */
@@ -28,6 +28,11 @@ const VIEWS: readonly FilePlanView[] = ['map', 'list', 'document'];
 const viewOf = (state: FilePlanState): FilePlanView => state.view ?? (state.plan && !state.plan.reading.items.length && state.plan.reading.documents.length ? 'document' : 'map');
 /** Finished groups the reader opened, per plan, while the plan is open. */
 const openParts = new Set<string>();
+/** How far the steps of an open task are, where the file has ticked some of them. Never the mark of a finished task: only the file calls it done. */
+function itemMark(item: ProjectPlanItem): HTMLElement {
+  const mark = markOfItem(item), bar = stepsBar(item);
+  return mark === 'pending' && bar && bar.done > 0 && bar.done < bar.total ? groupMark(bar.done, bar.total) : statusMark(mark, { decorative: true });
+}
 const planRow = new DraftRow('tool-plan-draft'), itemRow = new DraftRow('tool-item-draft'), nextRows = [1, 2, 3].map(n => new DraftRow(`tool-next-draft-${n}`));
 
 function draftBox(row: DraftRow, id: string, key: string, draft: PlanDraft, label: string, slot: FilePlanSlot): HTMLElement | null {
@@ -155,7 +160,7 @@ function groupBlock(group: ItemGroup, only: boolean, slot: FilePlanSlot): HTMLEl
   list.append(...items.map(item => {
     const open = state.selected === item.key, lines = linesOf(item, plan, locale), all = waitsLine(item, plan, locale, Infinity);
     return openingRow({
-      id: 'tool-item', key: item.key, group: item.state, open, mark: statusMark(markOfItem(item), { decorative: true }), bar: stepsBar(item), lead: item.label && cleanName(item.label), name: cleanName(item.title), lines,
+      id: 'tool-item', key: item.key, group: item.state, open, mark: itemMark(item), bar: stepsBar(item), lead: item.label && cleanName(item.label), name: cleanName(item.title), lines,
       // The name says every prerequisite; the line shortens them.
       label: sentences([fullName(item), stateText(item, locale), ...(all ? [all] : []), ...lines.filter(line => line !== waitsLine(item, plan, locale) && line !== stateText(item, locale)), ...(stepsBar(item) ? [stepsText(item, locale)] : [])], locale),
       toggle: () => calls.select(open ? null : item.key), body: () => itemDetails(item, slot, key => calls.select(key, { focus: true })),
@@ -222,7 +227,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
       title: psay('details', locale), close: psay('closeDetails', locale),
       body: (id, jump) => {
         const item = byCard.get(id)!, box = el('div', 'ap-tp-selected'), line = el('p', 'ap-tp-state'), wait = waitsLine(item, plan, locale);
-        line.append(statusMark(markOfItem(item), { decorative: true }), el('span', '', listOf([stateText(item, locale), wait ?? ''].filter(Boolean), locale)));
+        line.append(itemMark(item), el('span', '', listOf([stateText(item, locale), wait ?? ''].filter(Boolean), locale)));
         box.append(el('p', 'ap-map-inspector-title', fullName(item)), line, itemDetails(item, slot, key => jump(idOf(key))));
         return box;
       },
@@ -240,7 +245,7 @@ function strip(slot: FilePlanSlot): HTMLElement | null {
       // Why there is no draft is said in the task's own details.
       if (draft && 'text' in draft) row.render(box, key, locale, calls, [{ id: `tool-next-draft-${i + 1}-prompt`, label: psay('draftTask', locale), text: draft.text, main: i === 0 }], result); else row.forget();
       return {
-        key: item.key, heading: psay(i === 0 ? 'next' : 'stateOpen', locale), mark: statusMark(markOfItem(item), { decorative: true }), title: fullName(item), full: fullName(item),
+        key: item.key, heading: psay(i === 0 ? 'next' : 'stateOpen', locale), mark: itemMark(item), title: fullName(item), full: fullName(item),
         lines: stepLines(item, locale), more: item.stepsTotal - item.steps.length, bar: stepsBar(item), note: waitsLine(item, plan, locale), draft: draft && 'text' in draft ? { button: box, result } : null, open: () => calls.select(item.key),
       };
     }),
