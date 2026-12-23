@@ -1,0 +1,53 @@
+/** One synthetic plan with controlled report times and recorded sub-agent runs, written through the production store. */
+import { mock } from 'node:test';
+import type { Actor } from '../../shared/progress.ts';
+import { productionFixture } from './production.ts';
+
+export const TIMELINE_PLAN = 'timeline';
+const MINUTE = 60_000;
+
+/** `minutes` before `now` for every report; the plan's last report is `now` minus 4 minutes. */
+export function timelineFixture(now = Date.now()) {
+  const f = productionFixture(), { store, source, actor } = f, plan = TIMELINE_PLAN;
+  store.bindReads(source.id, true); store.installSubagentRuns();
+  const child = (id: string): Actor => ({ ...f.child, sessionId: id, directory: actor.directory });
+  let rev = 0;
+  const report = (minutes: number, request: Record<string, unknown>, by: Actor = actor, linked?: Actor) => {
+    mock.timers.enable({ apis: ['Date'], now: now - minutes * MINUTE });
+    try { store.apply({ plan, rev, oid: `report-${rev}`, ...request } as Parameters<typeof store.apply>[0], by, undefined, linked); rev++; } finally { mock.timers.reset(); }
+  };
+  const change = (minutes: number, ...changes: { id: string; status: string; blocker?: { reason: string } }[]) => report(minutes, { op: 'change', changes });
+  /** A run of `session`, from `start` to `end` minutes before now; `end` null leaves it without an end. */
+  let runs = 0;
+  const run = (session: Actor, start: number, end: number | null, description: string, state: 'succeeded' | 'failed' = 'succeeded') => {
+    const key = { source: source.id, parent: actor.sessionId, message: `message-${++runs}`, call: `call-${runs}` }, begun = now - start * MINUTE;
+    store.beforeRun(key, actor, 'subagent', { description, subagent_type: 'general' }, begun);
+    const generation = Number(store.db.prepare('SELECT generation FROM runs_rows WHERE message=?').get(key.message)!.generation);
+    store.observeExecution({ source: source.id, child: session.sessionId, id: `start-${runs}`, sequence: runs * 2, at: begun, state: 'running', errorType: null, interruptionReason: null });
+    store.afterRun(key, generation, session, 'returned');
+    if (end !== null) store.observeExecution({ source: source.id, child: session.sessionId, id: `end-${runs}`, sequence: runs * 2 + 1, at: now - end * MINUTE, state, errorType: state === 'failed' ? 'ToolError' : null, interruptionReason: null });
+  };
+  return { ...f, plan, now, report, change, run, session: child, revision: () => rev };
+}
+
+/** The plan the tests and the rendered driver read: work, a blocker, a long silence, runs and an unfinished end. */
+export function timelineStory(now = Date.now()) {
+  const f = timelineFixture(now), writer = f.session('ses-writer'), checker = f.session('ses-checker');
+  const task = (id: string, title: string, status = 'pending') => ({ id, title, kind: 'task', status });
+  f.report(700, { op: 'start', title: 'Ship the export screen', items: [task('contract', 'Agree the export contract', 'working'), task('service', 'Write the export service'), task('screen', 'Build the export screen for the rail and the board'), task('review', 'Review with the design team'), task('docs', 'Describe exports in the guide')] });
+  f.change(670, { id: 'contract', status: 'working' });
+  f.change(655, { id: 'contract', status: 'done' }, { id: 'service', status: 'working' });
+  f.run(writer, 650, 612, 'Write the export service');
+  f.report(648, { op: 'link', child: writer.sessionId, assign: ['service'] }, f.actor, writer);
+  f.change(610, { id: 'service', status: 'working' }, { id: 'screen', status: 'working' });
+  f.change(595, { id: 'screen', status: 'blocked', blocker: { reason: 'Waiting for the icon set' } });
+  // A night without reports.
+  f.change(130, { id: 'service', status: 'done' });
+  f.change(118, { id: 'screen', status: 'working' });
+  f.run(checker, 100, 82, 'Check the export screen', 'failed');
+  f.report(98, { op: 'link', child: checker.sessionId, assign: ['screen'] }, f.actor, checker);
+  f.change(80, { id: 'screen', status: 'working' }, { id: 'review', status: 'blocked', blocker: { reason: 'The design team answers after 14:00' } });
+  f.change(40, { id: 'screen', status: 'done' });
+  f.change(4, { id: 'review', status: 'working' });
+  return f;
+}

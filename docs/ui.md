@@ -14,7 +14,7 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |
 | Map layout, arrows, gestures, keyboard, child plans, completion preview | [Dependency map](ui/map.md) |
-| Document, Find, capture comparison, History, digests, Since you last looked | [Document and History](ui/document-history.md) |
+| Document, Find, capture comparison, History, Timeline, digests, Since you last looked | [Document and History](ui/document-history.md) |
 | Inbox membership and counts, Hide, blockers, device records | [Needs you and Blocked](ui/needs-you.md) |
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
 | OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |

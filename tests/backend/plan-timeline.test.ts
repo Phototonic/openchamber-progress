@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { test } from 'node:test';
+import { createProgressServer } from '../../service/server.ts';
+import { planTimeline } from '../../service/plan-timeline.ts';
+import { TIMELINE_LIMITS, type TimelineRequest } from '../../shared/plan-timeline.ts';
+import { USER_CANCEL_ACTOR } from '../../shared/user-cancel.ts';
+import { joinTimeline, pageData, parseTimelinePage, timelineView, type TimelineData } from '../../ui/shared/timeline-model.ts';
+import { timelineFixture, timelineStory } from '../fixtures/plan-timeline.ts';
+
+type Fixture = ReturnType<typeof timelineFixture>;
+const request = (f: Fixture, over: Partial<TimelineRequest> = {}): TimelineRequest => {
+  const revision = over.revision ?? f.revision();
+  return { storeId: f.store.list().storeId, binding: { sourceId: f.source.id, verified: true }, source: f.source.id, plan: f.plan, cleanupRev: 0, revision, from: revision, after: 1, ...over };
+};
+const read = (f: Fixture, over: Partial<TimelineRequest> = {}) => { const r = request(f, over); return parseTimelinePage(JSON.stringify(planTimeline(f.store, r)), r); };
+/** Every page, as the guest reads them. */
+const all = (f: Fixture) => {
+  let joined: TimelineData | null = null, from: number | null = f.revision(), pages = 0;
+  while (from !== null) { const page = read(f, { from }); joined = joinTimeline(joined, pageData(page)); from = page.next; pages++; }
+  return { data: joined!, pages };
+};
+const fails = (code: string, run: () => unknown) => assert.throws(run, (e: { code?: string }) => e.code === code, code);
+
+test('the service announces the timeline and answers one plan with its reports, states and runs', async () => {
+  const f = timelineStory(), server = createProgressServer(f.store, 'fixture-only');
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, headers = { authorization: 'Bearer fixture-only' };
+    assert.equal((await (await fetch(`${base}/health`, { headers })).json()).planTimeline, 1);
+    const r = request(f), params = (o: object) => new URLSearchParams(Object.entries({ ...o, binding: JSON.stringify(r.binding) }).map(([k, v]) => [k, String(v)]));
+    const get = async (o: object) => { const reply = await fetch(`${base}/v1/plan-timeline?${params(o)}`, { headers }); return { status: reply.status, body: await reply.text() }; };
+    const ok = await get(r);
+    assert.equal(ok.status, 200, ok.body);
+    const page = parseTimelinePage(ok.body, r);
+    assert.equal(page.next, null);
+    assert.deepEqual(page.reports.map(x => x.revision), Array.from({ length: r.revision }, (_, i) => r.revision - i));
+    assert.equal(page.tasks.some(t => t.id === 'docs'), false, 'a task that never moved is left out');
+    const screen = page.tasks.find(t => t.id === 'screen')!;
+    assert.deepEqual(screen.spans.map(s => s[2]), ['done', 'working', 'working', 'blocked', 'working', 'pending']);
+    assert.equal(screen.spans.find(s => s[2] === 'blocked')![4], 'Waiting for the icon set');
+    assert.deepEqual(page.runs!.rows.map(x => [x.child, x.state, x.description]), [['ses-checker', 'failed', 'Check the export screen'], ['ses-writer', 'succeeded', 'Write the export service']]);
+    assert.equal((await get({ ...r, extra: 1 })).status, 404, 'an unknown parameter is refused like on every route');
+    assert.equal((await get({ ...r, from: r.revision + 1 })).status, 400);
+    assert.equal((await get({ ...r, after: r.revision + 1 })).status, 400);
+    assert.equal((await get({ ...r, storeId: 'another-store' })).status, 409);
+    assert.equal((await get({ ...r, cleanupRev: 1 })).status, 409);
+    assert.equal((await get({ ...r, revision: r.revision + 1, from: r.revision + 1 })).status, 409);
+    assert.equal((await get({ ...r, plan: 'missing' })).status, 404);
+  } finally { server.close(); server.closeAllConnections(); f.cleanup(); }
+});
+
+test('replies share one revision and join into the same timeline whatever the page', () => {
+  const f = timelineFixture();
+  try {
+    f.report(400, { op: 'start', title: 'Long', items: [{ id: 'a', kind: 'task', title: 'A' }, { id: 'b', kind: 'task', title: 'B', status: 'working' }] });
+    for (let i = 1; i < 300; i++) f.change(400 - i, { id: 'a', status: i % 40 < 20 ? 'working' : 'blocked' });
+    const first = read(f);
+    assert.equal(first.reports.length, TIMELINE_LIMITS.snapshots);
+    assert.equal(first.next, 300 - TIMELINE_LIMITS.snapshots + 1);
+    assert.equal(read(f, { from: first.next! }).runs, null, 'runs come with the first reply only');
+    const { data, pages } = all(f);
+    assert.equal(pages, 3);
+    assert.deepEqual(data.reports.map(r => r.revision), Array.from({ length: 300 }, (_, i) => 300 - i));
+    assert.deepEqual(data.tasks.get('b')!.spans, [[1, 300, 'working', null]]);
+    const spans = data.tasks.get('a')!.spans;
+    for (let i = 1; i < spans.length; i++) assert.equal(spans[i][1], spans[i - 1][0] - 1, 'spans neither overlap nor leave a hole');
+    assert.equal(spans.length, 16);
+    // A refresh asks only for what is new, down to the revision it already has.
+    f.change(50, { id: 'a', status: 'done' });
+    const next = read(f, { after: 300 });
+    assert.deepEqual([next.reports.map(r => r.revision), next.next], [[301, 300], null]);
+    assert.deepEqual(joinTimeline(pageData(next), data).tasks, all(f).data.tasks);
+  } finally { f.cleanup(); }
+});
+
+test('a revision that is missing, damaged, oversized or out of order is left out and never bridged', () => {
+  const f = timelineFixture();
+  try {
+    f.report(60, { op: 'start', title: 'Gaps', items: [{ id: 'a', kind: 'task', title: 'A', status: 'working' }] });
+    for (let i = 1; i < 12; i++) f.change(60 - i, { id: 'a', status: 'working' });
+    const { db } = f.store;
+    db.exec('PRAGMA foreign_keys=OFF');
+    db.prepare('DELETE FROM revisions WHERE plan=? AND revision=3').run(f.plan);
+    db.prepare("UPDATE revisions SET snapshot='{}' WHERE plan=? AND revision=5").run(f.plan);
+    db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.padding',?) WHERE plan=? AND revision=7").run('x'.repeat(TIMELINE_LIMITS.snapshotBytes), f.plan);
+    db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.reportedAt',?) WHERE plan=? AND revision=9").run(new Date(f.now + 1e9).toISOString(), f.plan);
+    const page = read(f);
+    assert.deepEqual(page.reports.map(r => r.revision), [12, 11, 10, 8, 6, 4, 2, 1]);
+    assert.equal(page.oldest, 1); assert.equal(page.next, null);
+    assert.deepEqual(page.tasks[0].spans.map(s => s.slice(0, 2)), [[10, 12], [8, 8], [6, 6], [4, 4], [1, 2]]);
+    const view = timelineView(pageData(page))!;
+    assert.deepEqual(view.silences.map(s => s.why), ['gap', 'gap', 'gap', 'gap']);
+    assert.deepEqual(view.rows[0].stretches.map(s => s.end), ['gap', 'gap', 'gap', 'gap', 'last']);
+    db.prepare('DELETE FROM revisions WHERE plan=?').run(f.plan);
+    assert.deepEqual([read(f).reports, read(f).tasks, read(f).runs], [[], [], null]);
+  } finally { f.cleanup(); }
+});
+
+test('large snapshots end a reply at the byte bound and every page still moves on', () => {
+  const f = timelineFixture();
+  try {
+    f.report(60, { op: 'start', title: 'Large', items: [{ id: 'a', kind: 'task', title: 'A', status: 'working' }] });
+    for (let i = 1; i < 8; i++) f.change(60 - i, { id: 'a', status: 'working' });
+    f.store.db.prepare("UPDATE revisions SET snapshot=json_set(snapshot,'$.padding',?) WHERE plan=?").run('x'.repeat(3 * 1024 * 1024), f.plan);
+    const { data, pages } = all(f);
+    assert.equal(pages, 7);
+    assert.deepEqual(data.tasks.get('a')!.spans, [[1, 8, 'working', null]]);
+  } finally { f.cleanup(); }
+});
+
+test('a cancellation by the reader is not a report, and a deleted plan is gone', () => {
+  const f = timelineFixture();
+  try {
+    f.report(60, { op: 'start', title: 'Cancelled', items: [{ id: 'a', kind: 'task', title: 'A', status: 'working' }] });
+    f.change(50, { id: 'a', status: 'working' });
+    f.store.db.prepare("UPDATE revisions SET actor=?,snapshot=json_set(snapshot,'$.lifecycle','cancelled') WHERE plan=? AND revision=2").run(JSON.stringify(USER_CANCEL_ACTOR), f.plan);
+    assert.deepEqual([read(f).reports[0].lifecycle, read(f).reports[0].user, read(f).reports[1].user], ['cancelled', true, undefined]);
+    f.store.db.exec('PRAGMA foreign_keys=OFF');
+    f.store.db.prepare('DELETE FROM plans WHERE id=?').run(f.plan);
+    fails('not-found', () => read(f, { revision: 2 }));
+  } finally { f.cleanup(); }
+});
