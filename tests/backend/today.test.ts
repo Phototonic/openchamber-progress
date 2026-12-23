@@ -136,6 +136,28 @@ test('a walk that is cut keeps what the day finished, with unknown times, and sa
   } finally { f.cleanup(); }
 });
 
+test('a clock that was set back hides no finished task, claims none for another day and does not break the reply', () => {
+  const f = todayFixture();
+  try {
+    // Finished just after midnight; then the clock went back across it.
+    f.start(at('10:00', 10), 'P-back', 'Back', tasks(4));
+    f.change(at('04:01'), 'P-back', { T1: 'done' });
+    f.change(at('03:59'), 'P-back', { T2: 'done' });
+    // The same in the middle of a day's reports.
+    f.start(at('10:00', 10), 'P-mid', 'Mid', tasks(4));
+    f.change(at('04:02'), 'P-mid', { T1: 'done' });
+    f.change(at('03:58'), 'P-mid', { T2: 'done' });
+    f.change(at('04:03'), 'P-mid', { T3: 'done' });
+    const request = f.request(...DAY), w = parseToday(JSON.parse(JSON.stringify(f.read(...DAY))), request) as TodayWindow;
+    assert.deepEqual(rows(w), [['P-back', ['T1@12T04:01'], null], ['P-mid', ['T3@12T04:03', 'T1@12T04:02'], null]]);
+    assert.equal(w.coverage.complete, true);
+    assert.deepEqual(rows(f.read(...BEFORE)), [['P-back', ['T2@12T03:59'], null], ['P-mid', ['T2@12T03:58'], null]]);
+    // Later reports are added to what is known of the plan's times.
+    f.change(at('03:57'), 'P-back', { T3: 'done' }); f.change(at('09:00'), 'P-back', { T4: 'done' });
+    assert.deepEqual(rows(f.read(...DAY))[0], ['P-back', ['T4@12T09:00', 'T1@12T04:01'], null]);
+  } finally { f.cleanup(); }
+});
+
 test('an unreadable plan is counted as a gap and hides no other plan', () => {
   const f = todayFixture();
   try {

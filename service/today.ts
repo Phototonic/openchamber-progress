@@ -50,13 +50,36 @@ function dayMemory(key: string) {
   return day;
 }
 
+/**
+ * Whether a plan's recorded times only go forward, and the latest of them. The computer's clock can be set back, so the time of the
+ * last report alone does not say that nothing was reported later than that. Reports never change, so each is looked at once.
+ */
+interface Order { through: number; generation: number; latest: string; forward: boolean }
+const orders = new Map<string, Map<string, Order>>();
+function orderOf(db: DatabaseSync, storeId: string, source: string, slot: Slot): Order {
+  const store = JSON.stringify([storeId, source]);
+  let known = orders.get(store);
+  if (!known || known.size >= L.plans && !known.has(slot.id)) { orders.clear(); orders.set(store, known = new Map()); }
+  const old = known.get(slot.id);
+  const order: Order = old && old.generation === slot.generation && old.through <= slot.revision ? { ...old } : { through: 0, generation: slot.generation, latest: '', forward: true };
+  const next = (at: unknown) => { if (!todayInstant(at)) return; if (at < order.latest) order.forward = false; else order.latest = at; };
+  if (order.through < slot.revision) {
+    for (const row of db.prepare("SELECT json_extract(payload,'$.reportedAt') AS at FROM contributions WHERE source=? AND plan=? AND revision>? ORDER BY revision").iterate(source, slot.id, order.through)) next(row.at);
+    // A plan the person cancelled has no report for that revision.
+    next(slot.at);
+    order.through = slot.revision;
+    known.set(slot.id, order);
+  }
+  return order;
+}
+
 /** What a window has read so far. */
 interface Work { snapshots: number; bytes: number }
 /** This window has no room left for the plan; the next one starts with it. */
 const FULL = Symbol('full');
 type Statuses = Map<string, { title: string; status: Item['status'] }>;
 
-function planDay(db: DatabaseSync, source: string, slot: Slot, start: string, end: string, work: Work): Outcome | typeof FULL {
+function planDay(db: DatabaseSync, source: string, slot: Slot, order: Order, start: string, end: string, work: Work): Outcome | typeof FULL {
   const { id, revision } = slot;
   const size = Number(db.prepare('SELECT octet_length(snapshot) AS bytes FROM plans WHERE source=? AND id=?').get(source, id)!.bytes);
   if (size > L.inputBytes / 2) return { value: null, gap: 'oversized-snapshot' };
@@ -74,8 +97,8 @@ function planDay(db: DatabaseSync, source: string, slot: Slot, start: string, en
     closed: null, finished: [], finishedCount: 0, finishedMore: 0, working: [], workingMore: 0, blocked: false, partial: false,
   };
   let gap: TodayGap | undefined;
-  if (slot.at === null || slot.at >= start) {
-    const day = finishedIn(db, source, slot, p, start, end, work);
+  if (slot.at === null || order.latest >= start) {
+    const day = finishedIn(db, source, slot, order, p, start, end, work);
     if (day === FULL) return FULL;
     plan.closed = day.closed;
     plan.partial = !!day.gap; gap = day.gap;
@@ -111,9 +134,10 @@ const statuses = (p: Pick<PlanState, 'items'>): Statuses => new Map(p.items.filt
 type Found = { id: string; title: string; at: string | null };
 /**
  * Tasks whose last step to done lies inside the day, newest first, and whether the plan closed in it. Revision order decides;
- * the times only say where the day begins and ends, so a day is found by halving, however long the history is.
+ * the times only say where the day begins and ends, so a day is found by halving, however long the history is. Where the clock
+ * was set back, every time is looked at, and a finish recorded outside the day is not the day's.
  */
-function finishedIn(db: DatabaseSync, source: string, slot: Slot, head: PlanState, start: string, end: string, work: Work): { found: Found[]; closed: { at: string } | null; gap?: TodayGap } | typeof FULL {
+function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, head: PlanState, start: string, end: string, work: Work): { found: Found[]; closed: { at: string } | null; gap?: TodayGap } | typeof FULL {
   const { id } = slot;
   const none = { found: [], closed: null };
   const report = db.prepare("SELECT json_extract(payload,'$.reportedAt') AS at, json_extract(payload,'$.itemIds') AS ids FROM contributions WHERE source=? AND plan=? AND revision=?");
@@ -133,8 +157,22 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, head: PlanStat
     }
     return low;
   };
-  const last = slot.at !== null && slot.at < end ? slot.revision : lastBefore(end, slot.revision);
-  const before = last === null ? null : lastBefore(start, last);
+  const inDay = (at: string | null) => at !== null && at >= start && at < end;
+  /** The revisions before the first and up to the last one of the day, for times in any order. */
+  const bounds = (): [number | null, number | null] => {
+    let first = 0, final = 0;
+    for (let revision = 1; revision <= slot.revision; revision++) {
+      const at = timeOf(revision);
+      if (at === null) return [null, null];
+      if (inDay(at)) { first ||= revision; final = revision; }
+    }
+    return first ? [first - 1, final] : [0, 0];
+  };
+  let before: number | null, last: number | null;
+  if (order.forward) {
+    last = slot.at !== null && slot.at < end ? slot.revision : lastBefore(end, slot.revision);
+    before = last === null ? null : lastBefore(start, last);
+  } else [before, last] = bounds();
   if (last === null || before === null) return { ...none, gap: 'missing-revision' };
   if (last === before) return none;
   const own: Work = { snapshots: 0, bytes: 0 };
@@ -162,23 +200,26 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, head: PlanStat
   const closedAt = edge.lifecycle !== 'active' && head.lifecycle !== 'active' ? timeOf(last) : null;
   const closed = closedAt === null ? null : { at: closedAt };
   if (typeof base === 'string') return { found: [], closed, gap: base };
-  const found = new Map<string, Found>();
+  const found = new Map<string, Found>(), settled = new Set<string>();
   let after = edge.items, gap: TodayGap | undefined;
   for (let revision = last; revision > before; revision--) {
     // A report that names tasks changed no other task. Nothing to learn from it once their last finish is known.
     const named = report.get(source, id, revision)?.ids;
     const ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && ids.every(x => found.has(String(x)))) continue;
+    if (Array.isArray(ids) && ids.length && ids.every(x => settled.has(String(x)))) continue;
     const earlier = revision - 1 === before ? base : read(revision - 1);
     if (earlier === FULL) return FULL;
     if (typeof earlier === 'string') { gap = earlier; break; }
     for (const [task, now] of after) {
-      if (now.status === 'done' && earlier.items.get(task)?.status !== 'done' && !found.has(task)) found.set(task, { id: task, title: now.title, at: timeOf(revision) });
+      if (now.status !== 'done' || earlier.items.get(task)?.status === 'done' || settled.has(task)) continue;
+      const at = timeOf(revision);
+      settled.add(task);
+      if (inDay(at)) found.set(task, { id: task, title: now.title, at });
     }
     after = earlier.items;
   }
   if (gap) for (const [task, now] of after) {
-    if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !found.has(task)) found.set(task, { id: task, title: now.title, at: null });
+    if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !settled.has(task)) found.set(task, { id: task, title: now.title, at: null });
   }
   return { found: [...found.values()], closed, gap };
 }
@@ -248,8 +289,9 @@ export function today(store: Store, request: TodayRequest, clock = { now: () => 
       const pin = pinOf(slot);
       let outcome: Outcome | undefined = day.get(slot.id, pin);
       if (!outcome) {
-        const relevant = slot.at === null || slot.at >= start || !slot.archived && busy.get(source, slot.id)!.busy === 1;
-        const worked = relevant ? planDay(db, source, slot, start, end, work) : { value: null };
+        const order = orderOf(db, storeId, source, slot);
+        const relevant = slot.at === null || order.latest >= start || !slot.archived && busy.get(source, slot.id)!.busy === 1;
+        const worked = relevant ? planDay(db, source, slot, order, start, end, work) : { value: null };
         if (worked === FULL) { exhausted = false; break; }
         outcome = worked;
         day.set(slot.id, pin, outcome);

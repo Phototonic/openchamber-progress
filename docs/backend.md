@@ -556,7 +556,11 @@ the first list or freshness page when asked, and list filters never narrow it.
 - Neither plans nor revisions have an index by time. The contribution at a plan's head gives the time of
   its last report without parsing a snapshot, so only plans that reported since the day began, or that
   have a task in progress or blocked, are read.
-- The first and last revision of the day are found by halving. The state before the day and the last
+- The computer's clock can be set back, so the last time does not bound the earlier ones. The report times
+  of each plan are looked at once per service run, then only the new ones, to know the latest of them and
+  whether they only go forward.
+- The first and last revision of the day are found by halving, or by looking at every time of a plan whose
+  times went back. The state before the day and the last
   state inside it are compared first, so the finished tasks are right even when the walk between them,
   which gives their times, is cut.
 - Worked-out plans of the last four days asked for are kept in memory and used only for the same plan
