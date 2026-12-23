@@ -9,8 +9,10 @@ Both are rows in the plan's More menu on the rail and board; a closed plan also 
 ### Preview and copy
 
 - Opening never copies. The read-only box shows the exact Markdown that **Copy Markdown** copies.
-- "Markdown copied." shows only after the clipboard write resolves. A missing, throwing or refusing clipboard says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it. If the reading moved on before the menu choice, the dialog tries once with the new reading, else does not open. It is never blank.
+- **Every copy button goes through the host.** The frames are sandboxed without a clipboard permission, so the browser's own clipboard refuses in them. `clipboard.ts` is the one place that copies, with the host's `writeClipboard`. No other file may, and a unit test checks that.
+- "Markdown copied." shows only after the host confirms the write. A refusal, or no answer in time, says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it. If the reading moved on before the menu choice, the dialog tries once with the new reading, else does not open. It is never blank.
 - A refresh with the same text keeps selection, scroll and feedback. The copy result is announced once and never takes focus back.
+- **At most 32,000 characters** can be copied that way. The host does not answer a longer text, so it is not asked: nothing is cut or copied, and the status says that the text is too long for the button and has to be selected. Only an update or a handoff of a very large plan gets there; the other texts are bounded far below it.
 - Titles that contain Markdown or HTML stay text. Line breaks in titles are flattened.
 - A copy checks its binding synchronously and captures the displayed text before the clipboard call. It never waits for a read and copies later. A write already started cannot be recalled, but a retired one announces nothing.
 
@@ -50,7 +52,7 @@ A row after Handoff note in the rail's More menu (`continue-session`). It opens 
 - **Never the wrong chat.** `compose` writes into the chat on screen. The text goes out only once the host names the new session as the visible one, within 5 seconds. Otherwise, or when the draft is refused, a message says that the handoff was not added and points to **Insert handoff**. The draft of the earlier chat stays.
 - **One press, one session.** The row is disabled while it works. Nothing is retried. When the host does not answer in time, the message asks to check the session list first.
 - The session is named **Continue: _plan title_**. The host starts a session only from a linked item with an address, so the request links the setup guide, the interface's only fixed address, and removes that link afterwards. If the removal fails, the link stays on the session and does no harm.
-- It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it.
+- It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it. Its last step, `composeWhenVisible`, waits for the chat and a moment for its message box, whose text OpenChamber selects as it opens, and adds the draft once; [answers in Needs you](needs-you.md#answering) use the same step, and only one of the two runs at a time.
 
 ## Steps again
 

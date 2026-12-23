@@ -39,6 +39,7 @@ import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey } from '../shared/default-view.ts';
 import { moreMenu, warningLine, type MoreMenuItem } from '../shared/primitives.ts';
+import { Replies } from '../shared/needs-you-reply.ts';
 import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
@@ -97,7 +98,7 @@ let caret: [number | null, number | null] | null = null;
 const RECENT_OPENED = 3;
 let opened: string[] = [];
 const captures = new CaptureController({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate() });
-const reporting = new ReportingHealth({service:current=>frame!.service(current),visible:()=>document.visibilityState!=='hidden',changed:()=>frame?.invalidate(),copy:async text=>{if(!navigator.clipboard?.writeText)throw new Error('Clipboard unavailable');await navigator.clipboard.writeText(text);}});
+const reporting = new ReportingHealth({service:current=>frame!.service(current),visible:()=>document.visibilityState!=='hidden',changed:()=>frame?.invalidate(),copyText:text=>frame!.copyText(text)});
 const shell = new ProgressShell();
 function draftText(vc: ViewContext<Ui>) {
   if (text.owner !== ownerOf(vc)) text = { owner: ownerOf(vc), q: '' };
@@ -251,6 +252,7 @@ startView<Ui>({
   initialUi: () => ({ filters: NO_FILTERS, selected: null, tab: 'progress', reveal: 0, setup: initialSetupUi(), archived: false, search: null, draft: NO_DRAFT, problem: null }),
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
+  reply: deps => new Replies(deps),
   prepareUi: (vc) => {
     if (showingInsights(vc) || showingProjectPlans(vc)) return null;
     const plan = selectedPlan(vc) ?? (isSearching(vc) ? search.selectedPlan() : null);
@@ -627,7 +629,7 @@ function compactInboxSection(vc: ViewContext<Ui>, triggerMount: HTMLElement) {
     observed: boardWaits(vc, plan),
     open: row => openInbox(vc, row), stale: vc.failure && vc.lastGoodAt ? vc.lastGoodAt : null,
     state: compactInbox, surface: 'page', keys: new Set(plan ? [plan.key] : []), scopeComplete: true,
-    identity: ownerOf(vc), plans: vc.read?.plans ?? [], shownPlan: plan?.key, changed: () => vc.setUi({}), retry: vc.retry, triggerMount,
+    identity: ownerOf(vc), shownPlan: plan?.key, changed: () => vc.setUi({}), retry: vc.retry, triggerMount,
     focus: hook => vc.handoff({ to: hook }),
   });
 }

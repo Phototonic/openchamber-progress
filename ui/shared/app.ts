@@ -26,7 +26,7 @@ import { LiveWorkspace, projectFor, sessionLabel } from './live.ts';
 import { latestCall, refreshLatestCalls } from './latest-call.ts';
 import { PANEL_SURFACE_ID } from './config.ts';
 import { locateCardPlan, type CardItem, type CardTarget } from './plan-card.ts';
-import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem } from './session-context.ts';
+import { progressItem, progressTargetState, progressTargetRead, replyItem, type MentionItem, type ProgressItem, type ReplyItem } from './session-context.ts';
 import type { HealthView, PlanView, StoreRead } from './model.ts';
 import { RecentMemory, RefreshGate } from './refresh.ts';
 import { DigestController } from './change-digest.ts';
@@ -34,8 +34,8 @@ import { ReturnSummaryController } from './return-summary.ts';
 import { returnSummaryOutcome } from './return-summary-view.ts';
 import { RunsController, type RunsPanel } from './runs.ts';
 import { CheckpointStore, type CheckpointIdentity } from './change-digest-checkpoint.ts';
-import { userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readList, type DetailResult, type ListScope, type PlanHeadResult, type ReadFailure, type ServiceHost } from './source.ts';
-import { InboxController } from './inbox.ts';
+import { userCancelCall, MAX_LIST_PAGES, readDetail, readPlanHead, readList, type DetailResult, type InboxFirst, type ListScope, type PlanHeadResult, type ReadFailure, type ServiceHost } from './source.ts';
+import { InboxController, NEEDS_YOU_SHEET, type InboxModel } from './inbox.ts';
 import { childAttention } from './child-plan-progress.ts';
 import { DeviceViewState } from './device-view-state.ts';
 import { quietCopy, quietDays } from './quiet-plans.ts';
@@ -57,6 +57,7 @@ import { retireSetupSteps } from './setup.ts';
 import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
+import { copyText } from './clipboard.ts';
 import { PlanningTools } from './planning-tools.ts';
 import { incompleteZeroShown } from './openspec-shell.ts';
 import { listedFolder, settledWorkspaceEntries, type WorkspaceEntry } from './project-plans-scope.ts';
@@ -159,6 +160,12 @@ export function startView<U>(spec: ViewSpec<U>) {
   /** Session in whose list a card's plan was selected, until the reader resets or moves on, or the account or store changes. */
   let cardSession: string | null = null;
   let itemBeforeReady = false;
+  /** An answer the board handed over before this frame was ready. */
+  let earlyReply: ReplyItem | null = null;
+  /** The room the keyboard and the insets last left. */
+  let deviceRoom = '';
+  /** When the inbox read on hand began. */
+  let inboxSince = 0;
   const targetState = () => item.kind === 'invalid' ? 'invalid' as const : item.kind === 'target' ? progressTargetState(item.target, live.snapshot) : null;
   let health: HealthView | null = null;
   let read: StoreRead | null = null;
@@ -291,7 +298,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     device: deviceView ?? undefined,
     service: (current) => guardedHost(current),
     visible: () => document.visibilityState !== 'hidden',
-    changed: (action) => { if (action) versions.ui++; else versions.data++; schedule(); },
+    changed: (action) => { settleReplies(); if (action) versions.ui++; else versions.data++; schedule(); },
   }) : null;
   // connection.account is integration-link state, not an authenticated host-user boundary.
   const digestIdentity = (p: Pick<PlanView, 'sourceId' | 'id'>, r: Pick<StoreRead, 'storeId' | 'binding'>): CheckpointIdentity => ({ integrationAccount: ctx?.connection?.account || null, storeId: r.storeId, binding: { sourceId: r.binding.sourceId, verified: r.binding.verified }, source: p.sourceId, plan: p.id });
@@ -318,12 +325,32 @@ export function startView<U>(spec: ViewSpec<U>) {
     retireReads: () => retireParts(),
     reload: p => { details.load([p], true); versions.ui++; schedule(); retry(); },
     repaint: () => { versions.ui++; schedule(); },
+    copyText: text => copyText(host, text),
     announce: (text, current) => announceStatus(text, current),
   });
   const continuing = createContinueSession({
     host, visibleSession: () => hostSession?.id ?? null, account: () => ctx?.connection?.account ?? '',
     language: () => language.snapshot().language, changed: () => { versions.ui++; schedule(); },
   });
+  const replies = spec.reply?.({
+    host, surface: spec.surface === 'page' ? 'page' : 'panel', visibleSession: () => hostSession?.id ?? null, folder: () => hostDirectory, live: () => live.snapshot, tied,
+    account: () => ctx?.connection?.account ?? '', pageGuard: () => spec.surface === 'page' && ctx?.features?.pageDirtyGuard === true,
+    otherBusy: () => continuing.busy, language: () => language.snapshot().language, announce: text => announceStatus(text),
+    added: () => { overlay.close(NEEDS_YOU_SHEET, false); }, changed: () => { versions.ui++; schedule(); },
+  }) ?? null;
+  /** Told of each changed inbox read at once, not in a paint: a paint can be held while the person types. */
+  function settleReplies() {
+    const model: InboxModel | null = replies && inbox ? inbox.model() : null;
+    if (model) replies!.settle(model.needsYou, model.availability === 'ready' && model.complete, inboxSince);
+  }
+  /** The source-wide inbox window of a list read that began at `since`; an unchanged one repaints nothing. */
+  function adoptInbox(first: InboxFirst | undefined, since: number) {
+    if (!inbox) return;
+    const changed = inbox.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), first);
+    if (first) inboxSince = since;
+    if (changed || replies?.fresh) settleReplies();
+    if (changed) versions.data++;
+  }
   /**
    * Rail only: the host closes the board as it opens the new chat. Offered for a plan in the visible chat's folder. It is disabled,
    * not absent, until the plan is read in full: a row that comes later would move the rows of an open menu under the pointer.
@@ -335,7 +362,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     const result = details.settled(p)?.result;
     if (!result?.ok || result.plan.revision !== p.revision) return { disabled: true, run: () => {} };
     const otherPlans = read.plans.length - 1;
-    return { disabled: continuing.busy, run: () => {
+    return { disabled: continuing.busy || !!replies?.busy, run: () => {
+      if (replies?.busy) return;
       const locale = language.snapshot().language;
       void (p.lifecycle === 'active' ? continuing.start(p.title, formatComposerSummary(result, 'handoff', locale, { otherPlans, source: 'bound' }))
         : continuing.start(p.title, formatPlanSteps(result, locale), 'steps'));
@@ -454,8 +482,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     service: (current: () => boolean) => guardedHost(current),
     context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: listedFolders(ctx?.connection?.account ?? null) }),
     changed: () => bump(),
-    /** The one host call they can cause: a draft for the person to send. */
+    /** The host calls they can cause: a draft for the person to send and, when it was refused, a copy of it. */
     compose: (text: string) => host.compose({ text, mode: 'append' }),
+    copyText: (text: string) => copyText(host, text),
     announce: (text: string) => announceStatus(() => text),
     language: () => language.snapshot().language,
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
@@ -537,6 +566,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     }
   });
   async function refresh(generation: number) {
+    const began = performance.now();
     // Visibility can arrive before SDK ready. No consumer context or read belongs to that phase;
     // onReady requests the initial refresh once account/locale/surface authority is available.
     if (!ctx || disposed) return;
@@ -567,7 +597,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         return;
       }
       if (result.state === 'fresh') {
-        if (inbox?.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), result.inbox)) versions.data++;
+        adoptInbox(result.inbox, began);
         const captureChanged = read && read.captureEnabled !== result.captureEnabled;
         if (read && captureChanged) {
           const withCapture = (value: StoreRead): StoreRead => ({ ...value, captureEnabled: result.captureEnabled,
@@ -649,7 +679,7 @@ export function startView<U>(spec: ViewSpec<U>) {
         authorityChanged = nextIdentity !== identity;
         if (authorityChanged) setup.retire();
         // A hand-off belongs to the old store/binding: it never focuses or announces in the new one.
-        if (identity && authorityChanged) { cardSession = null; ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); toolPlans?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
+        if (identity && authorityChanged) { cardSession = null; replies?.retire(); ui = spec.initialUi(); versions.ui++; resetCaches(); continuity.clear(); toolPlans?.retire(); cleanup.reset(); handoffs.cancel(); resetHostReads(); }
         // A complete refreshed scope is authoritative about keys formerly in that scope.
         // Evict all remembered scopes/parts so another session cannot resurrect removed data.
         const previous = memory.get(memoryKey(key))?.read;
@@ -667,8 +697,7 @@ export function startView<U>(spec: ViewSpec<U>) {
           }
         }
         identity = nextIdentity;
-        // The source-wide inbox window of this same read; an unchanged one repaints nothing.
-        if (inbox?.adopt(JSON.stringify([ctx?.connection?.account ?? '', identity]), 'inbox' in result ? result.inbox : undefined)) versions.data++;
+        adoptInbox('inbox' in result ? result.inbox : undefined, began);
       }
       const sig = JSON.stringify([key, nextHealth, nextRead]);
       if (sig !== readSig || failure) {
@@ -880,7 +909,12 @@ export function startView<U>(spec: ViewSpec<U>) {
       childNeedsYou: !failure && (!ctx?.features?.deviceStorage || deviceView?.canHide) ? childAttention(inboxPanel) : undefined,
       latestCall: source => latestCall(source, live.snapshot),
       // Components offer this only for sessions the host currently lists and the verified bound source.
-      openSession: (id) => { void host.openSession(id).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].sessionFailed }).catch(() => {})); },
+      openSession: (id) => { void host.openSession(id).catch(error => {
+        // The person chose to stay on a page with an unsent answer: nothing failed.
+        if (replies?.dirty && (error as { code?: unknown } | null)?.code === 'HOST_REJECTED') return;
+        return host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].sessionFailed }).catch(() => {});
+      }); },
+      reply: replies ?? undefined,
       openDocumentUrl: openWebUrl,
       openLinkedWorkUrl: openWebUrl,
     };
@@ -932,6 +966,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       ...cleanup.controls(actionContext),
       reading: continuity.view(),
       summary: previews.view,
+      copyText: text => copyText(host, text),
       continueSession,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;
@@ -1225,7 +1260,13 @@ export function startView<U>(spec: ViewSpec<U>) {
     if (disposed) return;
     if (!ctx) itemBeforeReady = true;
     applyItem(value);
+    takeReply(value);
   });
+  /** After the item was applied: the frame knows the chat on screen by then. */
+  function takeReply(value: unknown) {
+    const reply = spec.surface === 'panel' ? replyItem(value) : null;
+    if (reply && ctx) replies?.take(reply); else if (reply) earlyReply = reply;
+  }
   const revalidateAction = () => {
     gate.retire(); resetCaches(); continuity.clear(); read = null; readScope = ''; readSig = ''; failure = null; lastGoodAt = null;
     mentionDetail = null; cardTarget = null;
@@ -1234,12 +1275,16 @@ export function startView<U>(spec: ViewSpec<U>) {
   host.onConnection((next) => {
     if (!ctx || disposed || item.kind === 'ordinary' || next.account === ctx.connection?.account) return;
     ctx = { ...ctx, connection: next };
+    replies?.retire();
     identity = ''; ui = spec.initialUi(); health = null; cleanup.reset(); revalidateAction(); spec.onContext?.(context());
   });
 
   host.onReady((next) => {
     applyHostReady(next, document.documentElement);
     applyDeviceHooks(document.documentElement, next.device);
+    // A keyboard that came or went changes the sheet. Any other repeat of this message leaves the reader's scroll alone.
+    const room = JSON.stringify([next.device?.keyboard ?? 0, next.device?.insets ?? null]);
+    if (room !== deviceRoom) { deviceRoom = room; replies?.reveal(); }
     if (!document.getElementById('ap-style')) {
       const style = el('style', '', CSS + INBOX_CSS + INTENT_CSS + COUNT_CSS + OVERLAY_CSS + BOARD_CSS + (spec.surface === 'status' ? '' : TIMELINE_CSS + STRIP_CSS + UPDATES_CSS + NEXT_CARDS_CSS) + (toolPlans ? TOOL_PLANS_CSS : '') + (knowledge ? SESSION_PLAN_CSS : '') + (workflows ? WORKFLOW_CSS : ''));
       style.id = 'ap-style';
@@ -1274,7 +1319,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     const nextSession = item.kind === 'target' ? { id: item.target.id, title: '', busy: false } : item.kind === 'invalid' ? null : hostSession;
     const nextDirectory = item.kind === 'target' ? item.target.directory : item.kind === 'invalid' ? null : hostDirectory;
     if (integrationAccountChanged) {
-      contextGeneration++; cardSession = null;
+      contextGeneration++; cardSession = null; replies?.retire();
       gate.retire(); resetCaches(); continuity.clear(); ui = spec.initialUi(); identity = ''; read = null; readScope = ''; readSig = ''; health = null;
       failure = null; lastGoodAt = null; mentionDetail = null; cardTarget = null;
       cleanup.reset(); cleanup.askFocus(null); handoffs.cancel();
@@ -1291,6 +1336,8 @@ export function startView<U>(spec: ViewSpec<U>) {
       gate.request();
     } else if (!integrationAccountChanged) applyContext(nextSession, nextDirectory);
     if (hostContextChanged && !integrationAccountChanged && sessionAction()) revalidateAction();
+    if (earlyReply) { replies?.take(earlyReply); earlyReply = null; }
+    takeReply(next.item);
     schedule();
   });
   host.onSession((next) => {
@@ -1354,7 +1401,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   window.addEventListener('pagehide', () => {
     hold.dispose();
     disposed = true;
-    continuing.dispose(); details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
+    continuing.dispose(); replies?.dispose(); details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
     cancellation?.retire();
     retireSetupSteps();
     language.dispose();

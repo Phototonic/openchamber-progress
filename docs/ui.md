@@ -52,6 +52,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `paint-hold.ts`, `reading-continuity.ts`, `focus-handoff.ts`, `focus-targets.ts` | What a repaint must not disturb |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |
 | `model.ts`, `progress-projection.ts`, `dependency-derivation.ts`, `readiness.ts` | Pure view model and readiness |
+| `clipboard.ts` | The one way to copy text, through the host |
 | `components.ts`, `primitives.ts`, `overlay.ts`, `*style.ts`, `phone-layout.ts` | Small DOM pieces and styles |
 | `progress-shell.ts`, `reading-ui.ts` | Frame around a plan: menus, panels, open explanations |
 | `plan-pane.ts` | One builder of Map, List, Document and History for the rail and the board |

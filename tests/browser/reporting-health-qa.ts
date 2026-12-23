@@ -66,7 +66,9 @@ try{
   check('compact-status-overview',await guest(`const height=d.querySelector('.ap-health-grid').getBoundingClientRect().height;return d.querySelectorAll('.ap-health-row').length===7&&height>0&&height<330`));
   await focus('[data-testid="reporting-support"] summary');await key('Enter');await wait(`d.querySelector('[data-testid="reporting-support"]').open`,'support expanded');
   check('privacy-preview',await guest(`return !/fixture|source-|account-|private|\\//.test(d.querySelector('[data-testid="reporting-support-preview"]').value)`));
-  await guest(`Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:()=>Promise.reject(new Error('fixture rejection'))}});return true`);
+  await click('[data-testid="reporting-support-copy"] button');await wait(`d.querySelector('[data-testid="reporting-health"]').textContent.includes('Copied.')`,'support copied');
+  check('copied-text-is-the-preview',await evaluate(`hostClipboard.copied.length===1&&hostClipboard.copied[0]===frame('page').contentDocument.querySelector('[data-testid="reporting-support-preview"]').value`));
+  await evaluate('hostClipboard.refuse=true');
   await click('[data-testid="reporting-support-copy"] button');await wait(`d.querySelector('[data-testid="reporting-health"]').textContent.includes('manually')`,'copy fallback');check('copy-fallback',true);
   await guest(`const n=d.querySelector('[data-testid="reporting-support-preview"]');n.focus();n.setSelectionRange(3,24);return true`);
   await guest(`d.querySelector('[data-testid="reporting-support-preview"]').dataset.qaOld='true';d.querySelector('[data-testid="reporting-support-copy"] button').click();return true`);await wait(`d.querySelector('[data-testid="reporting-support-preview"]')?.dataset.qaOld===undefined&&d.querySelector('[data-testid="reporting-support-preview"]')?.selectionStart===3`,'selection retained after actual replacement');check('selection-preserved-on-repaint',await guest(`return d.querySelector('[data-testid="reporting-support-preview"]').selectionEnd===24`));

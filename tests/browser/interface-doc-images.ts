@@ -105,6 +105,12 @@ try {
   // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
   await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
+  // One item opened, with an answer that waits to be added.
+  await click('panel', '[data-testid="needs-you-row"] .ap-inbox-open');
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-reply-field"]')`);
+  await click('panel', '[data-testid="needs-you-reply-field"]');
+  await c.send('Input.insertText', { text: 'Thursday, please. The texts are ready then.' });
+  await wait('panel', `d.querySelector('[data-testid="needs-you-open-session"] button')?.textContent==='Add to chat'`);
   await shot('panel', 'rail-needs-you');
   await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')`);

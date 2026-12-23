@@ -27,10 +27,48 @@ Three kinds, each with its own label and way in. The rules for reported tasks ar
 - One count holds all three kinds. For reported tasks, the board's button counts every eligible item visible on this device, whatever the selected plan, filters, search or quiet-plan filter; **This plan** filters only the list. The rail and Work Status count the current session's plans, including those it helps with. Work Status adds the sub-agents that wait. It reads no workflow runs.
 - A positive count is exact only after a complete, ungapped read (and complete session list) and while no other source may lack a wait; otherwise it has a plus. Zero has no number or badge. An incomplete zero says that nothing was found yet. An observed wait keeps the rail's entry; an incomplete zero of that kind alone does not. Failed, unverified and unsupported reads have their own line, never zero, and hide no observed wait: those are still listed and counted, with a plus.
 - The board starts collapsed unless saved open. An open board stays open when the saved choices cannot be read, and shows that error with **Try again**. The rail's sheet always starts closed. One item opens at a time and quotes the agent's reason and request, untranslated. Escape closes it and returns focus to its row. Missing facts say Unknown. Opening an item also selects its task on Map or List, but keyboard focus stays in the inbox. That clears only the filters that hide the task.
-- **Open session** needs the verified source and a host-listed session. **Copy reply** copies a short frame with the literal titles; it confirms only after the clipboard accepts, and otherwise offers the same text to select. Neither sends, drafts, resolves or changes anything. Copy feedback belongs to one item and its exact text and is never stored.
+- An opened item has one [answer box](#answering). Opening the item alone drafts, copies and opens nothing.
 - **Hide** needs readable host device storage. It affects this device only, offers Undo, and is keyed by store, source, plan, task and blocker-details revision, so new details bring the item back. The inbox always offers a way to unhide. A failed save keeps the item and explains why. After a Hide, focus goes to the sheet's heading on the rail and to the inbox button on the board. If the save fails on the rail, focus stays on the action, the reason is announced and no Undo is offered.
 
-![The Needs you sheet opened from the rail's footer bar over the plan in dark theme: the longest known wait, the This session and All plans switch, and a row with its category and waiting time (synthetic example)](../images/needs-you-dark.png)
+![The Needs you sheet opened from the rail's footer bar over the plan in dark theme: the longest known wait, the This session and All plans switch, and an opened item with a typed answer, the line You press Send in the chat and the Add to chat button (synthetic example)](../images/needs-you-dark.png)
+
+## Answering
+
+The person types an answer in the opened item and presses its one button. The chat of the session that asked opens with the answer in its message box, **unsent**. The person presses Send there. Agent Progress sends nothing, changes no task and removes no item: the item stays until the agent reports. "Added" is therefore never worded as sent or answered. `needs-you-reply.ts` holds the text and decides, `reply-box.ts` is the box, and a task has at most one box on screen. Waits that OpenChamber shows have no box.
+
+The button always names what it can do, before the press:
+
+| Where | Button with text | What the press does |
+| --- | --- | --- |
+| The session is listed for the verified source, in the folder of the visible chat | **Add to chat** | Opens the chat, waits up to 5 seconds until the host names it as visible and a moment for its message box, then adds the text once after any draft that is there |
+| The session is listed, but in another project or worktree, is a sub-agent's, or the rail is tied to one session | **Copy and open** | Copies the text, then opens the session for the person to paste. If the copy fails, nothing opens |
+| The session is not available here. On the rail that includes every other project, because the rail lists the sessions of its own project only | **Copy reply** | Copies only |
+
+- With an empty box the button is **Open session**; without a session it copies the first line alone. That line says which task and plan the answer is about, because one session can wait for several tasks. Titles stay literal, except that control, line-break, zero-width-space and direction characters become a space.
+- **Answering from the board opens the side panel and leaves it open.** The board closes as a chat opens, and a text added by then is lost or lands in the chat before it. So the board hands the answer to the rail, which adds it. If the side panel cannot take it, for example because it is docked at the bottom under the board, the board copies instead, and that answer is copied from then on. An answer that the rail could not add stays in its box there. The same answer, edited on the board and added again, takes its place: each answer of a board has a random name that its edits keep. Anything else unsent there is kept beside a new one: words typed on the rail, and an answer from before the board was closed and opened again.
+- One answer at a time, and not while **Continue in new session** runs. Nothing is retried. If the chat did not take the answer, a line says so, the words stay in the box, and a notice offers them to copy. After an unclear outcome the button only opens the session, so that the person looks first.
+- **The rail opens itself without a tie first**, before every attempt: after a reload of the app it cannot tell that it is [tied to a session](summaries-sessions.md), and the host would go on naming that one. It also waits until it lists the session, which it never does in a window without a chat.
+- **OpenChamber selects the whole message box** just after it opens a chat, so the next key would replace what is in it. The text is therefore added a quarter of a second after the chat is visible, which ends the selection. After **Open session** and **Copy and open** the host's selection stays, so a paste replaces an earlier draft in that chat.
+- The answer has at most 7,000 characters. A longer one is never cut: the button waits until it is short enough.
+- **If the request changes**, typed words stay with a note, and an answer that was already added or copied is cleared. **If the item leaves** while its open box holds words, the row stays without a count or Hide, and the words can be copied until it is closed. A closed row with an answer that went nowhere shows **Unsent answer** in place of its category.
+- Enter adds a line and no key sends. Escape closes the item, except while an input method composes. The box never takes focus by itself. On a phone the sheet may use all the room above the keyboard while an item is open, and does not change its height when the field loses focus: a tap takes the focus before it clicks. It keeps the whole box in view, or, where the box does not fit, the last line of the text and as much of the button as there is room for.
+
+The words live in the frame's memory, never in storage, a request to the service, a log or an export:
+
+| Event | Typed answer |
+| --- | --- |
+| Item, sheet or list closed; Hide; another scope, language, plan or chat of the same project | Kept |
+| Another account or store | Dropped, and a running attempt ends |
+| Leaving the board | OpenChamber asks first and names the task (hosts with the page guard). A person who stays, after pressing the button of another answer, finds both answers still in their boxes |
+| On the rail: a chat of another project or worktree on desktop, a reload, an extension update | **Lost** |
+
+What Agent Progress cannot see or prevent:
+
+- A side panel in its own window has no chat and lists no sessions. An answer typed there can only be copied. One from the board opens its chat but is not added: after 5 seconds a notice in the panel's window says so and offers it to copy, and the row there is marked.
+- After a reload of the app, a rail tied to a session of another project cannot be told from an ordinary one, and its text can be lost.
+- An expanded side thread takes the text instead of the main chat, and a read-only chat can leave it to the next one.
+- If the person switches chats in the instant between the check and the draft, it can land in the chat they switched to.
+- A board that is opened again does not remember an answer it handed over. The rail does. An answer typed on that board is a new one, also when the person means it as a correction, so the rail can then hold both.
 
 ## Reading it
 

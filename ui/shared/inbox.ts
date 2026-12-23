@@ -9,6 +9,9 @@ import { itemNeedsYou, type InboxRowView, type InboxWindowView, type PlanDetail,
 import { readNeedsYou, type InboxFirst, type ReadFailure, type ServiceHost } from './source.ts';
 import { hiddenItemKey, type DeviceViewState } from './device-view-state.ts';
 
+/** Overlay ID of the rail's sheet. */
+export const NEEDS_YOU_SHEET = 'needs-you';
+
 export type InboxAvailability = 'ready' | 'unsupported' | 'unverified' | 'missing' | 'invalid';
 
 /** Everything the inbox view paints; derived, never stored. */

@@ -330,6 +330,13 @@ await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>
     assert.equal(await page.guest(`return d.querySelector('[data-testid="beads-draft-text"]')?.value??null`), text, `${page.phase}: a Refresh keeps it`);
     await page.guest('w.scrollTo(0,0);return 1'); await fitting('a refused draft'); await page.shot(`${name}-list-refused`);
     assert.equal((await sent()).length, 2, `${page.phase}: nothing is tried again by itself`);
+    const COPIED = hook('beads-draft-copy-status');
+    await page.evaluate('hostClipboard.copied=[];true');
+    await page.click(`${hook('beads-draft-copy')} button`, `!!d.querySelector(${js(COPIED)})?.textContent`);
+    assert.deepEqual(await page.evaluate('hostClipboard.copied'), [text], `${page.phase}: Copy gives the host exactly that text`);
+    await page.evaluate('hostClipboard.refuse=true'); await page.click(`${hook('beads-draft-copy')} button`, `d.activeElement===d.querySelector('[data-testid="beads-draft-text"]')`);
+    assert.equal(await page.guest(`const t=d.activeElement;return t.value.slice(t.selectionStart,t.selectionEnd)`), text, `${page.phase}: a refused copy selects the text`);
+    await page.evaluate('hostClipboard.refuse=false;true');
     // The host is still thinking: the button says so and a second press does nothing.
     await host('silent');
     await page.click(PROMPT, `d.querySelector('[data-testid="beads-draft"]').getAttribute('aria-busy')==='true'`);

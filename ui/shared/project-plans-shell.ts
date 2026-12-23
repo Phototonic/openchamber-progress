@@ -7,6 +7,7 @@
 // list then reads the first few plans it shows, once and one after another, for the small maps on their cards.
 import type { Envelope } from '../../shared/progress.ts';
 import { BeadsReading } from './beads-shell.ts';
+import type { CopyResult } from './clipboard.ts';
 import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
@@ -39,6 +40,7 @@ export interface ToolPlansHooks {
   evidenceSource(): { storeId: string; binding: Envelope['sourceBinding'] } | null;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  copyText(text: string): Promise<CopyResult>;
   /** The frame's own way to open a link (the host opens it; a refusal is toasted). */
   openUrl(url: string): void;
   /** A session id as the live snapshot titles it, else its short label. */
@@ -105,7 +107,7 @@ export class ToolPlans {
     this.scope = new ReadingScope(hooks.surface, () => hooks.context());
     const shared = {
       surface: hooks.surface, service: hooks.service, health: () => hooks.health(), context: () => hooks.context(), changed: () => this.changed(), announce: (text: string) => hooks.announce(text),
-      compose: (text: string) => hooks.compose(text), openUrl: (url: string) => hooks.openUrl(url), language: () => hooks.language(), ...(hooks.now ? { now: () => hooks.now!() } : {}),
+      compose: (text: string) => hooks.compose(text), copyText: (text: string) => hooks.copyText(text), openUrl: (url: string) => hooks.openUrl(url), language: () => hooks.language(), ...(hooks.now ? { now: () => hooks.now!() } : {}),
     };
     this.openspec = OPENSPEC_ENTRY ? new OpenSpecReading({ ...shared, evidenceSource: () => hooks.evidenceSource(), sessionLabel: id => hooks.sessionLabel(id), notify: text => hooks.notify(text) }) : null;
     this.beads = new BeadsReading(shared);

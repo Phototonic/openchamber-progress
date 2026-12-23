@@ -9,7 +9,7 @@ extension stays off until it is approved again; see
 
 | Grant | What it is used for |
 | --- | --- |
-| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call; starting a session for [Continue in new session](ui/summaries-sessions.md#continue-in-new-session) and [Use steps in new session](ui/summaries-sessions.md#steps-again) |
+| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call; starting a session for [Continue in new session](ui/summaries-sessions.md#continue-in-new-session) and [Use steps in new session](ui/summaries-sessions.md#steps-again); opening the session that asked, to add [an answer](ui/needs-you.md#answering) to its message box |
 | `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
 | `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
 | `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |
@@ -2391,10 +2391,14 @@ expanded value per rail/board and one incomplete-indicator dismissal identity
 per rail/board. Failed/malformed reads are not repaired; failed writes are never
 confirmed. Other frames converge through existing refreshes. Shared browser
 profiles/installations share preferences, not isolated authenticated-user state.
-Open session uses the existing verified-source/host-listed-session gate; Copy
-reply copies literal task/plan titles in a localized reply frame, with selectable
-fallback on failure. Neither sends a message, drafts one, changes a task or
-removes an item.
+An answer typed in an item goes, only on the person's press, into the message
+box of the session that asked, as an unsent draft with a localized first line
+that names task and plan. It is added once, only after the host names that
+session as the visible one and this frame lists it. Where that box cannot be filled safely (another
+folder, a sub-agent session, a tied rail, a session that is not listed) the text
+is copied for the person instead. Nothing is sent, no task changes, no item is
+removed, and the text is never stored or passed to the service. An empty answer
+only opens a session that the verified source and the host list.
 
 ## Plan graph revision 1 (additive v2 read)
 

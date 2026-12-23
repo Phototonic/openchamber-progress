@@ -111,7 +111,6 @@ try {
   const openPlan = async (id: string) => { await back(); await click(`[data-testid="plan-row-${id}"]`); await wait(condition(`d.querySelector('[data-testid="plan-row-${id}"]')?.getAttribute('aria-selected')==='true'`), 'selected plan'); };
   await send('Runtime.enable'); await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await send('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
   await send('Page.navigate', { url: origin + '/' });
   await wait(`window.qa&&${condition(`!!d.querySelector('[data-testid="plan-row-P-reading"]')`)}`, 'reading board');
   await evaluate(`qa.show('page',1100)`); await frames();
@@ -307,12 +306,13 @@ try {
   await click('[data-testid="reporting-support"] summary');
   const support = await guest(`return d.querySelector('[data-testid="reporting-support-preview"]').value`);
   await click('[data-testid="reporting-support-copy"] button');
-  await wait(`navigator.clipboard.readText().then(t=>t===${literal(support)})`, 'support copied');
+  await wait(`hostClipboard.copied.length===1&&hostClipboard.copied[0]===${literal(support)}`, 'support copied');
   check('support-summary:disclosure-open-before-language-change', await guest(`return d.querySelector('[data-testid="reporting-support"]')?.open && d.querySelector('[data-testid="advanced-details"]')?.open`));
   await change('support-summary-language', 'ru', 'ru');
   check('support-summary:bytes-and-disclosure-preserved', await guest(`return d.querySelector('[data-testid="reporting-support-preview"]').value===${literal(support)}&&d.querySelector('[data-testid="reporting-support"]').open&&d.querySelector('[data-testid="advanced-details"]').open`));
   await click('[data-testid="reporting-support-copy"] button');
-  check('support-summary:copied-bytes-unchanged', await evaluate('navigator.clipboard.readText()') === support);
+  await wait('hostClipboard.copied.length===2', 'support copied again');
+  check('support-summary:copied-bytes-unchanged', await evaluate('hostClipboard.copied[1]') === support);
   });
   await scenario('independent-picker', async () => { await openPlan('P-reading'); await verifyIndependentPicker(); });
   await key('Escape'); await evaluate(`qa.seed({v:1,preference:'en'});qa.focus('page')`); await settled('en');

@@ -7,6 +7,7 @@
 - Use only synthetic data, disposable stores and services, and a fresh Chromium profile. Never download a browser, attach to a running one, use a live host profile or call a paid model. Stop only what the driver started. Keep artifacts, logs and stores out of the repository.
 - A missed limit fails. Do not retry it away, drop it, lengthen a window or lower a threshold; report it.
 - `shot --size` only emulates a size for one picture. Use `viewport` for interaction at that size, and never claim phone interaction from a `shot`.
+- A driver that presses a copy button answers with `host-clipboard.ts`: the fake host copies, and the browser's clipboard refuses in the frame, as in OpenChamber. Never give the frame a clipboard.
 - Count requests by when they were sent. A label-ticker update is not a repaint.
 
 ## What the checks prove

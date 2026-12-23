@@ -19,7 +19,7 @@ const row = (title: string, plan = 'plan-a') => ({ rowKey: title, planKey: `sour
 const model = (rows: any[], extra: Record<string, unknown> = {}) => ({ availability: 'ready', needsYou: rows, alsoBlocked: [], counts: { needsYou: rows.length, alsoBlocked: 0 }, complete: true, captureEnabled: true, ...extra });
 function railInbox(panel: any, o: any, options: Record<string, unknown> = {}, locale = 'en') {
   return view.railInbox(panel, { locale, mono: 0 }, {
-    open() {}, focus() {}, changed() {}, plans: [], state: options.state ?? new view.CompactInbox(), keys: new Set(['source/plan-a']), scopeComplete: true,
+    open() {}, focus() {}, changed() {}, state: options.state ?? new view.CompactInbox(), keys: new Set(['source/plan-a']), scopeComplete: true,
     identity: o.reading, stale: null, overlay: o, ...options,
   });
 }
@@ -49,7 +49,7 @@ test('the rail and board Needs you badges localize lower bounds but retain numer
     const o = owner();
     const triggerMount = page.el('div');
     view.inboxSection(panel, { locale, mono: 0 }, {
-      open() {}, focus() {}, changed() {}, plans: [], state: new view.CompactInbox(), keys: new Set(['source/plan-a']),
+      open() {}, focus() {}, changed() {}, state: new view.CompactInbox(), keys: new Set(['source/plan-a']),
       scopeComplete: true, identity: o.reading, stale: null, triggerMount,
     });
     for (const badge of [railInbox(panel, o, {}, locale)!.group.hook('needs-you-count'), triggerMount.hook('needs-you-count')]) {
@@ -112,7 +112,7 @@ test('the entry opens its sheet; one overlay at a time, also against the summary
   railInbox(panel, o)!.group.hook('needs-you-toggle')!.click(); assert.equal(o.current(), null);
 });
 
-test('a change of reading closes the sheet, resets its scope and retires a reply in flight', () => {
+test('a change of reading closes the sheet, and resets its scope and its opened item', () => {
   const o = owner('reading-a'), state = new view.CompactInbox();
   const panel = { model: model([row('First', 'plan-b')]), storeId: 'store' };
   let part = railInbox(panel, o, { state })!;
@@ -121,7 +121,6 @@ test('a change of reading closes the sheet, resets its scope and retires a reply
   part.group.hook('needs-you-other-plans')!.querySelector('button')!.click();
   assert.equal(state.all, true, 'widened to All plans');
   state.opened = 'First';
-  const copy = state.replyCopy('First', 'reply');
   part = railInbox(panel, o, { state })!;
   assert.ok(part.group.hook('needs-you-sheet'), 'a repaint of the same reading keeps the sheet and its scope');
   assert.equal(state.all, true);
@@ -130,7 +129,7 @@ test('a change of reading closes the sheet, resets its scope and retires a reply
   assert.equal(part.group.hook('needs-you-sheet'), null);
   assert.equal(part.group.hook('needs-you-toggle')!.getAttribute('aria-expanded'), 'false');
   assert.equal(state.all, false, 'the scope choice belongs to the old reading');
-  assert.equal(state.currentCopy(copy), false, 'a late copy reply cannot paint into the new reading');
+  assert.equal(state.opened, null, 'an opened item belongs to the old reading');
 });
 
 test('reload restores no rail expansion and never writes the stored rail value', async () => {
@@ -231,4 +230,39 @@ test('retained other-blocked rows with no count-authoritative rows keep the rail
     assert.ok(part.group.hook('also-blocked'), 'retained blocked work stays reachable in the sheet');
     assert.doesNotMatch(part.group.textContent, /\b0\+/);
   }
+});
+
+test('an opened item carries one answer box; its words stay when the item leaves, and a closed row shows that they are unsent', async () => {
+  const o = owner(), state = new view.CompactInbox(), said: string[] = [], focused: string[] = [];
+  const replies = new view.Replies({ host: {}, surface: 'panel', visibleSession: () => null, folder: () => null, tied: () => false, account: () => '', pageGuard: () => false, otherBusy: () => false, language: () => 'en', announce: (text: () => string) => said.push(text()), added() {}, changed() {} });
+  let rows = [row('First'), row('Second'), row('Third')];
+  const paint = () => {
+    replies.settle(rows, true);
+    return view.railInbox({ model: model(rows), storeId: 'store', device: { canHide: true, hidden: () => false } }, { locale: 'en', mono: 0, live: { sessions: new Map() }, boundSource: 'source', reply: replies }, {
+      open() {}, focus: (hook: string) => focused.push(hook), changed() {}, state, keys: new Set(['source/plan-a']), scopeComplete: true, identity: o.reading, stale: null, overlay: o })?.group as FakeElement | undefined;
+  };
+  const shown = (group = paint()) => group!.querySelectorAll('[data-testid="needs-you-row"]').map(n => n.dataset.task);
+  paint()!.hook('needs-you-toggle')!.click();
+  assert.equal(paint()!.querySelectorAll('textarea').length, 0, 'no box while nothing is opened');
+  state.opened = 'Second';
+  assert.equal(paint()!.querySelectorAll('textarea').length, 1, 'one box at most');
+  replies.type(rows[1], 'CSV');
+  state.opened = 'First';
+  let second = paint()!.querySelectorAll('[data-testid="needs-you-row"]')[1]!;
+  assert.equal(second.hook('needs-you-reply-mark')!.textContent, 'Unsent answer'); assert.equal(second.hook('needs-you-category'), null);
+  state.opened = 'Second';
+  second = paint()!.querySelectorAll('[data-testid="needs-you-row"]')[1]!;
+  assert.equal(second.hook('needs-you-reply-mark'), null); assert.ok(second.hook('needs-you-category')); assert.ok(second.hook('needs-you-hide'));
+  rows = [rows[0], rows[2]];
+  const group = paint()!;
+  assert.deepEqual(shown(group), ['First', 'Second', 'Third'], 'it stays in its place');
+  assert.equal(group.hook('needs-you-count')!.dataset.count, '2', 'uncounted');
+  second = group.querySelectorAll('[data-testid="needs-you-row"]')[1]!;
+  assert.equal(second.hook('needs-you-hide'), null); assert.equal(second.hook('needs-you-wait'), null);
+  assert.equal(second.hook('needs-you-reply-line')!.textContent, 'That no longer waits for you'); assert.equal(second.querySelector('textarea')!.value, 'CSV');
+  rows = [];
+  assert.deepEqual(shown(), ['Second'], 'also when nothing else is left'); assert.equal(paint()!.hook('needs-you-empty'), null);
+  second = paint()!.querySelector('[data-testid="needs-you-row"]')!;
+  second.fire('keydown', { key: 'Escape' });
+  assert.deepEqual(focused, ['needs-you-heading']); assert.equal(paint(), undefined, 'closing it ends it');
 });

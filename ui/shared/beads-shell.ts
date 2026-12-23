@@ -10,6 +10,7 @@ import { issueDrafts } from './beads-draft.ts';
 import { epicRow, epicsSection, renderEpicHeader } from './beads-epics-view.ts';
 import { listView } from './beads-list-view.ts';
 import { mapView } from './beads-map-view.ts';
+import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
@@ -73,6 +74,7 @@ export interface BeadsHooks {
   announce(text: string): void;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  copyText(text: string): Promise<CopyResult>;
   language(): InterfaceLanguage;
   now?(): number;
   surface: 'panel' | 'page';
@@ -330,6 +332,7 @@ export class BeadsReading implements ToolReading {
       locale, frame, epics: this.roots, epic,
       calls: {
         announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
+        copyText: text => this.hooks.copyText(text),
         refresh: () => this.refreshPlan(true),
         setView: view => { if (this.view !== view) { this.view = view; this.hooks.changed(); } },
         select: (id, how) => { if (this.epic === state) this.select(id, how); },

@@ -4,6 +4,7 @@
 // Reads happen only when the reader opens the list, a plan or a document, or refreshes. What was read stays on screen while it is
 // read again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
 import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
@@ -72,6 +73,7 @@ export interface FilePlansHooks {
   announce(text: string): void;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  copyText(text: string): Promise<CopyResult>;
   openUrl(url: string): void;
   openspec(name: string): (() => void) | null;
   language(): InterfaceLanguage;
@@ -307,7 +309,7 @@ export class FilePlansReading implements ToolReading {
     return filePlanView.render({
       locale, frame, state: plan,
       calls: {
-        announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
+        announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text), copyText: text => this.hooks.copyText(text),
         refresh: () => this.refreshPlan(true),
         setView: view => when(() => { if (plan.view !== view) { plan.view = view; this.hooks.changed(); } }),
         setUnfinished: unfinished => when(() => { plan.unfinished = unfinished; this.hooks.changed(); }),

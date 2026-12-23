@@ -1,14 +1,14 @@
 // When a background paint waits for the person using the frame, and pointer and keyboard input that must not be lost to
 // one (docs/ui/shared.md, Repainting and Shared primitives › Menus).
 
-/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame. */
+/** Longest a background paint waits for one unchanged text selection (or a selecting drag) inside the frame, or after the last change in an answer field. */
 const SELECTION_HOLD_MS = 15_000;
 /** Longest a touch release waits for its click; a long press or a swipe ends without one. */
 const TOUCH_CLICK_MS = 400;
 
 /**
  * Holds background paints while a person is using what they would replace: a pressed control, an open picker, text
- * being selected. `recheck` asks for the held paint once the reason may have ended; it may be held again.
+ * being selected, an answer being typed. `recheck` asks for the held paint once the reason may have ended; it may be held again.
  */
 export function createPaintHold(root: HTMLElement, recheck: () => void) {
   // SDK options select on pointerenter, including boundary events caused by layout/scroll
@@ -38,6 +38,15 @@ export function createPaintHold(root: HTMLElement, recheck: () => void) {
     if (left <= 0) textHold.over = true;
     return textHold.over ? 0 : left;
   }
+  /**
+   * When the focused answer field (reply-box.ts) last changed, or 0. A new field would end an input method's composition. The limit
+   * also covers a composition that a phone keyboard leaves open.
+   */
+  let typedAt = 0;
+  const answerField = (n: EventTarget | null) => !!(n as Element | null)?.matches?.('.ap-reply-field');
+  for (const type of ['input', 'compositionstart', 'compositionupdate', 'compositionend'] as const)
+    document.addEventListener(type, e => { if (answerField(e.target)) typedAt = performance.now(); }, { capture: true, signal: popupInput.signal });
+  document.addEventListener('focusout', e => { if (typedAt && answerField(e.target)) { typedAt = 0; recheck(); } }, { capture: true, signal: popupInput.signal });
   /** A touch was released and its click has not come yet. */
   let touchRelease: { timer: ReturnType<typeof setTimeout>; settle: () => void } | null = null;
   const endTouchRelease = () => { const release = touchRelease; touchRelease = null; if (release) clearTimeout(release.timer); return release; };
@@ -133,7 +142,8 @@ export function createPaintHold(root: HTMLElement, recheck: () => void) {
       return true;
     }
     // Nor may it wipe text the reader is selecting or about to copy; that hold is limited in time.
-    const left = selectionWait();
+    const typing = typedAt && answerField(document.activeElement) ? typedAt + SELECTION_HOLD_MS - performance.now() : 0;
+    const left = Math.max(typing, selectionWait());
     if (left > 0) wakeAfter(left);
     return left > 0;
   }

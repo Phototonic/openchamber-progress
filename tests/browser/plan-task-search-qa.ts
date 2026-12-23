@@ -1566,8 +1566,8 @@ try {
         await evaluate(`qa.context('KF');true`);
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
-        await guest('panel', `w.__clip=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:t=>new Promise(r=>w.__clip.push({len:t.length,go:()=>r()}))}});return true`);
-        setups.push('K4-rail-summary: synthetic clipboard seam (held writeText; text never stored)');
+        await evaluate('hostClipboard.hold=true');
+        setups.push('K4-rail-summary: the host answers a copy only when told to');
         await tabTo('panel', '[data-testid="more-trigger"]');
         await key('Enter'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="summary-text"]')`, 'progress preview');
@@ -1589,11 +1589,11 @@ try {
         await tabTo('panel', '[data-testid="summary-copy"]');
         const atClick = await copyState();
         await key('Enter');
-        await wait('panel', `w.__clip.length===1`, 'copy held');
+        await wait('panel', `hostClipboard.held.length===1`, 'copy held');
         await key('Tab');
         const moved = await activeId('panel');
         const beforeRelease = await copyState();
-        await guest('panel', `w.__clip[0].go();return true`);
+        await evaluate('hostClipboard.held[0]();hostClipboard.hold=false;hostClipboard.held=[];true');
         const acknowledged = await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed').then(() => true, () => false);
         const afterRelease = await copyState();
         await kexpect('K4', 'panel', 'copy:held-completion-announced', acknowledged, undefined, { atClick, beforeRelease, afterRelease });

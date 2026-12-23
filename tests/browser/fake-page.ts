@@ -587,7 +587,7 @@ export function createPage() {
     HTMLButtonElement: tagClass('BUTTON'), HTMLInputElement: tagClass('INPUT'), HTMLTextAreaElement: tagClass('TEXTAREA'), HTMLSelectElement: tagClass('SELECT'),
     HTMLDetailsElement: tagClass('DETAILS'), HTMLAnchorElement: tagClass('A'), HTMLFormElement: tagClass('FORM'), HTMLLIElement: tagClass('LI'), HTMLStyleElement: tagClass('STYLE'),
     Event: FakeEvent, CustomEvent: FakeEvent, KeyboardEvent: FakeEvent, MouseEvent: FakeEvent, PointerEvent: FakeEvent, FocusEvent: FakeEvent,
-    ResizeObserver, CSS: { escape: cssEscape },
+    ResizeObserver, CSS: { escape: cssEscape, supports: () => true },
     getComputedStyle: (n: FakeElement) => n.style, matchMedia: window.matchMedia, getSelection: window.getSelection,
     requestAnimationFrame: (run: (time: number) => void) => { frames.set(++serial, run); return serial; }, cancelAnimationFrame: (id: number) => { frames.delete(id); },
     setTimeout: timer(false), clearTimeout: clear, setInterval: timer(true), clearInterval: clear,
