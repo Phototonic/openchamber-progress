@@ -15,6 +15,7 @@ import type { InboxRowView } from './model.ts';
 import { directoryKey } from './path.ts';
 import type { ReplyItem } from './session-context.ts';
 import { SETUP_GUIDE_URL } from './setup.ts';
+import { newOperationId } from './setup-steps.ts';
 
 /** Longest answer, in characters. Escaped and with the longest titles it still fits the host's 16,000 for a draft and for an item. */
 export const ANSWER_MAX = 7000;
@@ -110,12 +111,14 @@ export interface ReplyView {
 }
 
 interface Answer {
+  /** Names this answer for as long as its box keeps it, through every edit. The board hands the name over with the text. */
+  draft: string;
   /** As last read; null for an answer from the board whose task this rail has not read yet. */
   row: InboxRowView | null;
   /** The blocker details the text answers. */
   revision: number | null;
   text: string;
-  /** The words in it that were typed in this frame. Null for an answer the board handed over: its next version takes its place. */
+  /** The words in it that an edited version from the board must not replace: typed here, or an earlier answer. Null when it is all the board's. */
   own: string | null;
   state: ReplyState;
   note: 'notAdded' | 'changed' | null;
@@ -129,12 +132,12 @@ interface Answer {
   /** The side panel could not take it: copied from here on. */
   undelivered: boolean;
 }
-/** `own`: unsent text of this rail that an answer from the board took the place of. */
+/** `own`: unsent text of this rail that an answer from the board is not to replace. It comes back with the outcome. */
 interface Attempt { key: string; account: string; route: ReplyRoute; answer: Answer | null; own: string | null }
 type Outcome = 'added' | 'notAdded' | 'unsure' | 'copied' | 'uncopied';
 
-const newAnswer = (row: InboxRowView | null, revision: number | null, text: string, own: string | null): Answer =>
-  ({ row, revision, text, own, state: 'typing', note: null, again: false, missing: false, gone: false, fresh: null, undelivered: false });
+const newAnswer = (row: InboxRowView | null, revision: number | null, text: string, own: string | null, draft = newOperationId()): Answer =>
+  ({ draft, row, revision, text, own, state: 'typing', note: null, again: false, missing: false, gone: false, fresh: null, undelivered: false });
 const revisionOf = (row: InboxRowView) => row.blocker.state === 'reported' ? row.blocker.reportedRevision : null;
 const unsent = (a: Answer) => (a.state === 'typing' || a.state === 'uncopied') && !!answerOf(a.text);
 
@@ -224,7 +227,7 @@ export class Replies {
     const attempt = this.begin(row.rowKey, answer && a ? a : null, v.route);
     if (v.route === 'chat') {
       if (this.deps.surface === 'panel') { await this.toChat(attempt, session, message); return; }
-      const at = Date.now(), data = { reply: 1, at, session, row: row.rowKey, revision: revisionOf(row), head, answer };
+      const at = Date.now(), data = { reply: 1, at, session, row: row.rowKey, revision: revisionOf(row), draft: a!.draft, head, answer };
       let delivered = JSON.stringify(data).length <= ITEM_DATA_MAX;
       if (delivered) try {
         await this.deps.host.openSurface(PANEL_SURFACE_ID, { item: { providerId: PANEL_ID, id: `reply-${at}`, title: 'Answer', url: SETUP_GUIDE_URL, data } });
@@ -251,8 +254,10 @@ export class Replies {
     this.taken.add(item.id);
     const message = item.head + item.answer, held = this.answers.get(item.row);
     if (held?.state === 'busy') { this.tell('notAdded', message); return; }
-    const own = held && unsent(held) && held.own !== null && answerOf(held.own) !== item.answer ? held.own : null;
-    const answer = newAnswer(held?.row ?? null, item.revision, item.answer, null);
+    // The same answer again, edited on the board: only its new text counts, beside the words that are not the board's.
+    // Any other answer (a board that was opened again starts a new one) leaves what is unsent here in its box.
+    const kept = !held || !unsent(held) ? null : held.draft === item.draft ? held.own : held.text, same = kept !== null && answerOf(kept) === item.answer;
+    const answer = newAnswer(held?.row ?? null, item.revision, item.answer, same ? kept : null, item.draft), own = same ? null : kept;
     answer.fresh = performance.now();
     this.answers.set(item.row, answer);
     const age = Date.now() - item.at;

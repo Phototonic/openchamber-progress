@@ -152,9 +152,14 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **AND** an inbox read that began before the answer arrived neither clears nor changes it
 
 #### Scenario: Edited after a failed hand-over
-- **WHEN** the side panel could not add an answer of the board, and the reader edits it on the board and adds it again
-- **THEN** the later version replaces the earlier one in the side panel, which never shows the earlier one as unsent
-- **AND** words the reader typed in the side panel itself are kept
+- **WHEN** the side panel could not add an answer of the board, and the reader edits it on the same open board and adds it again
+- **THEN** the edited answer replaces the earlier text in the side panel, which never shows the earlier text as unsent
+- **AND** words the reader typed in the side panel itself are kept, once if they equal the board's
+
+#### Scenario: Another answer after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader opens the board again and adds another answer for the same task
+- **THEN** the new answer is added
+- **AND** the first one stays in the side panel as an unsent answer
 
 #### Scenario: Side panel without a chat
 - **WHEN** the side panel is in its own window, which has no chat, and the board hands it an answer

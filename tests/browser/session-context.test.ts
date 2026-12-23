@@ -1060,14 +1060,14 @@ test('actual board controller keeps explicit session filter and archive mode thr
 // ---- An answer from Needs you ----
 
 const ROW_KEY = JSON.stringify([SRC, 'P-A', 'task']);
-const handover = (at = Date.now(), data: object = {}) => ({ providerId: 'agent-progress-probe', id: `reply-${at}`, title: 'Answer', url: 'https://example.invalid/', data: { reply: 1, at, session: 'B', row: ROW_KEY, revision: 1, head: 'Reply:\n\n', answer: 'CSV', ...data } });
+const handover = (at = Date.now(), data: object = {}) => ({ providerId: 'agent-progress-probe', id: `reply-${at}`, title: 'Answer', url: 'https://example.invalid/', data: { reply: 1, at, session: 'B', row: ROW_KEY, revision: 1, draft: 'first', head: 'Reply:\n\n', answer: 'CSV', ...data } });
 
 test('only this extension’s own whole hand-over is an answer, and it never changes the reading', () => {
   const item = handover(5);
-  assert.deepEqual(sessionContext.replyItem(item), { id: 'reply-5', at: 5, session: 'B', row: ROW_KEY, revision: 1, head: 'Reply:\n\n', answer: 'CSV' });
+  assert.deepEqual(sessionContext.replyItem(item), { id: 'reply-5', at: 5, session: 'B', row: ROW_KEY, revision: 1, draft: 'first', head: 'Reply:\n\n', answer: 'CSV' });
   assert.equal(sessionContext.progressItem(item).kind, 'ordinary');
   for (const bad of [null, undefined, 'x', { ...item, providerId: 'other-extension' }, { ...item, id: 'reply-6' }, { ...item, data: null },
-    ...[{ reply: 2 }, { reply: true }, { at: '5' }, { at: 5.5 }, { session: '' }, { session: 'x'.repeat(201) }, { row: 1 }, { row: 'x'.repeat(4097) }, { revision: -1 }, { revision: undefined }, { head: '' }, { head: 'x'.repeat(2001) }, { answer: ' \n' }, { answer: 'x'.repeat(14_001) }].map(data => handover(5, data))])
+    ...[{ reply: 2 }, { reply: true }, { at: '5' }, { at: 5.5 }, { session: '' }, { session: 'x'.repeat(201) }, { row: 1 }, { row: 'x'.repeat(4097) }, { revision: -1 }, { revision: undefined }, { draft: undefined }, { draft: 1 }, { draft: '' }, { draft: 'x'.repeat(65) }, { head: '' }, { head: 'x'.repeat(2001) }, { answer: ' \n' }, { answer: 'x'.repeat(14_001) }].map(data => handover(5, data))])
     assert.equal(sessionContext.replyItem(bad), null, JSON.stringify(bad)?.slice(0, 200));
 });
 

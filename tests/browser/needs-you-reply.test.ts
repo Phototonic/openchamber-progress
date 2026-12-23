@@ -47,8 +47,8 @@ function fixture(t: TestContext, surface: 'panel' | 'page' = 'panel', script: Re
     async press(r = row(), shown = view(r).button) { const done = replies.press(r, env, shown); await this.pass(300); return done; },
     start(r = row()) { const done = replies.press(r, env, view(r).button); return { done }; },
     async pass(ms: number) { for (let at = 0; at < ms; at += 50) { now += 50; t.mock.timers.tick(50); await flush(); } },
-    /** The rail's copy of an answer from the board. */
-    item(change: object = {}) { const at = Date.now(); return { id: `reply-${at}`, at, session: 'S', row: row().rowKey, revision: 1, head: FRAME, answer: 'CSV', ...change }; },
+    /** The rail's copy of an answer from the board. Every one is the same answer, edited, unless `draft` says otherwise. */
+    item(change: object = {}) { const at = Date.now(); return { id: `reply-${at}`, at, session: 'S', row: row().rowKey, revision: 1, draft: 'first', head: FRAME, answer: 'CSV', ...change }; },
   };
 }
 
@@ -161,12 +161,23 @@ test('board: hands the exact answer to the rail and never opens the chat or writ
   const { done } = f.start(); await flush();
   const [, id, { item }] = f.of('openSurface')[0];
   assert.equal(id, RAIL);
-  assert.deepEqual(item, { providerId: 'agent-progress-probe', id: 'reply-1000000', title: 'Answer', url: item.url, data: { reply: 1, at: 1_000_000, session: 'S', row: row().rowKey, revision: 1, head: FRAME, answer: 'CSV' } });
-  assert.deepEqual(replyItem(item), { id: 'reply-1000000', at: 1_000_000, session: 'S', row: row().rowKey, revision: 1, head: FRAME, answer: 'CSV' }, 'the rail reads it whole');
+  const { draft } = item.data; assert.match(draft, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(item, { providerId: 'agent-progress-probe', id: 'reply-1000000', title: 'Answer', url: item.url, data: { reply: 1, at: 1_000_000, session: 'S', row: row().rowKey, revision: 1, draft, head: FRAME, answer: 'CSV' } });
+  assert.deepEqual(replyItem(item), { id: 'reply-1000000', at: 1_000_000, session: 'S', row: row().rowKey, revision: 1, draft, head: FRAME, answer: 'CSV' }, 'the rail reads it whole');
   await f.pass(5900); assert.equal(f.view().state, 'busy');
   await f.pass(200); await done;
   assert.equal(f.view().state, 'unsure', 'the page should be gone by now');
   assert.deepEqual(f.names().filter(n => /openSession|compose|Clipboard/.test(n)), []);
+});
+
+test('board: an answer keeps its name through every edit, and a board that is opened again starts another', async t => {
+  const f = fixture(t, 'page'), names = () => f.of('openSurface').map(c => c[2].item.data.draft);
+  const hand = async (replies: Replies, text: string) => { replies.type(row(), text); const done = replies.press(row(), f.env, en.add); await f.pass(6100); await done; };
+  await hand(f.replies, 'CSV'); await hand(f.replies, 'CSV edited');
+  f.replies.type(row(), ''); await hand(f.replies, 'JSON');
+  await hand(new Replies(f.deps), 'CSV');
+  const [first, edited, emptied, reopened] = names();
+  assert.deepEqual([edited, emptied], [first, first]); assert.notEqual(reopened, first);
 });
 
 test('board: stays busy as long as the host delivers', async t => {
@@ -318,13 +329,13 @@ test('rail: a busy rail offers the board’s answer to copy, and its own words a
   });
 });
 
-test('rail: a later version of the board’s answer replaces the one that did not arrive', async t => {
+test('rail: the board’s answer, edited there, replaces the one that did not arrive; another answer does not', async t => {
   /** The host refuses to open the chat for the first `times` attempts. */
   const refusing = (s: TestContext, times: number) => {
     const f = fixture(s, 'panel', { openSession: id => { if (times-- > 0) throw failure('NO_SESSION'); f.state.visible = id; } });
     return f;
   };
-  const hand = async (f: ReturnType<typeof fixture>, answer: string) => { f.replies.take(f.item({ answer })); await f.pass(300); };
+  const hand = async (f: ReturnType<typeof fixture>, answer: string, draft = 'first') => { f.replies.take(f.item({ answer, draft })); await f.pass(300); };
   const shows = (f: ReturnType<typeof fixture>) => [f.view().text, f.view().state, f.replies.unsent(row().rowKey)];
   await t.test('the second attempt works: nothing unsent is left', async s => {
     const f = refusing(s, 1);
@@ -347,6 +358,29 @@ test('rail: a later version of the board’s answer replaces the one that did no
     await hand(f, 'CSV'); assert.equal(f.view().text, 'JSON\n\nCSV');
     await hand(f, 'CSV edited'); assert.equal(f.view().text, 'JSON\n\nCSV edited');
     await hand(f, 'CSV again'); assert.deepEqual(shows(f), ['JSON', 'typing', true]);
+  });
+  await t.test('another answer, from a board that was opened again, is added and the first one stays unsent', async s => {
+    const f = refusing(s, 1);
+    await hand(f, 'CSV'); await hand(f, 'Ask Mia', 'second');
+    assert.deepEqual(f.of('compose').map(c => c[1].text), [`${FRAME}Ask Mia`]);
+    assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+  });
+  await t.test('another answer is refused too: both stay, and an edit replaces only its own', async s => {
+    const f = refusing(s, 3);
+    await hand(f, 'CSV'); await hand(f, 'Ask Mia', 'second'); assert.deepEqual(shows(f), ['CSV\n\nAsk Mia', 'typing', true]);
+    await hand(f, 'Ask Mia today', 'second'); assert.equal(f.view().text, 'CSV\n\nAsk Mia today');
+    await hand(f, 'Ask Mia now', 'second'); assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+  });
+  await t.test('another answer with the same words is not kept twice', async s => {
+    const f = refusing(s, 2);
+    await hand(f, 'CSV'); await hand(f, 'CSV', 'second'); assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+    await hand(f, 'CSV', 'second'); assert.deepEqual(shows(f), ['CSV', 'added', false]);
+  });
+  await t.test('own words equal to the board’s stay the rail’s own, once', async s => {
+    const f = refusing(s, 1); f.replies.type(row(), 'CSV');
+    await hand(f, 'CSV'); assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+    await hand(f, 'XML'); assert.deepEqual(shows(f), ['CSV', 'typing', true]);
+    assert.deepEqual(f.of('compose').map(c => c[1].text), [`${FRAME}XML`]);
   });
 });
 

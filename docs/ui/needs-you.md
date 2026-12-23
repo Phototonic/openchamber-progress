@@ -45,7 +45,7 @@ The button always names what it can do, before the press:
 | The session is not available here. On the rail that includes every other project, because the rail lists the sessions of its own project only | **Copy reply** | Copies only |
 
 - With an empty box the button is **Open session**; without a session it copies the first line alone. That line says which task and plan the answer is about, because one session can wait for several tasks. Titles stay literal, except that control, line-break, zero-width-space and direction characters become a space.
-- **Answering from the board opens the side panel and leaves it open.** The board closes as a chat opens, and a text added by then is lost or lands in the chat before it. So the board hands the answer to the rail, which adds it. If the side panel cannot take it, for example because it is docked at the bottom under the board, the board copies instead, and that answer is copied from then on. An answer that the rail could not add stays in its box there. A later version from the board takes its place; words typed on the rail are kept.
+- **Answering from the board opens the side panel and leaves it open.** The board closes as a chat opens, and a text added by then is lost or lands in the chat before it. So the board hands the answer to the rail, which adds it. If the side panel cannot take it, for example because it is docked at the bottom under the board, the board copies instead, and that answer is copied from then on. An answer that the rail could not add stays in its box there. The same answer, edited on the board and added again, takes its place: each answer of a board has a random name that its edits keep. Anything else unsent there is kept beside a new one: words typed on the rail, and an answer from before the board was closed and opened again.
 - One answer at a time, and not while **Continue in new session** runs. Nothing is retried. If the chat did not take the answer, a line says so, the words stay in the box, and a notice offers them to copy. After an unclear outcome the button only opens the session, so that the person looks first.
 - **The rail opens itself without a tie first**, before every attempt: after a reload of the app it cannot tell that it is [tied to a session](summaries-sessions.md), and the host would go on naming that one. It also waits until it lists the session, which it never does in a window without a chat.
 - **OpenChamber selects the whole message box** just after it opens a chat, so the next key would replace what is in it. The text is therefore added a quarter of a second after the chat is visible, which ends the selection. After **Open session** and **Copy and open** the host's selection stays, so a paste replaces an earlier draft in that chat.
@@ -68,7 +68,7 @@ What Agent Progress cannot see or prevent:
 - After a reload of the app, a rail tied to a session of another project cannot be told from an ordinary one, and its text can be lost.
 - An expanded side thread takes the text instead of the main chat, and a read-only chat can leave it to the next one.
 - If the person switches chats in the instant between the check and the draft, it can land in the chat they switched to.
-- A board that is opened again does not remember an answer it handed over. The rail does.
+- A board that is opened again does not remember an answer it handed over. The rail does. An answer typed on that board is a new one, also when the person means it as a correction, so the rail can then hold both.
 
 ## Reading it
 
