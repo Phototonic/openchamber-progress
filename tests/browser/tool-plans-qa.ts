@@ -438,6 +438,7 @@ const fits = () => page.guest<string[]>(`const out=[],vw=w.innerWidth;if(d.docum
     if(r.right>vw+1||r.left<-1)out.push(id+' outside '+Math.round(r.left)+'..'+Math.round(r.right));
     if(/(hidden|clip)/.test(cs.overflowX)&&n.clientWidth>0&&n.scrollWidth>n.clientWidth+1&&cs.textOverflow!=='ellipsis')out.push(id+' cut '+n.scrollWidth+'>'+n.clientWidth)}return out`);
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
+const shortened = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-word')].filter(n=>n.scrollWidth>n.clientWidth).map(n=>n.textContent)`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 const LONG = 'Rebuild-the-very-long-synchronisation-pipeline-identifier-without-any-break and then check that it still holds together on a narrow screen';
@@ -474,7 +475,9 @@ async function fit() {
     await page.about('tool-plan-corner'); await check('what the plan says about itself'); await page.press('Escape');
     await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await check('Document'); await keeps('Document');
     await page.click(button('tool-document-mode-text'), `!!d.querySelector('[data-testid="document-text"]')`); await check('Document as text', false);
-    for (const [tool, title] of [['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) { await toList(); await page.openPlan(tool, title); await check(title); }
+    for (const [tool, title] of [['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) { await toList(); await page.openPlan(tool, title); await check(title); assert.deepEqual(await shortened(), [], `${page.phase}: the words of the cards of ${title}`); }
+    // The one line of a card is there to be read: nothing in it is shortened, in any language.
+    for (const [tool, title] of [['beads', 'Offline mode'], ['openspec', 'add-export'], ['openspec', 'trim-notes'], ['omo', 'Billing']] as const) { await toList(); await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(120); assert.deepEqual(await shortened(), [], `${page.phase}: the words of the cards of ${title}`); }
     done('every view, long names, plain words');
   }
   for (const at of [RAIL, BOARD]) {

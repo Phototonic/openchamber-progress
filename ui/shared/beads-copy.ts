@@ -45,7 +45,7 @@ export const beadsStrings = {
   notTask: t('Not a task', 'Не задача', '非任务'),
   notListed: t('Not found in Beads', 'Нет в Beads', '在 Beads 中未找到'),
   otherProject: t('In another project', 'В другом проекте', '在其他项目中'),
-  cardOutside: t('Outside epic', 'Вне эпика', '史诗之外'), cardPerson: t('By a person', 'Человеку', '需人工'),
+  cardReady: t('Ready', 'Готова', '可以开始'), cardOutside: t('Outside epic', 'Вне эпика', '史诗之外'), cardPerson: t('By a person', 'Человеку', '需人工'),
   outside: t('Outside this epic', 'Вне этого эпика', '此史诗之外'),
   // Waits. A wait for children is for the issues in an issue, which may itself be closed.
   waitBlocker: t('Waiting for {name}', 'Ждёт: {name}', '等待：{name}'),
@@ -196,6 +196,7 @@ export function cardWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLang
   const state = node.readiness;
   if (node.outside && !node.missing && state?.state !== 'not-offered') return bsay('cardOutside', locale);
   if (needsPerson(node)) return bsay('cardPerson', locale);
+  if (state?.state === 'ready' && stateWord(node, tree, locale) === bsay('groupReady', locale)) return bsay('cardReady', locale);
   if (state?.state !== 'waiting') return stateWord(node, tree, locale);
   // An issue put off until later waits for no other.
   return state.waits.length + state.waitsOmitted === 1 && state.waits[0]!.kind === 'deferred' && state.waits[0]!.through === null ? bsay('waitDeferredPlain', locale) : psay('cardWaits', locale, { n: state.waits.length + state.waitsOmitted });
