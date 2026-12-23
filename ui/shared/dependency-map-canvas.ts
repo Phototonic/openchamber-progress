@@ -44,7 +44,7 @@ export function mapRoomHeight(frame: 'board' | 'rail', coarse: boolean): string 
   const clear = frame === 'rail' ? `100dvh - var(--ap-map-top, 30dvh)${taken}` : '100dvh - 88px';
   return coarse ? `max(96px, min(56dvh, 480px, ${clear}))`
     // The bar's place is kept while there is none: a task that starts or blocks brings it, and that must not move the plan.
-    : `max(96px, min(280px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 50px)')})`;
+    : `max(96px, min(280px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 49px)')})`;
 }
 /**
  * The canvas's own height. With a mouse it is all the room, whatever the plan's size, so the row under it never moves. A

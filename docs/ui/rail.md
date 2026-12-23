@@ -31,7 +31,7 @@ Every plan view ends with one bar (`rail-footer`) with up to three entries: sub-
 - **Alerts** stay at the bar with the sheet closed (`rail-footer-alerts`). An explicit Retry stays focusable but cannot run twice, and its result is announced once; ordinary refreshes announce nothing.
 - **Count indicator** stays directly above the bar.
 - **Scroll room.** Focused and revealed targets land above the bar and an open sheet. The padding is capped at the frame height less 48 px. Focus on a bar or sheet control does not scroll the reading.
-- **Map room.** The map canvas ends at or above the bar at scroll 0, never below 96 px. With a mouse it also leaves the row under it on the first screen, unless that would make it lower than 280 px, and it keeps the bar's place (50 px) free while there is no bar, so a bar that appears never moves the plan. Without a bar, or before it is measured, the limit itself does not apply. The board's map is never bounded by the bar.
+- **Map room.** The map canvas ends at or above the bar at scroll 0, never below 96 px. With a mouse it also leaves the row under it on the first screen, unless that would make it lower than 280 px, and it keeps the bar's place (49 px) free while there is no bar, so a bar that appears never moves the plan. Without a bar, or before it is measured, the limit itself does not apply. The board's map is never bounded by the bar.
 
 ### Selected task
 

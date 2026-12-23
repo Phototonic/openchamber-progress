@@ -582,8 +582,8 @@ export async function productionMapQa(d: Driver) {
     if(s==='page')await pickBoard();else await pickRail();
     await open(s);
     await wait(s,`d.querySelector('[data-testid="map-card-C"] .ap-map-card-title')?.textContent==='Chain tail C'`,'accepted chain reading');await ready(s);
-    // Across or down: the third step is twice as far along as the second. Beside that line a card may keep the place it had.
-    await wait(s,`['x','y'].some(axis=>(at=>at('A')===0&&at('B')>0&&at('C')===2*at('B'))(id=>Number(d.querySelector('[data-testid="map-card-'+id+'"]').dataset[axis])))`,'chain tail on the third step');
+    // Across or down: the third step is twice as far along as the second. Beside that, cards that were there keep their places.
+    await wait(s,`['x','y'].some(k=>(at=>at('B')>at('A')&&at('C')-at('A')===2*(at('B')-at('A')))(id=>Number(d.querySelector('[data-testid="map-card-'+id+'"]').dataset[k])))`,'chain tail on the third step');
     await select(s,'A');await select(s,'C');
     await wait(s,`d.querySelector('[data-testid="map-announcer"]').textContent.includes('Chain tail C')`,'ordinary delivered selection');
     await observeSpeech(s);
