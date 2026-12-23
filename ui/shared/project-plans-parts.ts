@@ -252,6 +252,7 @@ button.ap-tp-link:focus-visible{outline:2px solid var(--oc-focus);outline-offset
 .ap-tp-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .ap-tp-map{display:flex;flex-direction:column;gap:8px;min-width:0}
 .ap-tp-plan{display:flex;flex-direction:column;gap:12px;min-width:0}
+.ap-tp-head[data-placement="board"] .ap-plan-lead{min-width:0}
 .ap-tp-head-count{font-size:13px;color:var(--oc-fg);font-variant-numeric:tabular-nums}
 .ap-tp-map>p{margin:0}
 .ap-tp-selected{display:flex;flex-direction:column;gap:8px;min-width:0}

@@ -1,33 +1,21 @@
 # OpenSpec changes
 
-The rail and the board can read the OpenSpec changes of a worktree. They show a stage board and, for one change, Map, List, Document and History, plus four workflow drafts. Work Status never has the entry. The read routes, their bounds and the command rules are in the [contract](../contracts.md#openspec-change-reading-additive-v2-read-revision-1), the [backend guide](../backend.md#openspec-change-reading) and the [setup guide](../setup.md#openspec-changes-command-permission-and-runtime-folder).
+[Project plans](project-plans.md) lists the OpenSpec changes of a worktree and shows for one change its stage, Map, List, Document and History, plus four workflow drafts. The entry, the folder, the list, Refresh and the way back are shared by all planning tools and described there; this page has what is OpenSpec's own. The read routes, their bounds and the command rules are in the [contract](../contracts.md#openspec-change-reading-additive-v2-read-revision-1), the [backend guide](../backend.md#openspec-change-reading) and the [setup guide](../setup.md#openspec-changes-command-permission-and-runtime-folder).
 
 - **Read-only.** No view writes a file, ticks a task, renames or deletes a change, or stores anything on the device.
-- **Gate.** The entry shows only while ready health advertises OpenSpec reading, and as [Planning tools](shared.md#planning-tools) says. If the service stops advertising it, the entry goes and the reading closes.
+- **Gate.** Changes are read only while ready health advertises OpenSpec reading, and as [Planning tools](shared.md#planning-tools) says.
 - **Switch and permission.** `ui/shared/openspec-shell.ts` carries `agent-progress-openspec-entry=on`, and so do the built rail and board bundles. The manifest declares `openspec`, `node` and `taskkill` in `service.permissions.exec`, beside the `bd` of [Beads issues](beads.md). The packaging check fails when the switch and this declaration disagree. On POSIX the approved `node` entry may start a native file named `nodejs` when `node` links to it.
 - After an update from a release without this permission, the person reviews the service's permissions once. Until then the host refuses the service and the views show the ordinary service-unavailable state.
 
-## Shell seam
+## Reader seam
 
-- `openspec-shell.ts` holds the switch, the change reading (`OpenSpecReading`, beside the plan reading) and four slots. The change and its evidence are two reads, so a refused evidence read never hides the change. Everything stays in memory; the reading has no storage handle.
-- View modules fill the slots: board, map, reading views and drafts. They import only types from the shell (the board also takes the pure `identityKey`) and never import each other. Each brings its own words in three languages and its own styles.
-- A slot gets the language, its placement (`rail`, `board` or `board-narrow`) and fixed calls: open a plan, go back, go back to the plan it was opened from, refresh, refresh the list, choose a change, open a link, name a session, announce, and compose a draft. It gets nothing that reads or writes elsewhere.
+- `openspec-shell.ts` holds the switch, the change reading (`OpenSpecReading`, one of the readers of [Project plans](project-plans.md#modules)) and four slots. The change and its evidence are two reads, so a refused evidence read never hides the change. Everything stays in memory; the reading has no storage handle.
+- View modules fill the slots: board (rows, header and route line), map, reading views and drafts. They import only types from the reader and never import each other. Each brings its own words in three languages and its own styles.
+- A slot gets the language, its placement (`rail`, `board` or `board-narrow`) and fixed calls: open a plan, go back to the plan it was opened from, refresh, open a link, name a session, announce, and compose a draft. It gets nothing that reads or writes elsewhere.
 - Optional hooks are `sync`, `afterPaint`, `refreshed` and `retire`. View-local state lives in the module and `retire` drops it.
-- Crossing the 820 px browse breakpoint repaints. On the wide board the stage board is in the list column and the change, or **Choose a change**, in the detail column. On the narrow board the detail column holds whichever is shown.
+- A plan opened from a change closes the reading, beside what [retires every reading](project-plans.md#retiring-a-reading).
 
-### Entry and leaving
-
-- **Rail.** The entry opens a temporary panel. **Back** and Escape return focus to **More**. Of the plan only its [title, More and the switch](plan-header.md#header-line) stay, so its progress is not read as the change's. While a change is open, the plan's rows in More, its summary dialog and Finish as cancelled are absent. Choosing the entry again returns to the stage board.
-- **Board.** The entry is the last row of the Plans menu. The stage board replaces the plan list and its menu; **Back to plans** returns both with search, filters and selection untouched. Focus goes to the menu, or to the list's heading if the menu went with its last entry. Changing Current/Archived, the filters, the submitted search or the Insights page closes the reading. Selecting another plan does not.
-
-### Retiring a reading
-
-- The frame offers its context on every paint and before it accepts each reply, so a change of context retires replies at once.
-- A different account or session closes the reading. A session change outranks a folder move.
-- On the rail, a changed frame folder reads the stage board of the new folder. On the board, a changed host workspace list or a new folder or repository choice does the same.
-- A folder that leaves a *settled* host list says **This worktree is no longer listed by OpenChamber.** It reads nothing until the person chooses again. A loading list, or a failed project list, is not settled, so the last settled one stands. A failed worktree list costs that project only: worktrees it listed before stand, others are not offered, and the rest of the list counts.
-- Back, a plan opened from a change, a cache reset (account, store or binding), a service that stops advertising the reading, and disposal all close it.
-- Starting a read retires the older read of the same key. A late reply paints nothing.
+## To and from a plan
 
 ### Opening a plan from a change
 
@@ -43,30 +31,26 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - A plan follows a change when its recorded document lies in `openspec/changes/<name>/`, or in the archive, of a folder the host lists. Only the path's text is compared (`recordedTarget`, the rule the evidence read uses). The plan's title, tasks and session prove nothing.
 - Pressing **OpenSpec** first asks for the change by its name. What is shown stays until the change is found, and the button is marked busy. A change that was archived since is found too: the entry the path names, else the active change, else the one archived last. A change that is gone, or could not be read, is said once and moves nothing. Another plan, session or account, or opening OpenSpec by hand, drops the request.
 - The change is read before the list beside it, because the service reads one thing of a root at a time.
-- **Rail.** The switch stays above the panel in the same place, so it is one control. While Beads issues, Setup or Troubleshooting is open neither side is pressed and **Plan** leads back too. It is also there for a plan that follows no change, wherever More offers OpenSpec changes, and then opens the list. The panel reads the folder the change lies in, which need not be the session's.
+- **Rail.** The switch stays above the panel in the same place, so it is one control. While another plan, Setup or Troubleshooting is open neither side is pressed and **Plan** leads back too. For a plan that follows no change it is **Plan | Project plans**, wherever More offers Project plans, and opens the list. The panel reads the folder the change lies in, which need not be the session's.
 - **Board.** Only a plan that follows a change has it. The change's header paints it in the same place, and only while that change is the one the plan opened. **Plan** returns with search, filters and selection untouched.
 - Focus stays on the switch both ways. **Hide** in [Planning tools](shared.md#planning-tools) removes it.
 
-![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the OpenSpec changes panel shows the plan's own change with its stage, counts and Map (synthetic example)](../images/openspec-switch-rail.png)
+![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the Project plans panel shows the plan's own change with its stage, counts and Map (synthetic example)](../images/openspec-switch-rail.png)
 
-## Stage board
+## Changes in the list
 
-- **Scope.** Only a folder the host lists exactly (a project root or a ready worktree) is read, under the host's own spelling. A subfolder, an unlisted folder or no folder sends nothing. The rail reads the session's folder, or the folder of the change a plan follows. The board starts on the listed folder that is its own directory, else the first.
-- **Scope choice (board only).** **Show changes of** lists project folders, worktrees and the registered OpenSpec repositories named by the active listing. A repository is read through the current folder. A choice retires what was read. Names are literal and never translated.
-- **Stages** have a fixed order: Planning, Ready, In progress, Complete, Archived, then **Stage not known** when needed. A heading has its count, with a plus while the active list has another page. Empty stages take no room.
-- **Rows** show artifact and task counts, which are never combined. A lower bound has a plus. A task file that was not read is named. Unknown counts say so. An archived change also says how many tasks are unchecked. Names lose control and direction characters and are cut when long; the full name is in the tooltip and accessible name. The open change has `aria-current`.
-- **Archived** is closed, has no count and is not read until opened. Then it is read once and kept. Closing it is remembered for that scope. It has its own paging, failure and incomplete note, and is always read from files.
-- **Show more changes** adds a page. Changes join by full identity, so a repeated change is held once. The listing is incomplete if any page was. A failed page keeps the rows and offers **Try again**.
-- **Empty and failed** are different: no OpenSpec folder, an empty folder, and **OpenSpec changes could not be read.** with **Try again**.
-- **Returned to the board.** A change read refused as a conflict, not found, invalid or unsupported returns to the stage board. A conflict says the change moved and the new list replaces the old one. Any other failure is said in place and removes nothing.
-
-![The OpenSpec changes panel on the rail in dark theme: Back, the heading, the scope line Project folder Studio site, Explore and Propose, the route line Read by openspec 2.3.0 with just now and Refresh, then the Planning, In progress and Complete groups, one change each with its artifact and task counts, and the closed Archived fold (synthetic example)](../images/openspec-stage-board-rail.png)
+- **Order and word.** Changes stand by stage in a fixed order: Planning, Ready, In progress, Complete, then those whose stage is not known. The stage is the row's word and the tasks are its count. A lower bound has a plus, and unknown counts are not shown as zero. Artifacts are counted in the open change's header. Names lose control and direction characters and are cut when long; the full name is in the tooltip and accessible name.
+- **Archived** is the section's fold. It has no count and is not read until opened. Then it is read once and kept. It has its own paging, failure and incomplete note, and is always read from files.
+- **Show more changes** adds a page. Changes join by full identity, so a repeated change is held once. The listing is incomplete if any page was. A failed page keeps the rows and offers **Try again**; a failed list is read again by the list's Refresh.
+- **Empty and failed** are different: no OpenSpec folder, an empty folder, and **OpenSpec changes could not be read.**
+- **Registered repositories** named by the active listing are choices of **Show plans of** on the board. A repository is read through the current folder and holds OpenSpec changes only.
+- **Files read directly** is said under the heading when the command was not used, with the reason; how a command read them is behind the ⓘ of the reading line.
+- **Returned to the list.** A change read refused as a conflict, not found, invalid or unsupported returns to the list. A conflict says the change moved and the new list replaces the old one. Any other failure is said in place and removes nothing.
 
 ## Change header
 
 - A row opens the change in Map. The view, the unfinished-only choice and the selected document belong to that reading, in memory only.
-- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), the stage, both counts, the scope (board), the route line, Apply and Archive. While the change is read again, its row's stage and counts stand in.
-- On the wide board the stage board is the chooser. On the rail and narrow board the name is a select (`openspec-chooser`) with each change's stage as a hint, the open change first if the list read so far does not hold it, a full accessible name, and a visually hidden heading that stays for assistive technology.
+- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), the stage, both counts, the route line, Apply and Archive. While the change is read again, its row's stage and counts stand in.
 
 ## Route line
 
@@ -75,9 +59,9 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - When the command failed, the reason is **openspec stopped with an error**. When a file it would read was refused, no command was started, and the reason is **openspec was not started because of a file it would read**. With neither reason known, the files sentence stands alone.
 - A failed version check says what happened (failed to run, timed out, too much data, unreadable reply), marks the reading incomplete and keeps **Refresh**. It never guesses why an installation failed and never shows command output.
 - Qualifications follow: distinct files not read, **the list may be incomplete**, and the reading's age. An open change says the list may be incomplete only when its reply was cut short; its other gaps are counted. One quiet timer updates the age and stops when no age is painted.
-- **Refresh** on the stage board reads the list (and Archived, if opened) and keeps an open change. On a change it reads the change and its evidence and drops the documents read. It is `aria-busy` while reading, and focus returns to it.
+- The list's Refresh reads Archived too, if it was opened, and keeps an open change. **Refresh** on a change reads the change and its evidence and drops the documents read. It is `aria-busy` while reading, and focus returns to it.
 - A failed Refresh keeps the last facts, says so in place and keeps Refresh as the retry.
-- **Try again** on a part that could not be read (a list, the change, a document, updates from agents) goes away while it is read, so focus rests on the loading line. It goes on to the change's name, the Archived line or the stage board's heading, or back to Try again if the read fails (`openspec-recovery.ts`).
+- **Try again** on a part that could not be read (a further page, Archived, the change, a document, updates from agents) goes away while it is read, so focus rests on the loading line. It goes on to the change's name, the Archived line or the list's heading, or back to Try again if the read fails (`openspec-recovery.ts`).
 - The frame's status line says a result once, only for a refresh the person asked for or a new failure state. The views have no live region of their own.
 
 ## List, Document and History
@@ -87,22 +71,22 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - **Document.** Text is read when chosen, once per request; a failed read is repeated only by **Try again**. The document choice marks a document that is not written or was not read. Markdown is formatted and other files are literal. Links work only for http and https, through the host opener. Shortened text says **Only the first part of this document is shown.** **Back** and Escape return to Map.
 - **History.** It says **This view does not show the history of the files themselves.** Reports from the progress store stay apart from the files: plans for this change, updates that match no task (also when the task's file or text has changed since), and plans that may belong here (shown for an active and an archived change of the same name). Incomplete, empty, unavailable and unverified-setup states are distinct.
 
-![A change open on the rail in List: the change chooser add-export with its In progress chip and counts, the route line, Apply and Archive with Tasks still unchecked: 2, then the tasks grouped under Export core and Documentation with disabled checkboxes, and an Agents line with status, session and age under each task an agent reported (synthetic example)](../images/openspec-change-list-rail.png)
+![A change open on the rail in List: the switch between Plan and Project plans, the chooser add-export with its In progress chip and counts, the route line with All project plans, Apply and Archive with Tasks still unchecked: 2, then the tasks grouped under Export core and Documentation with disabled checkboxes, and an Agents line with status, session and age under each task an agent reported (synthetic example)](../images/openspec-change-list-rail.png)
 
 ## Workflow drafts
 
-- **Explore** and **Propose** are on the stage board; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. This and the [draft of a Beads issue](beads.md#draft-prompt) are the only calls of the two readings that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft. The row of buttons and the outcomes are in `compose-draft.ts`, which both use.
+- **Explore** and **Propose** are in the OpenSpec section of the list; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. Drafts are the only calls of Project plans that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft.
 - There is one template per action and language. It names the upstream skill and, for Apply and Archive, the change and the registered repository's ID. No file content, task text, path or count enters a draft.
 - **Apply** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
 - If an apply list was cut to fit, Archive stays, Apply is withheld and the header says that not all prerequisites are shown.
 - Apply and Archive need a change name (and repository ID) matching `^[a-z0-9][a-z0-9._-]{0,63}$`. Any other name gets no draft and an explanation.
-- **Outcomes.** Added: the draft is in the active chat, which can differ from the shown worktree's session, and was not sent. Refused: the same text in a read-only box with **Copy**. Uncertain: check the chat before trying again, with no copy offer. There is no automatic retry and one draft at a time per row. Buttons are `aria-disabled` while the host is asked. The result is said once and is dropped with the reading or when the change or scope changes.
+- [Outcomes](project-plans.md#draft-prompt) are the same for every tool's drafts.
 
 ## Map for an OpenSpec change
 
 The change map uses the plan map's canvas, toolbar, keyboard, touch and announcement rules ([map guide](map.md)). It never writes an artifact.
 
-![The wide board with the stage board beside an open change: Back to plans, the Show changes of choice and the stage groups with add-export selected on the left; on the right the change's header, route line, Apply and Archive, the Map, List, Document and History switch, the unlock line Every artifact is written. Tasks can be worked on., and the Map with proposal, specs, design and tasks marked Written and arrows leading to Apply tasks with 2/4 tasks done (synthetic example)](../images/openspec-change-map-board.png)
+![The wide board with Project plans beside an open change: Back to plans, the Show plans of choice and the changes with add-export selected on the left; on the right the change's header, route line, Apply and Archive, the Map, List, Document and History switch, the unlock line Every artifact is written. Tasks can be worked on., and the Map with proposal, specs, design and tasks marked Written and arrows leading to Apply tasks with 2/4 tasks done (synthetic example)](../images/openspec-change-map-board.png)
 
 - **Bundles.** `createMapFrame` registers this map's frame, so only the rail and board carry map code. Work Status links the slot but must carry none. A change map has no Follow work, and Fit counts artifacts.
 - **Cards.** One per artifact in the reading's order, then **Apply tasks**. An artifact is **Written**, **Can be written now**, **Waiting** or **Skipped**. The accessible name has the full name, the state and every missing prerequisite. A card without a prerequisite line may use three title lines; plan cards keep two.

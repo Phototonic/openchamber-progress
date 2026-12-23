@@ -72,7 +72,7 @@ export function renderEpicHeader(slot: EpicSlot): HTMLElement {
     const inside = [...tree.byId.values()].filter(node => !node.outside && node !== tree.root), ready = inside.filter(node => node.readiness!.state === 'ready').length;
     // By bd's own status, as the list counts them: an incomplete reading leaves states unknown, not that an issue is closed.
     const closed = inside.filter(node => builtInStatus(node.issue!) === 'closed').length;
-    counts = testid(el('span', 'ap-meta ap-tp-head-count', inside.length ? listOf([...(ready ? [bsay('countReady', locale, { n: ready })] : []), bsay('countDone', locale, { d: closed, t: inside.length })], locale) : bsay('noChildren', locale)), 'beads-epic-counts');
+    counts = testid(el('span', 'ap-meta ap-tp-head-count', inside.length ? listOf([...(ready ? [bsay('countReady', locale, { n: ready })] : []), psay('countDone', locale, { d: closed, t: inside.length })], locale) : bsay('noChildren', locale)), 'beads-epic-counts');
   }
   const head = planHead({ id: 'beads-epic-header', frame, title: { id: 'beads-epic-name', text: epic.name }, chip: tree && epicState(tree, locale), counts }, locale);
   const rest = tree && (waitRest(tree.root, locale) ?? unknownText(tree.root, tree, locale));

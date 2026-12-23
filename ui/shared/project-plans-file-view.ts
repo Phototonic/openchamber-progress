@@ -68,7 +68,7 @@ function about(slot: FilePlanSlot, plan: FilePlan): HTMLElement {
 function header(slot: FilePlanSlot): HTMLElement {
   const { locale, state, frame, calls } = slot, { plan, read } = state, r = plan?.reading ?? null;
   const word = r && planWord(r, locale), counts = r && r.counts.total > 0 && !isUntracked(r) ? testid(el('span', 'ap-meta ap-tp-head-count'), 'tool-plan-counts') : null;
-  counts?.append(el('span', '', psay('counted', locale, { d: r!.counts.done, t: r!.counts.total })), ...r!.counts.stopped ? [el('span', '', psay('stoppedCount', locale, { n: r!.counts.stopped }))] : []);
+  counts?.append(el('span', '', psay('countDone', locale, { d: r!.counts.done, t: r!.counts.total })), ...r!.counts.stopped ? [el('span', '', psay('stoppedCount', locale, { n: r!.counts.stopped }))] : []);
   if (counts) markLineStarts(counts);
   const head = planHead({
     id: 'tool-plan-header', frame, title: { id: 'tool-plan-name', text: state.title },

@@ -401,16 +401,18 @@ async function fit() {
 }
 
 async function pictures() {
-  for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 900 }, { placement: 'board', width: 860, height: 900 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
+  for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
     say(`pictures ${name}`);
     everything();
-    await page.fresh({ ...at, dark }); await page.openEntry(); await sleep(200); await page.shot(`${name}-list`);
+    /** From the top of the page: pressing a row may have scrolled it. */
+    const take = async (what: string) => { await page.guest(`w.scrollTo(0,0);d.querySelectorAll('.ap-plan-list,.ap-detail').forEach(n=>{n.scrollTop=0});return 1`); await sleep(150); await page.shot(`${name}-${what}`); };
+    await page.fresh({ ...at, dark }); await page.openEntry(); await take('list');
     for (const [tool, title] of [['beads', 'Offline mode'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) {
-      await page.openPlan(tool, title); await sleep(350); await page.shot(`${name}-${tool}`);
+      await page.openPlan(tool, title); await sleep(250); await take(tool);
       if (tool === 'speckit') {
-        await page.view('list', 'tool-plan'); await page.click(`${hook('tool-item')}[data-focus-key="T012"]`, `!!d.querySelector('[data-testid="tool-item-details"]')`); await sleep(150); await page.shot(`${name}-${tool}-list`);
-        await page.view('document', 'tool-plan'); await page.exists(hook('document-text')); await sleep(150); await page.shot(`${name}-${tool}-document`);
+        await page.view('list', 'tool-plan'); await page.click(`${hook('tool-item')}[data-focus-key="T012"]`, `!!d.querySelector('[data-testid="tool-item-details"]')`); await take(`${tool}-list`);
+        await page.view('document', 'tool-plan'); await page.exists(hook('document-text')); await take(`${tool}-document`);
       }
       await toList();
     }

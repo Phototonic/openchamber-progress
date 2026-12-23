@@ -19,7 +19,8 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
 | OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
-| Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
+| The one list of all planning tools' plans, and plans kept in files | [Project plans](ui/project-plans.md) |
+| Change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
 | Beads epics, their issues in Map and List, what waits and what is released | [Beads issues](ui/beads.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
 | Archive, restore, delete, Tidy, Select, Undo | [Closed-plan cleanup](ui/cleanup.md) |
@@ -64,8 +65,9 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `observed-waits*.ts` | Sub-agents and runs that wait for the person: what they are and how they count, then their rows in Needs you |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
-| `openspec*.ts` | OpenSpec model, shell and its four views |
-| `beads*.ts` | Beads model, words, shell and views ([modules](ui/beads.md#modules)) |
+| `project-plans-*.ts` | Project plans: shell, list, shared parts and the reader of plans kept in files ([modules](ui/project-plans.md#modules)) |
+| `openspec*.ts` | OpenSpec model, reader and its four views |
+| `beads*.ts` | Beads model, words, reader and views ([modules](ui/beads.md#modules)) |
 | `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |
 

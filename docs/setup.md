@@ -533,7 +533,7 @@ hash-attested payload descriptions apply only to retained legacy installations.
 
 ## OpenSpec changes: command, permission and runtime folder
 
-Agent Progress can show a worktree's OpenSpec changes in its views. It only
+Agent Progress can show a worktree's OpenSpec changes in **Project plans**. It only
 reads: nothing is ever written to a project, an OpenSpec store or OpenSpec's own
 registry. It uses the `openspec` command when that can be done safely and
 otherwise reads the change files itself, with the default schema's rules, and says
@@ -664,16 +664,16 @@ comparison is an equality.
 ## Beads issues: command and private copy
 
 Agent Progress can show the [Beads](https://github.com/gastownhall/beads) issues of a project: its epics, and for one
-epic a map and a list of what is ready, what waits and for what. Open it from **More → Beads issues** in
-the side panel or from the **Plans** menu on the board. It only reads: it never claims, closes, edits,
+epic a map and a list of what is ready, what waits and for what. They are in **Project plans**, under **More** in
+the side panel and in the **Plans** menu on the board. It only reads: it never claims, closes, edits,
 migrates or syncs an issue, and it installs nothing. Beads states are not plan progress.
 
 - **What you need.** `bd` 1.4.0, 1.4.1 or 1.4.2 as a native program on the search path of OpenChamber, and
   a project whose Beads data is *embedded*, the default. Another release, a wrapper script or a store on a
   Dolt server is not used, and the view says why.
-- **Without Beads you do not see it.** The entry shows once a project has a `.beads` folder. To know that, the service
-  checks whether the folder is there; it opens nothing in it and does not look for `bd` before you open the view. In a
-  project without `.beads` the view says so in one line and starts nothing. If `bd` is missing it says
+- **Without Beads you do not see it.** Project plans lists Beads once a project has a `.beads` folder. To know that, the
+  service checks whether the folder is there; it opens nothing in it and does not look for `bd` before you open the view.
+  In a project without `.beads` it starts nothing. If `bd` is missing it says
   **The bd command was not found. Install Beads, then refresh.**
 - **Your store is never given to `bd`.** Even a read-only `bd` command locks and rewrites the store. The service
   copies its data files and runs `bd` on the copy, without your home folder, project settings or
@@ -690,15 +690,17 @@ The exact rules, limits and states are in the [contract](contracts.md#beads-issu
 
 ## Choosing which planning tools you see
 
-**OpenSpec changes** and **Beads issues** each have three choices under **Settings → Planning tools** (the gear on
-the board, **More → Settings** in the side panel):
+**Project plans** shows the plans of Beads, GSD, Oh My OpenAgent, OmO-Slim, OpenSpec, Spec Kit and Superpowers. Each tool
+has three choices under **Settings → Planning tools** (the gear on the board, **More → Settings** in the side panel):
 
-- **Automatic**, the default: the entry shows only when a project uses the tool. The side panel looks at the
-  session's folder, the board at every folder OpenChamber lists. The service checks for a folder named `openspec` or
-  `.beads` and opens nothing in it.
-- **Always show**: the entry is there in every project. Use it when OpenSpec works from a registered store and the
+- **Automatic**, the default: the tool is listed only when a project uses it. The side panel looks at the
+  session's folder, the board at every folder OpenChamber lists. The service checks for the tool's own folders, such as
+  `openspec`, `.beads` or `.specify`, and opens nothing in them.
+- **Always show**: the tool is listed in every project. Use it when OpenSpec works from a registered store and the
   project has no `openspec` folder of its own.
-- **Hide**: the entry is gone, and nothing is looked for.
+- **Hide**: the tool is not listed, and nothing is looked for.
+
+When no tool is listed, the menus have no **Project plans** row.
 
 The choice is kept on this device. It changes only what the menus show: the permissions OpenChamber asks you to
 approve are the same.

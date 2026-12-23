@@ -152,7 +152,7 @@ In an active plan, **More → Preview completions** opens the preview in List. O
 
 ## Maps with supplied states
 
-An OpenSpec change ([map](openspec.md)) and a Beads epic ([map](beads.md#map)) are drawn by `dependency-map-supplied.ts` on the same canvas, with the same toolbar, keys, gestures, help and live region. `dependency-map-supplied-frame.ts` lays them out and holds each one's pan, zoom and focus.
+An OpenSpec change ([map](openspec.md#map-for-an-openspec-change)), a Beads epic ([map](beads.md#map)) and a [plan kept in files](project-plans.md#plans-kept-in-files) are drawn by `dependency-map-supplied.ts` on the same canvas, with the same toolbar, keys, gestures, help and live region. `dependency-map-supplied-frame.ts` lays them out and holds each one's pan, zoom and focus.
 
 - The owner gives finished cards: state, words, accessible name and prerequisites. Nothing here works out or corrects a state. The controller's own task statuses only choose what the opening view frames.
 - An owner may add its own arrow styles with a legend, cards marked as outside, rows for cards without an arrow, and details of the selected card. The plan's filters, follow control and assigned sessions do not exist here.

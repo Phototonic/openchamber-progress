@@ -15,7 +15,7 @@ Browser drivers use a synthetic host with isolated Chromium. They do not prove n
 
 Known gaps:
 
-- Views of OpenSpec changes, change digests, search and phone layout have not been checked on a native host or relay beyond what compatibility records.
+- Project plans, change digests, search and phone layout have not been checked on a native host or relay beyond what compatibility records.
 - Running and waiting labels on a real host need sessions driven by a model.
 
 ## Large-plan and large-library limits

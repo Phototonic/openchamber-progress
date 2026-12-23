@@ -75,7 +75,7 @@ Only the following is stored, and only through SDK storage. Everything else is f
 | Record | Scope | Content |
 | --- | --- | --- |
 | `interface-language.v1` | device | language choice |
-| `planning-tool-openspec.v1`, `planning-tool-beads.v1` | device | Automatic, Always show or Hide |
+| `planning-tool-<tool>.v1`, one for each planning tool | device | Automatic, Always show or Hide |
 | `quiet-plans.v1` | device | quiet-plan filter |
 | `progress-view.v1` | device | hidden inbox items, board inbox expansion, dismissed count notes |
 | `rv1.*`, `sv1.*` | device | reviewed and seen revisions |
@@ -85,12 +85,13 @@ Device records need `features.deviceStorage`. There is no browser-storage, insta
 
 ## Planning tools
 
-**Settings → Planning tools** decides whether the menus have the OpenSpec changes and Beads issues rows. `planning-tools.ts` holds the choices and what is known about the folders; `ToolRows` in `progress-shell.ts` gives a menu its rows.
+**Settings → Planning tools** decides whose plans [Project plans](project-plans.md) shows, and by that whether the menus have its row. `planning-tools.ts` holds the choices and what is known about the folders; `ToolPlansRow` in `progress-shell.ts` gives a menu the row.
 
-- Each tool the service can read has **Automatic** (default), **Always show** and **Hide**. Automatic shows the row when a folder uses the tool: the session's folder on the rail, any listed folder on the board. The service answers that ([contract](../contracts.md#planning-tools-in-use-additive-v2-read-revision-1)).
-- Only tools set to Automatic are asked about, in one look for both, again after 60 seconds at the earliest and only with the frame's own refresh. At most 256 folders are looked at.
+- Each tool the service can read has a row in that menu, by name, with its choice; the row opens **Automatic** (default), **Always show** and **Hide**. Automatic counts when a folder uses the tool: the session's folder on the rail, any listed folder on the board. The service answers that ([contract](../contracts.md#planning-tools-in-use-additive-v2-read-revision-1)).
+- Project plans is offered when at least one tool is. Inside it, a tool set to Automatic is listed only in a folder that uses it.
+- Only tools set to Automatic are asked about, in one look for all, again after 60 seconds at the earliest and only with the frame's own refresh. At most 256 folders are looked at. A service that cannot read plan files is asked about OpenSpec and Beads only, because it refuses the other names.
 - **Doubt shows the row.** An older service or a look that failed hides nothing. Only a choice that is not read yet keeps the row away for that moment.
-- A row stays while its reading is open, also after **Hide**. While a menu is open neither row comes or goes; a late answer waits until the menu is closed.
+- The row stays while Project plans is open, also after **Hide**. While a menu is open it neither comes nor goes; a late answer waits until the menu is closed.
 - Without device storage the choices are disabled and Automatic counts. A choice is shown as set only once the device has kept it.
 
 ## Shared primitives

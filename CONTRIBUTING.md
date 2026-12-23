@@ -414,7 +414,7 @@ the field themselves. Remove it when the pin next moves.
 ##### Beads issues on a real host
 
 `--beads` adds one step per pair that uses the real web interface: update from the previous release, the approval
-that asks for, then Beads issues in the side panel and on the board, with a change made by `bd`, a linked
+that asks for, then the Beads epics in Project plans in the side panel and on the board, with a change made by `bd`, a linked
 worktree, a missing `bd` and a project without Beads. It checks that every store keeps its bytes and that no
 private copy is left. Pass an official Linux x64 `bd` 1.4.2 that you downloaded and checked yourself, and an installed
 Chromium; neither is fetched. Both run offline on made-up projects only.

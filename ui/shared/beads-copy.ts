@@ -15,7 +15,6 @@ export const beadsStrings = {
   fromListed: t('Read from another project.', 'Прочитано из другого проекта.', '读取自另一个项目。'),
   refreshed: t('Beads issues read again', 'Задачи Beads прочитаны заново', '已重新读取 Beads 事项'),
   countReady: t('{n} ready', 'готово к работе: {n}', '{n} 项可以开始'),
-  countDone: t('{d}/{t} done', 'выполнено {d}/{t}', '已完成 {d}/{t}'),
   noChildren: t('no issues yet', 'задач пока нет', '暂无事项'),
   noOpen: t('No open epics.', 'Открытых эпиков нет.', '没有未完成的史诗。'),
   none: t('This project does not use Beads.', 'В этом проекте Beads не используется.', '此项目未使用 Beads。'),
