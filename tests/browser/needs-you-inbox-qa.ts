@@ -722,7 +722,7 @@ async function verifyMapAnswers() {
   };
   /** The whole box is inside the details, above the keyboard and the rail's bar, and nothing is wider than the frame. */
   const whole = (f: string, keyboard = 0) => guest<{ whole: boolean }>(f, `const b=d.querySelector('${ASK} [data-testid="needs-you-reply"]').getBoundingClientRect(),i=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),r=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect();
-    return {whole:b.top>=Math.max(0,i.top)-1&&b.bottom<=i.bottom+1&&b.bottom<=Math.min(w.innerHeight-${keyboard},r?.top??Infinity)+1&&d.documentElement.scrollWidth<=d.documentElement.clientWidth,box:[b.top,b.bottom],details:[i.top,i.bottom],bar:r?.top,scroll:w.scrollY}`);
+    return {whole:b.top>=Math.max(0,i.top)-1&&b.bottom<=i.bottom+1&&b.bottom<=Math.min(w.innerHeight-${keyboard},r?.top??Infinity)+1&&d.documentElement.scrollWidth<=d.documentElement.clientWidth&&[...d.querySelectorAll('[data-testid="map-inspector"]>*')].every((n,k,all)=>!k||n.getBoundingClientRect().top>=all[k-1].getBoundingClientRect().bottom-5&&n.scrollHeight<=n.clientHeight+2),box:[b.top,b.bottom],details:[i.top,i.bottom],bar:r?.top,scroll:w.scrollY}`);
 
   await openMap('panel'); await select('panel', 'task-a'); await clearHost();
   const empty = await box('panel');
@@ -759,7 +759,7 @@ async function verifyMapAnswers() {
   check('map-answer-added-once', await evaluate(`qa.composed.length===1&&qa.composed[0].session===${js(S.M)}&&qa.composed[0].text===${js(`${FRAME_A}CSV, please. Thanks.`)}`), await evaluate('qa.composed'));
 
   for (const [name, width, height, options] of [
-    ['rail-420-light', 420, 900, {}], ['rail-420-dark', 420, 900, { dark: true }], ['rail-320-ru', 320, 740, { locale: 'ru' }], ['rail-900-light', 900, 800, {}],
+    ['rail-420-light', 420, 900, {}], ['rail-420-dark', 420, 900, { dark: true }], ['rail-320-ru', 320, 740, { locale: 'ru' }], ['rail-900-light', 900, 800, {}], ['rail-1024-ru', 1024, 740, { locale: 'ru', dark: true }],
     ['phone-light', 390, 844, { phone: true }], ['phone-keyboard-light', 390, 844, { phone: true, keyboard: 336 }], ['phone-keyboard-dark', 390, 844, { phone: true, keyboard: 336, dark: true }],
     ['phone-keyboard-ru', 360, 740, { phone: true, keyboard: 300, locale: 'ru' }],
   ] as const) {

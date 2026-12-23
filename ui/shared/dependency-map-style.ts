@@ -65,6 +65,8 @@ export const MAP_CSS = `
   .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:var(--ap-map-row);max-height:none;overflow:auto}
   .ap-map-under[data-quiet]>.ap-map-strip{height:auto;overflow:visible}
 }
+/* A request with its answer box is worth more room than the strip: both stand side by side, in view without scrolling. */
+@container ap-map (min-width:960px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) 560px}}
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-map-inspector-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
@@ -294,6 +296,8 @@ export const MAP_CSS = `
 .ap-map-mark-part{fill:none;stroke:var(--oc-success);stroke-width:2.4}
 /* Positioned so screen-reader-only text inside scrolls with the panel, never stretching the page. */
 .ap-map-inspector{position:relative;display:flex;flex-direction:column;gap:9px;min-width:0;box-sizing:border-box;padding:12px 14px;border:1px solid var(--oc-border);border-radius:12px;background:var(--oc-bg)}
+/* It scrolls: a line that takes two rows in a longer language keeps both. */
+.ap-map-inspector>*{flex-shrink:0}
 .ap-map-inspector[data-selected=""]{align-items:center;justify-content:center;border-style:dashed;background:none;text-align:center}
 .ap-map-inspector .ap-map-card-status{gap:4px 10px;flex-wrap:wrap;font-size:12.5px}
 .ap-map-inspector-head>.ap-map-mark{width:20px;height:20px}
@@ -306,8 +310,8 @@ export const MAP_CSS = `
 .ap-map-facts>div{display:contents}
 /* The request and the box that answers it, side by side where there is room. */
 .ap-map-ask{display:flex;flex-wrap:wrap;align-items:flex-start;gap:9px 16px;min-width:0}
-.ap-map-ask>.ap-map-facts{flex:1 1 220px}
-.ap-map-ask>.ap-reply{flex:1.4 1 280px;width:auto;margin-block:0}
+.ap-map-ask>.ap-map-facts{flex:1 1 230px;grid-template-columns:fit-content(5.6rem) minmax(0,1fr)}
+.ap-map-ask>.ap-reply{flex:1 1 250px;width:auto;margin-block:0}
 .ap-map-facts dt{color:var(--oc-muted)}
 .ap-map-facts dd{min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 /* Very narrow map (a 360 px rail at 400% zoom): labels stack above values, help phrases wrap */
