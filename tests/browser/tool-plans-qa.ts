@@ -1,0 +1,481 @@
+// Rendered proof of Project plans: one place for the plans of all seven planning tools, on the rail and the board.
+//
+//   flow     the entry, one list with a section for each tool, one row for each plan, one Refresh, the open plan and the way back.
+//   draft    Draft prompt of a plan kept in files: what the host is given, its answers and focus.
+//   setting  Planning tools in Settings: when the entry is offered, what each choice does, and that it is kept.
+//   fit      280 px to a wide page, touch, three languages, plain wording, forced colours, reduced motion.
+//   pictures the list and a plan of each tool at each width, light and dark.
+//   service  the five file-based tools read from a synthetic folder by the real service, over loopback.
+//
+// Synthetic SDK host and fresh Chromium only: no planning tool, live profile, model or network. Only `service` starts a server.
+//
+// Usage: node --experimental-strip-types tests/browser/tool-plans-qa.ts --artifacts <dir> --chromium <path> [--source] [--only <part>]
+import type nodeAssert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { PLANNING_TOOLS } from '../../shared/planning-tools.ts';
+import { PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
+import { Store } from '../../shared/store.ts';
+import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
+import { createProjectPlans } from '../../service/project-plans.ts';
+import { createProgressServer } from '../../service/server.ts';
+import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
+import { psay } from '../../ui/shared/project-plans-copy.ts';
+import { beadsWorld, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
+import { countedAssertions } from './counted-assert.ts';
+import { internalCopy } from './interface-copy.ts';
+import { chromiumPath } from './phone-cdp.ts';
+import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
+import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
+
+const PARTS = ['flow', 'draft', 'setting', 'fit', 'pictures', 'service'] as const;
+const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
+const artifacts = option('--artifacts') ?? '';
+if (!artifacts) throw Error('Pass --artifacts <dir>');
+mkdirSync(artifacts, { recursive: true });
+const only = option('--only');
+if (only !== undefined && !(PARTS as readonly string[]).includes(only)) throw Error(`--only takes one of ${PARTS.join(', ')}`);
+const counted = countedAssertions(), assert: typeof nodeAssert = counted.assert, checks: string[] = [];
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const RAIL: Case = { placement: 'rail', width: 380 }, BOARD: Case = { placement: 'board', width: 1280 }, NARROW: Case = { placement: 'board-narrow', width: 390, coarse: true };
+const page: ToolPlansPage = await startToolPlansPage({ chromium: chromiumPath(option('--chromium')), artifacts, source: process.argv.includes('--source'), check: (ok, message) => { assert.ok(ok, message); } });
+const { state } = page;
+const say = (text: string) => { page.phase = text; };
+const done = (what: string) => { checks.push(`${page.phase}: ${what}`); };
+const button = (id: string) => `${hook(id)} button`;
+const HEALTH = { beadsIssues: 1, openspecChanges: 1, projectPlans: 1, planningTools: 1 };
+/** A project that uses all seven tools. */
+function everything(stores: string[] = ['shared-specs']): void {
+  state.world = beadsWorld(releaseRows(), { custom: RELEASE_CUSTOM }); state.openspec = openspecWorld({ stores }); state.files = sampleWorld();
+  state.health = { ...HEALTH }; state.answer = null;
+  state.uses = Object.fromEntries(PLANNING_TOOLS.map(tool => [tool, [PROJECT]]));
+}
+const refreshed = () => page.settled();
+/** Back to the list where the open plan has taken its place. */
+const toList = async () => { if (page.placement !== 'board') { await page.click(hook('tool-plans-all'), `!!d.querySelector('[data-testid="tool-plans-row"]')`); await page.settled(); } };
+/** Every scrolled place on the page. */
+const places = () => page.guest<number[]>(`return [w.scrollY,...[...d.querySelectorAll('.ap-detail,.ap-plan-list')].map(n=>Math.round(n.scrollTop))]`);
+const names = (tools: readonly PlanningTool[]) => tools.map(tool => TOOL_NAMES[tool]);
+
+async function flow() {
+  for (const at of [RAIL, BOARD, NARROW]) {
+    say(`flow ${at.placement}`);
+    everything();
+    await page.fresh(at);
+    for (const path of ['/v1/beads/', '/v1/openspec/', '/v1/project-plans/']) assert.equal((await page.requests(path)).length, 0, `${page.phase}: nothing is read before the entry is chosen`);
+    await page.openEntry();
+    // One section for each tool, by name; the same row for every plan.
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('.ap-tp-sections>section')].map(n=>n.getAttribute('aria-label'))`), names(TOOLS_BY_NAME), page.phase);
+    assert.deepEqual(await page.guest(`return [...new Set([...d.querySelectorAll('[data-testid="tool-plans-row"]')].map(n=>w.getComputedStyle(n).font+w.getComputedStyle(n).padding))].length`), 1, `${page.phase}: no tool's row looks different`);
+    const rows = await page.texts(hook('tool-plans-row'));
+    for (const row of ['Offline mode 2 ready 1/13', 'Phase 2: Accounts Current 0/3', 'Billing Paused 1/4', 'Sync Progress not tracked', 'add-export In progress 1/3', 'Share an album Current 2/6', 'Search 1/3']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
+    assert.equal((await page.texts('[data-testid$="-refresh"]')).length, 1, `${page.phase}: one Refresh`);
+
+    // A finished group is folded; the archive of OpenSpec is read when it is opened. Both stand after a Refresh.
+    assert.equal(await page.text(hook('tool-plans-fold-toggle-speckit')), 'Finished · 1');
+    await page.click(hook('tool-plans-fold-toggle-openspec'), `!!d.querySelector(${js(page.planRow('openspec', '2027-01-10-tidy-settings'))})`);
+    await page.click(hook('tool-plans-fold-toggle-speckit'), `d.querySelector('[data-testid="tool-plans-fold-speckit"]').open`);
+    await page.guest(`d.querySelector('[data-testid="tool-plans-refresh"]').focus();return 1`);
+    const stood = await places();
+    await page.press('Enter'); await refreshed();
+    await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>n.textContent.includes('Project plans read again'))`, 'the end of the read is spoken');
+    assert.equal((await page.focused()).id, 'tool-plans-refresh', `${page.phase}: focus stays on Refresh`);
+    assert.deepEqual(await places(), stood, `${page.phase}: nothing scrolls`);
+    assert.equal(await page.guest(`return ['openspec','speckit'].every(t=>d.querySelector('[data-testid="tool-plans-fold-'+t+'"]').open)`), true, `${page.phase}: open groups stay open`);
+
+    // A plan of each kind, one at a time, and back to its row.
+    for (const [tool, title, name] of [['beads', 'Offline mode', 'beads-epic-name'], ['openspec', 'add-export', 'openspec-change-name'], ['omo', 'Billing', 'tool-plan-name']] as const) {
+      await page.openPlan(tool, title);
+      assert.equal(await page.guest(`return d.querySelector(${js(hook(name))}).textContent`), title, page.phase);
+      assert.equal(await page.guest(`return ['beads-epic-name','openspec-change-name','tool-plan-name'].filter(id=>d.querySelector('[data-testid="'+id+'"]')).length`), 1, `${page.phase}: one plan is open`);
+      if (page.placement === 'board') assert.deepEqual(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-plans-row"][aria-current="true"] .ap-trow-title')].map(n=>n.textContent)`), [title], page.phase);
+      else { await toList(); assert.equal((await page.focused()).name.startsWith(title), true, `${page.phase}: focus is on the row it was opened from`); }
+    }
+    // The chooser holds every plan and leads from one tool to another.
+    if (page.placement !== 'board') {
+      await page.openPlan('omo', 'Billing');
+      await page.pick(hook('tool-plans-chooser'), 'Search');
+      await page.wait(`d.querySelector('[data-testid="tool-plan-name"]')?.textContent==='Search'`, 'the chosen plan is open');
+      await toList();
+    }
+
+    // A plan of files: Map with the prerequisites it names, List, a task with its words, Document.
+    await page.openPlan('speckit', 'Share an album');
+    await page.exists('.ap-map-card');
+    assert.equal(await page.guest(`return d.querySelectorAll('.ap-map-card').length`), 6, page.phase);
+    const edges = await page.guest<string[]>(`const names=Object.fromEntries([...d.querySelectorAll('.ap-map-card')].map(n=>[n.dataset.task,n.getAttribute('aria-label').split(' ')[0]]));return [...new Set([...d.querySelectorAll('.ap-map-edge')].map(e=>names[e.dataset.from]+'>'+names[e.dataset.to]))].sort()`);
+    assert.deepEqual(edges, ['T002>T010', 'T010>T011', 'T010>T012', 'T011>T012', 'T011>T020'], `${page.phase}: an arrow only from a prerequisite the plan names`);
+    await page.view('list', 'tool-plan');
+    const task = (id: string) => `${hook('tool-item')}[data-focus-key="${id}"]`;
+    assert.match(await page.text(task('T012')) ?? '', /^T012 Show who can open the album Waits for T010, T011 story US1$/, page.phase);
+    assert.match(await page.text(task('T010')) ?? '', /story US1, parallel$/, `${page.phase}: a prerequisite that is done needs no words`);
+    await page.click(task('T012'), `!!d.querySelector('[data-testid="tool-item-details"]')`);
+    assert.match(await page.text(hook('tool-item-unresolved')) ?? '', /T099/, page.phase);
+    await page.click(`${hook('tool-item-prerequisites')} button`, `d.querySelector(${js(task('T010'))}).getAttribute('aria-expanded')==='true'`);
+    assert.equal((await page.focused()).key, 'T010', `${page.phase}: a link leads to the task`);
+    // Refresh keeps the task, the place and the focus.
+    const again = hook(page.placement === 'board' ? 'tool-plans-refresh' : 'tool-plan-refresh');
+    await page.guest(`d.querySelector(${js(again)}).focus({preventScroll:true});return 1`);
+    const before = await places();
+    await page.press('Enter'); await page.wait(`!d.querySelector('${again}[aria-busy="true"]')`, 'the read is over');
+    assert.deepEqual(await places(), before, `${page.phase}: nothing scrolls`);
+    assert.equal(await page.guest(`return d.activeElement===d.querySelector(${js(again)})&&d.querySelector(${js(task('T010'))}).getAttribute('aria-expanded')==='true'`), true, `${page.phase}: focus and the open task stay`);
+    await page.view('document', 'tool-plan');
+    await page.wait(`!!d.querySelector('[data-testid="document-text"]')`, 'the document is shown');
+    await page.pick(hook('tool-document-chooser'), 'spec.md');
+    await page.wait(`(d.querySelector('[data-testid="document-text"]')?.textContent??'').includes('without an account')`, 'the chosen document is shown');
+    // The change the plan names.
+    await page.click(hook('tool-plan-openspec-open'), `d.querySelector('[data-testid="openspec-change-name"]')?.textContent==='add-export'`);
+    await toList();
+    await page.openPlan('superpowers', 'Search');
+    assert.equal(await page.text(hook('tool-plan-no-map')), 'This Superpowers plan names no prerequisites, so it has no map.', page.phase);
+    assert.equal(await page.present(hook('tool-plan-list')), true, `${page.phase}: and starts in List`);
+    await toList();
+    await page.openPlan('slim', 'Sync');
+    assert.match(await page.text(hook('tool-plan-untracked')) ?? '', /does not track progress/, page.phase);
+    assert.equal(await page.present(hook('tool-plan-counts')), false, `${page.phase}: no count is made up`);
+
+    // Nothing is read by itself.
+    const sent = async () => (await Promise.all(['/v1/beads/', '/v1/openspec/', '/v1/project-plans/'].map(path => page.requests(path)))).flat().length, count = await sent();
+    for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(80); }
+    assert.equal(await sent(), count, `${page.phase}: no polling`);
+
+    // Back to plans: focus on the menu it came from.
+    const back = at.placement === 'rail' ? 'surface-panel-back' : 'tool-plans-back';
+    await page.click(button(back), `!d.querySelector('[data-testid="tool-plan"],[data-testid="tool-plans-list"]')`);
+    assert.equal((await page.focused()).id, at.placement === 'rail' ? 'more-trigger' : 'plans-trigger', `${page.phase}: Back returns to the menu`);
+    done('one list, one plan open, Map, List, Document, Refresh, Back');
+  }
+
+  for (const at of [RAIL, BOARD]) {
+    say(`flow failures ${at.placement}`);
+    everything();
+    state.answer = path => path.startsWith('/v1/beads/') ? { status: 503, body: '{"error":"unavailable"}' } : null;
+    await page.fresh(at); await page.openEntry();
+    assert.equal(await page.present(`${hook('tool-plans-beads')} ${hook('beads-problem')}`), true, `${page.phase}: the failure stands in its own section`);
+    assert.equal((await page.texts('.ap-tp-sections>section')).length, 7, `${page.phase}: the others stay`);
+    // Now the plan files fail: what was read of them stays, and Beads is back.
+    state.answer = path => path.startsWith('/v1/project-plans/') ? { status: 503, body: '{"error":"unavailable"}' } : null;
+    await page.click(hook('tool-plans-refresh')); await refreshed();
+    await page.exists(page.planRow('beads', 'Offline mode'));
+    assert.equal(await page.present(page.planRow('omo', 'Billing')), true, `${page.phase}: the last reading stays`);
+    done('a tool that fails empties no other');
+
+    // One slow tool holds nobody up.
+    say(`flow slow tool ${at.placement}`);
+    everything();
+    await page.fresh(at);
+    await page.evaluate(`qa.holds.push({tag:'slow',kind:'service',path:'/v1/openspec/changes'})`);
+    await page.click(hook(at.placement === 'rail' ? 'more-trigger' : 'plans-trigger'), `!!d.querySelector('${hook(at.placement === 'rail' ? 'more-tool-plans' : 'board-tool-plans')}')`);
+    await page.click(hook(at.placement === 'rail' ? 'more-tool-plans' : 'board-tool-plans'));
+    await page.exists(page.planRow('beads', 'Offline mode')); await page.exists(page.planRow('superpowers', 'Search'));
+    assert.equal(await page.present(page.planRow('openspec', 'add-export')), false, page.phase);
+    await page.evaluate(`qa.release('slow')`);
+    await page.exists(page.planRow('openspec', 'add-export'));
+    done('what was read is shown while the rest is read');
+
+    say(`flow one tool ${at.placement}`);
+    everything(); state.uses = { superpowers: [PROJECT] }; state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'superpowers'));
+    await page.fresh(at); await page.openEntry();
+    assert.equal(await page.present('.ap-tp-sections h3'), false, `${page.phase}: no list of lists`);
+    assert.match(await page.text(hook('tool-plans-reading')) ?? '', /^Superpowers/, page.phase);
+    assert.deepEqual([(await page.requests('/v1/beads/')).length, (await page.requests('/v1/openspec/')).length], [0, 0], `${page.phase}: a tool that is not used here is not read`);
+    done('no heading, no other read');
+  }
+
+  say('flow registered repository');
+  everything();
+  await page.fresh(BOARD); await page.openEntry();
+  await page.pick(hook('tool-plans-scope'), 'shared-specs');
+  await page.gone(page.planRow('beads', 'Offline mode')); await refreshed();
+  assert.deepEqual((await page.requests('/v1/openspec/changes')).map(q => JSON.parse(q.body).store ?? null), [null, 'shared-specs'], `${page.phase}: read once each`);
+  assert.deepEqual(await page.guest(`return [...d.querySelectorAll('.ap-tool-plans h3,[data-testid="tool-plans-only"]')].map(n=>n.textContent)`), ['OpenSpec'], `${page.phase}: a repository holds OpenSpec's changes alone`);
+  assert.equal(await page.present(hook('openspec-failed')), false, page.phase);
+  await page.exists(page.planRow('openspec', 'add-export')); await sleep(100); await page.shot('registered-repository');
+  await page.pick(hook('tool-plans-scope'), 'Alpha'); await page.exists(page.planRow('beads', 'Offline mode'));
+  done('chosen and left');
+
+  say('flow late replies');
+  everything();
+  await page.fresh(RAIL); await page.openEntry(); await page.openPlan('omo', 'Billing');
+  await page.evaluate(`qa.holds.push({tag:'late',kind:'service',path:${js(PROJECT_PLAN_ROUTES.plan)}})`);
+  await page.click(hook('tool-plan-refresh'), `!!d.querySelector('[data-testid="tool-plan-refresh"][aria-busy="true"]')`);
+  await page.evaluate(`qa.ready('panel',{directory:${js(TREE)}})`);
+  await page.exists(hook('tool-plans-list'));
+  assert.equal(await page.evaluate(`qa.release('late')`), 1);
+  await sleep(200);
+  assert.equal(await page.present(hook('tool-plan-name')), false, 'a reply for the folder that was left paints nothing');
+  await page.evaluate(`qa.context('session-other')`);
+  await page.gone(hook('tool-plans-list'));
+  done('folder and session changes');
+}
+
+/** Exactly one append for each press, its answers, and focus that stays. */
+async function draft() {
+  const sent = () => page.evaluate<{ text: string; mode: string }[]>('window.__drafts');
+  const host = (answer: 'added' | 'refused') => page.evaluate(`(()=>{window.__drafts??=[];qa.answer=(s,m,to)=>{if(m.type!=='compose')return false;window.__drafts.push({text:m.payload.text,mode:m.payload.mode});${answer === 'added' ? 'to.result()' : 'to.reject()'};return true};return true})()`);
+  for (const at of [{ placement: 'rail', width: 320, dark: true }, { placement: 'board', width: 1280, locale: 'ru' }, { placement: 'board-narrow', width: 390, coarse: true, locale: 'zh-CN' }] as Case[]) {
+    const locale = at.locale ?? 'en';
+    say(`draft ${at.placement} ${locale}`);
+    everything();
+    await page.fresh(at); await page.openEntry(); await page.openPlan('speckit', 'Share an album'); await host('added');
+    const reads = (await page.requests('/v1/')).length;
+    await page.guest(`d.querySelector(${js(button('tool-plan-draft-prompt'))}).focus();return 1`); await page.press('Enter');
+    await page.wait(`d.querySelector('[data-testid="tool-plan-draft-notice"]')?.textContent.length>0`, 'the result is shown');
+    assert.deepEqual(await sent(), [{ text: psay('draftPlanText', locale, { path: 'specs/002-share' }), mode: 'append' }], page.phase);
+    assert.equal((await page.focused()).id, 'tool-plan-draft-prompt', `${page.phase}: focus stays on the button`);
+    // One task, on the Map and in List.
+    await page.guest(`[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('T011')).click();return 1`);
+    await page.click(button('tool-item-draft-prompt'), `d.querySelector('[data-testid="tool-item-draft-notice"]')?.textContent.length>0`);
+    assert.deepEqual((await sent()).at(-1), { text: psay('draftTaskText', locale, { path: 'specs/002-share', id: 'T011' }), mode: 'append' }, page.phase);
+    await page.view('list', 'tool-plan'); await host('refused');
+    await page.click(button('tool-item-draft-prompt'), `!!d.querySelector('[data-testid="tool-item-draft-text"]')`);
+    assert.equal(await page.guest(`return d.querySelector('[data-testid="tool-item-draft-text"]').value`), psay('draftTaskText', locale, { path: 'specs/002-share', id: 'T011' }), `${page.phase}: the same text to copy`);
+    assert.equal((await sent()).length, 3, `${page.phase}: nothing is tried again by itself`);
+    await page.guest(`d.querySelector('[data-testid="tool-item"][data-focus-key="T011"]').scrollIntoView({block:'start'});return 1`); await sleep(150); await page.shot(`draft-${at.placement}-${locale}`);
+    // A task that is done has none.
+    await page.guest(`const f=d.querySelector('[data-testid^="tool-group-"] details');if(f)f.open=true;return 1`); await sleep(80);
+    await page.click(`${hook('tool-item')}[data-focus-key="T001"]`, `d.querySelector('[data-testid="tool-item"][data-focus-key="T001"]')?.getAttribute('aria-expanded')==='true'`);
+    assert.equal(await page.present(hook('tool-item-draft')), false, page.phase);
+    assert.equal((await page.requests('/v1/project-plans/')).length, 2, `${page.phase}: a draft reads nothing`);
+    assert.ok((await page.requests('/v1/')).length >= reads);
+    done('one append for each press');
+  }
+  say('draft, names a draft cannot carry');
+  everything();
+  state.files = filePlansWorld([filePlanOf('omo', '.omo/plans/two words.md', 'Two words', [item('1', 'One')]), filePlanOf('omo', '.omo/plans/plain.md', 'Plain', [item(null, 'A task without an id')])]);
+  await page.fresh(RAIL); await page.openEntry(); await page.openPlan('omo', 'Two words');
+  assert.equal(await page.text(hook('tool-plan-draft-none')), psay('noDraftPath', 'en'), page.phase);
+  assert.equal(await page.present(button('tool-plan-draft-prompt')), false, page.phase);
+  await toList(); await page.openPlan('omo', 'Plain'); await page.click(hook('tool-item'), `!!d.querySelector('[data-testid="tool-item-draft-none"]')`);
+  assert.equal(await page.present(button('tool-plan-draft-prompt')), true, page.phase);
+  done('says why there is none');
+}
+
+/** Planning tools: Automatic, Always show and Hide, as a person uses them. */
+async function setting() {
+  const TOOLS = '/v1/planning-tools', OPEN = '[role="menu"]:not([hidden])', menu = `!!d.querySelector('${OPEN}')`;
+  const row = (id: string) => `${OPEN} [data-menu-id="${id}"]`, inMenu = (id: string) => `!!d.querySelector('${row(id)}')`;
+  const closeMenu = async () => { for (let i = 0; i < 4 && await page.present(OPEN); i++) { await page.press('Escape'); await sleep(60); } await page.gone(OPEN); };
+  for (const at of [RAIL, BOARD, NARROW]) {
+    const rail = at.placement === 'rail', trigger = hook(rail ? 'more-trigger' : 'plans-trigger'), entry = hook(rail ? 'more-tool-plans' : 'board-tool-plans');
+    /** Whether the closed menu would offer the entry; a board without any may have no Plans menu. */
+    const offered = async () => {
+      if (!await page.present(trigger)) return false;
+      await page.click(trigger, menu);
+      const found = await page.present(`${OPEN} ${entry}`);
+      await closeMenu();
+      return found;
+    };
+    const until = async (expected: boolean, what: string) => { for (let i = 0; i < 40; i++) { if (await offered() === expected) return; await sleep(100); } assert.fail(`${page.phase}: ${what}`); };
+    const settings = async () => {
+      if (rail) { await page.click(trigger, inMenu('settings')); await page.click(row('settings'), inMenu('planning-tools')); }
+      else await page.click(hook('settings-trigger'), inMenu('planning-tools'));
+      await page.click(row('planning-tools'), inMenu('planning-beads'));
+    };
+    const saved = async (tool: string, value: string) => { for (let i = 0; !await page.evaluate(`[...qa.maps.values()].some(m=>m.get('planning-tool-${tool}.v1')?.choice===${js(value)})`); i++) { assert.ok(i < 60, `${page.phase}: ${tool} ${value} is saved`); await sleep(50); } await sleep(50); };
+    const choose = async (tool: PlanningTool, value: string) => { await settings(); await page.click(row(`planning-${tool}`), inMenu(`planning-${tool}-${value}`)); await page.click(row(`planning-${tool}-${value}`)); await saved(tool, value); await closeMenu(); };
+
+    say(`setting ${at.placement}`);
+    everything(); state.uses = { beads: [PROJECT] };
+    await page.fresh(at);
+    await until(true, 'a tool the project uses offers the entry');
+    // The page holds the rail and the board, which ask each for itself: the session's folder, and every listed one.
+    const folders = rail ? [PROJECT] : [PROJECT, TREE], asked = async () => (await page.requests(TOOLS)).map(q => JSON.parse(q.body)).filter(q => q.directories.length === folders.length);
+    assert.deepEqual(await asked(), [{ directories: folders, tools: [...PLANNING_TOOLS] }], `${page.phase}: one look, at the listed folders only`);
+    for (let i = 0; i < 3; i++) { await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(60); }
+    assert.equal((await asked()).length, 1, `${page.phase}: an ordinary refresh does not look again`);
+
+    await settings();
+    const rows = await page.guest<string[][]>(`return ${js(TOOLS_BY_NAME)}.map(tool=>d.querySelector('${OPEN} [data-menu-id="planning-'+tool+'"]')).sort((a,b)=>a.compareDocumentPosition(b)&4?-1:1).map(n=>n.innerText.split('\\n').map(x=>x.trim()).filter(Boolean))`);
+    assert.deepEqual(rows.map(texts => texts[0]), names(TOOLS_BY_NAME), `${page.phase}: one row for each tool, by name`);
+    assert.ok(rows.every(texts => texts.join(' ').includes('Automatic')), `${page.phase}: each says its choice ${JSON.stringify(rows)}`);
+    assert.equal(await page.guest(`const m=d.querySelector('${OPEN}').getBoundingClientRect();return m.left>=0&&m.right<=w.innerWidth+1&&m.top>=0`), true, `${page.phase}: the menu fits`);
+    await sleep(120); await page.shot(`setting-${at.placement}`);
+    await page.click(row('planning-gsd'), inMenu('planning-gsd-hide'));
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${OPEN} [role="menuitemradio"]')].map(n=>[n.getAttribute('aria-label'),n.getAttribute('aria-checked')])`), [['Automatic: GSD', 'true'], ['Always show: GSD', 'false'], ['Hide: GSD', 'false']], page.phase);
+    await closeMenu();
+    await choose('beads', 'hide'); await until(false, 'Hide takes the entry away when nothing else is used');
+    await choose('gsd', 'show'); await until(true, 'Always show offers a tool nobody uses');
+    await page.openEntry();
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('.ap-tp-sections>section')].map(n=>n.dataset.testid)`), ['tool-plans-gsd'], `${page.phase}: only what is offered is listed`);
+    // Hidden while the list is open, the entry stays until the list is left; then focus is not lost.
+    await choose('gsd', 'hide');
+    assert.equal(await page.present(hook('tool-plans-list')), true, `${page.phase}: the open list stays`);
+    await page.click(button(rail ? 'surface-panel-back' : 'tool-plans-back'), `!d.querySelector('[data-testid="tool-plans-list"]')`);
+    assert.equal((await page.focused()).id, rail ? 'more-trigger' : 'plan-list-heading', `${page.phase}: focus is on More, or on the list's heading when the menu has gone`);
+    await until(false, 'left, nothing is offered');
+    done('automatic, always show and hide');
+  }
+
+  // A service without plan files is asked about OpenSpec and Beads only, and one that cannot say hides nothing.
+  say('setting, older services');
+  everything(); state.health = { beadsIssues: 1, openspecChanges: 1, planningTools: 1 };
+  await page.fresh(RAIL); await page.openEntry();
+  assert.deepEqual([...new Set((await page.requests(TOOLS)).map(q => JSON.parse(q.body).tools.join()))], ['openspec,beads'], page.phase);
+  assert.deepEqual(await page.guest(`return [...d.querySelectorAll('.ap-tp-sections>section')].map(n=>n.dataset.testid)`), ['tool-plans-beads', 'tool-plans-openspec'], page.phase);
+  assert.equal((await page.requests('/v1/project-plans/')).length, 0, page.phase);
+  everything(); state.uses = {}; state.health = { beadsIssues: 1 };
+  await page.fresh(RAIL); await page.openEntry();
+  assert.equal((await page.requests(TOOLS)).length, 0, page.phase);
+  assert.equal(await page.present(page.planRow('beads', 'Offline mode')), true, page.phase);
+  done('older services are asked only what they know');
+
+  for (const [locale, dark] of [['ru', false], ['zh-CN', true], ['en', true]] as const) {
+    say(`setting in ${locale}`);
+    everything();
+    await page.fresh({ placement: 'rail', width: 280, coarse: true, locale, dark });
+    await page.click(hook('more-trigger'), inMenu('settings')); await page.click(row('settings'), inMenu('planning-tools'));
+    const fits = `const m=d.querySelector('${OPEN}'),r=m.getBoundingClientRect();return r.left>=0&&r.right<=w.innerWidth+1&&m.scrollWidth<=m.clientWidth+1`;
+    await page.click(row('planning-tools'), inMenu('planning-omo')); assert.equal(await page.guest(fits), true, `${page.phase}: the tools fit 280 px`);
+    await sleep(150); await page.shot(`setting-rail-280-${locale}-${dark ? 'dark' : 'light'}`);
+    await page.click(row('planning-omo'), inMenu('planning-omo-hide')); assert.equal(await page.guest(fits), true, `${page.phase}: the choices fit 280 px`);
+  }
+  done('fits 280 px in three languages');
+}
+
+const ROOT = '.ap-tool-plans, .ap-tool-plans *';
+/** Nothing leaves the frame and nothing is cut without an ellipsis. */
+const fits = () => page.guest<string[]>(`const out=[],vw=w.innerWidth;if(d.documentElement.scrollWidth>vw+1)out.push('the page scrolls sideways '+d.documentElement.scrollWidth+'>'+vw);
+  for(const n of d.querySelectorAll(${js(ROOT)})){if(n.closest('.ap-map-viewport')||n.closest('.ap-sr')||n.closest('[data-testid="document-text"]'))continue;const r=n.getBoundingClientRect(),cs=w.getComputedStyle(n);if(r.width<=1||r.height<=1||cs.visibility==='hidden')continue;const id=String(n.dataset.testid||n.className||n.tagName).slice(0,48);
+    if(r.right>vw+1||r.left<-1)out.push(id+' outside '+Math.round(r.left)+'..'+Math.round(r.right));
+    if(/(hidden|clip)/.test(cs.overflowX)&&n.clientWidth>0&&n.scrollWidth>n.clientWidth+1&&cs.textOverflow!=='ellipsis')out.push(id+' cut '+n.scrollWidth+'>'+n.clientWidth)}return out`);
+const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
+const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
+const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
+
+const LONG = 'Rebuild-the-very-long-synchronisation-pipeline-identifier-without-any-break and then check that it still holds together on a narrow screen';
+const longPlans = () => samplePlans().map(plan => plan.title !== 'Share an album' ? plan : { ...plan, title: `Share an album ${LONG}`, items: plan.items.map(at => at.label === 'T012' ? { ...at, title: LONG } : at) });
+async function fit() {
+  const literals = [...names(PLANNING_TOOLS), LONG, ...samplePlans().flatMap(plan => [plan.title, plan.id.path, plan.goal ?? '', plan.dependsOn ?? '', ...plan.groups, ...plan.sessions, ...plan.items.flatMap(at => [at.title, at.label ?? '', at.waitText ?? '', at.story ?? '', ...at.steps.map(s => s.text), ...at.details.flatMap(d => [d.name, d.text])]), ...plan.documents.map(at => at.path)]),
+    ...releaseRows().flatMap(at => [at.title, at.id]), 'add-export', 'trim-notes', 'shared-specs', 'Alpha', 'robin', 'sam'].filter(Boolean).sort((a, b) => b.length - a.length);
+  const cases: Case[] = [{ placement: 'rail', width: 280 }, { placement: 'rail', width: 360, coarse: true }, { placement: 'board-narrow', width: 320, coarse: true }, { placement: 'board', width: 1280 }];
+  for (const at of cases) for (const locale of ['en', 'ru', 'zh-CN'] as Locale[]) {
+    say(`fit ${at.placement} ${at.width} ${locale}`);
+    everything(); state.files = filePlansWorld(longPlans());
+    await page.fresh({ ...at, locale }); await page.openEntry();
+    const check = async (what: string, wording = true) => {
+      await sleep(120);
+      assert.deepEqual(await fits(), [], `${page.phase}: ${what} fits`);
+      assert.deepEqual(await strayDots(), [], `${page.phase}: no separator starts a line in ${what}`);
+      if (at.coarse) assert.deepEqual(await small(), [], `${page.phase}: ${what} can be pressed by a finger`);
+      if (!wording) return;
+      const words = await page.guest<string>(`return [...d.querySelectorAll('.ap-tool-plans')].map(n=>n.innerText+' '+[...n.querySelectorAll('[aria-label]')].map(x=>x.getAttribute('aria-label')).join(' ')).join(' ')`);
+      assert.deepEqual(internalCopy(words, literals), [], `${page.phase}: plain words in ${what}`);
+      if (locale !== 'en') for (const key of ['waitsFor', 'about', 'refresh', 'finished', 'wordCurrent'] as const) assert.ok(!words.includes(psay(key, 'en', { list: '' }).trim()), `${page.phase}: ${what} is translated (${key})`);
+    };
+    await check('the list');
+    for (const tool of ['openspec', 'speckit'] as const) { await page.click(hook(`tool-plans-fold-toggle-${tool}`), `d.querySelector('[data-testid="tool-plans-fold-${tool}"]').open`); }
+    await refreshed(); await check('the list with its folds open');
+    await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card'); await check('Map');
+    assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
+    await page.guest(`[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('T012')).click();return 1`);
+    await page.exists(hook('map-inspector')); await check('Map with details');
+    await page.view('list', 'tool-plan'); await page.exists(hook('tool-item-details')); await check('List');
+    await page.click(hook('tool-plan-about-toggle'), `d.querySelector('[data-testid="tool-plan-about"]').open`); await check('About');
+    await page.view('document', 'tool-plan'); await page.exists(hook('document-text')); await check('Document', false);
+    for (const [tool, title] of [['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) { await toList(); await page.openPlan(tool, title); if (tool === 'superpowers') await page.click(hook('tool-item')); await check(title); }
+    done('every view, long names, plain words');
+  }
+  for (const at of [RAIL, BOARD]) {
+    say(`fit forced colours ${at.placement}`);
+    everything();
+    await page.media({ 'forced-colors': 'active', 'prefers-reduced-motion': 'reduce' });
+    try {
+      await page.fresh(at); await page.openEntry();
+      await page.guest(`d.querySelector('[data-testid="tool-plans-row"]').focus();return 1`); await page.press('Tab');
+      const ring = await page.guest<{ id: string; style: string }>(`const n=d.activeElement;return {id:n.dataset.testid,style:w.getComputedStyle(n).outlineStyle}`);
+      assert.ok(ring.id === 'tool-plans-row' && ring.style !== 'none', `${page.phase}: focus is visible ${JSON.stringify(ring)}`);
+      await page.openPlan('omo', 'Billing'); await page.exists('.ap-map-card');
+      const look = await page.guest<{ border: number; running: number; current: string | null }>(`const c=d.querySelector('[data-testid="tool-plans-row"][aria-current="true"]');return {border:parseFloat(w.getComputedStyle(d.querySelector('.ap-map-card')).borderTopWidth),running:d.getAnimations().filter(a=>a.playState==='running').length,current:c&&w.getComputedStyle(c).outlineStyle}`);
+      assert.ok(look.border >= 1, `${page.phase}: a card has an edge`);
+      assert.equal(look.running, 0, `${page.phase}: nothing moves`);
+      if (page.placement === 'board') assert.notEqual(look.current, 'none', `${page.phase}: the open plan is marked without colour`);
+      done('forced colours, reduced motion');
+    } finally { await page.media({ 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference' }); }
+  }
+}
+
+async function pictures() {
+  for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 900 }, { placement: 'board', width: 860, height: 900 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
+    const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
+    say(`pictures ${name}`);
+    everything();
+    await page.fresh({ ...at, dark }); await page.openEntry(); await sleep(200); await page.shot(`${name}-list`);
+    for (const [tool, title] of [['beads', 'Offline mode'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) {
+      await page.openPlan(tool, title); await sleep(350); await page.shot(`${name}-${tool}`);
+      if (tool === 'speckit') {
+        await page.view('list', 'tool-plan'); await page.click(`${hook('tool-item')}[data-focus-key="T012"]`, `!!d.querySelector('[data-testid="tool-item-details"]')`); await sleep(150); await page.shot(`${name}-${tool}-list`);
+        await page.view('document', 'tool-plan'); await page.exists(hook('document-text')); await sleep(150); await page.shot(`${name}-${tool}-document`);
+      }
+      await toList();
+    }
+  }
+  done('taken');
+}
+
+/** The five tools' files as they are written, read by the service's own parsers through its own routes. */
+async function service() {
+  say('service');
+  const scratch = mkdtempSync(join(realpathSync(tmpdir()), 'tool-plans-')), folder = join(scratch, 'project'), TOKEN = 'tool-plans-qa';
+  const files: Record<string, string> = {
+    '.specify/feature.json': '{"feature_directory":"specs/002-share"}',
+    'specs/002-share/spec.md': '# Share an album\n', 'specs/002-share/tasks.md': '# Tasks: Share an album\n\n## Phase 1: Setup\n- [x] T001 Create the module\n\n## Phase 2: User Story 1\n- [ ] T002 [P] [US1] Write the model in src/links.ts (depends on T001)\n- [ ] T003 [US1] Serve it (depends on T002)\n',
+    'docs/superpowers/plans/2027-01-01-search.md': '# Search Implementation Plan\n> Use superpowers:executing-plans\n\n**Goal:** Find notes.\n\n### Task 1: Index\n- [x] **Step 1**\n\n### Task 2: Query\n- [ ] **Step 1**\n- [ ] **Step 2**\n',
+    '.omo/plans/billing.md': '# Billing\n## TODOs\n- [x] 1. Model an invoice\n- [ ] 2. Mail it\n  Blocked by: 1\n- [ ] 3. Remind\n  Blocked by: 2\n',
+    '.slim/plans/sync.md': '# Sync\n| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | Store | none |\n| U2 | Queue | U1 |\n',
+    '.planning/ROADMAP.md': '### Phase 1: Base\n**Goal**: It runs\n', '.planning/STATE.md': 'Phase: 1 of 1\n',
+    '.planning/phases/01-base/01-01-PLAN.md': '---\nwave: 1\ndepends_on: []\n---\n<objective>\nScaffold the app\n</objective>', '.planning/phases/01-base/01-01-SUMMARY.md': '---\nstatus: complete\n---\n',
+    '.planning/phases/01-base/01-02-PLAN.md': '---\nwave: 2\ndepends_on: ["01-01"]\n---\n<objective>\nAdd a screen\n</objective>',
+  };
+  for (const [name, text] of Object.entries(files)) { const file = join(folder, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); }
+  const store = new Store(join(scratch, 'progress.sqlite'), { create: true });
+  const server = createProgressServer(store, TOKEN, undefined, undefined, undefined, undefined, undefined, undefined, undefined, createPlanningToolsCheck(), createProjectPlans());
+  try {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`, headers = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
+    const health = await (await fetch(`${base}/health`, { headers })).json() as Record<string, unknown>;
+    assert.deepEqual([health.projectPlans, health.planningTools], [1, 1], page.phase);
+    // The page's synthetic project stands for the folder: only its path is exchanged on the way in.
+    const real = { answer: async (path: string, body: string) => { const r = await fetch(`${base}${path}`, { method: 'POST', headers, body: body.replaceAll(js(PROJECT), js(folder)).replaceAll(js(TREE), js(join(scratch, 'nothing'))) }); return { status: r.status, body: await r.text() }; } };
+    for (const at of [RAIL, BOARD]) {
+      say(`service ${at.placement}`);
+      everything(); state.world = null; state.openspec = null; state.files = real; state.tools = real;
+      state.health = { projectPlans: health.projectPlans, planningTools: health.planningTools } as typeof state.health;
+      await page.fresh(at); await page.openEntry();
+      assert.deepEqual(await page.guest(`return [...d.querySelectorAll('.ap-tp-sections>section')].map(n=>n.getAttribute('aria-label'))`), names(TOOLS_BY_NAME.filter(tool => tool !== 'beads' && tool !== 'openspec')), `${page.phase}: all five are found and read`);
+      const rows = await page.texts(hook('tool-plans-row'));
+      for (const [tool, title, items, arrows] of [['speckit', 'Share an album', 3, 2], ['superpowers', 'Search', 2, 0], ['omo', 'Billing', 3, 2], ['slim', 'Sync', 2, 1], ['gsd', 'Phase 1: Base', 2, 1]] as const) {
+        assert.ok(rows.some(text => text.startsWith(title)), `${page.phase}: ${title} in ${JSON.stringify(rows)}`);
+        await page.openPlan(tool, title);
+        if (arrows) {
+          await page.exists('.ap-map-card');
+          assert.deepEqual(await page.guest(`return [d.querySelectorAll('.ap-map-card').length,new Set([...d.querySelectorAll('.ap-map-edge')].map(e=>e.dataset.from+'>'+e.dataset.to)).size]`), [items, arrows], `${page.phase}: ${title}`);
+        } else assert.equal(await page.present(hook('tool-plan-no-map')), true, `${page.phase}: ${title}`);
+        await page.view('list', 'tool-plan');
+        await page.guest(`d.querySelectorAll('[data-testid^="tool-group-"] details').forEach(n=>{n.open=true});return 1`);
+        assert.equal((await page.texts(hook('tool-item'))).length, items, `${page.phase}: ${title}`);
+        await page.view('document', 'tool-plan'); await page.wait(`(d.querySelector('[data-testid="document-text"]')?.textContent??'').length>5`, 'its document is read');
+        await page.shot(`service-${at.placement}-${tool}`);
+        await toList();
+      }
+      done('list, plan and document of all five tools');
+    }
+  } finally { state.tools = null; server.close(); store.close(); rmSync(scratch, { recursive: true, force: true }); }
+}
+
+const RUN = { flow, draft, setting, fit, pictures, service };
+try {
+  for (const part of PARTS) if (only === undefined || only === part) await RUN[part]();
+  assert.deepEqual(page.errors, [], 'no browser errors');
+  writeFileSync(join(artifacts, 'tool-plans-results.json'), `${JSON.stringify({ chromium: page.browser.version, assertions: counted.count(), checks }, null, 2)}\n`);
+  console.log(`Project plans rendered QA passed (${checks.length} cases, ${counted.count()} assertions).`);
+} catch (error) {
+  console.error(`Project plans rendered QA phase: ${page.phase}`);
+  await page.shot('failure').catch(() => {});
+  throw error;
+} finally { await page.stop(); }
