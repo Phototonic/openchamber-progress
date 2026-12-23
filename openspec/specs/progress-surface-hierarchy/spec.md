@@ -761,6 +761,11 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 - **THEN** its sheet shows that entry's list, any other sheet closes, and focus moves to the sheet's heading: Needs you keeps the same list, scope choice, row actions and notes as before, and sub-agents show their count line, their cards, the finished and unknown group and the same notes as before
 - **AND** Close, an unhandled Escape or activating the entry again closes it and returns focus to the entry; the plan above stays readable, scrollable and operable
 
+#### Scenario: Choose a task on the map while a sheet is open
+- **WHEN** a sheet is open and the reader chooses a task on the rail's map
+- **THEN** the sheet closes, the task's details are in view under the map and focus stays on the chosen card
+- **AND** an open Needs you item and an answer typed into it are kept
+
 #### Scenario: Refresh while a sheet is open
 - **WHEN** a routine refresh repaints the rail while a sheet is open
 - **THEN** the sheet stays open with its scroll position, scope choice and focused control

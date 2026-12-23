@@ -78,7 +78,8 @@ let restoredChoice: { key: string; generation: number } | null = null;
 /** The rail hosts the full map itself (the host can't open the board from here). View as list stays in this frame. */
 const viewChoice = new DefaultViewChoice();
 const chooseView = (vc: ViewContext<Ui>, mode: DetailView) => { const plan = current(vc); if (plan && vc.session) viewChoice.choose(viewReadingKey(vc, `rail:${vc.session.id}`, plan), mode); vc.setUi({ presentation: mode }); };
-const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'));
+// A sheet lies over the details of the task: it closes when the reader chooses one on the map, whose card keeps the focus.
+const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'), vc => { if (vc.overlay.current()?.kind === 'sheet') vc.overlay.close(undefined, false); });
 const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;

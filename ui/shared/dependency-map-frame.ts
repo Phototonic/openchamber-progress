@@ -11,7 +11,7 @@ import { BASE_WIDTH, MapArrangement } from './dependency-map-arrange.ts';
 import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction, type MapInteractionState } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createSuppliedMapFrame } from './dependency-map-supplied-frame.ts';
@@ -93,7 +93,8 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
 }
 const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas'), filePlanMap = lazyMap('file-plan-map-canvas');
 
-export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
+/** `chosen`: the reader chose a task on the map itself (a card, a link in the details, a key), whether or not it was the selected one. */
+export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void, chosen?: (vc: ViewContext<U>) => void): MapFrame<U> {
   // A surface that carries a plan's map (the rail, the board) draws the maps of the other planning tools' plans too.
   registerChangeMap(changeMap);
   registerBeadsMap(beadsMap);
@@ -196,7 +197,12 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       });
     }
   });
-  const binding: MapInteractionBinding = { state: () => interaction.value, dispatch: event => interaction.dispatch(event), focusOwner: owns => interaction.focusOwner(owns) };
+  const press = (event: MapInteractionEvent) => {
+    const before = interaction.value.selected, done = interaction.dispatch(event), now = interaction.value.selected;
+    if (latest && now !== null && (event.type === 'select' || event.type === 'relation' || event.type === 'key' && now !== before)) chosen?.(latest);
+    return done;
+  };
+  const binding: MapInteractionBinding = { state: () => interaction.value, dispatch: press, focusOwner: owns => interaction.focusOwner(owns) };
   const map = new DependencyMap(current => latest!.service(current), () => latest?.invalidate());
   const claimOf = (vc: ViewContext<U>, plan: PlanView, scope: string): MapClaim => ({
     account: vc.ctx.connection?.account ?? '', scope, read: vc.read!, plan, detail: vc.detailResult(plan), health: vc.health,
@@ -331,7 +337,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         outline: !!canvasObserver && !(measured.width > 0) && (layout?.order.length ?? 0) > OUTLINE_FIRST,
         moment: input.moment,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
-        onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
+        onSelect: id => press({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
         motion: mapMotionPermitted(snapshot, vc.env.view, shown, document.visibilityState !== 'hidden'), coarse,
       });

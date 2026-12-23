@@ -745,6 +745,13 @@ async function verifyMapAnswers() {
   check('map-answer-gives-way-to-needs-you', listed.boxes === 1 && listed.text === 'CSV, please.' && await guest('panel', `return !d.querySelector('${ASK}')&&d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-a'`), listed);
   await append(' Thanks.'); await sheet(false); await wait('panel', `!!d.querySelector('${ASK}')`);
   check('map-answer-comes-back', (await box('panel')).boxes === 1 && (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // The sheet lies over the details: it gives way to a card chosen on the map, also to the card that was chosen already.
+  for (const id of ['task-b', 'task-a', 'task-a']) {
+    await sheet(); await guest('panel', `const n=d.querySelector('${card(id)}');n.focus({preventScroll:true});n.click();return true`);
+    await wait('panel', `!d.querySelector('.ap-footer-sheet')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); await painted();
+    check(`map-choice-closes-the-sheet-${id}`, await guest('panel', `const n=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),e=d.elementFromPoint(n.left+n.width/2,n.top+20);return !!e.closest('[data-testid="map-inspector"]')&&d.activeElement===d.querySelector('${card(id)}')`));
+  }
+  check('map-choice-keeps-the-answer', (await box('panel')).boxes === 1 && (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
   // An earlier moment has no box; now has it again, with the words.
   const moment = (to: string) => guest('panel', `const r=d.querySelector('[data-testid="replay-range"]');r.value=r[${js(to)}];r.dispatchEvent(new w.Event('input',{bubbles:true}));return true`);
   await moment('min'); await wait('panel', `!d.querySelector(${js(FIELD)})`);
