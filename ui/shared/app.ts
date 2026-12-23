@@ -311,14 +311,17 @@ export function startView<U>(spec: ViewSpec<U>) {
     host, visibleSession: () => hostSession?.id ?? null, account: () => ctx?.connection?.account ?? '',
     language: () => language.snapshot().language, changed: () => { versions.ui++; schedule(); },
   });
-  /** Rail only: the host closes the board as it opens the new chat. Offered for a complete reading of the visible chat's folder. */
-  function continueSession(p: PlanView): { busy: boolean; run: () => void } | null {
+  /**
+   * Rail only: the host closes the board as it opens the new chat. Offered for a plan in the visible chat's folder. It is disabled,
+   * not absent, until the plan is read in full: a row that comes later would move the rows of an open menu under the pointer.
+   */
+  function continueSession(p: PlanView): { disabled: boolean; run: () => void } | null {
     if (spec.surface !== 'panel' || sessionAction() || pinnedPlan() || !hostSession || !currentPreviewBinding() || p.lifecycle !== 'active' ||
       !read || read.truncated || !read.binding.verified || p.sourceId !== read.binding.sourceId || !hostDirectory || directoryKey(p.directory) !== directoryKey(hostDirectory)) return null;
     const result = details.settled(p)?.result;
-    if (!result?.ok || result.plan.revision !== p.revision) return null;
+    if (!result?.ok || result.plan.revision !== p.revision) return { disabled: true, run: () => {} };
     const otherPlans = read.plans.length - 1;
-    return { busy: continuing.busy, run: () => { void continuing.start(p.title, formatComposerSummary(result, 'handoff', language.snapshot().language, { otherPlans, source: 'bound' })); } };
+    return { disabled: continuing.busy, run: () => { void continuing.start(p.title, formatComposerSummary(result, 'handoff', language.snapshot().language, { otherPlans, source: 'bound' })); } };
   }
   const memory = new RecentMemory<{ read: StoreRead; sig: string; health: HealthView; at: number }>(RECENT_SCOPES);
   // Authority of a remembered read: this frame's integration account and the service's store + binding.

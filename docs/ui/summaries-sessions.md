@@ -45,7 +45,7 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 
 A row after Handoff note in the rail's More menu (`continue-session`). It opens a new chat in the same folder with the plan's handoff as a draft. Nothing is sent, no model runs and no progress changes. The person reviews the draft and sends it.
 
-- **Offered** on the rail for an active plan of the verified source, read in full, in the visible chat's own folder and with a complete plan list. A rail pinned to another session or to a mentioned plan does not have it. The board does not have it: OpenChamber closes the board when it opens the new chat, before a draft could be added.
+- **Offered** on the rail for an active plan of the verified source, in the visible chat's own folder and with a complete plan list. The row is disabled until the plan is read in full, so that it never appears later and moves the rows of an open menu. A rail pinned to another session or to a mentioned plan does not have it. The board does not have it: OpenChamber closes the board when it opens the new chat, before a draft could be added.
 - **The text** is that of **Insert handoff**, fixed at the press.
 - **Never the wrong chat.** `compose` writes into the chat on screen. The text goes out only once the host names the new session as the visible one, within 5 seconds. Otherwise, or when the draft is refused, a message says that the handoff was not added and points to **Insert handoff**. The draft of the earlier chat stays.
 - **One press, one session.** The row is disabled while it works. Nothing is retried. When the host does not answer in time, the message asks to check the session list first.
