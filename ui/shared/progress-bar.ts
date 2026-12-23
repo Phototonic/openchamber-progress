@@ -35,13 +35,17 @@ const PITCH = 10;
 /** A block is a control only where it can be hit: the least width with its gap, for a mouse and for a finger. */
 const HIT = { fine: 13, coarse: 27 };
 
-const draws = new WeakMap<Element, () => void>();
+const draws = new WeakMap<Element, (width?: number) => void>();
 let observer: ResizeObserver | null = null;
 /** Draws again when the bar's own width changes; a replaced bar reports a size of nothing and is let go. */
-function watch(node: Element, draw: () => void) {
+function watch(node: Element, draw: (width?: number) => void) {
   if (typeof ResizeObserver !== 'function') return;
   if (!observer) pointerChanges();
-  observer ??= new ResizeObserver(entries => { for (const { target } of entries) if (target.isConnected) draws.get(target)?.(); else if (!target.clientWidth) observer!.unobserve(target); });
+  // Every width is read before anything is drawn: a long list has hundreds of bars, and one layout for each would block the page.
+  observer ??= new ResizeObserver(entries => {
+    const widths = entries.map(({ target }) => target.clientWidth);
+    entries.forEach(({ target }, i) => { if (target.isConnected) draws.get(target)?.(widths[i]); else if (!widths[i]) observer!.unobserve(target); });
+  });
   draws.set(node, draw); observer.observe(node);
 }
 /** What can be hit depends on the pointer, which the host may tell after the first drawing. */
@@ -67,10 +71,10 @@ export function progressBar(options: BarOptions = {}): ProgressBar {
   /** One Tab stop: the arrows move inside. */
   const stop = (node: HTMLElement | null | undefined) => { if (!node) return; for (const other of root.children as Iterable<HTMLElement>) other.tabIndex = other === node ? 0 : -1; };
 
-  function draw() {
+  function draw(known = root.clientWidth) {
     const each = barShares(counts), n = BAR_ORDER.reduce((sum, k) => sum + each[k], 0);
     // Before the bar is attached its width is not known; the observer corrects this guess before anything is painted.
-    const width = root.clientWidth || Math.max(0, (globalThis.innerWidth || 480) - 110);
+    const width = known || Math.max(0, (globalThis.innerWidth || 480) - 110);
     const blocks = n > 0 && n * pitch <= width, list = blocks && tasks?.length === n ? tasks : null;
     const buttons = !!list && !!pick && n * (coarse() ? HIT.coarse : HIT.fine) <= width;
     const next = `${buttons ? 'button' : blocks ? 'block' : 'part'}:${blocks ? n : BAR_ORDER.filter(k => each[k] > 0).join()}`;

@@ -35,6 +35,7 @@ Known gaps:
 | Rail, every window | no long tasks, p99 50 ms |
 | Requests per complete refresh | no increase; polling follows the 3-second cadence within one tick |
 
+- The driver itself fails when a surface is blocked for more than 400 ms at once in any window, without a baseline.
 - The baseline must show the old stall (board idle long tasks of at least 4,000 ms with a smooth rail) and at least two list starts in its idle window.
 - Run reads per window are printed for information. They are never compared and never change the exit status, because the log cannot say which refresh caused them.
 - A figure that cannot be compared is **unverified**, neither passed nor failed, with exit status 2. A failure or an abort gives 1.

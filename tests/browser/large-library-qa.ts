@@ -78,6 +78,8 @@ const select = async (s: string, title: string, id: string) => {
   }
   throw Error('Fixture option unavailable');
 };
+/** The longest a surface may be blocked at once in any measured window. The usual figure is below 150. */
+const LONGEST_BLOCKED_MS = 400;
 const result: any = { shape: { bulkPlans: 500, tasksPerBulk: '30–80', histories: 12, selectedTasks: 60, selectedHistory: 80, runs: 600, projects: 6, sources: 2 }, measurements: [] };
 const save = () => fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
 async function window(s: string, label: string, run: () => Promise<unknown>) {
@@ -211,5 +213,8 @@ try {
   }
   await searchJourney();
   result.errors = browser.page.errors; save();
-  if (!result.search.passed) process.exitCode = 1;
+  // A layout for each of the bars of the board's list once blocked the page for a second, most often during the drag.
+  const blocked = result.measurements.filter((m: any) => m.longTasks.max > LONGEST_BLOCKED_MS).map((m: any) => `${m.surface} ${m.label}: ${Math.round(m.longTasks.max)} ms`);
+  if (blocked.length) console.error(`Blocked for longer than ${LONGEST_BLOCKED_MS} ms: ${blocked.join('; ')}`);
+  if (!result.search.passed || blocked.length) process.exitCode = 1;
 } finally { await browser.stop(); await fx.stop(); }

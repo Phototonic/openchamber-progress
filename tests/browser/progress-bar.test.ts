@@ -61,3 +61,19 @@ test('other facts are drawn in place, and nothing to divide draws nothing', () =
   assert.equal(b.set({ done: 0, working: 0, blocked: 0, total: 0 }, ''), false);
   assert.equal(root.children.length, 0);
 });
+
+test('when many bars change their width, every width is read before the first one is drawn', () => {
+  const page = createPage(), { progressBar } = loadUi('ui/shared/progress-bar.ts', { page }).exports as typeof bar, log: string[] = [];
+  const roots = Array.from({ length: 3 }, () => {
+    const b = progressBar(), root = b.root as unknown as FakeElement, replace = root.replaceChildren.bind(root);
+    let width = 600;
+    Object.defineProperty(root, 'clientWidth', { get: () => { log.push('read'); return width; } });
+    root.replaceChildren = (...nodes) => { log.push('draw'); replace(...nodes); };
+    page.body.append(root); b.set(counts, 'label'); width = 40;
+    return root;
+  });
+  log.length = 0;
+  page.resized(...roots);
+  assert.deepEqual(log, ['read', 'read', 'read', 'draw', 'draw', 'draw']);
+  assert.ok(roots.every(root => root.dataset.draw === 'parts'));
+});
