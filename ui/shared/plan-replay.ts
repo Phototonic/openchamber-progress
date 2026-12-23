@@ -6,13 +6,13 @@ import { SHORT_TEXT } from './dependency-map-copy.ts';
 import { formatCount } from './format.ts';
 import { planChange } from './history-updates.ts';
 import type { InterfaceLanguage } from './i18n.ts';
-import type { MapMoment } from './dependency-map-reading.ts';
+import type { MapMoment, ReplayCamera } from './dependency-map-reading.ts';
 import { statusLabel, summaryText, type ItemStatus, type PlanDetail, type PlanSummary, type PlanView } from './model.ts';
 import type { ProgressFacts, ProgressLine } from './plan-header.ts';
 import type { PlanStatus } from './plan-status.ts';
 import { icon, statusMark } from './primitives.ts';
 import type { BarTask } from './progress-bar.ts';
-import { replayPace, SWEEP_MS, type Pace } from './replay-pace.ts';
+import { PAN_MS, replayPace, SWEEP_MS, type Beat, type Pace } from './replay-pace.ts';
 import { joinUpdates, timelineMoments, timelineUpdates, type TimelineData, type TimelineMoments, type TimelineUpdate, type TimelineView } from './timeline-model.ts';
 import type { TimelineReading } from './timeline-reading.ts';
 import { cover, dayTime, lanesOf, rowWords, stretchBars } from './timeline-view.ts';
@@ -43,6 +43,7 @@ export interface ReplayPaint {
   /** Chooses a task on the map. */
   pick(id: string): void;
   show(moment: MapMoment | null): boolean;
+  camera: ReplayCamera;
   history(): void;
   /** The header's line, with the facts it shows when nothing is wound back. */
   progress: { line: ProgressLine; facts: ProgressFacts } | null;
@@ -66,13 +67,16 @@ const calm = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
 const newsFirst = (u: TimelineUpdate) => u.changes.find(c => c.status === 'blocked') ?? u.changes[0];
 /** The tasks a report changed or brought, the one the words name first. */
 const newsOf = (u: TimelineUpdate) => [...new Set([...(newsFirst(u) ? [newsFirst(u).id] : []), ...u.changes.map(c => c.id), ...u.joined])];
+/** The map's way back at the end. */
+const HOME_MS = 500;
+const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
 
 export class PlanReplay {
   private scope: string | null = null;
   /** The report shown, and where the handle stands. Null: the plan as it is now. */
   private at: { revision: number; position: number | null } | null = null;
-  /** `sweep`: still on its way back to the first report. */
-  private playing: { start: number | null; frame: number; sweep: boolean; pace: Pace } | null = null;
+  /** `sweep`: still on its way back to the first report. `led`: the changes the map has moved for. `free`: the reader looks around by themselves. */
+  private playing: { start: number | null; frame: number; sweep: boolean; pace: Pace; led: Beat | null; free: boolean } | null = null;
   /** The replay reached the end by itself. */
   private ended = false;
   /** The words keep the last change while the reports after it changed nothing. */
@@ -115,7 +119,7 @@ export class PlanReplay {
   endPaint() { if (!this.painted) this.leave(); else this.fit(); }
   /** Ends the replay without touching what is painted: the view is gone or about to go. */
   leave() {
-    this.halt(); this.ended = this.telling = false; this.surface?.removeAttribute('data-past'); this.surface = null; this.homed = null;
+    this.halt(); this.drawn?.input.camera.home(0); this.ended = this.telling = false; this.surface?.removeAttribute('data-past'); this.surface = null; this.homed = null;
     this.at = null; this.drawn = null; this.shown = null; this.scope = null; this.selected = null;
   }
   /** The frame is hidden: back to now, in place. */
@@ -171,7 +175,7 @@ export class PlanReplay {
     return { index, label, words: t.of(index + 1, d.moments.reports.length), states: d.moments.states(index) };
   }
 
-  private halt() { if (this.playing) { cancelAnimationFrame(this.playing.frame); } this.playing = null; if (this.late) clearTimeout(this.late); this.late = 0; }
+  private halt() { if (this.playing) { cancelAnimationFrame(this.playing.frame); this.watch(false); } this.playing = null; if (this.late) clearTimeout(this.late); this.late = 0; }
 
   /** Puts the handle at a place on the scale: the last report at or before it is shown. The right end is now. */
   private move(position: number) {
@@ -197,17 +201,26 @@ export class PlanReplay {
     const d = this.drawn; if (!d?.moments) return;
     const index = this.moment()?.index;
     // Without motion the button goes from change to change by itself being pressed.
-    if (calm()) { this.land(index === undefined ? 0 : d.stops.find(i => i > index) ?? Infinity); return; }
+    if (calm()) {
+      const to = index === undefined ? 0 : d.stops.find(i => i > index) ?? Infinity;
+      d.input.camera.begin(); this.land(to);
+      if (this.at) d.input.camera.show(this.places(d, to), 0);
+      return;
+    }
     if (this.playing) { this.halt(); this.apply(true); return; }
     this.ended = false; this.telling = true; this.told = [];
-    this.playing = { start: null, frame: 0, sweep: index === undefined, pace: this.pace(d) };
+    d.input.camera.begin();
+    this.playing = { start: null, frame: 0, sweep: index === undefined, pace: this.pace(d), led: null, free: false };
+    this.watch(true);
     this.apply(true);
     this.tick();
   }
   /** From the handle to the end; from now, the whole plan. */
   private pace(d: Drawn) {
     const index = this.moment()?.index;
-    return replayPace(d.positions, d.stops, index === undefined ? { index: 0, position: 0 } : { index, position: this.at!.position ?? 0 });
+    return replayPace(d.positions, d.stops, index === undefined ? { index: 0, position: 0 } : { index, position: this.at!.position ?? 0 },
+      // From now it first goes to what was under way at the start.
+      groups => d.input.camera.moves([index === undefined ? this.places(d, 0) : [], ...groups.map(stops => this.changed(d, stops))]).slice(1));
   }
   private tick() {
     const run = this.playing; if (!run) return;
@@ -225,9 +238,12 @@ export class PlanReplay {
       } else {
         if (run.sweep) { run.sweep = false; run.start += SWEEP_MS; ms -= SWEEP_MS; arrived = true; }
         if (ms >= run.pace.total) { this.halt(); this.at = null; this.telling = false; this.ended = true; this.apply(true); this.home(true); return; }
-        const { index, position, now } = run.pace.at(ms);
+        const { index, position, now, next } = run.pace.at(ms);
         this.at = { revision: d.moments.reports[index].revision, position };
         this.told = now?.stops ?? [];
+        // First to what is under way at the start, then to each change just before it comes.
+        if (arrived) d.input.camera.show(this.places(d, index), PAN_MS);
+        if (next && next !== run.led && next.ms - ms <= PAN_MS) { run.led = next; d.input.camera.show(this.changed(d, next.stops), Math.max(1, next.ms - ms)); }
       }
       // The first report may be on screen already, without its words.
       this.apply(arrived);
@@ -268,14 +284,30 @@ export class PlanReplay {
     for (const [id, lane] of d.lanes) lane.dataset.state = states?.get(id) ?? '';
     // What changed since the picture before, also in a report that was passed too fast to be drawn.
     const news = running && before !== undefined && before >= 0 && index > before ? this.update(d, d.stops.filter(i => i > before && i <= index)) : null, ids = news ? newsOf(news) : [];
-    if (moment && !this.playing?.sweep) this.follow(d, moment, ids);
+    if (moment && !this.playing?.sweep && !this.playing?.free) this.follow(d, moment, ids);
     if (facts) d.input.progress!.line.show(facts, moment?.label ?? null);
     d.input.pill?.(moment && this.status(d, moment));
     // Within a paint the map is given the moment itself; `show` then finds nothing painted yet.
     if (d.root.isConnected) d.input.show(moment && { ...this.mapMoment(d, moment), ...(ids.length ? { changed: { ids, done: news!.changes.filter(c => c.status === 'done').map(c => c.id) } } : {}) });
+    // Back at now the map is where the reader had it.
+    if (!moment && !this.playing) d.input.camera.home(calm() ? 0 : HOME_MS);
   }
 
   private update(d: Drawn, stops: readonly number[]) { return joinUpdates(stops.map(i => d.updates.get(i)!)); }
+  private changed(d: Drawn, stops: readonly number[]) { const u = this.update(d, stops); return u ? newsOf(u) : []; }
+  /** Where to look at one report: at what it changed, or else at what was under way. */
+  private places(d: Drawn, index: number) {
+    const ids = index > 0 && d.updates.has(index) ? this.changed(d, [index]) : [], states = d.moments!.states(index);
+    return ids.length ? ids : [...states].filter(([, status]) => status === 'working' || status === 'blocked').map(([id]) => id);
+  }
+  /** While it plays, a reader who scrolls has taken over: neither the map nor the lanes are moved for them any more. */
+  private watch(on: boolean) {
+    for (const type of ['wheel', 'touchmove', 'keydown'] as const) (on ? globalThis.addEventListener : globalThis.removeEventListener)?.call(globalThis, type, this.scrolled, { capture: true, passive: true });
+  }
+  private scrolled = (event: Event) => {
+    if (!this.playing || event.type === 'keydown' && !SCROLL_KEYS.has((event as KeyboardEvent).key)) return;
+    this.playing.free = true; this.drawn?.input.camera.release();
+  };
 
   private mapMoment(d: Drawn, { index, label, states }: Moment): MapMoment {
     return { label, statusOf: id => states.get(id), task: id => d.moments!.task(index, id) };

@@ -28,7 +28,7 @@ function strip(reduced = false) {
   const r = new PlanReplay(), shown: (string | null)[] = [], states: (Record<string, string | undefined> | null)[] = [], picked: string[] = [];
   let reading: TimelineReading | null = { scope: 's', data: FIRST, loading: false, failure: null, rows: 60, retry() {}, more() {} }, current: PlanDetail | null = NOW, lifecycle = 'active';
   const f = {
-    asks: true, pills: [] as (string | null)[], changes: (_: unknown) => {},
+    asks: true, camera: [] as string[], /** The tasks out of view. */ away: [] as string[], pills: [] as (string | null)[], changes: (_: unknown) => {},
     page, r, shown, states, picked, moment: null as { statusOf(id: string): string | undefined; label: string } | null,
     set(over: { reading?: Partial<TimelineReading> | null; detail?: PlanDetail | null; lifecycle?: string }) {
       if (over.reading !== undefined) reading = over.reading && { ...reading!, ...over.reading };
@@ -42,7 +42,11 @@ function strip(reduced = false) {
       page.body.append(line.root as unknown as FakeElement);
       if (map) {
         const got = r.paint({ timeline: reading, plan: { lifecycle: lifecycle as 'active', revision: 4 }, detail: current, locale: 'en', pick: id => { picked.push(id); }, history() {}, progress: { line, facts }, pill: s => { f.pills.push(s); }, asks: f.asks,
-          show: m => { if (m?.changed) f.changes(m.changed); shown.push(m?.label ?? null); states.push(m && Object.fromEntries(['a', 'b', 'c', 'd'].map(id => [id, m.statusOf(id)]))); return true; } });
+          show: m => { if (m?.changed) f.changes(m.changed); shown.push(m?.label ?? null); states.push(m && Object.fromEntries(['a', 'b', 'c', 'd'].map(id => [id, m.statusOf(id)]))); return true; },
+          camera: {
+            begin: () => { f.camera.push('begin'); }, release: () => { f.camera.push('release'); }, home: ms => { f.camera.push(`home ${ms}`); }, moves: groups => groups.map(ids => ids.some(id => f.away.includes(id))),
+            show: (ids, ms) => { f.camera.push(`show ${ids} ${ms > 0 ? 'gently' : 'at once'}`); },
+          } });
         f.moment = got.moment;
         if (got.strip) page.body.append(got.strip as unknown as FakeElement);
       }
@@ -105,6 +109,24 @@ test('playing winds back, gives every change its time, holds the last one and of
   assert.deepEqual([f.at('replay-play').getAttribute('aria-label'), f.at('replay-play').textContent], ['Play again', 'Play again']);
   f.range(300);
   assert.deepEqual([f.at('replay-play').getAttribute('aria-label'), f.at('replay-play').textContent], ['Replay', '']);
+});
+
+test('the map is led to each change before it comes, and home at the end; a reader who scrolls has taken over', () => {
+  const play = (f: ReturnType<typeof strip>, until = 20_000) => { let ms = 0; for (; ms < until && (f.r.rewound || ms < 100); ms += 50) f.frame(50); return ms; };
+  const f = strip();
+  f.camera.length = 0;
+  f.at('replay-play').click(); f.frame(0);
+  play(f);
+  assert.deepEqual(f.camera, ['begin', 'show a gently', 'show d gently', 'show a,b gently', 'home 500'], 'first what is under way, then the added task, then the one the words name');
+  // Scrubbing never moves it; back at now it is put back.
+  f.camera.length = 0; f.range(300); f.range(100);
+  assert.deepEqual(f.camera, []);
+  f.range(1000);
+  assert.deepEqual(f.camera, ['home 500'], 'without a replay this finds nothing to put back');
+  f.camera.length = 0;
+  f.at('replay-play').click(); f.frame(0); play(f, 1000);
+  f.page.window.fire('wheel', {});
+  assert.equal(f.camera.at(-1), 'release');
 });
 
 test('a repaint keeps playing, a pause stays, and leaving the map ends it', () => {

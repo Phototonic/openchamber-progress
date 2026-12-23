@@ -11,11 +11,11 @@ import { BASE_WIDTH, MapArrangement } from './dependency-map-arrange.ts';
 import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
-import { DependencyMapInteraction } from './dependency-map-interaction.ts';
+import { DependencyMapInteraction, type MapInteractionState } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import type { SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createSuppliedMapFrame } from './dependency-map-supplied-frame.ts';
-import type { MapMoment } from './dependency-map-reading.ts';
+import type { MapMoment, ReplayCamera } from './dependency-map-reading.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
 import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapSnapshot } from './dependency-map.ts';
 import { resolveLanguage } from './i18n.ts';
@@ -65,6 +65,8 @@ export interface MapFrame<U> {
   paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
   /** Shows the painted plan at an earlier time, or as it is now (null), in place. False: nothing painted to change. */
   showMoment: (moment: MapMoment | null) => boolean;
+  /** Leads the view while a replay plays. */
+  readonly camera: ReplayCamera;
   /** `listFocus`: the frame's List control (rail switch / board Progress tab), when nothing else took focus. */
   afterPaint: (root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, listFocus: (root: HTMLElement) => HTMLElement | null) => void;
   /**
@@ -119,6 +121,30 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     canvasObserver?.disconnect();
     if (measurementFrame) cancelAnimationFrame(measurementFrame);
     measurementFrame = 0;
+  };
+  // The replay's view: one move at a time, without zooming, until the reader takes over.
+  let gliding = 0;
+  const glide = (to: MapInteractionState['transform'] | null, ms: number, done: () => void = () => {}) => {
+    cancelAnimationFrame(gliding); gliding = 0;
+    if (!to) return done();
+    const from = interaction.value.transform;
+    if (!(ms > 0) || document.visibilityState === 'hidden') { interaction.steer(to); return done(); }
+    let start: number | null = null;
+    const step = (now: number) => {
+      gliding = 0; start ??= now;
+      const t = Math.min(1, (now - start) / ms), part = t * t * (3 - 2 * t);
+      if (!interaction.steer({ zoom: from.zoom, x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part })) return;
+      if (t < 1) gliding = requestAnimationFrame(step); else done();
+    };
+    gliding = requestAnimationFrame(step);
+  };
+  const camera: ReplayCamera = {
+    // A way back that is still under way stops here; the place it leads to is kept.
+    begin() { cancelAnimationFrame(gliding); gliding = 0; if (shown) interaction.beginTour(); },
+    moves: groups => interaction.movesFor(groups),
+    show(ids, ms) { if (interaction.touring) glide(interaction.viewFor(ids), ms); },
+    release() { interaction.releaseTour(); },
+    home(ms) { if (interaction.touring) glide(interaction.home, ms, () => interaction.endTour()); },
   };
   // View as list: reveal the map's selected task once in the canonical list of the same reading.
   let reveal: { id: string | null; identity: string | null } | null = null;
@@ -287,6 +313,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       return { snapshot, selected: state.selected };
     },
     showMoment: moment => shown && view.showMoment(moment),
+    camera,
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;
       stopMeasuring();
@@ -314,7 +341,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     refreshed: repin,
     resetReading: forget,
     retire(reason) {
-      cancelListTransition();
+      cancelListTransition(); cancelAnimationFrame(gliding); gliding = 0;
       stopMeasuring();
       view.revokeMotion();
       if (reason === 'dispose') { map.dispose(); view.dispose(); interaction.reset(); shown = false; }

@@ -134,11 +134,11 @@ The map is stricter than the list. A name needs a verified delegation for the di
 
 A replay can show the plan as it was. `MapFrame.showMoment` gives each task the status it had then and changes the painted cards and arrows in place, without a paint, so it can run many times a second. The `moment` of a paint says the same.
 
-- The arrangement, selection, pan and zoom stay, and so does focus. Only marks, words, tints and arrows change. The region has `data-moment`.
+- The arrangement, selection and zoom stay, and so does focus. The view stays too, except that a replay that plays by itself may [move it to a change](document-history.md#replay) (`MapFrame.camera`) and puts it back. Only marks, words, tints and arrows change. The region has `data-moment`.
 - A task that was not in the plan yet is faint with a plain ring, and so are its arrows.
 - **Ready** and **Waits for 2** appear only where the statuses of that moment prove them. **Needs you** needs the report's own proof ([replay](document-history.md#replay)). Session activity and unlock guidance describe now, so they are left out, and nothing loops. The arrow into work of that moment is one whole blue line.
 - **Who** is the agent of the session the task was assigned to in that report, where the host lists that session below the plan's own. **How long** follows the rules of the present times ([tasks](tasks.md)), counted to that report: in progress without a break, or, once done, the whole attempt. A missing revision, or an attempt that began before the oldest report read, proves no time, and the state's word stands there.
-- **While a replay plays** each change is marked once: a ring opens around the cards that changed or joined the plan (0.6 s), and a light runs along the arrows from a task that was finished to those it opens (0.7 s). Changes shown together are marked together. It is left out past 24 cards or arrows (`MAP_MOTION_LIMITS`). Reduced motion shows none of it. No card moves.
+- **While a replay plays** each change is marked once: a ring opens around the cards that changed or joined the plan (0.6 s), and a light runs along the arrows from a task that was finished to those it opens (0.7 s). Changes shown together are marked together. It is left out past 24 cards or arrows (`MAP_MOTION_LIMITS`). Reduced motion shows none of it. No card changes its place in the arrangement.
 - A card's name then ends with the time shown. Nothing is announced. `null` gives back the current picture exactly.
 
 ## Announcements

@@ -193,7 +193,8 @@ The map SHALL be able to show the statuses of an earlier time on the painted pic
 
 #### Scenario: Replay runs
 - **WHEN** a replay changes the moment many times a second
-- **THEN** cards and arrows change their marks, words, tints and styles in place while arrangement, selection, focus, pan and zoom stay
+- **THEN** cards and arrows change their marks, words, tints and styles in place while arrangement, selection, focus and zoom stay
+- **AND** the view moves only while the replay plays by itself, only to bring a changed card that is out of view into it, and returns when the plan is back at now; any pan, zoom, scroll or selection by the reader ends that for this replay, and moving the slider never moves the map
 - **AND** nothing is announced for each change
 
 #### Scenario: Task added later

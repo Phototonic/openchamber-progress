@@ -29,6 +29,20 @@ export interface MapMoment {
   changed?: { ids: readonly string[]; done: readonly string[] };
 }
 
+/** Leads the map's view while a replay plays by itself. It never zooms, and any move or choice of the reader's ends it. */
+export interface ReplayCamera {
+  /** From now on the replay leads. The place it begins from is kept. */
+  begin(): void;
+  /** Which of these groups of tasks the view would have to move for, one after the other. */
+  moves(groups: readonly (readonly string[])[]): readonly boolean[];
+  /** Brings these tasks into view within `ms` (0: at once). The first matters most. */
+  show(ids: readonly string[], ms: number): void;
+  /** The reader has taken over. */
+  release(): void;
+  /** Back to where the replay began, unless the reader has moved the view. */
+  home(ms: number): void;
+}
+
 export interface DependencyMapViewInput extends MapSnapshot {
   /** Shown under the canvas, beside the selected task's details. */
   strip?: HTMLElement | null;

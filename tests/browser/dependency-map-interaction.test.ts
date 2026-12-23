@@ -450,3 +450,37 @@ test('a canvas that changes size in place follows the same rules as a paint, and
   c.leave();
   assert.equal(c.resize({ width: 600, height: 300 }), false, 'a view that was left is not framed');
 });
+
+test('a replay leads the view without zooming, only as far as it must, and gives it back', () => {
+  const { c, input } = setup(360), start = c.value.transform, room = input.viewport;
+  const whole = (id: string, t = c.value.transform) => { const slot = input.layout.positions.get(id)!, x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom; return x >= 7.9 && y >= 7.9 && x + metrics.width * t.zoom <= room.width - 7.9 && y + metrics.height * t.zoom <= room.height - 7.9; };
+  const away = ['A', 'B', 'C', 'D'].find(id => !whole(id))!, seen = ['A', 'B', 'C', 'D'].find(id => whole(id))!;
+  assert.ok(away && seen);
+  assert.equal(c.steer({ ...start, x: 0 }), false, 'nobody leads yet');
+  assert.deepEqual(c.movesFor([[away]]), [false]);
+  c.beginTour();
+  assert.equal(c.viewFor([seen]), null, 'a card in view needs no move');
+  assert.deepEqual(c.movesFor([[seen], [away], [away], ['nobody']]), [false, true, false, false]);
+  const there = c.viewFor([away])!;
+  assert.equal(there.zoom, start.zoom);
+  assert.ok(c.steer(there) && whole(away));
+  c.endTour();
+  assert.deepEqual([c.value.transform, c.touring], [start, false]);
+  // Any move or choice of the reader's: the view is theirs, and stays.
+  for (const take of [() => c.dispatch({ type: 'pan', x: 5, y: 0 }), () => c.dispatch({ type: 'zoom', factor: 1.1 }), () => c.dispatch({ type: 'select', id: 'B' }), () => c.releaseTour()]) {
+    c.beginTour(); c.steer({ ...there }); take();
+    const theirs = c.value.transform;
+    assert.equal(c.steer(start), false); c.endTour();
+    assert.deepEqual(c.value.transform, theirs);
+  }
+});
+
+test('after a replay a plan that was framed is framed again, also in a canvas that changed meanwhile', () => {
+  const { c, input } = setup(1600), whole = c.value.transform;
+  c.beginTour(); c.steer({ ...whole, x: whole.x - 300 });
+  c.reconcile({ ...input, viewport: { ...input.viewport, width: 1200 } });
+  c.endTour();
+  const after = c.value.transform;
+  c.dispatch({ type: 'current' });
+  assert.deepEqual(after, c.value.transform);
+});

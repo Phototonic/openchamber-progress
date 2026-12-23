@@ -290,6 +290,32 @@ export function mapFade(t: Readonly<Transform>, content: MapExtent, frame: { wid
   return fade;
 }
 
+/** A card that is whole and this far inside the canvas is in view; one that is brought into view goes this far in, clear of the fade. */
+const IN_VIEW = 8, BROUGHT_IN = 44;
+/**
+ * The shift, without zooming, that brings these cards into view, or null when they are. The first is the one that matters: the
+ * others come along as far as they fit beside it. An axis on which they are in view already stays as it is.
+ */
+export function broughtIntoView(layout: MapLayout, ids: readonly string[], t: Readonly<Transform>, room: { width: number; height: number }): MapPoint | null {
+  const axes = [['x', 'width'], ['y', 'height']] as const, slots = ids.flatMap(id => layout.positions.get(id) ?? []);
+  if (!slots.length) return null;
+  const box = { x: { lo: Infinity, hi: -Infinity }, y: { lo: Infinity, hi: -Infinity } };
+  for (const slot of slots) {
+    const next = axes.map(([at, size]) => { const lo = t[at] + slot[at] * t.zoom; return { lo: Math.min(box[at].lo, lo), hi: Math.max(box[at].hi, lo + layout.metrics[size] * t.zoom) }; });
+    if (slot === slots[0] || axes.every(([, size], i) => next[i].hi - next[i].lo <= room[size] - 2 * IN_VIEW)) { box.x = next[0]; box.y = next[1]; }
+  }
+  const [x, y] = axes.map(([at, size]) => {
+    const { lo, hi } = box[at], spare = room[size] - (hi - lo);
+    if (lo >= IN_VIEW && hi <= room[size] - IN_VIEW) return 0;
+    const inset = Math.min(BROUGHT_IN, spare / 2);
+    return lo < inset ? inset - lo : room[size] - inset - hi;
+  });
+  return Math.abs(x) < 1 && Math.abs(y) < 1 ? null : { x, y };
+}
+
+/** What a reader does to the view or the selection. */
+const TAKES_OVER: ReadonlySet<string> = new Set(['select', 'relation', 'zoom', 'pan', 'fit', 'current', 'filters', 'follow', 'clear', 'pointer-down']);
+
 /** One instance per frame, outside the replaced root. Reconcile never announces ordinary polls. */
 export class DependencyMapInteraction {
   private input: MapInteractionInput | null = null;
@@ -307,6 +333,8 @@ export class DependencyMapInteraction {
   private followed: string | null = null;
   /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
   private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
+  /** A replay moves the view: where the reader had it, to be put back. Any move or choice of theirs ends it, and the view is theirs. */
+  private tour: { home: Transform; framed: { by: 'fit' | 'current'; whole: boolean } | null; stale: boolean } | null = null;
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
@@ -334,7 +362,7 @@ export class DependencyMapInteraction {
     this.reset(); this.state = { ...this.state, identity };
   }
   reset() {
-    this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
+    this.tour = null; this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
     this.followed = this.framed = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
@@ -353,6 +381,7 @@ export class DependencyMapInteraction {
   }
   leave(reveal = false) {
     const id = this.state.selected;
+    this.endTour();
     this.endDrag(); this.pending = null; this.ownsFocus = false; this.focusedTask = null;
     this.followed = null;
     this.state = { ...this.state, following: false, active: false, generation: this.state.generation + 1 };
@@ -379,6 +408,7 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, roving: fallbackFor(roving) };
       removedRoving = true;
     }
+    if (this.tour && previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height)) this.tour.stale = true;
     const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height);
     if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
       && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
@@ -422,9 +452,41 @@ export class DependencyMapInteraction {
     this.reconcile({ ...this.input, status: this.state.status, viewport });
     return true;
   }
+  /** A replay begins to lead the view. One that leads already keeps the place it began from. */
+  beginTour() { if (this.state.active && this.input) this.tour ??= { home: this.state.transform, framed: this.framed, stale: false }; }
+  /** The reader has the view: it stays where it is. */
+  releaseTour() { this.tour = null; }
+  get touring(): boolean { return this.tour !== null; }
+  /** Which of these groups of cards the view has to move for, shown one after the other. */
+  movesFor(groups: readonly (readonly string[])[]): boolean[] {
+    let t = this.state.transform;
+    return groups.map(ids => { const next = this.tour && this.viewFor(ids, t); if (next) t = next; return !!next; });
+  }
+  /** The view, no larger or smaller, in which these cards can be seen; null when they are in view, hidden by a filter or gone. */
+  viewFor(ids: readonly string[], from: Transform = this.state.transform): Transform | null {
+    const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return null;
+    const visible = new Set(this.visible), by = broughtIntoView(i.layout, ids.filter(id => visible.has(id)), from, i.viewport);
+    return by && { ...from, x: from.x + by.x, y: from.y + by.y };
+  }
+  /** One step of the replay's view. False: the reader has it. */
+  steer(to: Transform): boolean { if (!this.tour) return false; this.viewport(to); return true; }
+  /** Where the tour goes back to: the reader's own place, or the same framing in a canvas that has changed since. */
+  get home(): Transform | null {
+    const { tour, state, framed } = this; if (!tour) return null;
+    if (!tour.stale || !tour.framed) return tour.home;
+    if (tour.framed.by === 'fit') this.fit(); else this.current();
+    const home = this.state.transform;
+    this.state = { ...this.state, transform: state.transform }; this.framed = framed;
+    return home;
+  }
+  /** Puts the view back at once. Without a tour it is the reader's and stays. */
+  endTour() {
+    const { home, tour } = this; if (!tour || !home) return;
+    this.viewport(home); this.framed = tour.framed; this.tour = null;
+  }
   private followWorking() {
     const input = this.input;
-    if (!this.state.following || !input || input.current === false || !input.guidance) return;
+    if (this.tour || !this.state.following || !input || input.current === false || !input.guidance) return;
     const visible = new Set(this.visible);
     const working = input.working.filter(id => visible.has(id));
     const target = this.followed && working.includes(this.followed) ? this.followed : working[0] ?? null;
@@ -477,6 +539,7 @@ export class DependencyMapInteraction {
   }
   private select(id: string, focus: boolean, reveal = false) {
     const i = this.input; if (!i?.layout.positions.has(id)) return;
+    this.tour = null;
     if (reveal && !this.visible.includes(id)) {
       // Clear only the predicates hiding this target.
       const task = i.items.find(n => n.id === id)!;
@@ -558,6 +621,7 @@ export class DependencyMapInteraction {
     const i = this.input;
     const mapKey = e.type === 'key' && e.canvas && !e.modified && !e.editable &&
       ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape','[',']','f','F','+','-'].includes(e.key);
+    if (mapKey || TAKES_OVER.has(e.type)) this.tour = null;
     if (this.state.following && (mapKey || ['select','relation','zoom','pan','fit','current','filters','pointer-down'].includes(e.type))) {
       this.followed = null;
       this.state = { ...this.state, following: false };
