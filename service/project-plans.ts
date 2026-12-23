@@ -222,6 +222,15 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   };
 }
 
+/** One plan that cannot be made out is a gap of its own and takes no other with it, neither of its tool nor of another. */
+async function planOf(...asked: Parameters<typeof readPlan>): Promise<Found | null> {
+  const [r, , { path }, place, full] = asked;
+  try { return await readPlan(...asked); } catch {
+    r.gap('file-unreadable', path);
+    return full || place.folder !== 'docs/plans' ? { content: { ...EMPTY, complete: false }, beside: {}, documents: place.kind === 'file' ? [path] : [] } : null;
+  }
+}
+
 function summaryOf(id: ProjectPlanId, found: Found, changedAt: number | null): ProjectPlanSummary {
   const { content, beside } = found;
   return {
@@ -263,14 +272,14 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     try { return await Promise.race([reading, late]); } finally { clearTimeout(timer); }
   }
 
-  async function list(r: Reading, around: Around): Promise<ProjectPlanListReply> {
+  async function list(r: Reading, around: Around, wanted: readonly ProjectPlanTool[] | undefined): Promise<ProjectPlanListReply> {
     // Finding the order may take a part of the time only; after it a folder's own time has to do.
     const rankUntil = Date.now() + deadlineMs / 4;
     const tools = new Set<ProjectPlanTool>(), plans: ProjectPlanSummary[] = [];
     let hidden = 0;
     // `specs` is a common name: only a project set up for Spec Kit has the folder beside it.
-    const specKit = (await locate(d, r.base, ['.specify'], 'directory')).ok;
-    for (const tool of [...new Set(PLAN_PLACES.map(place => place.tool))]) {
+    const specKit = (!wanted || wanted.includes('speckit')) && (await locate(d, r.base, ['.specify'], 'directory')).ok;
+    for (const tool of [...new Set(PLAN_PLACES.map(place => place.tool))].filter(tool => !wanted || wanted.includes(tool))) {
       const candidates: { id: ProjectPlanId; place: PlanPlace; at: number; /** When its files changed; null when that is not known. */ files: number | null }[] = [];
       for (const place of PLAN_PLACES) {
         if (place.tool !== tool || (tool === 'speckit' && !specKit)) continue;
@@ -294,7 +303,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
           continue;
         }
         r.changedAt = null;
-        const found = await readPlan(r, around, id, place, false);
+        const found = await planOf(r, around, id, place, false);
         if (found === null) continue;
         kept++;
         tools.add(tool);
@@ -314,9 +323,9 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
   };
 
   return {
-    list: request => run(request.directory, list),
+    list: ({ directory, tools }) => run(directory, (r, around) => list(r, around, tools)),
     plan: ({ directory, id }) => run(directory, async (r, around) => {
-      const place = await placed(r, id), found = place && await readPlan(r, around, id, place, true);
+      const place = await placed(r, id), found = place && await planOf(r, around, id, place, true);
       if (!found) return { plan: null };
       const read = r.changedAt, changedAt = place.kind === 'file' ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
       const { content } = found, documents = documentsOf(found);
@@ -325,7 +334,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     }),
     document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
       // The documents are found again for every page; an id is never turned into a path.
-      const place = await placed(r, id), found = place && await readPlan(r, around, id, place, true), wanted = found && documentsOf(found).find(at => at.id === document);
+      const place = await placed(r, id), found = place && await planOf(r, around, id, place, true), wanted = found && documentsOf(found).find(at => at.id === document);
       if (!wanted) return { page: null, reason: null };
       const before = r.gaps.length, text = await r.text(wanted.path);
       if (text === null) return { page: null, reason: r.gaps.slice(before)[0]?.reason ?? r.gaps.find(gap => gap.file === wanted.path || gap.file === null)?.reason ?? null };

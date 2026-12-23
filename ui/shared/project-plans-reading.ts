@@ -38,6 +38,8 @@ export interface ToolReading {
   readonly cardBusy: boolean;
   /** Read a listed plan once for the small map on its card; false when there is nothing to ask, or it was asked since the list was read. */
   readCard(tool: PlanningTool, key: string): boolean;
+  /** Other tools of this reader may be wanted now: it reads the list again when one of them was not asked for. */
+  widen?(): void;
   /** Its finished plans are wanted, when they are read on demand. */
   openFold?(): void;
   renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement;

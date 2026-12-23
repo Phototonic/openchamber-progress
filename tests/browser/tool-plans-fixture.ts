@@ -1,7 +1,7 @@
 // Synthetic plans of the planning tools that keep them in files, as the service would send them: every reply passes the
 // contract's own strict parser. `openspecWorld` holds the few OpenSpec replies a list and its changes need. No file, no service.
 import {
-  parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanReply, parseProjectPlanRequest, projectPlanKey, PROJECT_PLAN_ROUTES,
+  parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlanKey, PROJECT_PLAN_ROUTES,
   type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool,
 } from '../../shared/project-plans.ts';
 
@@ -40,7 +40,12 @@ export function filePlansWorld(plans: ProjectPlanReading[], options: FilePlansOp
   return {
     answer(path: string, body: string): Answer {
       const raw: unknown = JSON.parse(body);
-      if (path === PROJECT_PLAN_ROUTES.list) { const reply = { tools, plans: plans.map(summaryOf), hidden, gaps }; checked(parseProjectPlanListReply(reply)); return answer(reply); }
+      if (path === PROJECT_PLAN_ROUTES.list) {
+        const asked = parseProjectPlanListRequest(raw);
+        if (!asked) return refuse(400, 'invalid');
+        const of = (tool: ProjectPlanReading['id']['tool']) => !asked.tools || asked.tools.includes(tool);
+        const reply = { tools: tools.filter(of), plans: plans.filter(plan => of(plan.id.tool)).map(summaryOf), hidden, gaps }; checked(parseProjectPlanListReply(reply)); return answer(reply);
+      }
       const planOf = (id: ProjectPlanReading['id']) => plans.find(at => projectPlanKey(at.id) === projectPlanKey(id)) ?? null;
       if (path === PROJECT_PLAN_ROUTES.plan) {
         const request = parseProjectPlanRequest(raw);

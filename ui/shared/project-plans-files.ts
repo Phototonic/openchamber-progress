@@ -77,6 +77,8 @@ export interface FilePlansHooks {
   openUrl(url: string): void;
   openspec(name: string): (() => void) | null;
   language(): InterfaceLanguage;
+  /** The tools whose plans the list holds now: no other is asked for. */
+  wanted(): readonly PlanningTool[];
   now?(): number;
   surface: 'panel' | 'page';
 }
@@ -89,6 +91,9 @@ export class FilePlansReading implements ToolReading {
   readonly scope: ReadingScope;
   private open = false;
   private list: Held<ProjectPlanListReply> = unread();
+  /** The tools the last read of the list asked for, and those that the shown reply is about. */
+  private asked: readonly ProjectPlanTool[] = [];
+  private held: readonly ProjectPlanTool[] = [];
   private plan: FilePlanState | null = null;
   private focus: string | null = null;
   /** What was read for the cards of this list: a plan's newer summary and its small map. Asked once each, whatever came of it. */
@@ -122,7 +127,7 @@ export class FilePlansReading implements ToolReading {
     this.hooks.changed();
     return why;
   }
-  private drop(): void { this.scope.gate.retire(); this.list = unread(); this.plan = null; this.focus = null; this.dropCards(); filePlanView.retire(); }
+  private drop(): void { this.scope.gate.retire(); this.list = unread(); this.asked = this.held = []; this.plan = null; this.focus = null; this.dropCards(); filePlanView.retire(); }
   private dropCards(): void { this.scope.gate.begin(CARD); this.drawingNow = null; this.drawn.clear(); this.drawingAsked.clear(); }
 
   show(directory: string | null): void {
@@ -172,13 +177,18 @@ export class FilePlansReading implements ToolReading {
   private readList(): void {
     const directory = this.scope.directory;
     if (directory === null || this.scope.problem !== null) return;
+    const tools = this.wanted();
+    if (!tools.length) { this.list = { ...this.list, busy: false }; return; }
+    this.asked = tools;
     this.list = { ...this.list, busy: true };
-    this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory }), result => {
+    this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory, tools }), result => {
       this.list = settled(this.list, result, this.now());
       // The small maps belong to the list they were read for.
-      if (result.ok) this.dropCards();
+      if (result.ok) { this.held = tools; this.dropCards(); }
     });
   }
+  private wanted(): ProjectPlanTool[] { const wanted = this.hooks.wanted(); return PROJECT_PLAN_TOOLS.filter(tool => wanted.includes(tool)); }
+  widen(): void { if (this.open && this.wanted().some(tool => !this.asked.includes(tool))) this.readList(); }
   readCard(_tool: PlanningTool, key: string): boolean {
     const directory = this.scope.directory, listed = this.list.reply?.plans.find(at => projectPlanKey(at.id) === key);
     if (!this.open || directory === null || this.scope.problem !== null || !listed || this.drawingNow !== null || this.drawingAsked.has(key)) return false;
@@ -275,7 +285,8 @@ export class FilePlansReading implements ToolReading {
     const { reply, busy, at, failed } = this.list;
     return PROJECT_PLAN_TOOLS.map((tool): ToolSection => {
       const base = { tool, busy, at: reply ? at : 0, how: null, rows: [], fold: null, notes: [], unread: [], empty: null };
-      if (!reply) return { ...base, state: failed ? 'failed' : 'reading' };
+      // The shown reply may be older than the wish for this tool's plans.
+      if (!reply || (!this.held.includes(tool) && this.asked.includes(tool))) return { ...base, at: 0, state: failed ? 'failed' : 'reading' };
       const plans = reply.plans.filter(plan => plan.id.tool === tool), gaps = reply.gaps.filter(gap => toolOfFile(gap.file) === tool), files = unreadGaps(gaps);
       if (!plans.length && !gaps.length && !reply.tools.includes(tool)) return { ...base, state: 'none', empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
       const over = plans.filter(isFinished), rows = plans.filter(plan => !isFinished(plan)).map(plan => this.row(plan, locale)), hidden = this.hiddenIn(tool);

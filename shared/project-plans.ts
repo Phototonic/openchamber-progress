@@ -150,7 +150,8 @@ export interface ProjectPlanReading extends ProjectPlanSummary {
   gaps: ProjectPlanGap[];
 }
 
-export interface ProjectPlanListRequest { directory: string }
+/** `tools`: only these are looked for. Without it, all of them are. */
+export interface ProjectPlanListRequest { directory: string; tools?: ProjectPlanTool[] }
 export interface ProjectPlanRequest { directory: string; id: ProjectPlanId }
 export interface ProjectPlanDocumentRequest { directory: string; id: ProjectPlanId; document: string; cursor: string | null }
 /** `tools` are those with a plan folder here. `hidden` counts plans that were found but are not listed. */
@@ -173,7 +174,10 @@ const requestKeys = (body: unknown, keys: readonly string[]): body is Record<str
   isRec(body) && Object.keys(body).every(key => keys.includes(key)) && isPlanningDirectory(body.directory);
 
 export function parseProjectPlanListRequest(body: unknown): ProjectPlanListRequest | null {
-  return requestKeys(body, ['directory']) ? { directory: body.directory as string } : null;
+  if (!requestKeys(body, ['directory', 'tools'])) return null;
+  const directory = body.directory as string, { tools } = body;
+  if (tools === undefined) return { directory };
+  return Array.isArray(tools) && tools.length > 0 && tools.every(isProjectPlanTool) && new Set(tools).size === tools.length ? { directory, tools } : null;
 }
 export function parseProjectPlanRequest(body: unknown): ProjectPlanRequest | null {
   return requestKeys(body, ['directory', 'id']) && isProjectPlanId(body.id) ? { directory: body.directory as string, id: { tool: body.id.tool, path: body.id.path } } : null;

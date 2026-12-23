@@ -160,6 +160,25 @@ test('one tool alone is not named anywhere, and nothing is asked of a tool that 
   assert.equal(text(none.root.hook('tool-plans-none')), 'No project plans in this folder.');
 });
 
+test('of the tools that keep files only the wanted ones are asked for, and one that is wanted later is read then', async () => {
+  const f = fixture({ choices: { slim: 'hide', openspec: 'hide', beads: 'hide' }, uses: { gsd: false } }), lists = () => f.state.asked.filter(at => at.path === PROJECT_PLAN_ROUTES.list).map(at => at.body.tools);
+  await f.open();
+  assert.deepEqual([lists(), f.tools()], [[['speckit', 'superpowers', 'omo']], ['omo', 'speckit', 'superpowers']]);
+  await f.drawn();
+  assert.equal(lists().length, 1, 'a paint asks for nothing');
+  // Shown again while the list is open: until its plans were read nothing is said of it, and the others stay.
+  f.state.choices.slim = 'show'; f.state.hold = true; f.paint();
+  assert.deepEqual([lists().at(-1), f.tools()], [['speckit', 'superpowers', 'omo', 'slim'], ['omo', 'speckit', 'superpowers']]);
+  assert.doesNotMatch(text(f.root), /No OmO-Slim plans/);
+  f.state.hold = false; await f.release(PROJECT_PLAN_ROUTES.list); await f.drawn();
+  assert.deepEqual([lists().length, f.tools()], [2, ['omo', 'slim', 'speckit', 'superpowers']]);
+  // Hidden again: gone at once, without a read, and a Refresh leaves it out.
+  f.state.choices.slim = 'hide'; f.paint();
+  assert.deepEqual([lists().length, f.tools()], [2, ['omo', 'speckit', 'superpowers']]);
+  await f.refresh();
+  assert.deepEqual(lists().at(-1), ['speckit', 'superpowers', 'omo']);
+});
+
 test('no tool waits for another: what was read is shown while the rest is read', async () => {
   const f = fixture({ hold: true });
   await f.open();

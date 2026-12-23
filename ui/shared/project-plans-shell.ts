@@ -125,7 +125,7 @@ export class ToolPlans {
     };
     this.openspec = OPENSPEC_ENTRY ? new OpenSpecReading({ ...shared, evidenceSource: () => hooks.evidenceSource(), sessionLabel: id => hooks.sessionLabel(id), notify: text => hooks.notify(text) }) : null;
     this.beads = new BeadsReading(shared);
-    this.files = new FilePlansReading({ ...shared, openspec: name => this.openspecLink(name) });
+    this.files = new FilePlansReading({ ...shared, openspec: name => this.openspecLink(name), wanted: () => this.listed() });
     this.readers = [...(this.openspec ? [this.openspec] : []), this.beads, this.files];
   }
 
@@ -205,7 +205,7 @@ export class ToolPlans {
     if (this.hooks.context().workspace === null) return;
     for (const tool of this.listed()) {
       const reader = this.readerOf(tool)!;
-      if (!reader.checked) reader.show(this.scope.directory);
+      if (!reader.checked) reader.show(this.scope.directory); else reader.widen?.();
       if (this.folded) reader.openFold?.();
     }
   }

@@ -172,6 +172,25 @@ test('in the folder other tools use too, a file that cannot be read is a gap and
   assert.equal((await read(dir, { tool: 'superpowers', path: 'docs/plans/roadmap.md' }))!.complete, false);
 });
 
+test('a plan that cannot be made out is a gap of its own, and every other plan is still there', { skip: skipWindows }, async () => {
+  const odd = '.slim/plans/odd.md', dir = folder({ 'docs/superpowers/plans/good.md': SUPERPOWERS, '.slim/plans/a.md': '# A\n| Unit | Prerequisites |\n|---|---|\n| U1 | none |\n', [odd]: `# Odd\n| Unit | Prerequisites |\n|---|---|\n| ${'some words '.repeat(20_000)} | U1 |\n` });
+  const all = await list(dir);
+  assert.deepEqual([all.plans.map(plan => plan.id.path).sort(), all.gaps], [['.slim/plans/a.md', odd, 'docs/superpowers/plans/good.md'], []], 'a very long first cell is no fault');
+  // Whatever goes wrong inside one plan stays there.
+  const failing = createProjectPlans({ dialect: watchedDialect({ open: async (file, real) => { const handle = await real(); return file.endsWith('odd.md') ? { path: () => handle.path(), stat: () => handle.stat(), read: (into, at) => handle.read(into, at), close: async () => { await handle.close(); throw new Error('a fault nobody expects'); } } : handle; } }) });
+  const listed = await list(dir, failing);
+  assert.deepEqual([listed.plans.map(plan => [plan.id.path, plan.complete]).sort(), listed.gaps], [[['.slim/plans/a.md', true], [odd, false], ['docs/superpowers/plans/good.md', true]], [{ reason: 'file-unreadable', file: odd }]]);
+  const one = await read(dir, { tool: 'slim', path: odd }, failing);
+  assert.deepEqual([one?.complete, one?.items, one?.gaps, one?.documents.map(at => at.path)], [false, [], [{ reason: 'file-unreadable', file: odd }], [odd]]);
+});
+
+test('a list of some tools looks for nothing of the others', { skip: skipWindows }, async () => {
+  const dir = folder(EVERYTHING), watched = watchedDialect(), result = await createProjectPlans({ dialect: watched }).list({ directory: dir, tools: ['superpowers', 'gsd'] });
+  assert.ok(result.ok);
+  assert.deepEqual([[...result.reply.tools].sort(), [...new Set(result.reply.plans.map(plan => plan.id.tool))].sort()], [['gsd', 'superpowers'], ['gsd', 'superpowers']]);
+  assert.deepEqual(watched.touched.filter(file => /(?:^|[\\/])(?:\.slim|\.omo|\.sisyphus|\.specify|specs)(?:[\\/]|$)/.test(path.relative(dir, file)) && !path.relative(dir, file).startsWith('docs')), []);
+});
+
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
   const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
   for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);
@@ -222,6 +241,8 @@ test('a file system that hangs is not waited for, and does not let requests pile
 test('requests are strict', () => {
   const id = { tool: 'omo', path: '.omo/plans/a.md' }, directory = '/p';
   assert.deepEqual(parseProjectPlanListRequest({ directory }), { directory });
+  assert.deepEqual(parseProjectPlanListRequest({ directory, tools: ['omo', 'gsd'] }), { directory, tools: ['omo', 'gsd'] });
+  for (const tools of [[], ['openspec'], ['omo', 'omo'], 'omo', null]) assert.equal(parseProjectPlanListRequest({ directory, tools }), null);
   assert.deepEqual(parseProjectPlanRequest({ directory, id }), { directory, id });
   assert.deepEqual(parseProjectPlanDocumentRequest({ directory, id, document: 'd1' }), { directory, id, document: 'd1', cursor: null });
   for (const body of [null, [], {}, { directory: 'p' }, { directory: '/p', extra: 1 }]) assert.equal(parseProjectPlanListRequest(body), null);

@@ -1848,9 +1848,13 @@ format in `service/project-plans-formats.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/project-plans/list` | `directory` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/list` | `directory`, optional `tools` | `{tools, plans, hidden, gaps}` |
 | `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
 | `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
+
+The `tools` of a list request are at least one of the five, each once: only their
+folders are looked at. Without it all five are. The interface asks for those that its
+settings offer and the folder may use, so a hidden tool's files are never opened.
 
 An `id` is `{tool, path}`. The path is below the project folder and must have the
 form of that tool's plans, so a request can name no other file. A document is
@@ -1894,7 +1898,10 @@ reads the document once more from its start.
 - **Hostile text.** The files are parsed on the service's own thread, which no
   deadline can interrupt. The work on a file therefore grows with its length alone,
   whatever it holds, here and in the OpenSpec and Beads readers. A path a tool wrote
-  down that is longer than 4,096 characters names nothing and is not resolved.
+  down that is longer than 4,096 characters names nothing and is not resolved, and in
+  an OmO-Slim table a first cell of more than 256 is no id that another row can name.
+- **One plan never takes another with it.** A plan that cannot be made out, for
+  whatever reason, is a `file-unreadable` gap; the list still has all the others.
 - Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
   `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 

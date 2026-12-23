@@ -698,7 +698,7 @@ has three choices under **Settings → Planning tools** (the gear on the board, 
   `openspec`, `.beads` or `.specify`, and opens nothing in them.
 - **Always show**: the tool is listed in every project. Use it when OpenSpec works from a registered store and the
   project has no `openspec` folder of its own.
-- **Hide**: the tool is not listed, and nothing is looked for.
+- **Hide**: the tool is not listed, and none of its plans is read or looked for.
 
 When no tool is listed, there is no **Project plans** switch and no such row in **More**.
 
