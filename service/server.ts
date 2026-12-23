@@ -37,6 +37,8 @@ import { BEADS_FLAG_REVISION, BEADS_HEALTH_FLAG, BEADS_ROUTES, parseBeadsGraphRe
 import type { BeadsService } from './beads-read.ts';
 import { PLANNING_TOOLS_FLAG_REVISION, PLANNING_TOOLS_HEALTH_FLAG, PLANNING_TOOLS_ROUTE, parsePlanningToolsRequest } from '../shared/planning-tools.ts';
 import type { PlanningToolsCheck } from './planning-tools.ts';
+import { PROJECT_PLANS_FLAG_REVISION, PROJECT_PLANS_HEALTH_FLAG, PROJECT_PLAN_ROUTES, parseProjectPlanDocumentRequest, parseProjectPlanListRequest, parseProjectPlanRequest } from '../shared/project-plans.ts';
+import type { ProjectPlans } from './project-plans.ts';
 
 // Both step envelopes and compatibility routes retain the same setup refusals.
 // In particular the retained configuration lock is a conflict, not worker busy.
@@ -54,7 +56,7 @@ const READ_HTTP_STATUS:Record<RefusalCode,number>={invalid:400,unauthorized:401,
 export function managedStepHttpStatus(code:string):number {return SETUP_HTTP_STATUS.get(code)??503;}
 
 /** Only fixed routes. No store path, token or SQL from request bodies. */
-export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions, beads?: BeadsService, planningTools?: PlanningToolsCheck) {
+export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions, beads?: BeadsService, planningTools?: PlanningToolsCheck, projectPlans?: ProjectPlans) {
   if (!token) throw new ProgressError('binding');
   // Built once and held: the facade owns the in-flight reads of the service run. Without the dependencies the routes do not exist and health has no flag.
   const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
@@ -110,7 +112,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const openspecRoute=openspecFacade?OPENSPEC_PATHS.get(url.pathname):undefined;
       const beadsRoute=beads&&(url.pathname===BEADS_ROUTES.roots||url.pathname===BEADS_ROUTES.graph);
       const toolsRoute=planningTools&&url.pathname===PLANNING_TOOLS_ROUTE;
-      if(openspecRoute||beadsRoute||toolsRoute){
+      const plansRoute=projectPlans&&Object.values<string>(PROJECT_PLAN_ROUTES).includes(url.pathname);
+      if(openspecRoute||beadsRoute||toolsRoute||plansRoute){
         const refuse=(code:RefusalCode)=>answer(READ_HTTP_STATUS[code],{error:code});
         if(url.origin!=='http://127.0.0.1')return refuse('not-found');
         if(req.method!=='POST')return refuse('wrong-method');
@@ -122,6 +125,15 @@ export function createProgressServer(store: Store | undefined, token: string, un
           const parsed=parsePlanningToolsRequest(body);if(parsed===null)return refuse('invalid');
           let reply;try{reply=await planningTools(parsed);}catch{reply=null;}
           return reply===null?refuse('unavailable'):answer(200,reply);
+        }
+        if(plansRoute){
+          let result;
+          try{
+            if(url.pathname===PROJECT_PLAN_ROUTES.list){const parsed=parseProjectPlanListRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.list(parsed);}
+            else if(url.pathname===PROJECT_PLAN_ROUTES.plan){const parsed=parseProjectPlanRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.plan(parsed);}
+            else{const parsed=parseProjectPlanDocumentRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.document(parsed);}
+          }catch{return refuse('unavailable');}
+          return result.ok?answer(200,result.reply):refuse(result.code);
         }
         if(beadsRoute){
           // A client that left needs no copy and no command any more.
@@ -284,7 +296,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {

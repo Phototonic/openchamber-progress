@@ -1,0 +1,200 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { nodeDialect } from '../../service/openspec-root.ts';
+import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
+import { createProjectPlans } from '../../service/project-plans.ts';
+import { createProgressServer } from '../../service/server.ts';
+import { jsonBytes } from '../../shared/openspec.ts';
+import { FILE_PLAN_TOOLS } from '../../shared/planning-tools.ts';
+import {
+  PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES, isProjectPlanId, parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlansEnabled,
+  type ProjectPlanId, type ProjectPlanReading, type ProjectPlanTool,
+} from '../../shared/project-plans.ts';
+import { Store } from '../../shared/store.ts';
+import { snapshot, watchedDialect } from './beads-fixture.ts';
+
+// The plan files of five tools, read from synthetic folders. No tool is installed or started.
+
+const skipWindows = process.platform === 'win32' ? 'the case needs a POSIX file system' : false;
+const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), 'project-plans-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let counter = 0;
+/** A folder with these files; the order of the names is the order in which they changed. */
+function folder(files: Record<string, string>): string {
+  const dir = path.join(scratch, `project-${++counter}`);
+  mkdirSync(dir);
+  Object.entries(files).forEach(([name, text], n) => { const file = path.join(dir, name); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); utimesSync(file, 1_700_000_000 + n, 1_700_000_000 + n); });
+  return dir;
+}
+const plans = createProjectPlans();
+async function list(directory: string, reader = plans) {
+  const result = await reader.list({ directory });
+  assert.ok(result.ok);
+  const reply = parseProjectPlanListReply(JSON.parse(JSON.stringify(result.reply)));
+  assert.deepEqual(reply, result.reply, 'the reply is one the interface accepts');
+  return result.reply;
+}
+async function read(directory: string, id: ProjectPlanId, reader = plans): Promise<ProjectPlanReading | null> {
+  const result = await reader.plan({ directory, id });
+  assert.ok(result.ok);
+  assert.deepEqual(parseProjectPlanReply(JSON.parse(JSON.stringify(result.reply)), { directory, id }), result.reply, 'the reply is one the interface accepts');
+  return result.reply.plan;
+}
+async function document(directory: string, id: ProjectPlanId, wanted: string, cursor: string | null = null) {
+  const result = await plans.document({ directory, id, document: wanted, cursor });
+  assert.ok(result.ok);
+  assert.deepEqual(parseProjectPlanDocumentReply(JSON.parse(JSON.stringify(result.reply)), { directory, id, document: wanted, cursor }), result.reply);
+  return result.reply;
+}
+
+const SUPERPOWERS = '# Search Implementation Plan\n> Use superpowers:executing-plans\n\n**Goal:** Find notes.\n**Spec:** docs/superpowers/specs/search.md\n### Task 1: Index\n- [x] **Step 1**\n### Task 2: Query\n- [ ] **Step 1**\n';
+const EVERYTHING = {
+  '.specify/feature.json': '{"feature_directory":"specs/002-share"}',
+  'specs/001-albums/spec.md': '# Spec', 'specs/001-albums/tasks.md': '# Tasks: Albums\n- [x] T001 a\n- [ ] T002 b (depends on T001)\n', 'specs/001-albums/contracts/api.md': '# API',
+  'specs/002-share/plan.md': '# Plan', 'specs/notes/readme.md': 'not a feature',
+  'docs/superpowers/specs/search.md': '# Design', 'docs/superpowers/plans/2026-01-01-search.md': SUPERPOWERS,
+  'docs/plans/old.md': SUPERPOWERS, 'docs/plans/mine.md': '# Mine\n- [ ] private\n',
+  '.omo/plans/billing.md': '# billing\n## TODOs\n- [x] 1. Model\n- [ ] 2. Mail\n  Blocked by: 1\n', '.omo/notepads/billing/learnings.md': '# Learnings', '.omo/plans/idle.md': '# idle\n- [ ] one\n',
+  '.slim/plans/sync.md': '# Sync\n| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | Store | none |\n| U2 | Queue | U1 |\n',
+  '.slim/deepwork/ses_deep.md': 'status: active\nslug: tidy\n', '.slim/deepwork/tidy/progress.md': '# Tidy up\nGoal: fewer files\n',
+  '.planning/ROADMAP.md': '### Phase 1: Base\n**Goal**: It runs\n### Phase 2: More\n**Depends on**: Phase 1\n', '.planning/STATE.md': 'Phase: 2 of 2\n',
+  '.planning/phases/01-base/01-01-PLAN.md': '---\nwave: 1\ndepends_on: []\n---\n<objective>\nScaffold\n</objective>', '.planning/phases/01-base/01-01-SUMMARY.md': '---\nstatus: complete\n---\n',
+  '.planning/phases/01-base/01-RESEARCH-SUMMARY.md': 'not a plan', '.planning/phases/01-base/01-VERIFICATION.md': '---\nstatus: gaps_found\n---\n', '.planning/phases/02-more/02-CONTEXT.md': '# Context',
+};
+function everything(): string {
+  const dir = folder(EVERYTHING);
+  writeFileSync(path.join(dir, '.omo/boulder.json'), JSON.stringify({ active_work_id: 'a', works: {
+    a: { active_plan: path.join(dir, '.omo/plans/billing.md'), status: 'paused', session_ids: ['opencode:ses_one'] },
+    b: { active_plan: path.join(dir, '.omo/plans/idle.md'), status: 'active', session_ids: ['ses_two'], worktree_path: path.join(scratch, 'elsewhere') } } }));
+  return dir;
+}
+
+test('every tool’s plans are listed in one shape, with what its own files say of them', { skip: skipWindows }, async () => {
+  const dir = everything(), before = snapshot(dir), reply = await list(dir);
+  assert.deepEqual(reply.tools.toSorted(), [...FILE_PLAN_TOOLS].toSorted());
+  assert.deepEqual(reply.plans.map(plan => [plan.id.tool, plan.id.path, plan.title, `${plan.counts.done}/${plan.counts.total}`, plan.current, plan.work, plan.verification, plan.sessions.join()]).toSorted(), [
+    ['gsd', '.planning/phases/01-base', 'Phase 1: Base', '1/1', false, null, 'gaps', ''],
+    ['gsd', '.planning/phases/02-more', 'Phase 2: More', '0/0', true, null, 'none', ''],
+    ['omo', '.omo/plans/billing.md', 'billing', '1/2', true, 'paused', null, 'ses_one'],
+    ['omo', '.omo/plans/idle.md', 'idle', '0/1', false, null, null, ''],
+    ['slim', '.slim/deepwork/tidy', 'Tidy up', '0/0', true, 'active', null, 'ses_deep'],
+    ['slim', '.slim/plans/sync.md', 'Sync', '0/2', false, null, null, ''],
+    ['speckit', 'specs/001-albums', 'Albums', '1/2', false, null, null, ''],
+    ['speckit', 'specs/002-share', '002-share', '0/0', true, null, null, ''],
+    ['superpowers', 'docs/plans/old.md', 'Search', '1/2', false, null, null, ''],
+    ['superpowers', 'docs/superpowers/plans/2026-01-01-search.md', 'Search', '1/2', false, null, null, ''],
+  ]);
+  assert.deepEqual([reply.hidden, reply.gaps, reply.plans.every(plan => plan.complete)], [0, [], true]);
+  assert.ok(reply.plans.every(plan => plan.changedAt === null || Math.abs(plan.changedAt / 1000 - 1_700_000_000) < 100 || plan.id.path.endsWith('002-share') || plan.id.path.endsWith('02-more')));
+  assert.deepEqual(snapshot(dir), before, 'nothing is written');
+  // No path of this machine leaves the service.
+  assert.equal(JSON.stringify(reply).includes(scratch), false);
+});
+
+test('one plan has its items, documents and links; a document is found by its place in the listing alone', { skip: skipWindows }, async () => {
+  const dir = everything();
+  const paths = async (tool: ProjectPlanTool, at: string) => (await read(dir, { tool, path: at }))?.documents.map(doc => doc.path);
+  const albums = (await read(dir, { tool: 'speckit', path: 'specs/001-albums' }))!;
+  assert.deepEqual([albums.items[1]!.waits, albums.complete], [[albums.items[0]!.key], true]);
+  assert.deepEqual(albums.documents.map(doc => doc.path), ['specs/001-albums/spec.md', 'specs/001-albums/tasks.md', 'specs/001-albums/contracts/api.md']);
+  assert.deepEqual(await paths('superpowers', 'docs/superpowers/plans/2026-01-01-search.md'), ['docs/superpowers/plans/2026-01-01-search.md', 'docs/superpowers/specs/search.md']);
+  assert.deepEqual(await paths('omo', '.omo/plans/billing.md'), ['.omo/plans/billing.md', '.omo/notepads/billing/learnings.md']);
+  const phase = (await read(dir, { tool: 'gsd', path: '.planning/phases/02-more' }))!;
+  assert.deepEqual([phase.dependsOn, phase.items, phase.documents.length], ['Phase 1', [], 1]);
+  const id: ProjectPlanId = { tool: 'speckit', path: 'specs/001-albums' };
+  assert.deepEqual(await document(dir, id, albums.documents[2]!.id), { page: { document: albums.documents[2]!.id, path: 'specs/001-albums/contracts/api.md', text: '# API', next: null }, reason: null });
+  assert.deepEqual(await document(dir, id, 'd0'), { page: null, reason: null });
+  assert.equal(await read(dir, { tool: 'speckit', path: 'specs/009-gone' }), null);
+});
+
+test('a long document comes in pages that never split a character', { skip: skipWindows }, async () => {
+  const text = `# x\n- [ ] a\n${'😀'.repeat(40_000)}`, dir = folder({ '.omo/plans/long.md': text }), id: ProjectPlanId = { tool: 'omo', path: '.omo/plans/long.md' };
+  const wanted = (await read(dir, id))!.documents[0]!.id;
+  let whole = '', cursor: string | null = null, pages = 0;
+  do { const { page } = await document(dir, id, wanted, cursor); assert.equal(Buffer.from(page!.text).toString(), page!.text); whole += page!.text; cursor = page!.next; pages++; } while (cursor !== null);
+  assert.deepEqual([whole === text, pages > 1], [true, true]);
+});
+
+test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
+  const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
+  for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);
+  for (const [tool, at] of [['speckit', 'specs/../.env'], ['speckit', 'specs'], ['speckit', '/specs/a'], ['speckit', 'specs/.git'], ['omo', '.omo/plans/a.json'], ['omo', '.omo/plans/.md'], ['omo', '.omo/plans/x/a.md'], ['omo', 'specs/a'], ['slim', '.slim/plans/a'], ['openspec', 'specs/a'],
+    ['omo', '.omo\\plans\\a.md'], ['gsd', '.planning/phases/a:b']] as const) assert.equal(isProjectPlanId({ tool, path: at }), false, at);
+  // A folder that is not Spec Kit's, and a plan in the shared folder that is not Superpowers', are not read by asking either.
+  const dir = folder({ 'specs/001-a/tasks.md': '- [ ] T001 a', 'docs/plans/mine.md': '# Mine\n- [ ] private\n' });
+  assert.deepEqual([await list(dir), await read(dir, { tool: 'speckit', path: 'specs/001-a' }), await read(dir, { tool: 'superpowers', path: 'docs/plans/mine.md' })], [{ tools: [], plans: [], hidden: 0, gaps: [] }, null, null]);
+});
+
+test('no link is followed, and what could not be read is said', { skip: skipWindows }, async () => {
+  const outside = folder({ 'secret.md': '# Secret\n- [ ] key', 'plans/secret.md': '# Secret\n- [ ] key', 'phase/01-01-PLAN.md': 'secret' });
+  const dir = folder({ '.omo/plans/real.md': '- [ ] a', '.omo/plans/big.md': `- [ ] a${'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)}`, '.omo/plans/binary.md': 'a\0b', '.planning/phases/01-a/x.md': '' });
+  symlinkSync(path.join(outside, 'secret.md'), path.join(dir, '.omo/plans/linked.md'));
+  linkSync(path.join(outside, 'secret.md'), path.join(dir, '.omo/plans/hard.md'));
+  symlinkSync(path.join(outside, 'phase'), path.join(dir, '.planning/phases/02-b'));
+  mkdirSync(path.join(dir, '.slim')); symlinkSync(path.join(outside, 'plans'), path.join(dir, '.slim/plans'));
+  writeFileSync(path.join(dir, '.omo/boulder.json'), JSON.stringify({ active_plan: path.join(outside, 'secret.md'), session_ids: [] }));
+  const dialect = watchedDialect(), reader = createProjectPlans({ dialect }), reply = await list(dir, reader);
+  assert.deepEqual(reply.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted(), ['file-linked .omo/plans/linked.md', 'file-linked .planning/phases/02-b', 'file-linked .slim/plans', 'file-not-text .omo/plans/binary.md', 'file-oversized .omo/plans/big.md', 'file-unreadable .omo/plans/hard.md']);
+  assert.deepEqual(reply.plans.filter(plan => plan.complete).map(plan => plan.id.path).toSorted(), ['.omo/plans/real.md', '.planning/phases/01-a']);
+  assert.equal(JSON.stringify(reply).includes('Secret'), false);
+  assert.ok(dialect.opened.every(name => name.startsWith(dir) || !name.startsWith(scratch)), 'nothing outside the folder is opened');
+  const linked = await read(dir, { tool: 'omo', path: '.omo/plans/linked.md' }, reader);
+  assert.deepEqual([linked!.items, linked!.complete, linked!.gaps[0]!.reason], [[], false, 'file-linked']);
+});
+
+test('many plans and large plans stay within their limits and say what is missing', { skip: skipWindows }, async () => {
+  const text = Array.from({ length: 1000 }, (_, n) => `- [ ] ${n + 1}. ${'字'.repeat(60)}\n  References: ${'字'.repeat(20)}\n  - [ ] step`).join('\n').slice(0, 85_000);
+  const dir = folder(Object.fromEntries(Array.from({ length: 45 }, (_, n) => [`.omo/plans/p${n}.md`, n === 44 ? text : '- [x] a'])));
+  const reply = await list(dir);
+  assert.deepEqual([reply.plans.length, reply.hidden, reply.plans[0]!.id.path], [40, 5, '.omo/plans/p44.md'], 'the ones changed last stay');
+  const plan = await read(dir, { tool: 'omo', path: '.omo/plans/p44.md' });
+  assert.ok(jsonBytes(plan) <= PROJECT_PLAN_LIMITS.replyBytes);
+});
+
+test('a file system that hangs is not waited for, and does not let requests pile up', async () => {
+  const real = nodeDialect(); let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const reader = createProjectPlans({ dialect: { ...real, realpath: async file => { await held; return real.realpath(file); } }, requestDeadlineMs: 40 });
+  const answers = await Promise.all(Array.from({ length: 5 }, () => reader.list({ directory: scratch })));
+  assert.deepEqual(answers.map(answer => answer.ok ? 'ok' : answer.code), ['unavailable', 'unavailable', 'unavailable', 'unavailable', 'busy']);
+  release(); await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal((await reader.list({ directory: scratch })).ok, true);
+  assert.deepEqual(await reader.list({ directory: path.join(scratch, 'missing') }), { ok: false, code: 'not-found' });
+});
+
+test('requests are strict', () => {
+  const id = { tool: 'omo', path: '.omo/plans/a.md' }, directory = '/p';
+  assert.deepEqual(parseProjectPlanListRequest({ directory }), { directory });
+  assert.deepEqual(parseProjectPlanRequest({ directory, id }), { directory, id });
+  assert.deepEqual(parseProjectPlanDocumentRequest({ directory, id, document: 'd1' }), { directory, id, document: 'd1', cursor: null });
+  for (const body of [null, [], {}, { directory: 'p' }, { directory: '/p', extra: 1 }]) assert.equal(parseProjectPlanListRequest(body), null);
+  for (const wrong of [{ tool: 'omo' }, { ...id, more: 1 }, { ...id, path: '../a.md' }]) assert.equal(parseProjectPlanRequest({ directory, id: wrong }), null);
+  for (const wrong of [{ document: '../x' }, { document: 'd1', cursor: '5' }, { document: 'd1', cursor: 'p-1' }]) assert.equal(parseProjectPlanDocumentRequest({ directory, id, ...wrong }), null);
+});
+
+test('the routes are bounded POSTs with fixed refusals, and Automatic sees each tool by its folder', { skip: skipWindows }, async t => {
+  const store = new Store(path.join(scratch, 'store.sqlite'), { create: true });
+  const serve = async (...with_: [ReturnType<typeof createProjectPlans>?]) => { const server = createProgressServer(store, 'fixture-only', undefined, undefined, undefined, undefined, undefined, undefined, undefined, createPlanningToolsCheck(), ...with_); server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(async () => { server.closeAllConnections(); server.close(); await once(server, 'close'); }); return `http://127.0.0.1:${(server.address() as { port: number }).port}`; };
+  t.after(() => store.close());
+  const at = await serve(plans), headers = { authorization: 'Bearer fixture-only' }, dir = everything();
+  const post = async (base: string, route: string, body: unknown, init: RequestInit = {}) => { const answer = await fetch(`${base}${route}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body), ...init }); return [answer.status, await answer.json()] as [number, any]; };
+  assert.equal(projectPlansEnabled(await (await fetch(`${at}/health`, { headers })).json()), true);
+  const [status, listed] = await post(at, PROJECT_PLAN_ROUTES.list, { directory: dir });
+  assert.deepEqual([status, parseProjectPlanListReply(listed)?.plans.length], [200, 10]);
+  const id = { tool: 'omo', path: '.omo/plans/billing.md' }, [, one] = await post(at, PROJECT_PLAN_ROUTES.plan, { directory: dir, id });
+  assert.equal((await post(at, PROJECT_PLAN_ROUTES.document, { directory: dir, id, document: one.plan.documents[0].id }))[1].page.path, id.path);
+  assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.plan, { directory: dir, id: { tool: 'omo', path: '../a.md' } }), [400, { error: 'invalid' }]);
+  assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, '{'), [400, { error: 'invalid' }]);
+  assert.deepEqual(await post(at, `${PROJECT_PLAN_ROUTES.list}?directory=x`, { directory: dir }), [400, { error: 'invalid' }]);
+  assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, undefined, { method: 'GET', body: undefined }), [405, { error: 'wrong-method' }]);
+  assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, { directory: path.join(scratch, 'missing') }), [404, { error: 'not-found' }]);
+  assert.deepEqual(await post(at, '/v1/planning-tools', { directories: [dir, scratch], tools: FILE_PLAN_TOOLS }), [200, { used: Object.fromEntries(FILE_PLAN_TOOLS.map(tool => [tool, [0]])) }]);
+  // Without the reading there is no route and no flag.
+  const without = await serve();
+  assert.equal(projectPlansEnabled(await (await fetch(`${without}/health`, { headers })).json()), false);
+  assert.notEqual((await post(without, PROJECT_PLAN_ROUTES.list, { directory: dir }))[0], 200);
+});

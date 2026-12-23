@@ -23,6 +23,7 @@ import { createBeadsCommands } from './beads-cli.ts';
 import { createBeadsService } from './beads-read.ts';
 import { createBeadsLog } from './beads-diagnostics.ts';
 import { createPlanningToolsCheck } from './planning-tools.ts';
+import { createProjectPlans } from './project-plans.ts';
 
 /** Stopping running commands may take the grace period of a signalled group; the whole shutdown stays inside the longer bound. */
 const COMMAND_SHUTDOWN_BOUND_MS=2500,SHUTDOWN_BOUND_MS=4000;
@@ -64,7 +65,7 @@ try {
     // taken for each request, never held: a request that reopened it must not leave the lookup with a closed one.
     reader:confinedReader,files:fileRoute,command,
     evidence:createEvidenceLookup({store:async()=>(await admittedSetup.currentForRequest()).store??null}),
-  },undefined,beads,createPlanningToolsCheck());
+  },undefined,beads,createPlanningToolsCheck(),createProjectPlans());
   if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV]) marks = new SessionPlanMarkPublisher(
     new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
   server.on('error',()=>{marks?.stop();setup?.close();process.exitCode=1;});

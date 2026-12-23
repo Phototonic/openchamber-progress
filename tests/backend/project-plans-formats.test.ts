@@ -1,0 +1,228 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  frontmatter, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
+} from '../../service/project-plans-formats.ts';
+
+// What each tool's plan text is read as. Every plan is synthetic and written in the tool's documented form.
+
+/** Prerequisites by label, as a reader would see them. */
+const waits = (plan: PlanContent) => Object.fromEntries(plan.items.filter(item => item.waits.length || item.unresolved.length || item.waitText !== null).map(item => [item.label, [...item.waits.map(key => plan.items.find(at => at.key === key)!.label), ...item.unresolved.map(id => `?${id}`), ...(item.waitText === null ? [] : [`"${item.waitText}"`])]]));
+const brief = (plan: PlanContent) => plan.items.map(item => `${item.label ?? '-'} ${item.state} ${item.title}`);
+
+test('Spec Kit: phases, stories and marks are facts beside a task, and only "depends on" makes a prerequisite', () => {
+  const plan = readSpecKitTasks(`---
+description: "Task list"
+---
+# Tasks: Photo albums
+
+<!--
+- [ ] T900 A sample inside a comment
+-->
+## Phase 1: Setup
+
+- [x] T001 Create the project structure
+- [X] T002 [P] Configure linting
+
+## Phase 3: User Story 1 - Albums (Priority: P1)
+### Tests for User Story 1
+- [ ] T010 [P] [US1] Contract test in tests/album.test.ts
+- [ ] T011 [US1] Album model in src/album.ts (depends on T001, T010)
+  - [x] Fields
+  - [ ] Relations
+- [ ] T012 [US1] Album service, depends on T010-T011. Keep it small
+- [ ] T013 [US1] Endpoint
+  (depends on T012 being reviewed)
+  - a note, not part of it
+- [ ] T014 Release (depends on T099)
+
+\`\`\`
+- [ ] T500 an example in code
+\`\`\`
+`);
+  assert.equal(plan.title, 'Photo albums');
+  assert.deepEqual(brief(plan), ['T001 done Create the project structure', 'T002 done Configure linting', 'T010 open Contract test in tests/album.test.ts', 'T011 open Album model in src/album.ts',
+    'T012 open Album service. Keep it small', 'T013 open Endpoint (depends on T012 being reviewed)', 'T014 open Release']);
+  assert.deepEqual(plan.groups, ['Phase 1: Setup', 'Phase 3: User Story 1 - Albums (Priority: P1)']);
+  assert.deepEqual(waits(plan), { T011: ['T001', 'T010'], T012: ['T010', 'T011'], T013: ['T012', '"T012 being reviewed"'], T014: ['?T099'] });
+  const model = plan.items[3]!;
+  assert.deepEqual([model.story, model.parallel, model.stepsDone, model.stepsTotal, plan.items[1]!.parallel], ['US1', false, 1, 2, true]);
+  assert.deepEqual(plan.counts, { total: 7, done: 2, stopped: 0, unknown: 0 });
+  assert.equal(readSpecKitCurrent('{"feature_directory":"specs/001-albums"}'), 'specs/001-albums');
+  assert.equal(readSpecKitCurrent('not json'), null);
+});
+
+test('Superpowers: a task is as far as its steps, and one without steps is not known', () => {
+  const text = `# Search Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan.
+
+**Goal:** Find notes by their words.
+
+## Chunk 1: Index
+
+### Task 1: Build the index
+**Files:**
+- Create: \`src/index.ts\`
+- Test: \`tests/index.test.ts\`
+
+- [x] **Step 1: Write the failing test**
+\`\`\`ts
+// - [ ] not a step
+### Task 9: not a task
+\`\`\`
+- [x] **Step 2: Make it pass**
+
+### Task 2: Query it
+- [x] **Step 1: Test**
+- [ ] **Step 2: Code**
+
+### Task F3: Tidy up
+Just prose.
+`;
+  const plan = readSuperpowersPlan(text);
+  assert.deepEqual([plan.title, plan.goal, plan.groups], ['Search', 'Find notes by their words.', ['Chunk 1: Index']]);
+  assert.deepEqual(brief(plan), ['1 done Build the index', '2 open Query it', 'F3 unknown Tidy up']);
+  assert.deepEqual(plan.items[0]!.details, [{ name: 'Files', text: 'Create: `src/index.ts`; Test: `tests/index.test.ts`' }]);
+  assert.deepEqual(plan.items[1]!.steps, [{ text: 'Step 1: Test', done: true, person: false }, { text: 'Step 2: Code', done: false, person: false }]);
+  assert.deepEqual(waits(plan), {});
+  assert.equal(namesSuperpowers(text), true);
+  assert.equal(namesSuperpowers('# A plan of my own\n- [ ] one'), false);
+});
+
+const OMO = `# billing - Work Plan
+## TL;DR (For humans)
+**What you'll get:** Invoices by email.
+
+## Execution strategy
+### Dependency matrix
+| Todo | Writes (files) | Depends on (reason) | Blocks |
+| --- | --- | --- | --- |
+| 1 | a.ts | - | 2, 3 |
+| 3 | c.ts | 1 (reads its 2 types) | F1 |
+
+## Todos
+- [x] 1. Invoice model
+  What to do / Must NOT do: Add the model
+  and its migration.
+  Parallelization: Wave 1 | Blocked by: none | Blocks: 2
+  Acceptance criteria (agent-executable): npm test
+- [ ] 2. Mail it
+  Parallelization: Wave 2 | Blocked by: 1 | Blocks: F1
+  - [x] template
+- [~] 3. Export
+- [ ] Notes without a number
+
+## Final verification wave
+- [ ] F1. Plan compliance audit
+
+## Success criteria
+- [ ] Not a task
+`;
+test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker comes from the task or the table', () => {
+  const plan = readOmoPlan(OMO);
+  assert.deepEqual([plan.title, plan.goal], ['billing', 'Invoices by email.']);
+  assert.deepEqual(brief(plan), ['1 done Invoice model', '2 open Mail it', '3 stopped Export', 'F1 open Plan compliance audit']);
+  assert.deepEqual(plan.items.map(item => [item.kind, item.wave]), [['task', 1], ['task', 2], ['task', null], ['verification', null]]);
+  assert.deepEqual(waits(plan), { 2: ['1'], 3: ['1'] });
+  assert.deepEqual(plan.items[0]!.details, [{ name: 'What to do / Must NOT do', text: 'Add the model and its migration.' }, { name: 'Acceptance criteria', text: 'npm test' }]);
+  assert.deepEqual(plan.items[1]!.steps.map(step => step.done), [true]);
+  assert.deepEqual(plan.counts, { total: 4, done: 1, stopped: 1, unknown: 0 });
+  // Published plans also write it as nested lists, and T1 for task 1.
+  const nested = readOmoPlan('## TODOs\n- [ ] 1. a\n  **What to do**:\n  - Add: x\n  **Parallelization**:\n  - **Can Run In Parallel**: YES\n  - **Parallel Group**: Wave 3\n  - **Blocks**: 2\n  - **Blocked By**: None (can start immediately)\n- [ ] 2. b\n  - **Blocked By**: Task T1\n');
+  assert.deepEqual([waits(nested), nested.items[0]!.parallel, nested.items[0]!.wave, nested.items[0]!.details], [{ 2: ['1'] }, true, 3, [{ name: 'What to do', text: '- Add: x' }]]);
+  // Without the sections, or with nothing counted in them, every box at the margin is a task.
+  assert.deepEqual(brief(readOmoPlan('# x\n- [ ] one\n  - [ ] inner\n* [x] two\n')), ['- open one', '- done two']);
+  assert.deepEqual(brief(readOmoPlan('## TODOs\n- [ ] no number\n')), ['- open no number']);
+});
+
+test('Oh My OpenAgent: recorded works, in the newest and the older form', () => {
+  const works = readOmoWorks(JSON.stringify({ schema_version: 2, active_work_id: 'b', active_plan: '/p/.omo/plans/b.md', session_ids: [], plan_name: 'b', works: {
+    a: { active_plan: '/p/.omo/plans/a.md', status: 'completed', session_ids: ['opencode:ses_abc', 'ses_def', 'codex:1', '../x'], worktree_path: '/other' },
+    b: { active_plan: '/p/.omo/plans/b.md', status: 'odd', session_ids: ['ses_abc'] }, c: { plan_name: 'no path' }, d: 7 } }));
+  assert.deepEqual(works, [
+    { plan: '/p/.omo/plans/a.md', state: 'completed', sessions: ['ses_abc', 'ses_def'], worktree: '/other', current: false },
+    { plan: '/p/.omo/plans/b.md', state: 'other', sessions: ['ses_abc'], worktree: null, current: true },
+  ]);
+  assert.deepEqual(readOmoWorks('{"active_plan":".omo/plans/a.md","session_ids":["ses_a"]}'), [{ plan: '.omo/plans/a.md', state: 'active', sessions: ['ses_a'], worktree: null, current: true }]);
+  assert.deepEqual([readOmoWorks('[1]'), readOmoWorks('{'), readOmoWorks('{}')], [[], [], []]);
+});
+
+test('OmO-Slim: units come from the table that has prerequisites, by their exact ids', () => {
+  const plan = readSlimPlan(`# Sync engine
+**Goal:** Offline first. See openspec/changes/offline-sync/proposal.md.
+
+| Risk | Answer |
+|---|---|
+| a | b |
+
+## Units
+| Unit | Outcome | Prerequisites | Write scope | Status |
+| --- | --- | --- | --- | --- |
+| **U1** | Store | none | \`src/a\\|b.ts\` | done |
+| U2 | Queue | U1 | src/q.ts | in progress |
+| U10 | Merge | U1, U2; schema frozen | src/m.ts | blocked |
+| U11 | Ship | U10 + U99 | | |
+`);
+  assert.deepEqual([plan.title, plan.goal, plan.openspec], ['Sync engine', 'Offline first. See openspec/changes/offline-sync/proposal.md.', 'offline-sync']);
+  assert.deepEqual(brief(plan), ['U1 done Store', 'U2 open Queue', 'U10 stopped Merge', 'U11 unknown Ship']);
+  assert.deepEqual(waits(plan), { U2: ['U1'], U10: ['U1', 'U2', '"U1, U2; schema frozen"'], U11: ['U10', '?U99'] });
+  assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
+  assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
+  assert.deepEqual(readSlimRouter('status: active\nslug: sync-engine\n'), { slug: 'sync-engine', state: 'active' });
+  assert.equal(readSlimRouter('status: active\n'), null);
+});
+
+test('GSD: a plan is done once its summary is there, and its result is a separate matter', () => {
+  const roadmap = readGsdRoadmap(`# Roadmap
+## Phase Details
+### Phase 1: Foundation
+**Goal**: A running app
+**Depends on**: Nothing (first phase)
+- [x] 01-01: Scaffold the app
+### Phase 2.1: Hotfix (INSERTED)
+**Goal**: [What this phase delivers]
+**Depends on**: Phase 1
+- [ ] 02.1-01: Patch
+`);
+  const plan = (extra: string) => `---\nphase: 01-foundation\nplan: 02\nwave: 2   # computed\n${extra}files_modified:\n  - src/a.ts\n  - "src/b.ts"\nmust_haves:\n  truths: []\n---\n<objective>\nAdd accounts.\n\nPurpose: x\n</objective>\n<tasks><task type="auto">\n<name>Task 1: Table</name></task>\n<task type="checkpoint:human-verify" gate="blocking"><what-built>Sign-in</what-built></task></tasks>`;
+  const phase = readGsdPhase([
+    { id: '01-01', text: plan(''), summary: { text: '---\nstatus: complete\n---\n' } }, { id: '01-02', text: plan('depends_on: ["01-01"]\n'), summary: { text: '---\nstatus: halted\n---' } },
+    { id: '01-03', text: plan('depends_on:\n  - 01-02-PLAN.md\n  - 00-01\n'), summary: null }, { id: '01-04', text: null, summary: { text: null } },
+  ], gsdRoadmapPhase(roadmap, '01-foundation'));
+  assert.deepEqual([phase.title, phase.goal, phase.dependsOn], ['Phase 1: Foundation', 'A running app', null]);
+  assert.deepEqual(brief(phase), ['01-01 done Scaffold the app', '01-02 stopped Add accounts.', '01-03 open Add accounts.', '01-04 unknown 01-04']);
+  assert.deepEqual(waits(phase), { '01-02': ['01-01'], '01-03': ['01-02', '?00-01'] });
+  assert.deepEqual([phase.items[0]!.wave, phase.items[0]!.steps, phase.items[0]!.details], [2, [{ text: 'Table', done: null, person: false }, { text: 'Sign-in', done: null, person: true }], [{ name: 'Files', text: 'src/a.ts; src/b.ts' }]]);
+  const inserted = gsdRoadmapPhase(roadmap, '02.1-hotfix')!;
+  assert.deepEqual([inserted.goal, inserted.dependsOn], [null, 'Phase 1']);
+  assert.deepEqual(['passed', 'gaps_found', 'human_needed', 'odd'].map(status => readGsdVerification(`---\nstatus: ${status}\n---\n`)), ['passed', 'gaps', 'person', 'other']);
+  assert.equal(isGsdCurrent(readGsdCurrent('# State\n\nPhase: 2.1 of 4 (Hotfix)\n'), '02.1-hotfix'), true);
+  assert.equal(isGsdCurrent(readGsdCurrent('---\ncurrent_phase: 01\n---\n'), '01-foundation'), true);
+  assert.equal(frontmatter('---\nstatus: passed\nno end').size, 0);
+});
+
+test('an id given twice is no prerequisite, a task never waits for itself, and every item has a key of its own', () => {
+  const plan = readSpecKitTasks('- [ ] T001 a\n- [ ] T001 a\n- [ ] T002 b (depends on T001, T002)\n- [x] T003 c (depends on none)\n');
+  assert.deepEqual(waits(plan), { T002: ['?T001', '?T002'] });
+  assert.equal(new Set(plan.items.map(item => item.key)).size, 4);
+  // The same id with other work is another item, and ticking a box does not make one.
+  const key = (text: string) => readSpecKitTasks(text).items[0]!.key;
+  assert.equal(key('- [ ] T001 a'), key('- [x] T001 a'));
+  assert.notEqual(key('- [ ] T001 a'), key('- [ ] T001 b'));
+});
+
+test('long and hostile text stays bounded and quick', () => {
+  const many = readSpecKitTasks(Array.from({ length: 1200 }, (_, n) => `- [x] T${n + 1} x`).join('\n'));
+  assert.deepEqual([many.items.length, many.counts.total, many.counts.done, many.complete], [1000, 1200, 1200, false]);
+  assert.equal(readSpecKitTasks('- [ ] T001 a\u202e\u0007 **b**\u2028c').items[0]!.title, 'a b c');
+  const started = performance.now();
+  for (const text of ['- [ ] T1 ' + 'depends on '.repeat(20_000), '<!--'.repeat(60_000), '| '.repeat(120_000) + '\n' + '|-'.repeat(120_000), '**'.repeat(120_000) + ':', '# ' + '#'.repeat(200_000) + ' x', ' '.repeat(250_000) + 'x',
+    '- [ ] 1. a\n  ' + 'A '.repeat(100_000), '- [ ] 1. a\n  Blocked by: ' + '1-'.repeat(100_000), '- [ ] T1 a (depends on ' + 'T1 to '.repeat(40_000) + ')', '<task '.repeat(40_000), '[P] '.repeat(60_000), '---\n' + 'a: "'.repeat(60_000), '### Phase 1' + ' '.repeat(200_000) + 'x',
+    '\n'.repeat(250_000) + 'x', '| ID | Needs |\n|--|--|\n' + Array.from({ length: 4000 }, (_, n) => `| U${n} | U${n + 1} |`).join('\n')]) {
+    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimRouter, readGsdRoadmap, readGsdVerification]) read(text);
+    readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
+  }
+  assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
+});

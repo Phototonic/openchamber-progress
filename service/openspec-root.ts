@@ -310,7 +310,7 @@ const clampLimit = (value: unknown, fallback: number): number | null => {
 // Folder listing and walking
 // ---------------------------------------------------------------------------------------------
 
-type Listed = { ok: true; entries: FolderEntry[]; complete: boolean; unsafeNames: number } | { ok: false; failure: Failure };
+export type Listed = { ok: true; entries: FolderEntry[]; complete: boolean; unsafeNames: number } | { ok: false; failure: Failure };
 
 /**
  * A name the service never passes on: longer than a folder entry name may be, or with a control, line-separator
@@ -324,7 +324,7 @@ const unsafeName = (name: string): boolean =>
  * that folder, otherwise what was listed is discarded (a folder swapped for a link in between would show names
  * from elsewhere). A link or another kind of entry is reported, never followed.
  */
-async function listFolder(d: FsDialect, folder: string, before: DialectStat, cap: number): Promise<Listed> {
+export async function listFolder(d: FsDialect, folder: string, before: DialectStat, cap: number): Promise<Listed> {
   const P = pathOf(d.flavor);
   const raw: DialectEntry[] = [];
   let complete = true;

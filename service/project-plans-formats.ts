@@ -1,0 +1,522 @@
+// How the plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD Core become the one shape of
+// shared/project-plans.ts. Pure text in, plain values out: no file system, no clock, no tool is run. The rules in words are in
+// docs/contracts.md, "Project plan reading".
+//
+// One rule holds for all of them: a prerequisite counts only where the file names it by its id. An order, a phase, a wave or a
+// mark such as [P] never becomes one, and wording that is more than ids is passed on as wording.
+//
+// Provenance: which checkboxes of an Oh My OpenAgent plan count follows that project's own checklist rules; it was written
+// independently and no upstream text is copied.
+import { createHash } from 'node:crypto';
+import { ARCHIVE_DATE_PREFIX, capText, isOpenSpecName } from '../shared/openspec.ts';
+import {
+  PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T,
+  type ProjectItemEvidence, type ProjectItemKind, type ProjectItemState, type ProjectPlanCounts, type ProjectPlanDetail, type ProjectPlanItem, type ProjectPlanStep, type ProjectVerification, type ProjectWorkState,
+} from '../shared/project-plans.ts';
+
+/** What one plan's text says. The facade adds where it was found and what the tool records beside it. */
+export interface PlanContent {
+  title: string | null; goal: string | null; dependsOn: string | null; openspec: string | null;
+  groups: string[]; items: ProjectPlanItem[]; counts: ProjectPlanCounts;
+  /** False when a limit left something out. */
+  complete: boolean;
+}
+
+interface RawItem {
+  label: string | null; title: string; kind: ProjectItemKind; group: string | null; state: ProjectItemState; evidence: ProjectItemEvidence;
+  steps: ProjectPlanStep[]; parallel: boolean; story: string | null; wave: number | null;
+  /** Ids named as prerequisites, as written. */
+  refs: string[]; waitText: string | null; details: ProjectPlanDetail[];
+}
+const raw = (label: string | null, title: string, state: ProjectItemState, evidence: ProjectItemEvidence): RawItem =>
+  ({ label, title, kind: 'task', group: null, state, evidence, steps: [], parallel: false, story: null, wave: null, refs: [], waitText: null, details: [] });
+
+// ---------------------------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------------------------
+
+/** One clean line: control, direction and line-separator characters become spaces and bold marks go. */
+const tidy = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('**', '').replace(/\s+/g, ' ').trim();
+const clean = (text: string, cap: number): string => capText(tidy(text), cap).text;
+/** Null for nothing, or for a placeholder of the tool's own template. */
+const said = (text: string | undefined, cap: number): string | null => { const line = clean(text ?? '', cap); return line === '' || /^(?:\[[^\]]*\]|<[^>]*>)$/.test(line) ? null : line; };
+
+/** A heading without its closing marks. */
+function headingText(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  return end === 0 ? '' : end < text.length && /[ \t]/.test(text[end - 1]!) ? text.slice(0, end).trimEnd() : text;
+}
+interface Line { text: string; /** Marks of a heading, or 0. */ level: number; heading: string }
+/** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
+function linesOf(text: string, comments = false): Line[] {
+  const found: Line[] = [];
+  let fence: { mark: string; run: number } | null = null, inside = false;
+  for (const original of text.split(/\r?\n/)) {
+    // A separator inside a line would end the match of every pattern below.
+    let line = original.replace(/[\r\u2028\u2029]/g, ' ');
+    const run = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) { if (run && run[1]![0] === fence.mark && run[1]!.length >= fence.run && run[2]!.trim() === '') fence = null; continue; }
+    if (!comments) {
+      if (inside) { const end = line.indexOf('-->'); if (end < 0) continue; line = line.slice(end + 3); inside = false; }
+      for (let start = line.indexOf('<!--'); start >= 0; start = line.indexOf('<!--')) {
+        const end = line.indexOf('-->', start + 4);
+        if (end < 0) { line = line.slice(0, start); inside = true; } else line = line.slice(0, start) + line.slice(end + 3);
+      }
+    }
+    if (run && !(run[1]![0] === '`' && run[2]!.includes('`'))) { fence = { mark: run[1]![0]!, run: run[1]!.length }; continue; }
+    const level = /^ {0,3}(#{1,6})[ \t]/.exec(line)?.[1]!.length ?? 0;
+    found.push({ text: line, level, heading: level ? headingText(line.trim().slice(level).trim()) : '' });
+  }
+  return found;
+}
+const firstTitle = (lines: readonly Line[]): string | null => {
+  const title = said(lines.find(line => line.level === 1)?.heading, T.title);
+  return title && (said(title.replace(/^Tasks:\s*/i, '').replace(/\s+(?:[-–—]\s+)?(?:Implementation|Work) Plan$/i, ''), T.title) ?? title);
+};
+/** The value of a `**Name:** value` or `Name: value` line. */
+function named(lines: readonly Line[], name: string): string | null {
+  const pattern = new RegExp(`^\\s*(?:[-*>]\\s+)?\\*{0,2}${name}\\*{0,2}\\s*:\\s*\\*{0,2}\\s*(.+)$`, 'i');
+  for (const line of lines) { const found = pattern.exec(line.text); if (found) return said(found[1], T.goal); }
+  return null;
+}
+interface Checkbox { indent: number; mark: 'open' | 'done' | 'stopped'; text: string }
+function checkbox(line: string): Checkbox | null {
+  const found = /^([ \t]*)[-*+][ \t]+\[([ xX~])\][ \t]+(\S.*)$/.exec(line);
+  return found && { indent: found[1]!.replaceAll('\t', '    ').length, mark: found[2] === ' ' ? 'open' : found[2] === '~' ? 'stopped' : 'done', text: found[3]! };
+}
+const step = (box: Checkbox): ProjectPlanStep => ({ text: clean(box.text, T.step), done: box.mark === 'done', person: false });
+
+/** The OpenSpec change a text names by its folder, when it names exactly one. */
+function openspecOf(text: string): string | null {
+  const names = new Set<string>();
+  for (const [, archive, entry] of text.matchAll(/\bopenspec\/changes\/(archive\/)?([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
+    const name = (archive ? entry!.replace(ARCHIVE_DATE_PREFIX, '') : entry!).replace(/[.-]+$/, '');
+    if (name !== 'archive' && isOpenSpecName(name)) names.add(name);
+  }
+  return names.size === 1 ? [...names][0]! : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Prerequisites
+// ---------------------------------------------------------------------------------------------
+
+const NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|blockers)|n\/a|na|[-–—]+|\[\]|no|can start immediately)?[.\s]*$/i;
+const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
+/** Numbers a range such as T010-T014 may stand for. */
+const RANGE = 50;
+/**
+ * The ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
+ * the text is more than a list: its wording is kept beside whatever ids it names.
+ */
+function prerequisites(source: string, id: RegExp): { refs: string[]; text: string | null } {
+  const whole = tidy(source), text = whole.replace(/\([^()]*\)/g, ' ');
+  if (NOTHING.test(text.trim())) return { refs: [], text: null };
+  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-])`, id.flags.includes('i') ? 'gi' : 'g');
+  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-])`, pattern.flags), (all, from: string, to: string) => {
+    const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
+    if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
+    const first = Number(a[2]), last = Number(b[2]);
+    if (last <= first || last - first > RANGE) return all;
+    return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')).join(', ');
+  });
+  const rest = spread.replace(pattern, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
+  return { refs: [...new Set(refs)], text: rest === '' && refs.length ? null : clean(whole, T.wait) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The one shape
+// ---------------------------------------------------------------------------------------------
+
+function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'title' | 'goal' | 'dependsOn' | 'openspec'>> = {}): PlanContent {
+  let complete = found.length <= L.itemsPerPlan;
+  const kept = found.slice(0, L.itemsPerPlan), groups: string[] = [], places = new Map<string, number>(), times = new Map<string, number>();
+  const keys = kept.map(item => {
+    // The same id with another title is other work; two alike are told apart by their order.
+    const base = createHash('sha256').update(JSON.stringify([item.kind, item.label, tidy(item.title)])).digest('base64url').slice(0, 22), n = (times.get(base) ?? 0) + 1;
+    times.set(base, n);
+    return n === 1 ? base : `${base}.${n}`;
+  });
+  // An id given twice names nothing for certain.
+  const byLabel = new Map<string, string | null>();
+  kept.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n]!); } });
+  const items = kept.map((item, n): ProjectPlanItem => {
+    const waits: string[] = [], unresolved: string[] = [];
+    for (const ref of item.refs) {
+      const key = byLabel.get(ref.toLowerCase());
+      if (key && key !== keys[n]) { if (!waits.includes(key)) waits.push(key); } else unresolved.push(clean(ref, T.label));
+    }
+    const name = item.group === null ? '' : clean(item.group, T.group);
+    let group: number | null = null;
+    if (name !== '') {
+      group = places.get(name) ?? null;
+      if (group === null && groups.length < L.groupsPerPlan) { group = groups.push(name) - 1; places.set(name, group); }
+      if (group === null) complete = false;
+    }
+    if (item.steps.length > L.stepsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
+    return {
+      key: keys[n]!, label: item.label === null ? null : clean(item.label, T.label), title: clean(item.title, T.title), kind: item.kind, group, state: item.state, evidence: item.evidence,
+      steps: item.steps.slice(0, L.stepsPerItem), stepsTotal: item.steps.length, stepsDone: item.steps.filter(at => at.done).length,
+      parallel: item.parallel, story: item.story, wave: item.wave, waits: waits.slice(0, L.waitsPerItem), unresolved: [...new Set(unresolved)].slice(0, L.waitsPerItem), waitText: item.waitText,
+      details: item.details.slice(0, L.detailsPerItem),
+    };
+  });
+  const count = (state: ProjectItemState) => found.filter(item => item.state === state).length;
+  return {
+    title: null, goal: null, dependsOn: null, openspec: null, ...more, groups, items, complete,
+    counts: { total: found.length, done: count('done'), stopped: count('stopped'), unknown: count('unknown') },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Spec Kit: specs/<feature>/tasks.md
+// ---------------------------------------------------------------------------------------------
+
+const SPECKIT_ID = /T\d{1,6}[a-z]?/, SPECKIT_LABEL = /^(?:\*\*)?(T\d{1,6}[a-z]?)(?:\*\*)?(?=[\s:.]|$)[:.]?\s*/;
+export function readSpecKitTasks(text: string): PlanContent {
+  const lines = linesOf(text), items: RawItem[] = [], found: { box: Checkbox; group: string | null; steps: ProjectPlanStep[]; more: string[] }[] = [];
+  let group: string | null = null, last: (typeof found)[number] | null = null, open = false;
+  for (const line of lines) {
+    if (line.level) { if (line.level <= 2) group = line.level === 2 ? line.heading : null; last = null; open = false; continue; }
+    const box = checkbox(line.text);
+    // The text of a task may go on over the next lines.
+    if (!box) { if (open && line.text.trim() !== '' && !/^\s*(?:[-*+>|]|\d{1,9}[.)]\s)/.test(line.text)) last!.more.push(line.text); else open = false; continue; }
+    // A box below a task that has no id of its own is a step of it.
+    if (last && box.indent > last.box.indent && !SPECKIT_LABEL.test(box.text)) { last.steps.push(step(box)); open = false; continue; }
+    found.push(last = { box, group, steps: [], more: [] });
+    open = true;
+  }
+  for (const { box, group, steps, more } of found) {
+    let rest = [box.text, ...more].join(' ');
+    const label = SPECKIT_LABEL.exec(rest);
+    if (label) rest = rest.slice(label[0].length);
+    const item = raw(label?.[1] ?? null, '', box.mark === 'done' ? 'done' : 'open', 'checkbox');
+    item.steps = steps;
+    for (let mark = /^\[([^\]]*)\]\s*/.exec(rest); mark && /^(?:P|US\d+)$/i.test(mark[1]!); mark = /^\[([^\]]*)\]\s*/.exec(rest)) {
+      if (/^p$/i.test(mark[1]!)) item.parallel = true; else item.story = mark[1]!.toUpperCase();
+      rest = rest.slice(mark[0].length);
+    }
+    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^()]*)\)/i.exec(rest) ?? /(?:^|[\s,;:—–-])depends?\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
+    if (clause) {
+      const named = prerequisites(clause[1]!, SPECKIT_ID);
+      item.refs = named.refs; item.waitText = named.text;
+      // A clause of ids alone is shown as links; other wording stays in the title too.
+      if (named.text === null) {
+        const after = rest.slice(clause.index + clause[0].length).trim();
+        rest = rest.slice(0, clause.index).trimEnd().replace(/[\s,;:—–-]{1,8}$/, '') + (after === '' || /^[.,;)]/.test(after) ? '' : ' ') + after;
+      }
+    }
+    item.title = rest.trim() || label?.[1] || box.text;
+    item.group = group;
+    items.push(item);
+  }
+  return finish(items, { title: firstTitle(lines), openspec: openspecOf(text) });
+}
+/** `.specify/feature.json`: the feature folder Spec Kit works on now, as written. */
+export function readSpecKitCurrent(text: string): string | null {
+  const value = objectOf(text)?.feature_directory;
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Superpowers: docs/superpowers/plans/<date>-<name>.md
+// ---------------------------------------------------------------------------------------------
+
+/** Its plans tell the agent which of its skills to use. In a folder other tools use too, only that makes a file one of them. */
+export const namesSuperpowers = (text: string): boolean => /\bsuperpowers:[a-z][a-z-]+/.test(text.slice(0, 4096));
+export function readSuperpowersPlan(text: string): PlanContent {
+  const lines = linesOf(text), items: RawItem[] = [], loose: RawItem[] = [];
+  let task: { item: RawItem; level: number } | null = null, group: string | null = null, files: string[] | null = null;
+  const close = () => { if (task && files?.length) task.item.details.push({ name: 'Files', text: clean(files.join('; '), T.detail) }); files = null; };
+  for (const line of lines) {
+    if (line.level) {
+      const found = line.level > 1 ? /^Task\s+([A-Za-z]?\d+(?:\.\d+)*[a-z]?)\s*(?:[:.)—–-]\s*(.*))?$/i.exec(line.heading) : null;
+      if (found) { close(); const item = raw(found[1]!, found[2] || line.heading, 'unknown', 'none'); item.group = group; items.push(item); task = { item, level: line.level }; }
+      else if (task && line.level > task.level) close();
+      else { close(); task = null; group = line.level > 1 ? line.heading : null; }
+      continue;
+    }
+    const box = checkbox(line.text);
+    if (task && !box) {
+      if (/^\s*\*\*Files:?\*\*:?\s*$/i.test(line.text)) files = [];
+      else if (files) { const entry = /^\s*[-*]\s+(\S.*)$/.exec(line.text); if (entry) files.push(entry[1]!); else if (line.text.trim() !== '') close(); }
+    }
+    if (!box) continue;
+    if (task) { close(); task.item.steps.push(step(box)); }
+    else if (box.indent === 0) { const item = raw(null, box.text, box.mark === 'done' ? 'done' : 'open', 'checkbox'); item.group = group; loose.push(item); }
+  }
+  close();
+  for (const item of items) if (item.steps.length) { item.state = item.steps.every(at => at.done) ? 'done' : 'open'; item.evidence = 'steps'; }
+  return finish(items.length ? items : loose, { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Oh My OpenAgent: .omo/plans/<name>.md and .omo/boulder.json
+// ---------------------------------------------------------------------------------------------
+
+const OMO_ID = /(?:T?[1-9]\d*(?:\.[1-9]\d*[a-z]?)?|[FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)/i;
+const OMO_LABEL = { todo: /^([1-9]\d*|T[1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i, final: /^([FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i } as const;
+const stateOf = (box: Checkbox): ProjectItemState => box.mark;
+export function readOmoPlan(text: string): PlanContent {
+  // Its own checklist does not leave comments out, so neither does this one.
+  const lines = linesOf(text, true);
+  const collect = (structured: boolean): RawItem[] => {
+    const items: RawItem[] = [];
+    let section: 'todo' | 'final' | null = null, group: string | null = null, current: RawItem | null = null, open: ProjectPlanDetail | null = null, margin: { depth: number; list: boolean } | null = null;
+    for (const line of lines) {
+      if (line.level) {
+        if (line.level <= 2) {
+          group = line.level === 2 ? line.heading : null; current = null; open = null;
+          section = line.level === 2 && /^TODOs$/i.test(line.heading) ? 'todo' : line.level === 2 && /^Final Verification Wave$/i.test(line.heading) ? 'final' : null;
+        }
+        continue;
+      }
+      const box = checkbox(line.text);
+      if (box && box.indent === 0) {
+        open = null;
+        const label = structured ? section && OMO_LABEL[section].exec(box.text) : OMO_LABEL.todo.exec(box.text) ?? OMO_LABEL.final.exec(box.text);
+        if (structured && !label) { current = null; continue; }
+        current = raw(label ? label[1]! : null, label ? label[2]! : box.text, stateOf(box), 'checkbox');
+        current.group = group; margin = null;
+        if (section === 'final') current.kind = 'verification';
+        items.push(current);
+        continue;
+      }
+      if (!current) continue;
+      if (box) { open = null; current.steps.push(step(box)); continue; }
+      const body = line.text.trim();
+      if (body === '') { open = null; continue; }
+      if (!/^[ \t]/.test(line.text)) { current = null; continue; }
+      const order = /^(?:[-*]\s+)?\**(Can Run In Parallel|Parallel Group|Blocks|Sequential)\b\**\s*:/i.exec(body);
+      if (order || /\bBlocked By\b/i.test(body) || /^\W*Paralleli[sz]ation\b/i.test(body)) {
+        open = null;
+        const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
+        if (wave) current.wave = Number(wave[1]);
+        if (/^can/i.test(order?.[1] ?? '') && /\byes\b/i.test(body)) current.parallel = true;
+        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; }
+        continue;
+      }
+      const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z][^:*|`]{1,80}?)\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
+      const depth = /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length;
+      const list = /^[-*]\s/.test(body);
+      if (detail) margin ??= { depth, list };
+      // Below a heading of its own, a list belongs to that heading.
+      if (detail && depth <= margin!.depth && (margin!.list || !list)) { open = { name: clean(detail[1]!.replace(/\s*\([^)]*\)?$/, ''), T.detailName), text: detail[2]! }; current.details.push(open); }
+      else if (open && open.text.length < T.detail) open.text += ` ${body}`;
+    }
+    for (const item of items) item.details = item.details.map(at => ({ name: at.name, text: clean(at.text, T.detail) })).filter(at => at.text !== '');
+    return items;
+  };
+  const sections = lines.some(line => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
+  const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
+  // The dependency table fills in for tasks whose own lines name nothing.
+  for (const table of tablesOf(lines)) {
+    const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
+    if (id < 0 || needs < 0) continue;
+    for (const row of table.rows) {
+      const label = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i').exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && items.find(at => at.label?.toLowerCase() === label);
+      if (!item || item.refs.length || item.waitText !== null) continue;
+      const named = prerequisites(row[needs] ?? '', OMO_ID);
+      item.refs = named.refs; item.waitText = named.text;
+    }
+  }
+  // These plans write `T3` for task 3, and the other way round.
+  const labels = new Set(items.map(item => item.label?.toLowerCase()));
+  for (const item of items) item.refs = item.refs.map(ref => { const other = /^t/i.test(ref) ? ref.slice(1) : `T${ref}`; return !labels.has(ref.toLowerCase()) && labels.has(other.toLowerCase()) ? other : ref; });
+  return finish(items, { title: firstTitle(lines), goal: named(lines, 'What you[’\']ll get'), openspec: openspecOf(text) });
+}
+
+export interface OmoWork { plan: string; state: ProjectWorkState; sessions: string[]; worktree: string | null; current: boolean }
+/** `boulder.json`: the works it records, the newest form and the older one alike. Paths are as written. */
+export function readOmoWorks(text: string): OmoWork[] {
+  const file = objectOf(text);
+  if (!file) return [];
+  const works = record(file.works), entries = works ? Object.entries(works) : [['', file] as [string, unknown]];
+  const found: OmoWork[] = [];
+  for (const [id, value] of entries.slice(0, 500)) {
+    const work = record(value);
+    if (!work || typeof work.active_plan !== 'string' || work.active_plan === '') continue;
+    // A run without a state was written before there were any: it was being worked on.
+    const state = work.status === undefined ? 'active' : (['active', 'paused', 'completed', 'abandoned'] as const).find(name => name === work.status) ?? 'other';
+    const sessions = (Array.isArray(work.session_ids) ? work.session_ids : []).flatMap(at => {
+      const name = typeof at === 'string' ? at.replace(/^opencode:/, '') : '';
+      return /^ses_[A-Za-z0-9]{1,100}$/.test(name) ? [name] : [];
+    });
+    found.push({ plan: work.active_plan, state, sessions: [...new Set(sessions)].slice(-L.sessionsPerPlan), worktree: typeof work.worktree_path === 'string' && work.worktree_path !== '' ? work.worktree_path : null, current: works ? id === file.active_work_id : true });
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------------------------------------
+// OmO-Slim: .slim/plans/<name>.md and .slim/deepwork/<name>/progress.md
+// ---------------------------------------------------------------------------------------------
+
+interface Table { head: string[]; rows: string[][]; group: string | null }
+function tablesOf(lines: readonly Line[]): Table[] {
+  const cells = (text: string): string[] | null => {
+    const line = text.trim();
+    if (!line.includes('|')) return null;
+    const parts: string[] = [];
+    let cell = '', code = false;
+    for (let n = 0; n < line.length; n++) {
+      if (line[n] === '\\' && line[n + 1] === '|') { cell += '|'; n++; continue; }
+      if (line[n] === '`') code = !code;
+      if (line[n] === '|' && !code) { parts.push(cell.trim()); cell = ''; } else cell += line[n];
+    }
+    parts.push(cell.trim());
+    if (line.startsWith('|')) parts.shift();
+    if (line.endsWith('|') && !line.endsWith('\\|')) parts.pop();
+    return parts;
+  };
+  const tables: Table[] = [];
+  let group: string | null = null;
+  for (let n = 0; n < lines.length; n++) {
+    if (lines[n]!.level) { group = lines[n]!.level > 1 ? lines[n]!.heading : null; continue; }
+    const head = cells(lines[n]!.text), rule = head && lines[n + 1] ? cells(lines[n + 1]!.text) : null;
+    if (!head || !rule || rule.length !== head.length || !rule.every(at => /^:?-+:?$/.test(at))) continue;
+    const table: Table = { head: head.map(tidy), rows: [], group };
+    for (n += 2; n < lines.length && !lines[n]!.level; n++) { const row = cells(lines[n]!.text); if (!row) break; table.rows.push(row); }
+    n--;
+    tables.push(table);
+  }
+  return tables;
+}
+const SLIM_FIRST = /^(?:ids?|#|units?|components?|tasks?|work units?)\b/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+export function readSlimPlan(text: string): PlanContent {
+  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
+  const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
+  if (!table) return finish([], about);
+  const needs = table.head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
+  const titled = table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && /^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i.test(name));
+  const rows = table.rows.flatMap(row => {
+    const first = tidy((row[0] ?? '').replaceAll('`', '')), split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first);
+    // The first column may be a name of several words: then the whole of it is the id.
+    const numbered = split && (/\d/.test(split[1]!) || split[2] === '');
+    return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
+  });
+  const labels = rows.map(at => at.label).sort((a, b) => b.length - a.length);
+  // Ids of one form (U1, U2, …) are one pattern, however many there are.
+  const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(at => at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // Also the ids of the same form that the table does not have, so that a wrong one is said and not lost.
+  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${at.replace(/[.-]/g, '\\$&')}\\d+`);
+  const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
+  return finish(rows.map(({ row, label, rest }) => {
+    const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
+      : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? 'done' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
+      : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
+    const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status'), named = prerequisites(row[needs] ?? '', id);
+    item.refs = named.refs; item.waitText = named.text; item.group = table.group;
+    item.details = table.head.flatMap((name, n) => n === 0 || n === needs || (n === titled && !rest) || tidy(row[n] ?? '') === '' ? [] : [{ name: clean(name, T.detailName), text: clean(row[n]!, T.detail) }]);
+    return item;
+  }), about);
+}
+/** `.slim/deepwork/<session>.md`: which work a session is on, and whether it is finished. */
+export function readSlimRouter(text: string): { slug: string; state: ProjectWorkState } | null {
+  const slug = /^[ \t]*(?:[-*][ \t]+)?`?slug`?:[ \t]*`?([^\s`]+)`?[ \t]*$/m.exec(text)?.[1], state = /^[ \t]*(?:[-*][ \t]+)?`?status`?:[ \t]*`?([a-z_-]+)/mi.exec(text)?.[1]?.toLowerCase();
+  return slug ? { slug, state: state === 'active' ? 'active' : state === 'completed' ? 'completed' : 'other' } : null;
+}
+export function readSlimProgress(text: string): PlanContent {
+  const lines = linesOf(text);
+  return finish([], { title: firstTitle(lines), goal: named(lines, '(?:Pass )?goal'), openspec: openspecOf(text) });
+}
+
+// ---------------------------------------------------------------------------------------------
+// GSD Core: .planning/phases/<phase>/
+// ---------------------------------------------------------------------------------------------
+
+/** The top-level keys of a leading `---` block: words, and lists written either way. Anything else in it is left alone. */
+export function frontmatter(text: string): Map<string, string | string[]> {
+  const keys = new Map<string, string | string[]>(), lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return keys;
+  const bare = (value: string): string => { const quoted = /^(["'])(.*?)\1/.exec(value); return quoted ? quoted[2]! : value.replace(/\s+#.*$/, '').trim(); };
+  let open: string[] | null = null;
+  for (const line of lines.slice(1)) {
+    if (line.trim() === '---') return keys;
+    const entry = /^\s*-\s+(.*)$/.exec(line);
+    if (entry) { open?.push(bare(entry[1]!)); continue; }
+    if (/^\s/.test(line) || line.trim() === '' || line.startsWith('#')) continue;
+    const pair = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
+    open = null;
+    if (!pair) continue;
+    const value = pair[2]!, list = /^\[(.*?)\]/.exec(value);
+    if (list) keys.set(pair[1]!, list[1]!.split(',').map(at => bare(at.trim())).filter(at => at !== ''));
+    else if (value === '' || value.startsWith('#')) { open = []; keys.set(pair[1]!, open); }
+    else keys.set(pair[1]!, bare(value));
+  }
+  // The block never ended: it is not one.
+  return new Map();
+}
+const word = (keys: Map<string, string | string[]>, name: string): string => { const value = keys.get(name); return typeof value === 'string' ? value : ''; };
+
+/** `01-02-PLAN.md`, with an optional name after the number. */
+export const GSD_PLAN_FILE = /^(\d+(?:\.\d+)*-\d+[a-z]?)(?:-[A-Za-z0-9._-]+?)?-PLAN\.md$/i;
+export const GSD_SUMMARY_FILE = /^(\d+(?:\.\d+)*-\d+[a-z]?)(?:-[A-Za-z0-9._-]+?)?-SUMMARY\.md$/i;
+export const GSD_VERIFICATION_FILE = /^\d+(?:\.\d+)*-VERIFICATION\.md$/i;
+/** The number a phase folder starts with: `02.1` of `02.1-critical-fix`. */
+export const gsdPhase = (folder: string): string | null => /^(\d+(?:\.\d+)*)(?:-|$)/.exec(folder)?.[1] ?? null;
+const phaseKey = (number: string): string => number.split('.').map(part => String(Number(part))).join('.');
+
+export interface GsdPhase { title: string; goal: string | null; dependsOn: string | null; plans: Map<string, string> }
+/** `ROADMAP.md`: each phase's name, goal and stated dependency, and the short name of each plan. */
+export function readGsdRoadmap(text: string): Map<string, GsdPhase> {
+  const phases = new Map<string, GsdPhase>();
+  let phase: GsdPhase | null = null;
+  for (const line of linesOf(text)) {
+    if (line.level) {
+      const found = /^\W*Phase\s+(\d+(?:\.\d+)*)\s*[:—–-]\s*(.+)$/i.exec(line.heading);
+      phase = found ? { title: clean(`Phase ${found[1]}: ${found[2]}`, T.title), goal: null, dependsOn: null, plans: new Map() } : null;
+      if (found && phase) phases.set(phaseKey(found[1]!), phase);
+      continue;
+    }
+    if (!phase) continue;
+    phase.goal ??= named([line], 'Goal');
+    phase.dependsOn ??= named([line], 'Depends on');
+    const plan = checkbox(line.text), entry = plan && /^`?(\d+(?:\.\d+)*-\d+[a-z]?)(?:-PLAN\.md)?`?\s*[:—–-]\s*(.+)$/i.exec(tidy(plan.text));
+    if (entry) phase.plans.set(entry[1]!.toLowerCase(), entry[2]!);
+  }
+  return phases;
+}
+export const gsdRoadmapPhase = (roadmap: Map<string, GsdPhase> | null, folder: string): GsdPhase | null => { const number = gsdPhase(folder); return number === null ? null : roadmap?.get(phaseKey(number)) ?? null; };
+/** `STATE.md`: the number of the phase GSD is on. */
+export function readGsdCurrent(text: string): string | null {
+  const number = /^(\d+(?:\.\d+)*)\b/.exec(word(frontmatter(text), 'current_phase'))?.[1] ?? /^[ \t]*(?:\*\*)?(?:Current )?Phase:(?:\*\*)?[ \t]*(\d+(?:\.\d+)*)\b/mi.exec(text)?.[1];
+  return number === undefined ? null : phaseKey(number);
+}
+export const isGsdCurrent = (current: string | null, folder: string): boolean => { const number = gsdPhase(folder); return current !== null && number !== null && phaseKey(number) === current; };
+export function readGsdVerification(text: string): ProjectVerification {
+  const status = word(frontmatter(text), 'status').toLowerCase();
+  return status === 'passed' ? 'passed' : status === 'gaps_found' ? 'gaps' : status === 'human_needed' ? 'person' : 'other';
+}
+
+/** A plan file; `summary` is null when it was not written. A file that could not be read has no text. */
+export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null } | null }
+export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
+  const names = new Set<string>();
+  const items = files.map(({ id, text, summary }) => {
+    const keys = frontmatter(text ?? ''), objective = /<objective>\s*([^<]*)/i.exec(text ?? '')?.[1]?.split(/\r?\n\s*\r?\n/)[0];
+    const halted = summary !== null && word(frontmatter(summary.text ?? ''), 'status').toLowerCase() === 'halted';
+    // A summary is written when a plan was carried out. It says nothing about whether the result is right.
+    const item = raw(id, phase?.plans.get(id.toLowerCase()) ?? said(objective, T.title) ?? said(/^#[ \t]+(?:Plan[ \t]+[\w.-]+[ \t]*:[ \t]*)?(.+)$/m.exec(text ?? '')?.[1], T.title) ?? id, summary === null ? 'open' : summary.text === null ? 'unknown' : halted ? 'stopped' : 'done', summary === null || summary.text === null ? 'none' : 'summary');
+    item.kind = 'plan';
+    const wave = Number(word(keys, 'wave'));
+    if (word(keys, 'wave') !== '' && Number.isSafeInteger(wave) && wave >= 0) item.wave = wave;
+    const needs = keys.get('depends_on'), list = typeof needs === 'string' ? needs.split(',') : needs ?? [];
+    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)))];
+    // Each piece runs from one opening tag to the next, so no text is looked at twice.
+    for (const piece of (text ?? '').split(/<task(?=[\s>])/i).slice(1)) {
+      const tag = piece.indexOf('>'), end = piece.search(/<\/task>/i);
+      if (tag < 0 || end < tag) continue;
+      const body = piece.slice(tag + 1, end), name = /<name>([^<]*)/i.exec(body)?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? '';
+      item.steps.push({ text: clean(tidy(name).replace(/^Task \d+ ?: ?/i, ''), T.step) || '…', done: null, person: /\stype\s*=\s*["']checkpoint/i.test(piece.slice(0, tag)) });
+    }
+    for (const [key, name] of [['files_modified', 'Files'], ['requirements', 'Requirements']] as const) { const value = keys.get(key), listed = Array.isArray(value) ? value.join('; ') : value ?? ''; if (listed) item.details.push({ name, text: clean(listed, T.detail) }); }
+    for (const change of (text ?? '').matchAll(/\bopenspec\/changes\/[A-Za-z0-9._/-]+/g)) names.add(change[0]);
+    return item;
+  });
+  return finish(items, { title: phase?.title ?? null, goal: phase?.goal ?? null, dependsOn: phase && !NOTHING.test((phase.dependsOn ?? '').replace(/\(.*\)/, '')) ? phase.dependsOn : null, openspec: openspecOf([...names].join('\n')) });
+}
+
+// ---------------------------------------------------------------------------------------------
+
+function record(value: unknown): Record<string, unknown> | null { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null; }
+function objectOf(text: string): Record<string, unknown> | null { try { return record(JSON.parse(text)); } catch { return null; } }

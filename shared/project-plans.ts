@@ -11,7 +11,7 @@ export type ProjectPlanTool = typeof PROJECT_PLAN_TOOLS[number];
 export const isProjectPlanTool = (value: unknown): value is ProjectPlanTool => (PROJECT_PLAN_TOOLS as readonly unknown[]).includes(value);
 
 export const PROJECT_PLAN_LIMITS = {
-  /** One reply. A reading that does not fit loses its steps and details first, then says that it is incomplete. */
+  /** One reply. A reading that does not fit loses its details first, then steps, then items, and says that it is incomplete. */
   replyBytes: 512 * 1024,
   documentBytes: LIMITS.documentBytes,
   /** Plans of one tool in the list, the last changed first. What is left out is counted. */
@@ -108,6 +108,7 @@ export interface ProjectPlanItem {
   waitText: string | null;
   details: ProjectPlanDetail[];
 }
+/** The id stands for the path, so it stays the same while other documents come and go. */
 export interface ProjectPlanDocument { id: string; /** Below the project folder. */ path: string }
 
 export const PROJECT_WORK_STATES = ['active', 'paused', 'completed', 'abandoned', 'other'] as const;
@@ -164,7 +165,7 @@ export interface ProjectPlanDocumentReply { page: { document: string; path: stri
 // ---------------------------------------------------------------------------------------------
 
 function isRec(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
-const DOCUMENT_ID = /^d\d{1,3}$/;
+const DOCUMENT_ID = /^d[0-9a-f]{1,16}$/;
 export const PROJECT_PLAN_CURSOR = /^p(\d{1,9})$/;
 const requestKeys = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
   isRec(body) && Object.keys(body).every(key => keys.includes(key)) && isPlanningDirectory(body.directory);
@@ -242,7 +243,7 @@ export const parseProjectPlanReply = (value: unknown, request: ProjectPlanReques
   const prose = (v: unknown): string => text(v, PROJECT_PLAN_TEXT.goal);
   return { plan: {
     ...summary, goal: orNull(p.goal, prose), dependsOn: orNull(p.dependsOn, prose), openspec: orNull(p.openspec, v => { need(isOpenSpecName(v)); return v as string; }), groups, items,
-    documents: rows(p.documents, PROJECT_PLAN_LIMITS.documentsPerPlan, v => { const d = rec(v, ['id', 'path']), id = text(d.id, 8); need(DOCUMENT_ID.test(id)); return { id, path: relative(d.path) }; }),
+    documents: rows(p.documents, PROJECT_PLAN_LIMITS.documentsPerPlan, v => { const d = rec(v, ['id', 'path']), id = text(d.id, 17); need(DOCUMENT_ID.test(id)); return { id, path: relative(d.path) }; }),
     gaps: gapsOf(p.gaps),
   } };
 });

@@ -1791,24 +1791,29 @@ checkbox, a count, a stage or a file.
 ## Planning tools in use (additive v2 read, revision 1)
 
 Ready `/health` advertises `planningTools:1` only when the service has this route;
-protocol and schema stay 2. The interface uses it to leave out the OpenSpec and
-Beads entries where no project uses the tool. Without the flag it leaves out
+protocol and schema stay 2. The interface uses it to leave out planning tools that
+no project uses. Without the flag it leaves out
 nothing and asks nothing. Vocabulary, limits and parsers are in
 `shared/planning-tools.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or both of `openspec`, `beads`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or more of `openspec`, `beads`, `speckit`, `superpowers`, `omo`, `slim`, `gsd`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
 
 A place is the position in `directories` of a folder that uses the tool, in
 rising order. A reply names no folder and says nothing else about one.
 
 - **What counts as use.** For OpenSpec, an entry `openspec` in the folder that is
   not a plain file. For Beads, an entry `.beads` in the folder or, for a linked
-  worktree, in its main checkout ([Finding the store](#finding-the-store)).
+  worktree, in its main checkout ([Finding the store](#finding-the-store)). For the
+  others, a folder in this one: `.specify` (Spec Kit), `docs/superpowers/plans`
+  (Superpowers), `.omo/plans` or `.sisyphus/plans` (Oh My OpenAgent), `.slim/plans`
+  or `.slim/deepwork` (OmO-Slim), `.planning` (GSD).
+- A service that does not advertise `projectPlans:1` knows only `openspec` and
+  `beads` and refuses the rest, so the interface asks it only about those two.
 - **What the look does.** It asks the file system whether those names are there,
   and reads the small `.git` file of a worktree to find its main checkout. It opens
-  no file of either tool, starts no process, writes nothing, keeps nothing and
+  no file of any tool, starts no process, writes nothing, keeps nothing and
   logs nothing. It says that a folder is there, not that it can be read.
 - A folder that is missing or cannot be looked at counts as not using the tool.
 - OpenSpec used only through a registered store, with no `openspec` folder in the
@@ -1819,6 +1824,58 @@ rising order. A reply names no folder and says nothing else about one.
 
 The interface sends only folders the host lists, and only the tools whose
 setting is Automatic ([Planning tools](ui/shared.md#planning-tools)).
+
+## Project plan reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `projectPlans:1` when the service has these routes;
+protocol and schema stay 2. They read the plan files of Spec Kit, Superpowers,
+Oh My OpenAgent, OmO-Slim and GSD Core as one shape. OpenSpec and Beads have reads
+of their own, because each has a program that knows more than its files do.
+Vocabulary, limits and parsers are in `shared/project-plans.ts`, the meaning of each
+format in `service/project-plans-formats.ts`.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `POST /v1/project-plans/list` | `directory` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
+| `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
+
+An `id` is `{tool, path}`. The path is below the project folder and must have the
+form of that tool's plans, so a request can name no other file. A document is
+asked for by an id from the plan's own listing, which is made again for each page.
+
+| Tool | Plans | Items | Beside them |
+| --- | --- | --- | --- |
+| Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
+| Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
+| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
+| GSD | numbered folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
+
+- **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
+  Oh My OpenAgent: "Blocked by" of a task, else its row in the dependency table.
+  OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
+  order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
+  missing or given twice is `unresolved`. Wording that is more than ids comes along
+  as `waitText`, beside the ids it names.
+- **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
+  status column, or for GSD a summary: `done` (`halted` is `stopped`). `[~]` is
+  `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
+  as done", never that work began. A GSD summary says that a plan was carried out;
+  whether the result holds is `verification`.
+- `work` and `sessions` are the tool's own record and never claim that a session
+  runs. A work that belongs to another worktree is left out.
+- **What a read does.** It opens regular text files of at most 256 KiB through the
+  same confined reader as OpenSpec changes: no link or hard link is followed, no
+  process is started, nothing is written or kept, and no absolute path is in a
+  reply. A path a tool wrote down counts only when it lies in this folder.
+- **Limits.** 40 plans of a tool, the last changed first (`hidden` counts the rest);
+  1,000 items of a plan, whose counts are still of all; 1,500 files and 48 MiB for one
+  request; four requests at once; 512 KiB for a reply, which loses details first,
+  then steps, then items. Whatever was left out makes `complete` false or stands in
+  `gaps`.
+- Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
+  `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 
 ## Beads issue reading (additive v2 read, revision 1)
 
