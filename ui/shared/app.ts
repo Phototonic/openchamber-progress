@@ -64,6 +64,8 @@ import { createPlanDocuments } from './plan-documents.ts';
 import { createPlanDetails, withFreshRelations } from './plan-details.ts';
 import { createSummaryPreview, type PreviewBinding } from './summary-preview.ts';
 import { createPlanCleanup } from './plan-cleanup.ts';
+import { createContinueSession } from './continue-session.ts';
+import { formatComposerSummary } from '../../shared/summary.ts';
 import { createPaintHold } from './paint-hold.ts';
 import { createReadingContinuity } from './reading-continuity.ts';
 import { createFocusHandoff } from './focus-handoff.ts';
@@ -305,6 +307,19 @@ export function startView<U>(spec: ViewSpec<U>) {
     repaint: () => { versions.ui++; schedule(); },
     announce: (text, current) => announceStatus(text, current),
   });
+  const continuing = createContinueSession({
+    host, visibleSession: () => hostSession?.id ?? null, account: () => ctx?.connection?.account ?? '',
+    language: () => language.snapshot().language, changed: () => { versions.ui++; schedule(); },
+  });
+  /** Rail only: the host closes the board as it opens the new chat. Offered for a complete reading of the visible chat's folder. */
+  function continueSession(p: PlanView): { busy: boolean; run: () => void } | null {
+    if (spec.surface !== 'panel' || sessionAction() || pinnedPlan() || !hostSession || !currentPreviewBinding() || p.lifecycle !== 'active' ||
+      !read || read.truncated || !read.binding.verified || p.sourceId !== read.binding.sourceId || !hostDirectory || directoryKey(p.directory) !== directoryKey(hostDirectory)) return null;
+    const result = details.settled(p)?.result;
+    if (!result?.ok || result.plan.revision !== p.revision) return null;
+    const otherPlans = read.plans.length - 1;
+    return { busy: continuing.busy, run: () => { void continuing.start(p.title, formatComposerSummary(result, 'handoff', language.snapshot().language, { otherPlans, source: 'bound' })); } };
+  }
   const memory = new RecentMemory<{ read: StoreRead; sig: string; health: HealthView; at: number }>(RECENT_SCOPES);
   // Authority of a remembered read: this frame's integration account and the service's store + binding.
   // (A frame document belongs to one host server; a runtime switch reloads the frame.)
@@ -899,6 +914,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       ...cleanup.controls(actionContext),
       reading: continuity.view(),
       summary: previews.view,
+      continueSession,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;
         digests ??= new DigestController({
@@ -1322,7 +1338,7 @@ export function startView<U>(spec: ViewSpec<U>) {
   window.addEventListener('pagehide', () => {
     hold.dispose();
     disposed = true;
-    details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
+    continuing.dispose(); details.dispose(); documents.dispose(); cleanup.dispose(); activity.dispose(); setup.dispose();
     cancellation?.retire();
     retireSetupSteps();
     language.dispose();

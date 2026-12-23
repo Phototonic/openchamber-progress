@@ -41,6 +41,17 @@ Both are rows in the plan's More menu on the rail and board. Each opens a non-mo
 - A mention chip's panel checks the plan's head at the ordinary 3-second cadence and reads the whole plan only when it changes. An unreadable plan shows a short message and retries every 8 seconds. A temporary failure keeps a loaded plan under the out-of-date banner; a removed plan or expired citation replaces it. The message context stays as it was when the plan was selected. Deleted or archived plans and failed reads refuse new selections.
 - Session actions read the device language once and write no preference. Disable, permission withdrawal, runtime change and disposal retire pending work. Delivered text cannot be recalled. There is no polling, workspace subscription or summary cache. These manual summaries grant no authority and do not replace the companion's recorded-pointer capsule.
 
+## Continue in new session
+
+A row after Handoff note in the rail's More menu (`continue-session`). It opens a new chat in the same folder with the plan's handoff as a draft. Nothing is sent, no model runs and no progress changes. The person reviews the draft and sends it.
+
+- **Offered** on the rail for an active plan of the verified source, read in full, in the visible chat's own folder and with a complete plan list. A rail pinned to another session or to a mentioned plan does not have it. The board does not have it: OpenChamber closes the board when it opens the new chat, before a draft could be added.
+- **The text** is that of **Insert handoff**, fixed at the press.
+- **Never the wrong chat.** `compose` writes into the chat on screen. The text goes out only once the host names the new session as the visible one, within 5 seconds. Otherwise, or when the draft is refused, a message says that the handoff was not added and points to **Insert handoff**. The draft of the earlier chat stays.
+- **One press, one session.** The row is disabled while it works. Nothing is retried. When the host does not answer in time, the message asks to check the session list first.
+- The session is named **Continue: _plan title_**. The host starts a session only from a linked item with an address, so the request links the setup guide, the interface's only fixed address, and removes that link afterwards. If the removal fails, the link stays on the session and does no harm.
+- It needs only the `sessions` permission, because no message is sent. `ui/shared/continue-session.ts` holds it.
+
 ## Native session entry and optional host context
 
 - **Open Agent Progress** in the session menu opens the rail for the clicked session, even when another chat is visible. Its explicit session and directory must match host coverage and the verified source. Titles, similar paths and same-spelled IDs never substitute. Loading, missing, ambiguous, denied and failed are explicit states, never the visible chat or a certified empty result.
