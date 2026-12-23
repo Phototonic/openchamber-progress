@@ -122,6 +122,10 @@ test('the words of a planning file go without its header block and the tags arou
   // A rule at the top is not a header block, and a file without either is untouched.
   for (const same of ['---\nWords\n---\nMore', '# Title\n\n- a < b\n- <T> and <br>\n', '---\nname: open']) assert.equal(withoutMarkup(same), same);
   assert.equal(withoutMarkup('---\r\nstatus: complete\r\n---\r\n# Done\r\n'), '# Done\r\n');
+  assert.equal(withoutMarkup('---\nphase: 01-setup\nrequires: []\n# What it needs\n"tech stack":\n  added: [vite]\nfiles:\n- a.ts\n-  b.ts\ntags: [\n  a,\n]\n\nnote: |\n  Some words\n---\n# Done\n'), '# Done\n');
+  // Two rules around somebody's words are no header, whatever one of the lines looks like.
+  for (const same of ['---\n\n# Proposal\n\nWarning: this drops the users table.\n\n## Why\nBecause.\n\n---\n\n## What\nrest\n', '---\n# Overview\n\nSee https://x.invalid\nGoal: ship\n\n---\n', '---\nWarning: this drops the table.\nIt cannot be undone.\n---\nMore'])
+    assert.equal(withoutMarkup(same), same);
   const long = '---\n' + 'a: b\n'.repeat(50_000), before = performance.now();
   assert.equal(withoutMarkup(long), long); assert.ok(performance.now() - before < 1000);
 });

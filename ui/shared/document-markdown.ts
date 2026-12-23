@@ -57,12 +57,19 @@ function tagsOf(line: string, n: number): Tag[] {
 }
 
 /**
+ * Whether the lines between two rules can be a YAML block: it begins with a key, and each further line is a key, a list entry, a
+ * comment, indented, blank or the end of a list. One line of plain words makes all of it somebody's text between two rules.
+ */
+const isHeader = (lines: readonly string[]) => HEADER_KEY.test(lines[0] ?? '') && lines.every(line => HEADER_KEY.test(line) || /^(?:[ \t#\]}]|-(?:[ \t]|$)|$)/.test(line));
+const HEADER_KEY = /^(?:[\w.-]+|"[^"]*"|'[^']*')[ \t]*:(?:[ \t]|$)/;
+
+/**
  * The words of a planning tool's file, without what is written for programs: the YAML block it opens with, and the tags that
  * stand around its parts. A tag goes only together with its other half, and only where both stand at an edge of their lines:
  * `<name>` in a sentence is somebody's words, and so is `<kbd>Enter</kbd>` at its end. Code stays as it is.
  */
 export function withoutMarkup(text: string): string {
-  const body = text.replace(/^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*(?:\r?\n|$)).*\r?\n)*?---[ \t]*(?:\r?\n|$)/, head => /^[\w-]+[ \t]*:/m.test(head) ? '' : head);
+  const body = text.replace(/^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*(?:\r?\n|$)).*\r?\n)*?---[ \t]*(?:\r?\n|$)/, head => isHeader(head.trimEnd().split(/\r?\n/).slice(1, -1)) ? '' : head);
   const lines = body.split('\n'), tags: Tag[][] = [], open = new Map<string, Tag[]>();
   let fence = '';
   lines.forEach((line, n) => {
