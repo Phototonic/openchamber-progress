@@ -61,7 +61,7 @@ An expanded task can show **Discovered while working on** and, on the original t
 Motion marks work that agents **reported** as in progress. It never means that a model is running. Session chips stay still.
 
 - **Gate** (`showsLiveness`): the plan is active with working tasks, the last read succeeded and capture is on. The plan then has `data-motion="on"`. Report age is not an input.
-- One 2.4 s period moves the sheen of the bar's blocks in progress, the working mark's dot in Now, the status text and the map's beads. List keyframes change only `transform` and `opacity`. Task titles are never tinted or pulsed. Widths, counts and arrows never grow, so motion cannot look like progress. There are no completion effects.
+- One 2.4 s period moves the sheen of the bar's blocks in progress, the working mark's dot in Now, the status text and the map's dashes. List keyframes change only `transform` and `opacity`. Task titles are never tinted or pulsed. Widths, counts and arrows never grow, so motion cannot look like progress. There are no completion effects.
 - The text pulse never drops below the text token's own contrast.
 - A repaint keeps one phase, aligned to the document timeline, without a timer or animation-frame loop. Reduced motion and a hidden or disposed frame (`html[data-ap-hidden]`) remove every animation, pseudo-elements included.
 
