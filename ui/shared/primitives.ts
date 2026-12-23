@@ -63,7 +63,7 @@ const LABELS: Record<InterfaceLanguage, { marks: Record<MarkStatus, string>; act
 };
 
 /** Plain interface icons (never status). Decorative unless given a name. */
-export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change' | 'plan' | 'folder' | 'plug' | 'record' | 'pause' | 'play' | 'step' | 'person';
+export type IconName = 'info' | 'more' | 'settings' | 'chevron-down' | 'close' | 'warning' | 'copy' | 'external' | 'filter' | 'issue' | 'change' | 'plan' | 'folder' | 'plug' | 'record' | 'pause' | 'play' | 'again' | 'step' | 'person';
 
 const ICON_SHAPES: Record<IconName, Part[]> = {
   info: [['circle', { cx: 8, cy: 8, r: 6.3, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['path', { d: 'M8 7.3v3.6', ...LINE, 'stroke-width': 1.6 }], ['circle', { cx: 8, cy: 5.1, r: 0.95, fill: 'currentColor' }]],
@@ -83,6 +83,7 @@ const ICON_SHAPES: Record<IconName, Part[]> = {
   record: [['circle', { cx: 8, cy: 8, r: 5.8, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 2.5, fill: 'currentColor' }]],
   pause: [['path', { d: 'M5.9 4v8M10.1 4v8', ...LINE, 'stroke-width': 1.8 }]],
   play: [['path', { d: 'M5.4 3.4v9.2L12.6 8z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }]],
+  again: [['path', { d: 'M12.9 8.6a5 5 0 1 1-1.5-4.2l1.6 1.5M13.2 2.8v3.3H9.9', ...LINE, 'stroke-width': 1.6 }]],
   step: [['path', { d: 'M4.4 3.6v8.8L10.6 8z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.2, 'stroke-linejoin': 'round' }], ['path', { d: 'M12.4 3.8v8.4', ...LINE, 'stroke-width': 1.8 }]],
   // Linked-work kind cues: an issue ring, and a change (pull, merge or change request) glyph.
   issue: [['circle', { cx: 8, cy: 8, r: 5.6, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 }], ['circle', { cx: 8, cy: 8, r: 1.5, fill: 'currentColor' }]],

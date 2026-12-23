@@ -21,7 +21,7 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 - **Words.** The bar's name says every count, whatever is drawn, and each button names its task and state. List holds the same tasks as text. Forced colours keep the states apart by fill and outline.
 - On a rail up to 480 px high and at least 600 px wide (a phone on its side) the bar stands beside the state word, so that the map keeps the height.
 - Blocks in progress shimmer only under the [reported-work gate](tasks.md#reported-in-progress-motion).
-- While the map shows [an earlier moment](document-history.md#replay), the count and bar show that moment too, without motion.
+- While the map shows [an earlier moment](document-history.md#replay), the count, the bar and the state word show that moment too, without motion.
 
 ## From plan
 

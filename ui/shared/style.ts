@@ -406,6 +406,9 @@ html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:
    capped so a short frame (landscape, keyboard up, sheet open) keeps 48 px to scroll targets into. */
 html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:min(calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px),calc(100dvh - 48px))}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
+/* While the map shows an earlier time, what is only known about now stands back; it is still there to use. */
+.ap[data-past] :is(.ap-footer-entry:not([aria-expanded="true"]),.ap-inbox-toggle:not([aria-expanded="true"]),.ap-sub-line:not([open])>summary):not(:hover,:focus-visible){opacity:.7}
+.ap :is(.ap-footer-entry,.ap-inbox-toggle,.ap-sub-line>summary){transition:opacity .2s}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
 .ap-sub-line>summary::-webkit-details-marker{display:none}

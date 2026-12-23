@@ -28,6 +28,7 @@ function strip(reduced = false) {
   const r = new PlanReplay(), shown: (string | null)[] = [], states: (Record<string, string | undefined> | null)[] = [], picked: string[] = [];
   let reading: TimelineReading | null = { scope: 's', data: FIRST, loading: false, failure: null, rows: 60, retry() {}, more() {} }, current: PlanDetail | null = NOW, lifecycle = 'active';
   const f = {
+    asks: true, pills: [] as (string | null)[], changes: (_: unknown) => {},
     page, r, shown, states, picked, moment: null as { statusOf(id: string): string | undefined; label: string } | null,
     set(over: { reading?: Partial<TimelineReading> | null; detail?: PlanDetail | null; lifecycle?: string }) {
       if (over.reading !== undefined) reading = over.reading && { ...reading!, ...over.reading };
@@ -40,8 +41,8 @@ function strip(reduced = false) {
       const facts = { summary: { done: 1, total: 4, remaining: 3, skipped: 0, working: 1, blocked: 0, percent: 25 }, pending: 2, tasks: null }, line = progressLine(facts, 'en');
       page.body.append(line.root as unknown as FakeElement);
       if (map) {
-        const got = r.paint({ timeline: reading, plan: { lifecycle: lifecycle as 'active', revision: 4 }, detail: current, locale: 'en', pick: id => { picked.push(id); }, history() {}, progress: { line, facts },
-          show: m => { shown.push(m?.label ?? null); states.push(m && Object.fromEntries(['a', 'b', 'c', 'd'].map(id => [id, m.statusOf(id)]))); return true; } });
+        const got = r.paint({ timeline: reading, plan: { lifecycle: lifecycle as 'active', revision: 4 }, detail: current, locale: 'en', pick: id => { picked.push(id); }, history() {}, progress: { line, facts }, pill: s => { f.pills.push(s); }, asks: f.asks,
+          show: m => { if (m?.changed) f.changes(m.changed); shown.push(m?.label ?? null); states.push(m && Object.fromEntries(['a', 'b', 'c', 'd'].map(id => [id, m.statusOf(id)]))); return true; } });
         f.moment = got.moment;
         if (got.strip) page.body.append(got.strip as unknown as FakeElement);
       }
@@ -51,6 +52,8 @@ function strip(reduced = false) {
     at: (id: string) => page.document.querySelector(`[data-testid="${id}"]`) as FakeElement,
     range(value?: number) { const n = f.at('replay-range') as FakeElement & { value: string }; if (value !== undefined) { n.value = String(value); n.fire('input', {}); } return n; },
     frame(ms: number) { page.advance(ms); page.flushFrames(); },
+    /** The change named beside the time, and the report's place as the range says it. */
+    said: () => f.at('replay-count').textContent, place: () => /update \d of \d/.exec(f.range().getAttribute('aria-valuetext')!)?.[0] ?? '',
     done: () => f.at('counts').querySelector('strong')!.textContent,
   };
   return f.paint();
@@ -61,9 +64,10 @@ test('the handle shows the last report at or before it: map, count and lanes', (
   assert.equal(f.at('replay-title').textContent, 'How it’s going');
   assert.deepEqual([f.at('strip-lane-a').dataset.state, f.at('strip-lane-b').dataset.state], ['done', 'working']);
   f.range(300);
+  assert.equal(f.said(), '1 task added');
   assert.deepEqual(f.states.at(-1), { a: 'working', b: 'pending', c: 'pending', d: 'pending' });
   assert.match(f.at('replay-title').textContent, /^As it was at /);
-  assert.equal(f.at('replay-count').textContent, 'update 2 of 4');
+  assert.equal(f.place(), 'update 2 of 4');
   assert.equal(f.done(), '0');
   assert.deepEqual([f.at('strip-lane-a').dataset.state, f.at('strip-lane-b').dataset.state], ['working', 'pending']);
   assert.match(f.range().getAttribute('aria-valuetext')!, /As it was at .*update 2 of 4.*0 of 4 done/);
@@ -76,26 +80,46 @@ test('the handle shows the last report at or before it: map, count and lanes', (
   assert.deepEqual([f.shown.at(-1), f.done(), f.r.rewound], [null, '1', false]);
 });
 
-test('playing goes from the first report to now in seven seconds and leaves nothing running', () => {
-  const f = strip();
+test('playing winds back, gives every change its time, holds the last one and offers itself again', () => {
+  const f = strip(), told: string[] = [], pulses: unknown[] = [];
+  f.changes = c => pulses.push(c);
   f.at('replay-play').click();
   assert.equal(f.at('replay-play').getAttribute('aria-label'), 'Pause');
-  f.frame(0); f.frame(3500);
-  assert.equal(f.at('replay-count').textContent, 'update 3 of 4', 'half way on the scale');
-  f.frame(3400); assert.equal(f.r.rewound, true);
-  f.frame(200);
+  f.frame(0); f.frame(375);
+  assert.deepEqual([f.said(), f.range().value, f.r.rewound], ['', '500', true], 'half way back: nothing is said yet');
+  const before = f.range().getAttribute('aria-valuetext'), spent = new Map<string, number>();
+  let handle = -1, ms = 375;
+  for (f.frame(375); f.r.rewound && ms < 20_000; ms += 50) {
+    f.frame(50);
+    if (!f.r.rewound) break;
+    assert.ok(Number(f.range().value) >= handle, 'the handle never goes back'); handle = Number(f.range().value);
+    if (told.at(-1) !== f.said()) told.push(f.said());
+    spent.set(f.said(), (spent.get(f.said()) ?? 0) + 50);
+  }
+  assert.deepEqual(told, ['Plan started with 3 tasks', '1 task added', 'a Done +1'], 'the report that changed nothing leaves the last change standing');
+  for (const [words, time] of spent) assert.ok(time >= 500, `${words}: ${time}`);
+  assert.ok(spent.get('a Done +1')! >= 1000 && ms > 5500 && ms < 12_500, `${ms}`);
+  assert.equal(f.range().getAttribute('aria-valuetext'), before === null ? null : 'Now', 'it is told when it is over, not while it plays');
+  assert.deepEqual(pulses, [{ ids: ['a', 'b'], done: ['a'] }], 'a change is pointed at once, and only once');
   assert.deepEqual([f.r.rewound, f.page.pendingFrames, f.page.pendingTimers(), f.shown.at(-1)], [false, 0, 0, null]);
-  assert.equal(f.at('replay-play').getAttribute('aria-label'), 'Replay');
+  assert.deepEqual([f.at('replay-play').getAttribute('aria-label'), f.at('replay-play').textContent], ['Play again', 'Play again']);
+  f.range(300);
+  assert.deepEqual([f.at('replay-play').getAttribute('aria-label'), f.at('replay-play').textContent], ['Replay', '']);
 });
 
 test('a repaint keeps playing, a pause stays, and leaving the map ends it', () => {
   const f = strip();
-  f.at('replay-play').click(); f.frame(0); f.frame(2100);
-  f.paint(); f.frame(1500);
-  assert.equal(f.at('replay-count').textContent, 'update 3 of 4');
+  f.at('replay-play').click(); f.frame(0); f.frame(750);
+  while (f.said() !== '1 task added') f.frame(50);
+  const at = Number(f.range().value);
+  f.paint(); f.frame(50); f.frame(50);
+  assert.ok(Number(f.range().value) >= at, 'on from where it was');
+  while (f.said() !== 'a Done +1') f.frame(50);
   f.at('replay-play').click(); f.frame(5000);
-  assert.deepEqual([f.at('replay-count').textContent, f.page.pendingFrames], ['update 3 of 4', 0]);
-  f.at('replay-play').click(); f.paint(false);
+  assert.deepEqual([f.said(), f.place(), f.page.pendingFrames], ['a Done +1', 'update 3 of 4', 0]);
+  f.at('replay-play').click(); f.frame(0); f.frame(50);
+  assert.equal(f.said(), 'a Done +1', 'it goes on from the handle, without winding back');
+  f.paint(false);
   assert.deepEqual([f.r.rewound, f.page.pendingFrames, f.page.pendingTimers()], [false, 0, 0]);
   f.paint(); assert.equal(f.moment, null, 'coming back shows the plan as it is');
 });
@@ -113,22 +137,39 @@ test('new reports leave the reader at the report they wound back to', () => {
   f.set({ detail: detail(5, { a: 'done', b: 'done', c: 'pending', d: 'pending' }) });
   assert.equal(f.moment!.statusOf('a'), 'working');
   f.set({ reading: { data: data([0, 10, 20, 40, 80], { a: [[3, 5, 'done'], [1, 2, 'working']], b: [[5, 5, 'done'], [3, 4, 'working'], [1, 2, 'pending']], d: [[2, 5, 'pending']] }) } });
-  assert.equal(f.at('replay-count').textContent, 'update 2 of 5');
+  assert.equal(f.place(), 'update 2 of 5');
   assert.equal(f.moment!.statusOf('a'), 'working');
   assert.equal(f.range().value, '125', 'the handle stands at the same report on the longer scale');
   f.set({ reading: { scope: 'another plan' } });
   assert.equal(f.moment, null);
 });
 
-test('reduced motion steps report by report and never animates', () => {
-  const f = strip(true);
+test('reduced motion goes from change to change and never animates', () => {
+  const f = strip(true), pulses: unknown[] = []; f.changes = c => pulses.push(c);
   assert.equal(f.at('replay-play').getAttribute('aria-label'), 'Next update');
-  for (const words of ['update 1 of 4', 'update 2 of 4', 'update 3 of 4', '']) { f.at('replay-play').click(); assert.deepEqual([f.at('replay-count').textContent, f.page.pendingFrames], [words, 0]); }
-  assert.equal(f.r.rewound, false, 'the last report is the plan as it is');
+  for (const words of ['Plan started with 3 tasks', '1 task added', 'a Done +1', '']) { f.at('replay-play').click(); assert.deepEqual([f.said(), f.page.pendingFrames], [words, 0]); }
+  assert.deepEqual([f.r.rewound, pulses], [false, []], 'after the last change comes the plan as it is');
+});
+
+test('the state word, the words and the live facts follow the moment as its report proves it', () => {
+  const f = strip();
+  const asked = data([0, 10, 20, 30, 40], { a: [[5, 5, 'done'], [4, 4, 'working'], [2, 3, 'blocked'], [1, 1, 'working']] });
+  asked.tasks.get('a')!.spans[2] = [2, 3, 'blocked', null, 'Which one?', true];
+  asked.reports = asked.reports.map(r => r.revision === 5 ? { ...r, lifecycle: 'finished' as const } : r);
+  f.page.body.classList.add('ap');
+  f.set({ reading: { scope: 'asked', data: asked }, detail: detail(5, { a: 'done' }) });
+  const seen = (value: number) => { f.range(value); return [f.pills.at(-1), f.said(), f.page.body.hasAttribute('data-past')]; };
+  assert.deepEqual(seen(300), ['waiting-for-you', 'a Needs you', true]);
+  assert.deepEqual(seen(550), ['waiting-for-you', 'update 3 of 5', true], 'a report without a change says its place');
+  assert.deepEqual(seen(800), ['in-progress', 'a In progress', true]);
+  f.asks = false; f.paint();
+  assert.deepEqual(seen(300), ['blocked', 'a Blocked', true], 'another OpenCode’s plan does not wait for this reader');
+  f.at('replay-now').click();
+  assert.deepEqual([f.pills.at(-1), f.page.body.hasAttribute('data-past')], [null, false]);
 });
 
 test('keys move by reports, by a tenth and to the ends', () => {
-  const f = strip(), press = (key: string) => { f.range().fire('keydown', { key }); return f.at('replay-count').textContent; };
+  const f = strip(), press = (key: string) => { f.range().fire('keydown', { key }); return f.place(); };
   assert.deepEqual(['ArrowLeft', 'ArrowLeft', 'ArrowRight', 'Home', 'PageUp', 'End'].map(press), ['update 3 of 4', 'update 2 of 4', 'update 3 of 4', 'update 1 of 4', 'update 1 of 4', '']);
 });
 
@@ -164,7 +205,7 @@ test('replay waits until every task’s state is known, and a closed plan says s
 test('an update of History opens the map at that report', () => {
   const f = strip(); f.paint(false);
   f.r.goTo('s', 2); f.paint();
-  assert.equal(f.at('replay-count').textContent, 'update 2 of 4');
+  assert.equal(f.place(), 'update 2 of 4');
   f.paint(false); f.r.goTo('s', 4); f.paint();
   assert.equal(f.moment, null, 'the last report is the plan as it is');
 });

@@ -9,7 +9,7 @@ import { CheckpointStore } from './change-digest-checkpoint.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
 import { cleanupActions, cleanupConfirmation } from './cleanup-view.ts';
 import type { DetailView } from './default-view.ts';
-import { planStatus } from './plan-status.ts';
+import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
 import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } from './completion-view.ts';
@@ -111,6 +111,8 @@ export class ProgressShell {
   readonly replay = new PlanReplay();
   /** This paint's progress line, with the facts of the report on screen. */
   progress: { line: ProgressLine; facts: ProgressFacts } | null = null;
+  /** Shows another state in this paint's status pill; null puts back the plan's own. */
+  pill: ((status: PlanStatus | null) => void) | null = null;
   /** Shows a task the reader chose in the progress line; set by the view painted below it. */
   pickTask: ((id: string) => void) | null = null;
   reset(keepSetup = false, keepReading = false, keepPanel = false) {
@@ -312,7 +314,7 @@ export class ProgressShell {
   }) {
     this.reconcile(vc, plan, options);
     this.closePanel = options.closePanel;
-    this.replay.beginPaint(); this.progress = null; this.pickTask = null;
+    this.replay.beginPaint(); this.progress = null; this.pickTask = null; this.pill = null;
     const key = this.key;
     const t = shellCopy(vc.env.locale);
     // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
@@ -404,6 +406,8 @@ export class ProgressShell {
       // Rail: the linked chips share the headline line (label, count, chips); board: the meta line.
       const linked = linkedWorkChips(plan, vc.env);
       const lead = status ? planStatusLine(status, language, options.railActions ? linked : null) : null;
+      const word = lead?.querySelector<HTMLElement>('[data-testid="state-word"]');
+      if (status && word) this.pill = shown => { word.textContent = planStatusLabel(shown ?? status, language); word.dataset.status = shown ?? status; };
       const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null });
       head.dataset.testid = 'surface-header';
       // Rail has no location row. Board keeps location and the gated main-session action.

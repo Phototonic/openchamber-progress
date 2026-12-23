@@ -78,8 +78,10 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
   if (mapShown) {
     const mapHost = testid(el('div', 'ap-map-host'), 'map-host');
     host.append(mapHost);
+    const bound = vc.read?.binding;
     const { strip, moment } = shell.replay.paint({
       timeline: plan.revision > 1 ? planTimeline(vc, plan, null) : null, plan, detail, locale: env.locale, progress: shell.progress,
+      pill: shell.pill, asks: !!bound?.verified && bound.sourceId === plan.sourceId,
       pick: id => { map.revealTask(id); }, show: map.showMoment, history: () => change('history'),
     });
     const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip, moment });

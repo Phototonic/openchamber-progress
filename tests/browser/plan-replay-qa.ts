@@ -63,6 +63,7 @@ try {
     await wait(`w.location.href===${js(url)}&&d.documentElement.lang===${js(locale)}&&!!at('plan-view-history')`);
   };
   await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await evaluate(`(async()=>{while(document.readyState!=='complete')await new Promise(r=>setTimeout(r,20))})()`);
   await evaluate(`const meta=document.createElement('meta');meta.name='viewport';meta.content='width=device-width, initial-scale=1';document.head.append(meta);qa.context('M');const day=structuredClone(theme);qa.light=()=>{theme.mode='light';Object.assign(theme.tokens,day.tokens);qa.ready()};true`);
 
   const pause = (ms: number) => evaluate(`new Promise(r=>setTimeout(()=>r(true),${ms}))`);
@@ -70,7 +71,7 @@ try {
   const ready = () => wait(`!!at('replay-play')&&!at('replay-play').disabled`);
   const wind = (value: number) => guest(`const r=at('replay-range');r.focus({preventScroll:true});r.value='${value}';r.dispatchEvent(new w.Event('input',{bubbles:true}));return true`);
   /** What the header, the strip and the lanes say. */
-  const facts = () => guest<{ done: string; at: string; count: string; past: boolean; lanes: Record<string, string>; bar: string[] }>(`return {done:at('counts').querySelector('strong').textContent,at:at('replay-title').textContent,count:at('replay-count').textContent,past:at('plan-strip').hasAttribute('data-moment'),
+  const facts = () => guest<{ done: string; at: string; count: string; past: boolean; lanes: Record<string, string>; bar: string[] }>(`return {done:at('counts').querySelector('strong').textContent,at:at('replay-title').textContent,count:/update \\d+ of \\d+/.exec(at('replay-range').getAttribute('aria-valuetext'))?.[0]??'',past:at('plan-strip').hasAttribute('data-moment'),
     lanes:Object.fromEntries([...d.querySelectorAll('[data-testid^="strip-lane-"]')].map(n=>[n.dataset.testid.slice(11),n.dataset.state])),bar:[...at('progress-bar').children].map(n=>n.dataset.k)}`);
   const NOW: Record<string, string> = { format: 'done', banner: 'done', save: 'done', queue: 'working', show: 'done', conflict: 'blocked' };
 
@@ -93,25 +94,33 @@ try {
   const past = await facts();
   assert.deepEqual([past.done, past.count, past.past, past.lanes.show, past.lanes.conflict], ['3', 'update 6 of 12', true, 'working', 'pending']);
   assert.match(past.at, /^As it was at /);
+  assert.equal(await guest(`return at('replay-count').textContent`), 'Save notes on the device Done +2');
+  // The state word follows; what is only known about now stands back.
+  assert.deepEqual(await guest(`return [at('state-word').dataset.status,at('surface-header').closest('.ap').hasAttribute('data-past')]`), ['in-progress', true]);
   await pause(200); await shot('rewound-rail-dark');
   for (const [name, words] of [['ArrowRight', 'update 7 of 12'], ['ArrowLeft', 'update 6 of 12'], ['Home', 'update 1 of 12'], ['End', '']] as const) { await key(name); assert.equal((await facts()).count, words, name); }
   assert.equal((await facts()).past, false, 'the right end is now');
 
   // A report that arrives meanwhile leaves the reader where they are and is there on the way back.
   await wind(560); f.change(.5, { id: 'conflict', status: 'working' }); await refresh();
-  await wait(`at('replay-count').textContent==='update 6 of 13'`);
+  await wait(`at('replay-range').getAttribute('aria-valuetext').includes('update 6 of 13')`);
   assert.deepEqual([(await facts()).done, (await facts()).past, await guest(`return d.activeElement.dataset.testid`)], ['3', true, 'replay-range']);
   await click('replay-now');
   assert.deepEqual([(await facts()).lanes.conflict, (await facts()).past], ['working', false]);
 
-  // Playing: about seven seconds from the first report to now, smooth, with nothing left behind.
+  // Playing: back to the first report, then every change long enough to be read, the last one longest. Nothing is left behind.
   await click('replay-play');
-  const run = await evaluate<{ ms: number; seen: string[]; frames: number; slow: number }>(`(async()=>{const d=frame('${surface}').contentWindow.document,at=id=>d.querySelector('[data-testid="'+id+'"]'),seen=[],start=performance.now();let last=start,frames=0,slow=0;
-    while(performance.now()-start<10000){await new Promise(r=>requestAnimationFrame(r));const now=performance.now();frames++;if(now-last>100)slow++;last=now;const n=at('replay-count').textContent;if(n&&seen.at(-1)!==n)seen.push(n);if(!at('plan-strip').hasAttribute('data-moment')&&seen.length)break}
-    return{ms:performance.now()-start,seen,frames,slow}})()`);
-  assert.ok(run.ms > 6000 && run.ms < 8500, `played for ${run.ms} ms`);
-  assert.ok(run.seen.length >= 8 && run.seen[0] === 'update 1 of 13', run.seen.join());
+  const run = await evaluate<{ ms: number; seen: [string, number][]; rings: number; lights: number; back: boolean; frames: number; slow: number }>(`(async()=>{const d=frame('${surface}').contentWindow.document,at=id=>d.querySelector('[data-testid="'+id+'"]'),seen=[],start=performance.now();let last=start,frames=0,slow=0,rings=0,lights=0,back=false,spot=-1;
+    while(performance.now()-start<15000){await new Promise(r=>requestAnimationFrame(r));const now=performance.now();frames++;if(now-last>100)slow++;last=now;const n=at('replay-count').textContent;if(n&&seen.at(-1)?.[0]!==n)seen.push([n,now-start]);const x=Number(at('replay-range').value);if(n&&x<spot)back=true;if(n)spot=x;rings=Math.max(rings,d.querySelectorAll('.ap-map-card[data-changed]').length);lights=Math.max(lights,d.querySelectorAll('.ap-map-light').length);if(!at('plan-strip').hasAttribute('data-moment')&&seen.length)break}
+    return{ms:performance.now()-start,seen,rings,lights,back,frames,slow}})()`);
+  assert.ok(run.ms > 6000 && run.ms < 13_000, `played for ${run.ms} ms`);
+  assert.deepEqual(run.seen.map(([words]) => words), ['Plan started with 10 tasks', 'Pick a storage format Done +2', 'Design the offline banner Done', 'Save notes on the device Done +2', 'Choose which edit wins In progress', 'Choose which edit wins Blocked', 'Show the offline banner Done', 'Choose which edit wins In progress']);
+  const spent = run.seen.map(([, at], i) => (run.seen[i + 1]?.[1] ?? run.ms) - at);
+  assert.ok(spent.every(ms => ms > 400) && spent.at(-1)! > 900, spent.map(Math.round).join());
+  assert.ok(run.rings > 0 && run.lights > 0 && !run.back, JSON.stringify(run));
   assert.equal((await facts()).past, false);
+  assert.deepEqual(await guest(`return [at('replay-play').innerText,d.querySelectorAll('[data-changed],.ap-map-light').length]`), ['Play again', 0]);
+  await pause(400); await shot('played-rail-dark');
 
   // Another view, or a hidden frame, ends it.
   await click('replay-play'); await pause(600); await click('plan-view-list'); await wait(`!!at('item-toggle-queue')`);
@@ -132,16 +141,28 @@ try {
   assert.equal(await guest(`return !!(at('history-timeline-view').compareDocumentPosition(at('history-updates'))&4)`), true);
   assert.equal(await guest(`return at('history-more').querySelector('.ap-history-row')!==null`), false, 'the full record is one step away');
   await pause(200); await shot('history-rail-dark');
-  await guest(`at('update-6').querySelector('button').click();return true`); await wait(`at('replay-count')?.textContent==='update 6 of 13'`);
+  await guest(`at('update-6').querySelector('button').click();return true`); await wait(`at('replay-range')?.getAttribute('aria-valuetext').includes('update 6 of 13')`);
   assert.equal((await facts()).done, '3');
   await pause(300); await shot('update-on-map-rail-dark');
 
-  // Reduced motion: no animation; play goes report by report.
+  // Reduced motion: no animation; play goes from change to change.
   await media({ name: 'prefers-reduced-motion', value: 'reduce' });
   await open('panel', 1040, 1240); await ready();
   assert.equal(await guest(`return at('replay-play').getAttribute('aria-label')`), 'Next update');
   await click('replay-play'); await pause(400); assert.equal((await facts()).count, 'update 1 of 13'); await click('replay-play'); assert.equal((await facts()).count, 'update 2 of 13');
+  assert.equal(await guest(`return d.querySelectorAll('[data-changed],.ap-map-light').length`), 0);
   await media({ name: 'forced-colors', value: 'active' }); await pause(200); await shot('rewound-rail-forced'); await media();
+
+  // A panel of any height shows the whole strip above the footer bar, at rest and wound back, without a page scroll.
+  for (const [width, height] of [[1024, 720], [1024, 594], [700, 856]]) {
+    await open('panel', width, height); await ready();
+    for (const at of [1000, 400]) {
+      await wind(at); await pause(150);
+      const room = await guest<number[]>(`const e=d.scrollingElement;return [at('plan-strip').getBoundingClientRect().bottom,(at('rail-footer')?.getBoundingClientRect().top??w.innerHeight),e.scrollHeight-e.clientHeight,at('map-viewport').clientHeight]`);
+      assert.ok(room[0] <= room[1] && room[2] <= 1 && room[3] >= 150, `${width}x${height}: ${room}`);
+    }
+    await shot(`map-${width}x${height}`);
+  }
 
   // Every size, theme and language: nothing sideways, nothing cut, no internal words.
   for (const [name, on, width, height, theme, locale, mobile] of [
@@ -155,6 +176,8 @@ try {
     await shot(`map-${name}`);
     const short = (list: string, least = 44) => guest<string[]>(`return [...d.querySelectorAll('${list}')].filter(n=>{const more=w.getComputedStyle(n,'::after');return n.getClientRects().length&&n.getBoundingClientRect().height+(more.position==='absolute'?-2*parseFloat(more.top):0)<${least}-.5}).map(n=>(n.dataset.testid||n.className)+' '+Math.round(n.getBoundingClientRect().height))`);
     if (mobile) assert.deepEqual(await short('[data-testid="replay-play"],[data-testid="replay-range"],[data-testid="replay-now"]'), [], 'the replay can be touched');
+    // The play bar and its handle are in view under the map, above the footer bar.
+    if (mobile) { const end = await guest<number[]>(`const r=at('replay-range').getBoundingClientRect();return [(r.top+r.bottom)/2+11,at('rail-footer')?.getBoundingClientRect().top??w.innerHeight,at('map-viewport').getBoundingClientRect().bottom,w.scrollY]`); assert.ok(end[0] <= end[1], `${name}: the handle ends at ${end}`); }
     // A lane is a second way to its card, so it may be lower.
     if (mobile) assert.deepEqual(await short('[data-testid^="strip-lane-"]', 28), [], 'a lane can be touched');
     const places = () => guest<number[]>(`return ['map','list','history'].flatMap(v=>{const r=at('plan-view-'+v).getBoundingClientRect();return [r.left,r.width,r.top+w.scrollY]})`), tabs = await places();

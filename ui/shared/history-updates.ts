@@ -42,6 +42,15 @@ const count = (n: number, forms: Forms, locale: InterfaceLanguage) => {
   return forms[form === 'one' ? 0 : form === 'few' ? 1 : 2].replace('{n}', formatCount(n, locale));
 };
 
+/** What a report changed in the plan as a whole, in a few words. Null when it only changed tasks. */
+export function planChange(u: TimelineUpdate, locale: InterfaceLanguage): string | null {
+  const t = COPY[locale];
+  if (u.started !== null) return count(u.started, t.started, locale);
+  if (u.closed) return u.user ? cancelCopy(locale).history : t.closed.replace('{state}', () => lifecycleLabel(u.closed === 'finished' ? 'completed' : u.closed!, locale));
+  if (u.reopened) return t.reopened;
+  return u.added ? count(u.added, t.added, locale) : u.removed ? count(u.removed, t.removed, locale) : null;
+}
+
 export interface UpdatesOptions {
   /** False while the tasks that never changed are unknown: only the number at the start waits for them. */
   whole: boolean;
