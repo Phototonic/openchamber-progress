@@ -712,7 +712,7 @@ async function verifyMapAnswers() {
   const ASK = '[data-testid="map-inspector"] [data-testid="map-ask"]', card = (id: string) => `[data-testid="map-card-${id}"]`;
   const openMap = async (f: string) => { await click(f, '[data-testid="plan-view-map"] button', false, undefined, true); await wait(f, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&!!d.querySelector('${card('task-a')}')`); };
   // Pressed where it is: a card of the map is brought into view by the map, not by scrolling the page to it.
-  const select = async (f: string, id: string) => { await guest(f, `d.querySelector('${card(id)}').click();return true`); await wait(f, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); };
+  const select = async (f: string, id: string) => { await wait(f, `!!d.querySelector('${card(id)}')`); await guest(f, `d.querySelector('${card(id)}').click();return true`); await wait(f, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); };
   const size = async (f: string, width: number, height: number, options: { phone?: boolean; keyboard?: number; dark?: boolean; locale?: string } = {}) => {
     await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.phone ? 2 : 1, mobile: !!options.phone });
     await c.send('Emulation.setTouchEmulationEnabled', options.phone ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
@@ -781,6 +781,25 @@ async function verifyMapAnswers() {
   for (const [name, width, dark] of [['light', 1200, false], ['dark', 1200, true], ['wide', 1700, false]] as const) { await size('page', width, 900, { dark }); const at = await whole('page'); await shot(`map-answer-board-${name}`); check(`map-answer-whole-board-${name}`, at.whole, at); }
   await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
   check('map-answer-from-board', await evaluate(`qa.composed[0].f==='panel'&&qa.composed[0].text.endsWith('JSON is fine too.')&&qa.dirty.at(-1).dirty===false`), await evaluate('[qa.composed,qa.dirty]'));
+  // A long request scrolls behind the box: the box is in view at once in every frame, and scrolling reads the request to its end.
+  real.ask('The brief asks for a file that a spreadsheet opens and that the billing service can read again without a person in between. The two do not agree on how a date is written, and the sample files have both.',
+    'Say which of the two formats the export writes first, whether the other one is still wanted in this release, and who tells the billing team about the choice before the next export runs.');
+  await reads('panel'); await reads('page');
+  await openMap('page');
+  for (const [f, name, width, height, options] of [
+    ['panel', 'rail-420', 420, 900, {}], ['panel', 'rail-420-short', 420, 640, { dark: true }], ['panel', 'rail-640', 640, 900, {}], ['panel', 'rail-800', 800, 900, {}], ['panel', 'rail-800-ru', 800, 700, { locale: 'ru', dark: true }],
+    ['panel', 'phone', 390, 844, { phone: true }], ['page', 'board-1000', 1000, 800, {}], ['page', 'board-1280', 1280, 800, { dark: true }], ['page', 'board-1440', 1440, 900, {}],
+  ] as const) {
+    await size(f, width, height, options);
+    await guest(f, `d.activeElement?.blur?.();d.querySelector('[data-testid="map-inspector-close"]')?.click();return true`); await select(f, 'task-a');
+    // On a phone the page scrolls to the details, as to everything under the map.
+    if ('phone' in options) await guest(f, `d.querySelector('[data-testid="map-inspector"]').scrollIntoView({block:'end'});return true`);
+    await painted();
+    const before = await whole(f); await shot(`map-answer-long-${name}`);
+    const read = await guest<{ seen: boolean }>(f, `const i=d.querySelector('[data-testid="map-inspector"]'),b=()=>d.querySelector('${ASK} [data-testid="needs-you-reply"]').getBoundingClientRect(),t=d.querySelector('${ASK} dl');
+      i.scrollTop=i.scrollHeight;const e=t.getBoundingClientRect(),r=b();return{seen:e.bottom<=r.top+1||e.right<=r.left+1&&e.bottom<=i.getBoundingClientRect().bottom+1,end:e.bottom,box:r.top}`);
+    check(`map-answer-long-${name}`, before.whole && read.seen, { before, read });
+  }
   check('map-answer-reports-nothing', await evaluate(`qa.requests.every(q=>q.method==='GET')`));
 }
 

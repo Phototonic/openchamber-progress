@@ -159,11 +159,13 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const row = under?.getBoundingClientRect().height ?? 0;
     const gap = under ? under.getBoundingClientRect().top - box.bottom : 0, details = !!under && 'details' in under.dataset;
     const strip = !!under && !('quiet' in under.dataset) && !!under.querySelector(':scope>.ap-map-strip'), wide = region.clientWidth >= MAP_WIDE;
-    let kept = 0;
+    let kept = 0, asked = 0;
     if (strip) {
       if (!details) { if (wide) underStrip = row; else underNarrow = row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
       kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
+      // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.
+      if (!wide && details && under!.querySelector('.ap-map-ask') && region.dataset.pointer !== 'coarse') { asked = Math.max(0, row - kept); kept += asked; }
     } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22));
     if (under) {
       // The strip down to its handle: its lanes begin there.
@@ -171,7 +173,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       if (lanes) { if (lanes.getClientRects().length) bar = Math.round(lanes.getBoundingClientRect().top - box.bottom + 6); } else if (strip) bar ||= 96; else bar = 0;
     }
     if (!details) underQuiet = strip ? 0 : kept + gap;
-    taken = details && !strip ? Math.max(0, kept + gap - underQuiet) : 0;
+    taken = !details ? 0 : strip ? asked : Math.max(0, kept + gap - underQuiet);
     let end = box.bottom, pad = 0;
     for (let at: HTMLElement = node; at !== surface && at.parentElement; at = at.parentElement) {
       for (let next = at.nextElementSibling; next; next = next.nextElementSibling) {

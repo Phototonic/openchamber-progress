@@ -87,7 +87,7 @@ With a fine pointer the canvas SHALL take the height left in the frame after the
 
 ### Requirement: A row under the canvas holds the overview and the details
 
-The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas. Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view.
+The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas. Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view. Where the details hold a request with its answer box, the box SHALL be in view however long the request is, the whole request SHALL be readable by scrolling the details, and in a narrow frame the canvas SHALL lend the height that the strip did not have.
 
 #### Scenario: Selecting in a wide frame
 - **WHEN** a card is selected in a wide frame
@@ -96,6 +96,10 @@ The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels o
 #### Scenario: Selecting in a narrow frame
 - **WHEN** a card is selected in a narrow frame
 - **THEN** its details stand in the strip's place, and closing them brings the strip back
+
+#### Scenario: A long request
+- **WHEN** the reader selects a task that waits for them and whose request is longer than the details are high
+- **THEN** the answer box is whole and in view at once, with the beginning of the request over or beside it, and scrolling the details shows the request to its end
 
 #### Scenario: Nothing to draw or to say
 - **WHEN** a plan without a timeline has no task that is blocked, in progress or ready

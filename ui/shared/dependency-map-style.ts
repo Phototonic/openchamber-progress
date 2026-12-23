@@ -5,7 +5,7 @@
 /** Container width from which the details sit beside the strip, and selecting never moves anything. */
 export const MAP_WIDE = 760;
 /** Height of the row under the canvas: fixed in a wide frame, the most in a narrow one. A short frame gives the map its share. */
-const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)';
+const MAP_UNDER = 'clamp(150px,28dvh,226px)', MAP_UNDER_NARROW = 'clamp(150px,19dvh,320px)', MAP_ASK = 'clamp(190px,29dvh,260px)';
 export const MAP_CSS = `
 /* Dependency map (one renderer for board and rail). A card's and an arrow's colours, borders and strength cross over
    when its state or the selection changes, so a plan played back over time reads calmly; panning, zooming, layout and
@@ -52,10 +52,12 @@ export const MAP_CSS = `
 /* A low row that only says what is next gives its place to the details. */
 .ap-map-under[data-quiet][data-details]>.ap-map-strip{display:none}
 @container ap-map (max-width:${MAP_WIDE-1}px){
-  .ap-map-under[data-details]>.ap-map-strip{display:none}
+  .ap-map .ap-map-under[data-details]>.ap-map-strip{display:none}
   /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
-  .ap-map:not([data-pointer="coarse"]) .ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
+  .ap-map:not([data-pointer="coarse"]) .ap-map-under:not([data-details])>.ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
   .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
+  /* A request with its answer box has one height, so that the box stands above the footer bar and typing moves nothing. */
+  .ap-map:not([data-pointer="coarse"]) .ap-map-under:has(.ap-map-ask)>.ap-map-inspector{height:${MAP_ASK};max-height:none}
 }
 @container ap-map (min-width:${MAP_WIDE}px){
   .ap-map-under{--ap-map-row:${MAP_UNDER};height:var(--ap-map-row)}
@@ -66,6 +68,7 @@ export const MAP_CSS = `
   .ap-map-under[data-quiet]>.ap-map-strip{height:auto;overflow:visible}
 }
 /* A request with its answer box is worth more room than the strip: both stand side by side, in view without scrolling. */
+@container ap-map (min-width:${MAP_WIDE}px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) minmax(0,58%)}}
 @container ap-map (min-width:960px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) 560px}}
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
@@ -108,16 +111,16 @@ export const MAP_CSS = `
 @property --ap-fade-bottom{syntax:"<length>";inherits:false;initial-value:0px}
 .ap-map-layer{--ap-fade-start:0px;--ap-fade-end:0px;--ap-fade-top:0px;--ap-fade-bottom:0px}
 .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:36px}
-.ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:36px}
-.ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:36px}
-.ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:36px}
 .ap-map[data-kind] .ap-map-viewport[data-fade-left]>.ap-map-layer{--ap-fade-start:16px}
-.ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
+.ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:36px}
 .ap-map[data-kind] .ap-map-viewport[data-fade-right]>.ap-map-layer{--ap-fade-end:16px}
-@media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
+.ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:36px}
 .ap-map[data-kind] .ap-map-viewport[data-fade-top]>.ap-map-layer{--ap-fade-top:16px}
-.ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:36px}
 .ap-map[data-kind] .ap-map-viewport[data-fade-bottom]>.ap-map-layer{--ap-fade-bottom:16px}
+.ap-map-viewport:is([data-fade-left],[data-fade-right],[data-fade-top],[data-fade-bottom])>.ap-map-layer{mask-image:linear-gradient(to right,transparent 0,#000 var(--ap-fade-start),#000 calc(100% - var(--ap-fade-end)),transparent 100%),linear-gradient(to bottom,transparent 0,#000 var(--ap-fade-top),#000 calc(100% - var(--ap-fade-bottom)),transparent 100%);mask-composite:intersect}
+@media (forced-colors:active){.ap-map-viewport>.ap-map-layer.ap-map-layer{mask-image:none}}
+.ap-map-viewport[data-interactive] .ap-map-world{position:absolute;left:0;top:0;transform-origin:0 0}
 .ap-map-viewport[data-interactive]:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-3px}
 .ap-map-toolbar{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
 /* The view switch, the key and the tools share one row where there is room; the tools take a second one otherwise. */
@@ -189,12 +192,12 @@ export const MAP_CSS = `
 .ap-map-card:is([data-mark="waiting"],[data-mark="waiting-skipped"],[data-mark="skipped"],[data-outside]){border-style:dashed}
 .ap-map-card[data-outside]{background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg))}
 .ap-map-card[aria-current="true"]{box-shadow:0 0 0 3px var(--oc-primary)}
-/* Compact cards: the same parts, the mark beside the last line. */
-.ap-map[data-compact] .ap-map-card{grid-template-columns:15px minmax(0,1fr);gap:2px 5px;padding:6px 7px 5px;border-radius:9px}
-.ap-map[data-compact] .ap-map-card>.ap-map-mark{grid-area:2/1;align-self:center;width:15px;height:15px}
 /* A card with a supplied state is lower than a plan's: it has no time, child or badge, and more of them stand in one view. */
 .ap-map[data-kind]:not([data-compact]) .ap-map-card{gap:3px 9px;padding:8px 12px 5px}
 .ap-map[data-kind][data-compact] .ap-map-card>.ap-map-card-status{letter-spacing:-.02em;margin-inline:-1px -4px}
+/* Compact cards: the same parts, the mark beside the last line. */
+.ap-map[data-compact] .ap-map-card{grid-template-columns:15px minmax(0,1fr);gap:2px 5px;padding:6px 7px 5px;border-radius:9px}
+.ap-map[data-compact] .ap-map-card>.ap-map-mark{grid-area:2/1;align-self:center;width:15px;height:15px}
 .ap-map[data-compact] .ap-map-card-title{grid-area:1/1/2/-1;font-size:11.5px;line-height:14px;margin-top:-2px}
 .ap-map[data-compact] .ap-map-card>.ap-map-card-status{grid-area:2/2;gap:4px;font-size:10.5px;line-height:17px;min-height:17px}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
@@ -289,10 +292,10 @@ export const MAP_CSS = `
 .ap-map-card[data-absent]{opacity:.4;border-style:dashed}
 .ap-map-card-number{color:var(--oc-muted);font-weight:600}
 .ap-map-ticks{display:flex;flex:1 1 auto;align-items:center;gap:3px;min-width:0;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-variant-numeric:tabular-nums}
+.ap-map-ticks[data-plain]{flex:none;margin-left:auto}
 .ap-map-ticks>i{flex:none;box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--oc-muted) 60%,var(--oc-bg));border-radius:3px;transition:background-color .3s,border-color .3s}
 /* A selection on a map with supplied states changes its cards in place, at once: fading hundreds of them costs more than drawing them. */
 .ap-map[data-kind] :is(.ap-map-card,.ap-map-edge,.ap-map-ticks>i){transition:none}
-.ap-map-ticks[data-plain]{flex:none;margin-left:auto}
 .ap-map-ticks>i.ap-on{border-color:var(--oc-success);background:var(--oc-success)}
 .ap-map-ticks>.ap-map-ticks-bar{flex:1 1 auto;width:auto;max-width:110px;height:7px;border:0;border-radius:4px;background:linear-gradient(to right,var(--oc-success) calc(var(--ap-part) * 100%),color-mix(in srgb,var(--oc-muted) 35%,var(--oc-bg)) 0)}
 .ap-map-ticks-count{margin-left:auto}
@@ -316,16 +319,20 @@ export const MAP_CSS = `
 .ap-map-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;font-size:12px;min-width:0}
 .ap-map-facts>div{display:contents}
 /* The request and the box that answers it, side by side where there is room. */
+/* The box stays at the edge of the details while a long request scrolls behind it. */
 .ap-map-ask{display:flex;flex-wrap:wrap;align-items:flex-start;gap:9px 16px;min-width:0}
 .ap-map-ask>.ap-map-facts{flex:1 1 230px;grid-template-columns:fit-content(5.6rem) minmax(0,1fr)}
-.ap-map-ask>.ap-reply{flex:1 1 250px;width:auto;margin-block:0}
+.ap-map-ask>.ap-reply{position:sticky;bottom:8px;z-index:1;flex:1 1 250px;width:auto;margin-block:0;box-shadow:0 0 0 1px var(--oc-bg),0 -14px 12px -4px var(--oc-bg),0 7px 0 2px var(--oc-bg)}
 .ap-map-facts dt{color:var(--oc-muted)}
 .ap-map-facts dd{min-width:0;overflow-wrap:anywhere;white-space:pre-line}
+/* Beside the timeline the two have little width: each label over its words. */
+@container ap-map (min-width:${MAP_WIDE}px) and (max-width:959px){.ap-map-ask>.ap-map-facts{flex-basis:170px;grid-template-columns:minmax(0,1fr);gap:1px}.ap-map-ask dd{margin:0 0 4px}.ap-map-ask>.ap-reply{flex-basis:200px}}
 /* Very narrow map (a 360 px rail at 400% zoom): labels stack above values, help phrases wrap */
 @container ap-map (max-width:240px){.ap-map-facts{grid-template-columns:minmax(0,1fr)}.ap-map-facts dd{margin-bottom:4px}}
 .ap-map-rel{display:flex;align-items:flex-start;gap:5px 8px;min-width:0}
 .ap-map-rel-h{flex:none;margin:0;font-size:12px;font-weight:500;line-height:26px;color:var(--oc-muted)}
-.ap-map-preview-start{align-self:flex-start;margin:-4px 0 0 -8px}
+/* Its words begin where the lines above begin: the button's own padding is taken back. */
+.ap-map-preview-start{align-self:flex-start;margin:0 0 0 -10px}
 @container ap-map (max-width:319px){.ap-map-rel{flex-wrap:wrap}}
 .ap-map-rel-list{display:flex;flex-wrap:wrap;gap:5px;min-width:0;margin:0;padding:0;list-style:none}
 .ap-map-rel-list>li{display:flex;min-width:0;max-width:100%}
