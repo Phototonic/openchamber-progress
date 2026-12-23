@@ -612,6 +612,8 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 /* Quiet diagnostics */
 .ap-cleanup{display:flex;flex-direction:column;gap:6px;min-width:0}
 .ap-cleanup:empty{display:none}
+/* Its empty live region alone is no row: it would leave a second gap under the head. */
+.ap-cleanup:has(>.ap-note:empty:only-child){position:absolute}
 .ap-cleanup-confirm{display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--oc-muted-surface);border:1px solid var(--oc-border);border-radius:var(--oc-radius,10px)}
 .ap-cleanup-confirm h3{font-size:13px}
 .ap-cleanup-title{font-weight:600;overflow-wrap:anywhere}
@@ -649,7 +651,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-plan-top>.ap-plan-status-line{flex:none;max-width:100%}
 .ap-plan-top>.ap-info,.ap-plan-top>.ap-actions,.ap-actions-hold{flex:none}
 /* Rail: the title shares the chooser line with Settings and More when there is a single plan. */
-.ap-plan-title-line{flex:1 1 0;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.ap-plan-title-line{flex:0 1 auto;max-width:100%;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
 .ap-actions-hold{display:inline-flex}
 .ap-actions-hold:empty{display:none}
 .ap-meta>.ap-warn-badge::before{content:none}
@@ -1047,10 +1049,18 @@ ${PHONE_CSS}
 .ap-library-filters,.ap-library-actions,.ap-rail-chooser{display:flex;align-items:center;gap:6px 10px}
 .ap-library-filters{flex-wrap:wrap;min-width:0}
 .ap-rail-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
-.ap-rail-chooser{flex-wrap:wrap;justify-content:flex-end}
-.ap-rail-chooser>.ap-picker{flex:1 1 0;min-width:0}
+.ap-rail-chooser{flex-wrap:wrap}
+/* One line for the name, the state, the linked work and the switch while they fit; else the name has its line and the rest
+   the next one. More keeps its corner. What is said about the plan (age, origin, a note) takes whole lines under them. */
+.ap-rail-chooser:not([data-switch]){--ap-rail-line:32px;--ap-rail-more:calc(var(--ap-rail-line) + 10px);gap:2px 10px;position:relative;box-sizing:border-box;min-height:var(--ap-rail-line);padding-inline-end:var(--ap-rail-more)}
+.ap-rail-chooser>.ap-plan-title-line{line-height:var(--ap-rail-line)}
+.ap-rail-chooser:not([data-switch])>.ap-more{position:absolute;inset-inline-end:0;top:0}
+.ap-rail-chooser>.ap-picker{flex:0 1 auto;min-width:0}
+.ap-rail-chooser>.ap-plan-head,.ap-rail-chooser .ap-plan-status-line{display:contents}
+.ap-rail-chooser>.ap-plan-head>:is(.ap-meta,.ap-turn-note){order:4;min-width:0;flex:0 0 calc(100% + var(--ap-rail-more));box-sizing:border-box;margin-inline-end:calc(-1*var(--ap-rail-more))}
+.ap-rail-chooser .ap-plan-status-line>.ap-reading-switch{margin-inline-start:0}
 .ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
-.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:28px;text-align:start}
+.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:var(--ap-rail-line,28px);text-align:start}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -1064,9 +1074,7 @@ ${PHONE_CSS}
 /* A phone on its side: the map needs the height more than the head does. */
 @media (min-width:600px) and (max-height:480px){
   .ap[data-surface="panel"]{gap:6px}
-  /* The bar stands beside the state, level with the last line of the head. */
-  .ap[data-surface="panel"]>.ap-plan-head:has(+.ap-progress-line){max-width:45%}
-  .ap[data-surface="panel"]>.ap-plan-head+.ap-progress-line{align-self:flex-end;box-sizing:border-box;width:calc(55% - 14px);height:22px;margin-top:-28px}
+  .ap[data-surface="panel"]>.ap-progress-line{height:22px}
   .ap[data-surface="panel"]>.ap-progress-line .ap-fraction strong{font-size:18px;line-height:20px}
 }
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}

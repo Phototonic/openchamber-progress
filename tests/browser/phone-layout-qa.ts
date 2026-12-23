@@ -314,7 +314,7 @@ try {
     await shot('workspace-panel-inset-' + top);
     return guest<{ actions: number; title: number; map: number }>('panel', `
       const topOf = selector => d.querySelector(selector).getBoundingClientRect().top;
-      return { actions: topOf('.ap-rail-chooser'), title: topOf('[data-testid="surface-header"]'), map: topOf('[data-testid="map-region"]') };`);
+      return { actions: topOf('.ap-rail-chooser'), title: topOf('[data-testid="state-word"]'), map: topOf('[data-testid="map-region"]') };`);
   };
   const ordinaryOpening = await panelOpening(0);
   const insetOpening = await panelOpening(PHONE.insets.top);

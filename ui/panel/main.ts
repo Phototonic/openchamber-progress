@@ -98,7 +98,9 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const chooser = el('div', 'ap-rail-chooser');
   if (pick) chooser.append(pick);
   bar.append(chooser);
-  root.prepend(bar);
+  // After the hidden heading of the surface, so that the plan's name, state and count are read in a row.
+  const lead = root.firstElementChild;
+  if (lead?.tagName === 'H1') lead.after(bar); else root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
   // A plan opened from an OpenSpec change is the rail's selection when this session lists it.
   vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });

@@ -34,7 +34,7 @@ await w.run(async () => {
     await w.open({ surface: 'panel', width, dark, books: books(width === 280 ? MANY : ONE), before });
     await everything(); await noCountNote();
     await w.shot(name);
-    const [status, origin, bar] = await boxes(['.ap-plan-status-line', line, hook('progress-bar')]);
+    const [status, origin, bar] = await boxes([hook('state-word'), line, hook('progress-bar')]);
     assert.ok(status!.bottom + 4 <= origin!.top && origin!.bottom + 5 <= bar!.top, 'the line stands clear between the status and the bar');
     // The footer reads sub-agents, workflows, Needs you, side by side or one under the other.
     const parts = await boxes(entries);

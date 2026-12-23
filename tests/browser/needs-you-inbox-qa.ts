@@ -377,10 +377,10 @@ async function verifyBusyRetryContrast(progress: string) {
 }
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
-const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.parentElement.querySelector(':scope>.ap-progress [data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
+const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),o=h.closest('.ap-rail-bar')??h,n=h.querySelector('[data-testid="state-word"]'),c=o.parentElement.querySelector(':scope>.ap-progress [data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=o.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
   return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
-    fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
-    bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
+    fractions:h.querySelectorAll('[data-testid="counts"]').length+o.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
+    bar:!!o.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
     // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the big count, on the line below it.
     wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&cb.top>=ink.bottom-1&&cb.top-ink.bottom<48,
     inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=40,

@@ -310,7 +310,8 @@ test('rail header: the title moves to the chooser line, hidden beside a chooser 
     assert.equal(title.tabIndex, -1, 'a focus target, never a Tab stop');
     assert.equal(title.textContent, f.plan.title);
     assert.ok(title.className.split(' ').includes(picker ? 'ap-sr' : 'ap-plan-title-line'), `${picker ? 'visually hidden beside the chooser' : 'the visible title'}: ${title.className}`);
-    const head = root.hook('surface-header')!;
+    const head = chooser.hook('surface-header')!;
+    assert.equal(!!root.hook('surface-header'), false, 'the state stands on the name\'s line, not on one of its own');
     assert.equal(!!head.hook('plan-title'), false, 'no separate title line in the header');
     const line = head.hook('plan-status-line')!;
     assert.equal(line.tagName, 'DIV');
@@ -327,8 +328,9 @@ test('a closed plan holds its meta line while detail loads and releases it when 
     const closed = { ...f.plan, lifecycle: 'finished' };
     const reserved = () => {
       const root = f.page.el('div');
-      f.shell.paint(root, f.vc, closed, board ? f.options : { ...f.options, railActions: f.page.el('div') });
-      const meta = root.hook('surface-header')!.querySelector('.ap-meta')!;
+      const rail = f.page.el('div');
+      f.shell.paint(root, f.vc, closed, board ? f.options : { ...f.options, railActions: rail });
+      const meta = (board ? root : rail).hook('surface-header')!.querySelector('.ap-meta')!;
       return 'reserve' in meta.dataset;
     };
     assert.equal(reserved(), true, 'no detail yet: the line is held');
@@ -341,8 +343,9 @@ test('a closed plan holds its meta line while detail loads and releases it when 
     const active = { ...f.plan, lifecycle: 'active' };
     f.vc.detail = () => null;
     const root = f.page.el('div');
-    f.shell.paint(root, f.vc, active, board ? f.options : { ...f.options, railActions: f.page.el('div') });
-    assert.equal('reserve' in root.hook('surface-header')!.querySelector('.ap-meta')!.dataset, false, 'an active plan never reserves');
+    const rail = f.page.el('div');
+    f.shell.paint(root, f.vc, active, board ? f.options : { ...f.options, railActions: rail });
+    assert.equal('reserve' in (board ? root : rail).hook('surface-header')!.querySelector('.ap-meta')!.dataset, false, 'an active plan never reserves');
   }
 });
 test('board header: title, state pill and count, then More on one line; chips stay on the meta line', () => {

@@ -202,6 +202,12 @@ export class ProgressShell {
     reading.show(vc.directory);
     this.setPanel('tool-plans'); this.focus = 'switch'; vc.setUi({});
   }
+  /** On the rail the header goes on the name's own line, before More: state, chips and switch stand beside the name while they fit. */
+  private placeHead(root: HTMLElement, head: HTMLElement, line?: HTMLElement) {
+    if (!line) root.append(head);
+    else if (this.menu?.root.parentElement === line) this.menu.root.before(head);
+    else line.append(head);
+  }
   /**
    * The way to the OpenSpec change this plan follows, and back (docs/ui/openspec.md From a plan), or null. The rail also offers it for
    * a plan that follows none, and where there is no plan, while More offers Project plans: it then opens the list. On the rail it
@@ -404,7 +410,7 @@ export class ProgressShell {
       if (change) lead!.append(change);
       const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null, context });
       head.dataset.testid = 'surface-header';
-      if (head.childElementCount) root.append(head);
+      if (head.childElementCount) this.placeHead(root, head, options.railActions);
     } else if (plan) {
       const language = resolveLanguage('auto', vc.env.locale);
       const s = summarize(plan, ready);
@@ -447,7 +453,7 @@ export class ProgressShell {
       // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
-      root.append(head);
+      this.placeHead(root, head, options.railActions);
       // The header's only count, and the bar beside it. The bar's name states every per-state count (not started once
       // detail is known; the progress denominator already excludes skipped tasks).
       const facts: ProgressFacts = { summary: s, pending: ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null,

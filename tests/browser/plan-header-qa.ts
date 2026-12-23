@@ -231,19 +231,21 @@ try {
   /** Geometry of a header: wrapped-line separators, fit, overlaps and the facts that must stay visible. */
   const headerFacts = (f: string) => guest<any>(f, `
     const head=d.querySelector('[data-testid="surface-header"]');if(!head)return null;
+    // On the rail the header's parts stand on the name's line and have no box of their own.
+    const outer=head.closest('.ap-rail-bar')??head;
     const vis=n=>n&&n.checkVisibility()&&n.getBoundingClientRect().width>1;
     const box=n=>{const r=n.getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:r.width,h:r.height}};
     const mark=(n,p)=>{const s=w.getComputedStyle(n,p);return s.content&&s.content!=='none'&&s.content!=='normal'&&s.content!=='""'&&s.display!=='none'&&s.visibility!=='hidden'?s.content:null};
     const lines=list=>{const out=[];for(const n of list){const b=box(n),last=out.at(-1);if(last&&b.t<last.bottom-1){last.items.push(n);last.bottom=Math.max(last.bottom,b.b)}else out.push({items:[n],bottom:b.b})}return out};
     const separators=[];
     for(const meta of head.querySelectorAll('.ap-meta')){const items=[...meta.children].filter(vis);for(const [i,line] of lines(items).entries()){const first=line.items[0],lastItem=line.items.at(-1);const start=mark(first,'::before'),end=mark(lastItem,'::after');if(start&&(i>0||items.indexOf(first)>0))separators.push({line:i,start,text:first.textContent.slice(0,40)});if(end)separators.push({line:i,end,text:lastItem.textContent.slice(0,40)})}}
-    const status=head.querySelector('[data-testid="plan-status-line"]'),word=head.querySelector('[data-testid="state-word"]'),progress=head.parentElement.querySelector(':scope>[data-testid="plan-progress"]'),counts=progress?.querySelector('[data-testid="counts"]'),blocks=progress?.querySelector('[data-testid="progress-bar"]');
+    const status=head.querySelector('[data-testid="plan-status-line"]'),word=head.querySelector('[data-testid="state-word"]'),progress=outer.parentElement.querySelector(':scope>[data-testid="plan-progress"]'),counts=progress?.querySelector('[data-testid="counts"]'),blocks=progress?.querySelector('[data-testid="progress-bar"]');
     const group=head.querySelector('[data-testid="linked-work"]');
     const parts=[word,counts,...(group?[...group.querySelectorAll('.ap-work-link,.ap-work-links-more')].filter(vis):[])].filter(vis);
     const overlaps=[];for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++){const a=box(parts[i]),b=box(parts[j]);if(a.l<b.r-0.5&&b.l<a.r-0.5&&a.t<b.b-0.5&&b.t<a.b-0.5)overlaps.push([parts[i].textContent,parts[j].textContent])}
     const title=d.querySelector('[data-testid="plan-title"]'),picker=d.querySelector('[data-testid="plan-selector"] .oc-sdk-trigger');
     const facts=[...head.querySelectorAll('[data-testid="quiet-plan-age"],.ap-meta time,[data-testid="plan-reported-span"],.ap-warn-badge,[data-testid="turn-observation"]')];
-    const hr=box(head);
+    const hr=box(outer);
     return {
       separators,overlaps,
       overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth+0.5,
@@ -263,7 +265,7 @@ try {
       title:title?{text:title.textContent,visible:vis(title)&&w.getComputedStyle(title).clipPath==='none',tab:title.tabIndex,inBar:!!title.closest('.ap-rail-bar'),clipped:title.scrollWidth>title.clientWidth+1,tooltip:title.title||null}:null,
       picker:picker?{label:picker.getAttribute('aria-label'),text:picker.textContent,tooltip:picker.title||null,clipped:[...picker.querySelectorAll('.oc-sdk-trigger-value')].some(v=>v.scrollWidth>v.clientWidth+1),visible:vis(picker),geometry:[picker.closest('[data-testid="plan-selector"]'),picker.parentElement,picker,picker.querySelector('.oc-sdk-trigger-value'),picker.closest('[data-testid="plan-selector"]').parentElement].map(n=>n?Math.round(n.getBoundingClientRect().width)+':'+w.getComputedStyle(n).flex+':'+n.className:null)}:null,
       facts:facts.map(n=>({text:n.textContent,visible:vis(n),inside:box(n).r<=hr.r+0.5&&box(n).l>=hr.l-0.5})),
-      legend:!!d.querySelector('[data-testid="progress-legend"]'),countsTwice:head.parentElement.querySelectorAll('[data-testid="surface-header"] [data-testid="counts"],[data-testid="plan-progress"] [data-testid="counts"]').length!==1,
+      legend:!!d.querySelector('[data-testid="progress-legend"]'),countsTwice:outer.parentElement.querySelectorAll('[data-testid="surface-header"] [data-testid="counts"],[data-testid="plan-progress"] [data-testid="counts"]').length!==1,
       bar:d.querySelector('[data-testid="progress-bar"]')?.getAttribute('aria-label')??null,
       headHeight:hr.h,switchTop:(d.querySelector('[data-testid="plan-view"]')?.getBoundingClientRect().top??0)+w.scrollY,
       progressTop:(d.querySelector('[data-testid="plan-progress"]')?.getBoundingClientRect().top??0)+w.scrollY,
@@ -470,6 +472,18 @@ try {
     const solo = await headerFacts('panel');
     check('rail:single-plan-title-visible-on-chooser-line', !solo.picker && solo.title.visible && solo.title.inBar && solo.title.tab === -1, solo.title);
     await shot('single-plan-rail', 'panel');
+    // The state stands beside a name that leaves room for it, else close under it; the count follows at once.
+    const rows = () => guest<any>('panel', `const at=q=>{const r=d.querySelector(q).getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom,m:(r.top+r.bottom)/2}};return {title:at('[data-testid="plan-title"]'),word:at('[data-testid="state-word"]'),more:at('[data-testid="more-trigger"]'),line:at('.ap-rail-chooser'),count:at('[data-testid="plan-progress"]'),sideways:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
+    for (const size of [600, 480]) {
+      await viewport(size, 844, false); await show('panel'); await wait('panel', `w.innerWidth===${size}`); await settle('panel');
+      const named = await rows(), beside = Math.abs(named.word.m - named.title.m) < 3 && named.word.l >= named.title.r;
+      check(`rail:${size}:state-beside-a-short-name`, beside && !named.sideways && named.count.t - named.line.b <= 12, named);
+      await guest('panel', `const n=d.querySelector('[data-testid="plan-title"]');n.textContent=${js(LONG_TITLE)}.repeat(2);return true`); await settle('panel');
+      const long = await rows();
+      check(`rail:${size}:state-close-under-a-long-name`, long.word.t >= long.title.b - 1 && long.word.t - long.title.b <= 14 && long.title.r <= long.more.l && long.more.t === named.more.t && !long.sideways && long.count.t - long.line.b <= 12, long);
+      await guest('panel', `d.querySelector('[data-testid="plan-title"]').textContent='Write the launch announcement';return true`);
+    }
+    await viewport(390, 844, false); await show('panel');
 
     // 6. After a recovered read, focus lands on the title heading (visually hidden beside a chooser).
     for (const [session, hidden] of [['M', true], ['S1', false]] as const) {

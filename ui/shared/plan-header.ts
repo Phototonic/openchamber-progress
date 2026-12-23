@@ -134,7 +134,7 @@ export interface PlanAction { id: string; label: string; run: () => void; disabl
  * the lifecycle when no headline names it, an optional ⓘ and the ⋯ plan actions; then one compact
  * meta line. Rail (`titleSlot`, the chooser line): the title moves to that line, visually hidden
  * beside a chooser (which shows the title) and the visible title text with a single plan; the
- * header holds the headline line and the meta line. Either way the plan's literal title stays the
+ * header, which the shell puts on that same line, holds the state line and the meta line. Either way the plan's literal title stays the
  * `plan-title` heading, the focus target of a recovered read. Source warnings stay visible.
  *
  * `context`: a panel with a subject of its own is open under it. Only the title, the actions and `lead` are left, so the plan's
