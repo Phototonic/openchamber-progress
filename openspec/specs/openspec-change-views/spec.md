@@ -2,45 +2,52 @@
 
 ## Purpose
 
-Show OpenSpec changes read-only on the rail and board: their section in the Project plans list and, for one change, its Map, List, Document and History.
+Show OpenSpec changes read-only on the rail and board: their cards in Project plans and, for one change, its Map, List, Document and History.
 
 ## Requirements
 
 ### Requirement: The Project plans list picks a change
 
-The rail and the board SHALL list a worktree's changes in the OpenSpec section of Project plans, the one entry and list shared by every planning tool, with the same row every tool's plans have. Changes SHALL stand by stage in the order Planning, Ready, In progress, Complete, then those whose stage is not known, and Archived SHALL be the section's fold. A row SHALL show the change's name, its stage as one word and its task count with any coverage qualifier; both progress counts SHALL be in the open change's header. The section MUST NOT add a card, banner, group border or controls of its own beyond Explore and Propose.
+The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what asks for a person, what is under way, what has not begun, what has no tasks yet, and last what is complete. No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage. Archived changes SHALL be behind the list's one fold.
+
+Small maps SHALL be read for at most the first six cards, one after another, after the list is shown, SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
 
 #### Scenario: Two changes at once
 - **WHEN** a worktree holds one change with only a proposal and another with some tasks checked
-- **THEN** the first is listed before the second, with Planning and In progress as their words, and the second shows how many tasks are done
+- **THEN** the second is listed first and shows how many tasks are done, and the first says that it is still being written
 
 #### Scenario: Archived changes
 - **WHEN** the list opens
-- **THEN** Archived is closed, shows no count and is not read until the reader opens it
+- **THEN** the fold of finished plans is closed, shows no count, and archived changes are not read until the reader opens it
 
 #### Scenario: Stage unknown
 - **WHEN** a change's stage is unknown
-- **THEN** it is listed after the changes whose stage is known, its row says so, and it stays selectable
+- **THEN** it is listed after the open changes whose stage is known, its accessible name says so, and it stays selectable
 
 #### Scenario: Unusual names
 - **WHEN** a change folder's name does not match the shared name pattern, or holds control or direction-changing characters
-- **THEN** its row shows a cleaned, shortened label without those characters, and the change stays readable through files
+- **THEN** its card shows a cleaned, shortened label without those characters, and the change stays readable through files
 
 #### Scenario: Nothing to list
 - **WHEN** the worktree has no OpenSpec folder, or has one without changes
 - **THEN** one line says which of the two it is, and a failed read says so with a retry instead of either line
 
+#### Scenario: One unfinished plan
+- **WHEN** the reader opens Project plans, every list was read whole and exactly one plan is unfinished
+- **THEN** that plan opens by itself, with the way back to all plans, and a Refresh or a return to the list does not open it again
+- **AND** after a failure, or while something may be missing from a list, the list is shown instead
+
 #### Scenario: OpenSpec reading unavailable
 - **WHEN** the service does not advertise OpenSpec reading, or the reader hides OpenSpec in Planning tools
-- **THEN** Project plans has no OpenSpec section, and its entry is absent only when no other planning tool is offered either
+- **THEN** Project plans shows no change, and its entry is absent only when no other planning tool is offered either
 
 ### Requirement: The list takes an existing place on each surface
 
-On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the plan list's column, and the detail column below the 820 CSS pixel browse breakpoint, with one action back to plans. Above its sections it SHALL show that return, its heading, the folder it is scoped to and one reading line with one Refresh for every tool. Explore and Propose SHALL sit side by side in one row inside the OpenSpec section.
+On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the plan list's column, and the detail column below the 820 CSS pixel browse breakpoint, with one action back to plans. Above its cards it SHALL show that return, its heading, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side in one row below the cards.
 
 #### Scenario: Rail
 - **WHEN** the reader chooses Project plans in the rail's More
-- **THEN** the list replaces the view below the plan header as a temporary panel with Back, as Sessions does, and names its folder
+- **THEN** the list replaces the view below the plan header as a temporary panel with Back, as Sessions does
 - **AND** for a session without a plan the panel is shown in the same way without a plan header above it
 
 #### Scenario: Wide board
@@ -58,11 +65,11 @@ On the rail Project plans SHALL be a temporary panel under the plan header with 
 
 ### Requirement: The list is scoped to one worktree
 
-On the rail the list SHALL read the selected session's worktree, or the worktree of the change the plan follows. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. The board SHALL name its worktree, and a registered store SHALL be a separate choice labelled with its id. Changes of different worktrees or stores MUST NOT share a list.
+On the rail the list SHALL read the selected session's worktree, or the worktree of the change the plan follows. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. The information control SHALL name the folder, and a registered store SHALL be a separate choice labelled with its id. Changes of different worktrees or stores MUST NOT share a list.
 
 #### Scenario: The same name in two worktrees
 - **WHEN** two worktrees each hold a change named `add-export` and the reader switches the board from one to the other
-- **THEN** each list has only its own worktree's change, with that worktree named above it
+- **THEN** each list has only its own worktree's change, with that worktree named in the folder choice
 
 #### Scenario: Session outside the host's list
 - **WHEN** the selected session's directory is neither a project root nor a ready worktree in the host's current list
@@ -74,20 +81,19 @@ On the rail the list SHALL read the selected session's worktree, or the worktree
 
 ### Requirement: A change opens in the existing shell and views
 
-A chosen change SHALL open in the same shell as a plan with the existing Map, List, Document and History views and no other view. Its header SHALL show the change's name, a stage chip, both progress counts with their units and the read route. Where the list is not shown beside it, the name SHALL be a chooser of every plan the list holds, in the list's order. One action SHALL return to the plan reading, which SHALL be as it was left.
+A chosen change SHALL open in the same shell as a plan with the existing Map, List, Document and History views and no other view. Its header SHALL show the change's name, its main draft, the task count with a bar, and the stage where the bar cannot say it. The artifact count and the read route SHALL be behind the change's information control. Where the list is not shown beside it, one action SHALL return to all plans. One action SHALL return to the plan reading, which SHALL be as it was left.
 
 #### Scenario: A change with only a proposal
 - **WHEN** the reader opens a change that holds only a proposal
-- **THEN** the header shows Planning and 1 of 4 artifacts, Map shows the four artifacts, List says that no task file is written yet, and Document shows the proposal
+- **THEN** the header shows Planning, its information says 1 of 4 artifacts, Map shows the four artifacts, List says that no task file is written yet, and Document shows the proposal
 
 #### Scenario: Switching changes
-- **WHEN** the reader opens the header's chooser
-- **THEN** it holds every listed plan of that worktree, the changes in stage order among them
-- **AND** choosing one opens it without returning to the list
+- **WHEN** a change is open where the list is not beside it and the reader chooses All project plans
+- **THEN** the list is shown with focus on that change's card, and another card opens its plan
 
 #### Scenario: Beside the list
 - **WHEN** a change is open on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the list stays in the list column, the header shows the change's name without a chooser, and choosing another row opens that change
+- **THEN** the list stays in the list column, the header has no way back to all plans, and choosing another card opens that change
 
 #### Scenario: Back to plans
 - **WHEN** the reader returns to plans from a change
@@ -96,17 +102,22 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 #### Scenario: Parts of the plan reading stay with the plan
 - **WHEN** Project plans or a change is shown
 - **THEN** the "Counts may be incomplete." indicator is not shown, on either surface, except beside an incomplete zero count in the rail footer or the board's top bar, and it is shown again under its existing rules when the reader returns to plans
-- **AND** a possibly low count of a change carries the plus mark, with its reason on the change's row or route line
+- **AND** a possibly low count of a change carries the plus mark, with its reason in the card's accessible name or behind the information control
 
 ### Requirement: Map draws artifact prerequisites and says what unlocks next
 
-For a change, Map SHALL draw one card per artifact with an arrow from each prerequisite, and one card for the apply step with the task count. Each card SHALL state its status in words. The view SHALL say which artifacts can be written now and what writing them unlocks. Card text SHALL fit its card at rail and phone widths, with the full text in the accessible name.
+For a change, Map SHALL draw one card per artifact with an arrow from each prerequisite, and one card for each group of tasks with its ticks. Arrows to a group SHALL come only from the artifacts the schema requires before the tasks; no order between groups SHALL be drawn or stated. An artifact that is not written SHALL look unwritten. Each card SHALL state its status in words. While no card is selected, the space under the map SHALL show the change's documents as pages that open Document, and what comes next: the first group with unchecked tasks once tasks can be worked on, otherwise the artifact that can be written now and what writing it unlocks. Card text SHALL fit its card at rail and phone widths, with the full text in the accessible name.
 
 #### Scenario: Proposal only
 - **WHEN** a default-schema change holds only a proposal
-- **THEN** Map shows proposal as written, specs and design as able to be written now, and tasks and the apply step as waiting
-- **AND** arrows run from specs and from design to tasks and from tasks to the apply step, and the accessible name of the tasks card names specs and design
-- **AND** one line says that specs and design can be written now and that writing both unlocks tasks
+- **THEN** Map shows proposal as written, specs and design as able to be written now, and tasks as waiting
+- **AND** arrows run from specs and from design to tasks, and the accessible name of the tasks card names specs and design
+- **AND** the card under the map says that specs and design can be written now and that writing both unlocks tasks
+
+#### Scenario: Task groups
+- **WHEN** the required artifacts are written and the task file has two headings, one with every task checked
+- **THEN** Map shows a card for each heading with its ticks, the first as done, with arrows from tasks to both and none between them
+- **AND** the space under the map shows the second heading as next with its tasks as boxes that cannot be changed
 
 #### Scenario: Long artifact names
 - **WHEN** a custom schema's artifact names are long and the rail is 390 or 320 CSS pixels wide, or the phone layout is 375 CSS pixels wide
@@ -131,7 +142,7 @@ For a change, Map SHALL draw one card per artifact with an arrow from each prere
 For a change, a waiting card SHALL carry one line for the prerequisites it still waits for. The line SHALL name the prerequisite only when there is exactly one and its name fits the line; otherwise it SHALL give their number. An arrow SHALL come from every prerequisite, and the card's accessible name SHALL name each one it waits for. A card's title MAY take three lines when the card has no such line, and two otherwise. A plan's cards SHALL keep their own rules.
 
 #### Scenario: One prerequisite that fits
-- **WHEN** the apply step waits only for `tasks`
+- **WHEN** a group of tasks waits only for `tasks`
 - **THEN** its prerequisite line names tasks, in English "After: tasks"
 
 #### Scenario: Several prerequisites
@@ -156,7 +167,7 @@ For a change, a waiting card SHALL carry one line for the prerequisites it still
 
 ### Requirement: List keeps sections and source checkboxes
 
-For a change, List SHALL show the tracked tasks under their file and section headings, each with a read-only checkbox mark that mirrors the file and its upstream number, and SHALL offer the existing unfinished-only toggle. The reader MUST NOT be able to tick, edit or reorder a task. Reported evidence SHALL appear only as a separate, labelled line.
+For a change, List SHALL show the tracked tasks under their file and section headings, each with a drawn box that mirrors the file and its upstream number, and SHALL offer the existing unfinished-only toggle. A group SHALL be one line with a mark, its title and a bar, and SHALL open in place. The boxes MUST NOT be controls: they take no focus, and assistive technology SHALL hear for each task whether it is done and that the boxes cannot be changed. The reader MUST NOT be able to tick, edit or reorder a task. Reported evidence SHALL appear only as a separate, labelled line.
 
 #### Scenario: Sections
 - **WHEN** a task file has two headings with tasks under each
@@ -176,11 +187,11 @@ For a change, List SHALL show the tracked tasks under their file and section hea
 
 ### Requirement: Document shows the proposal, the design, spec deltas and task files
 
-For a change, Document SHALL offer the proposal, the design, each capability's spec delta and each task file as separately selectable read-only documents, rendered by the existing reader with Find. With a custom schema it SHALL offer each artifact's files by artifact name. An artifact that is not written SHALL be listed as not written yet, and a file that could not be read as not read.
+For a change, Document SHALL offer the proposal, the design, each capability's spec delta and each task file as separately selectable read-only documents, rendered by the existing reader with Find. Each SHALL be a page to choose beside the document, or above it when narrow. A task file whose tasks are all known SHALL first be shown as sections with their boxes, a stamp on each finished section, finished sections folded while others are open and all open once everything is done; one control SHALL show the file's plain text with Find instead. With a custom schema it SHALL offer each artifact's files by artifact name. An artifact that is not written SHALL be listed as not written yet, and a file that could not be read as not read.
 
 #### Scenario: Spec deltas by capability
 - **WHEN** a change holds spec deltas for two capabilities
-- **THEN** the document chooser lists both by capability name, and choosing one shows that capability's delta
+- **THEN** the pages name both capabilities, and choosing one shows that capability's delta
 
 #### Scenario: Inert content
 - **WHEN** a document contains HTML, an image, a script-looking block or a link
@@ -189,37 +200,37 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 
 #### Scenario: Missing and unreadable documents
 - **WHEN** the design is not written and one spec delta is larger than the document limit
-- **THEN** the chooser marks the design as not written yet and that delta as not read, with the reason, and the other documents open normally
+- **THEN** the pages mark the design as not written yet and that delta as not read, with the reason, and the other documents open normally
 
-### Requirement: The read route is stated in one quiet line
+### Requirement: The read route is stated behind the information control
 
-An open change SHALL state the read route in one quiet line with the time of the reading and a Refresh action. In the list the OpenSpec section SHALL say it when files were read directly, and the reading line's details SHALL say it otherwise. On the file route the line SHALL say that files were read directly, standard layout only, and give the reason when there is one: the command was not found, its version or its installed form is not supported, it cannot be used for this folder, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
+An open change and the list SHALL state the read route and the time of the reading behind their information control, beside a Refresh action. On the file route it SHALL say that files were read directly, standard layout only, and give the reason when there is one: the command was not found, its version or its installed form is not supported, it cannot be used for this folder, or it failed. It MUST NOT be a banner, and it MUST NOT offer an action that installs, approves or configures anything.
 
 #### Scenario: Command route
 - **WHEN** a reading came from the command
-- **THEN** the line names the `openspec` command and its version, and when it was read
+- **THEN** the text names the `openspec` command and its version, and when it was read
 
 #### Scenario: File route
 - **WHEN** the command was not found
-- **THEN** the line says that files were read directly, standard layout only, that the `openspec` command was not found, and offers Refresh
+- **THEN** the text says that files were read directly, standard layout only, that the `openspec` command was not found, and offers Refresh
 - **AND** the words "default schema" appear in no visible text or accessible name
 
 #### Scenario: Installed form not supported
 - **WHEN** the installed command is a launcher or wrapper the service does not start
-- **THEN** the line says that files were read directly because this way of installing the command is not supported, in one plain sentence
+- **THEN** the text says that files were read directly because this way of installing the command is not supported, in one plain sentence
 
 #### Scenario: Version not tested yet
 - **WHEN** the installed command is newer than the releases this version of the extension was tested with
-- **THEN** the line names the version found and says that files were read directly because that version is not supported yet, without offering an update or an install action
+- **THEN** the text names the version found and says that files were read directly because that version is not supported yet, without offering an update or an install action
 
 #### Scenario: Permission not approved
 - **WHEN** the installation has not approved the declared executables
-- **THEN** the host refuses the service and the interface shows its existing service-unavailable state, so there is no reading and no route line
-- **AND** no route line ever says that approval is missing, because the host does not tell the extension so
+- **THEN** the host refuses the service and the interface shows its existing service-unavailable state, so there is no reading and no route text
+- **AND** no route text ever says that approval is missing, because the host does not tell the extension so
 
 #### Scenario: No reason to give
 - **WHEN** the service read files without trying the command and none of the reasons above applies
-- **THEN** the line says only that files were read directly, standard layout only, and adds no reason
+- **THEN** the text says only that files were read directly, standard layout only, and adds no reason
 
 #### Scenario: Refresh
 - **WHEN** the reader activates Refresh
@@ -243,7 +254,7 @@ A chosen worktree, store or change MUST NOT be stored: after a reload the surfac
 
 ### Requirement: The new surfaces follow the slim style
 
-The list, the change header and the change's views SHALL be built from the existing chips, chooser, menus, footer bar and quiet text, in English, Russian and Simplified Chinese with their plural forms. Text SHALL fit at 390, 375 and 320 CSS pixels without overlap, shortened counts or sideways scrolling; coarse-pointer targets SHALL be at least 44 CSS pixels, and forced colours SHALL keep system colours.
+The list, the change header and the change's views SHALL be built from cards, bars, the map and quiet text, in English, Russian and Simplified Chinese with their plural forms. Text SHALL fit at 390, 375 and 320 CSS pixels without overlap, shortened counts or sideways scrolling; coarse-pointer targets SHALL be at least 44 CSS pixels, and forced colours SHALL keep system colours.
 
 #### Scenario: Fit by measurement
 - **WHEN** the list and a change's header are shown at 390, 375 and 320 CSS pixels in the three languages with a long change name and the longest stage label
@@ -257,15 +268,15 @@ The list, the change header and the change's views SHALL be built from the exist
 
 #### Scenario: Keyboard and assistive technology
 - **WHEN** the reader uses only the keyboard or a screen reader
-- **THEN** every section, row, chooser, document choice and action is reachable in reading order with a meaningful name and its selected or expanded state
+- **THEN** every card, row, page and action is reachable in reading order with a meaningful name and its selected or expanded state
 
 #### Scenario: Rail footer and other surfaces
 - **WHEN** a change is open on the rail
 - **THEN** the footer bar keeps its entries and rules, and Work Status, sidebar marks, mentions and session actions show and read nothing from OpenSpec
 
-### Requirement: The route line explains version problems
+### Requirement: The read route explains version problems
 
-The list and change SHALL distinguish a failed version check, an untested release and a version mismatch in the existing localized route line. Only a validated plain version may be displayed. No command output, file path or unproven cause SHALL appear.
+The list and change SHALL distinguish a failed version check, an untested release and a version mismatch in the localized text behind their information control. Only a validated plain version may be displayed. No command output, file path or unproven cause SHALL appear.
 
 #### Scenario: Version check failed
 - **WHEN** files are shown after a failed version check

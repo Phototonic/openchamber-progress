@@ -8,7 +8,7 @@ Offer Explore, Propose, Apply and Archive as fixed drafts added to the active ch
 
 ### Requirement: Four workflow drafts that the reader sends
 
-The interface SHALL offer Explore and Propose in the OpenSpec section of Project plans and Apply and Archive on an open change. Activating one SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
+The interface SHALL offer Explore and Propose below the cards of Project plans, and Apply, labelled Continue in chat, and Archive on an open change. Apply SHALL be the change's main action until every task is checked, and Archive after that. No draft SHALL be offered for one task or task group, whose names are written by others. Activating one SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
 
 #### Scenario: Apply
 - **WHEN** the reader activates Apply on the change `add-export`
@@ -87,5 +87,5 @@ Drafts SHALL need no host capability beyond those already declared, and MUST NOT
 - **THEN** it requests no prompt, file or model capability
 
 #### Scenario: Nothing to edit
-- **WHEN** the reader inspects the OpenSpec section and every view of a change
+- **WHEN** the reader inspects the list and every view of a change
 - **THEN** no control edits, renames, deletes or generates anything

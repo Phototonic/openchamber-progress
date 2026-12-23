@@ -29,7 +29,7 @@ When any count on the rail or board may be low, the surface SHALL show exactly o
 #### Scenario: Project plans or a change shown
 - **WHEN** the reader opens Project plans or a change, on the rail or the board, while a count read for plans may be low
 - **THEN** no indicator is shown with it, and every count still shown that may be low keeps its plus mark
-- **AND** a possibly low count of the change itself carries the plus mark, with its reason stated on the change's row or route line
+- **AND** a possibly low count of the change itself carries the plus mark, with its reason stated in its card's accessible name or behind its information control
 - **AND** the indicator is shown again under its existing rules, dismissal included, when the reader returns to plans
 
 #### Scenario: Incomplete zero while OpenSpec is shown

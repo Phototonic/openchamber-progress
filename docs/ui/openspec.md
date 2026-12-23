@@ -1,6 +1,6 @@
 # OpenSpec changes
 
-[Project plans](project-plans.md) lists the OpenSpec changes of a worktree and shows for one change its stage, Map, List, Document and History, plus four workflow drafts. The entry, the folder, the list, Refresh and the way back are shared by all planning tools and described there; this page has what is OpenSpec's own. The read routes, their bounds and the command rules are in the [contract](../contracts.md#openspec-change-reading-additive-v2-read-revision-1), the [backend guide](../backend.md#openspec-change-reading) and the [setup guide](../setup.md#openspec-changes-command-permission-and-runtime-folder).
+[Project plans](project-plans.md) lists the OpenSpec changes of a worktree and shows for one change its stage, Map, List, Document and History, plus four workflow drafts. The entry, the folder, the cards, Refresh, the way back and the frame of an open plan are shared by all planning tools and described there; this page has what is OpenSpec's own. The read routes, their bounds and the command rules are in the [contract](../contracts.md#openspec-change-reading-additive-v2-read-revision-1), the [backend guide](../backend.md#openspec-change-reading) and the [setup guide](../setup.md#openspec-changes-command-permission-and-runtime-folder).
 
 - **Read-only.** No view writes a file, ticks a task, renames or deletes a change, or stores anything on the device.
 - **Gate.** Changes are read only while ready health advertises OpenSpec reading, and as [Planning tools](shared.md#planning-tools) says.
@@ -10,7 +10,7 @@
 ## Reader seam
 
 - `openspec-shell.ts` holds the switch, the change reading (`OpenSpecReading`, one of the readers of [Project plans](project-plans.md#modules)) and four slots. The change and its evidence are two reads, so a refused evidence read never hides the change. Everything stays in memory; the reading has no storage handle.
-- View modules fill the slots: board (rows, header and route line), map, reading views and drafts. They import only types from the reader and never import each other. Each brings its own words in three languages and its own styles.
+- View modules fill the slots: board (cards, header and how it was read), map, reading views and drafts. They import only types from the reader and never import each other. Each brings its own words in three languages and its own styles.
 - A slot gets the language, its placement (`rail`, `board` or `board-narrow`) and fixed calls: open a plan, go back to the plan it was opened from, refresh, open a link, name a session, announce, and compose a draft. It gets nothing that reads or writes elsewhere.
 - Optional hooks are `sync`, `afterPaint`, `refreshed` and `retire`. View-local state lives in the module and `retire` drops it.
 - A plan opened from a change closes the reading, beside what [retires every reading](project-plans.md#retiring-a-reading).
@@ -39,22 +39,23 @@
 
 ## Changes in the list
 
-- **Order and word.** Changes stand by stage in a fixed order: Planning, Ready, In progress, Complete, then those whose stage is not known. The stage is the row's word and the tasks are its count. A lower bound has a plus, and unknown counts are not shown as zero. Artifacts are counted in the open change's header. Names lose control and direction characters and are cut when long; the full name is in the tooltip and accessible name.
-- **Archived** is the section's fold. It has no count and is not read until opened. Then it is read once and kept. It has its own paging, failure and incomplete note, and is always read from files.
+- **Order and word.** A change's stage gives its place among [all plans](project-plans.md#list): In progress, Ready, Planning, then those whose stage is not known, and Complete, which only has to be archived. The stage is in the card's accessible name, and seen on it where the bar cannot say it. The tasks are its count: a lower bound has a plus, and unknown counts are not shown as zero. A change without tasks says **Still being written**.
+- **Small map.** Its documents and then its task groups, read as when the change is opened, without what agents reported. The service reads one thing of a folder at a time, so everything asked for meanwhile waits for it. Names lose control and direction characters and are cut when long; the full name is in the tooltip and accessible name.
+- **Archived** changes are behind the list's one fold. It has no count and is not read until opened. Then it is read once and kept. It has its own paging, failure and incomplete note, and is always read from files.
 - **Show more changes** adds a page. Changes join by full identity, so a repeated change is held once. The listing is incomplete if any page was. A failed page keeps the rows and offers **Try again**; a failed list is read again by the list's Refresh.
 - **Empty and failed** are different: no OpenSpec folder, an empty folder, and **OpenSpec changes could not be read.**
 - **Registered repositories** named by the active listing are choices of **Show plans of** on the board. A repository is read through the current folder and holds OpenSpec changes only.
-- **Files read directly** is said under the heading when the command was not used, with the reason; how a command read them is behind the ⓘ of the reading line.
+- **How they were read**, by the command or directly from files and why, is behind the list's ⓘ.
 - **Returned to the list.** A change read refused as a conflict, not found, invalid or unsupported returns to the list. A conflict says the change moved and the new list replaces the old one. Any other failure is said in place and removes nothing.
 
 ## Change header
 
-- A row opens the change in Map. The view, the unfinished-only choice and the selected document belong to that reading, in memory only.
-- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), the stage, both counts, the route line, Apply and Archive. While the change is read again, its row's stage and counts stand in.
+- A card opens the change in Map. The view, the unfinished-only choice and the selected document belong to that reading, in memory only.
+- The header has the name (a focusable heading, level 3 on the rail and 2 on the board), **Continue in chat**, **Archive**, the ⓘ with Refresh, the task count with its bar and, where the bar cannot say it, the stage. The count of documents is behind the ⓘ; the pages under the map show it. While the change is read again, its card's stage and counts stand in.
 
-## Route line
+## How a change was read
 
-- It states how the changes were read, and why when files were read directly: **Read by openspec {version}** or **Files read directly, standard layout only** with a plain reason. Reading an archived change from files is not a failure and has its own sentence. The line has no permission state.
+- The ⓘ of the list and of a change states how the changes were read, and why when files were read directly: **Read by openspec {version}** or **Files read directly, standard layout only** with a plain reason. Reading an archived change from files is not a failure and has its own sentence. It has no permission state. It is marked while something was not read or may be missing.
 - An unsupported version is named only when it was validated. A mismatch between command and package versions shows no number. **Refresh** checks again.
 - When the command failed, the reason is **openspec stopped with an error**. When a file it would read was refused, no command was started, and the reason is **openspec was not started because of a file it would read**. With neither reason known, the files sentence stands alone.
 - A failed version check says what happened (failed to run, timed out, too much data, unreadable reply), marks the reading incomplete and keeps **Refresh**. It never guesses why an installation failed and never shows command output.
@@ -67,19 +68,20 @@
 ## List, Document and History
 
 - **Oversized change.** It opens with full counts and stage, an incomplete notice and the rows that fit. A task keeps its real file name even if that file's entry did not fit. Only text cut to length shows a shortening mark. Altered text or a partial task set never confirms a match on a visible task; History keeps those matches apart from updates that match nothing.
-- **List.** Tasks are grouped by file and heading. The checkbox is disabled and mirrors the file; it cannot be ticked. What agents reported is a separate line that never changes the mark. **Unfinished** hides checked tasks. With nothing left it says **Every task is checked.**, or **Every task that was read is checked.** when a file was not read or the list was cut. No task file, no task list in the schema, unknown tasks, an unread file (larger than 256 KB or other) and an unwritten file each have their own sentence.
-- **Document.** Text is read when chosen, once per request; a failed read is repeated only by **Try again**. The document choice marks a document that is not written or was not read. Markdown is formatted and other files are literal. Links work only for http and https, through the host opener. Shortened text says **Only the first part of this document is shown.** **Back** and Escape return to Map.
+- **List.** Tasks are grouped by file and heading. One line for each group shows its mark, title and bar; it opens in place to its tasks. A box is a [picture of the file](project-plans.md#an-open-plan). What agents reported is a separate line that never changes the mark, and an unread or unwritten file is said in the group's place. **Unfinished** hides checked tasks. With nothing left it says **Every task is checked.**, or **Every task that was read is checked.** when a file was not read or the list was cut. No task file, no task list in the schema, unknown tasks, an unread file (larger than 256 KB or other) and an unwritten file each have their own sentence.
+- **Document.** A page for each document, and the task file as [sections](project-plans.md#an-open-plan) unless its tasks are not all known. Text is read when chosen, once per request; a failed read is repeated only by **Try again**. A page says when its document is not written or was not read. Markdown is formatted and other files are literal. Links work only for http and https, through the host opener. Shortened text says **Only the first part of this document is shown.** **Back** and Escape return to Map.
 - **History.** It says **This view does not show the history of the files themselves.** Reports from the progress store stay apart from the files: plans for this change, updates that match no task (also when the task's file or text has changed since), and plans that may belong here (shown for an active and an archived change of the same name). Incomplete, empty, unavailable and unverified-setup states are distinct.
 
 ![A change open on the rail in List: the switch between Plan and Project plans, the chooser add-export with its In progress chip and counts, the route line with All project plans, Apply and Archive with Tasks still unchecked: 2, then the tasks grouped under Export core and Documentation with disabled checkboxes, and an Agents line with status, session and age under each task an agent reported (synthetic example)](../images/openspec-change-list-rail.png)
 
 ## Workflow drafts
 
-- **Explore** and **Propose** are in the OpenSpec section of the list; **Apply** and **Archive** are in an open active change's header. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. Drafts are the only calls of Project plans that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft.
+- **Explore** and **Propose** are below the cards; **Continue in chat** (the upstream apply workflow) and **Archive** are in an open active change's header. The first is the main button, and Archive once every task is checked. Each appends a fixed sentence to the active chat's composer through the host's compose call in append mode. Drafts are the only calls of Project plans that change anything outside the interface. Nothing is sent, started, run or written. The person sends the draft.
 - There is one template per action and language. It names the upstream skill and, for Apply and Archive, the change and the registered repository's ID. No file content, task text, path or count enters a draft.
-- **Apply** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
-- If an apply list was cut to fit, Archive stays, Apply is withheld and the header says that not all prerequisites are shown.
-- Apply and Archive need a change name (and repository ID) matching `^[a-z0-9][a-z0-9._-]{0,63}$`. Any other name gets no draft and an explanation.
+- **Continue in chat** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
+- If an apply list was cut to fit, Archive stays, Continue in chat is withheld and the header says that not all prerequisites are shown.
+- There is no draft for one task or group: their names are written by others and may not enter a draft.
+- Both need a change name (and repository ID) matching `^[a-z0-9][a-z0-9._-]{0,63}$`. Any other name gets no draft and an explanation.
 - [Outcomes](project-plans.md#draft-prompt) are the same for every tool's drafts.
 
 ## Map for an OpenSpec change
@@ -88,11 +90,11 @@ The change map uses the plan map's canvas, toolbar, keyboard, touch and announce
 
 ![The wide board with Project plans beside an open change: Back to plans, the Show plans of choice and the changes with add-export selected on the left; on the right the change's header, route line, Apply and Archive, the Map, List, Document and History switch, the unlock line Every artifact is written. Tasks can be worked on., and the Map with proposal, specs, design and tasks marked Written and arrows leading to Apply tasks with 2/4 tasks done (synthetic example)](../images/openspec-change-map-board.png)
 
-- **Bundles.** `createMapFrame` registers this map's frame, so only the rail and board carry map code. Work Status links the slot but must carry none. A change map has no Follow work, and Fit counts artifacts.
-- **Cards.** One per artifact in the reading's order, then **Apply tasks**. An artifact is **Written**, **Can be written now**, **Waiting** or **Skipped**. The accessible name has the full name, the state and every missing prerequisite. A card without a prerequisite line may use three title lines; plan cards keep two.
-- **Arrows.** Every prerequisite draws one. It is faint once the prerequisite is written or skipped, and dashed when skipped.
+- **Bundles.** `createMapFrame` registers this map's frame, so only the rail and board carry map code. Work Status links the slot but must carry none. A change map has no Follow work.
+- **Cards.** One per artifact in the reading's order, then one per group of tasks (a heading of a task file) with its ticks and how many are left. An artifact is **Written**, **Can be written now**, **Waiting** or **Skipped**; one that is not written has a dashed card. Tasks that are known only in part stand as one card without a total. The accessible name has the full name, the state and every missing prerequisite. A card without a prerequisite line may use three title lines; plan cards keep two.
+- **Arrows.** Every prerequisite the schema records draws one. A group has arrows from what the schema asks for before the tasks, and none from another group, because no file records an order between groups. It is faint once the prerequisite is written or skipped, and dashed when skipped.
 - **Prerequisite line.** A waiting card states only what it still needs: one name when it fits, otherwise a count.
-- **Unlock line.** One line above the map says what can be written now and what that unlocks, or that tasks can be worked on. It is absent when nothing can be written and something waits, or when every task is checked.
-- **Unknown.** If the schema or artifacts cannot be read, a prerequisite is not an artifact of the reading, an apply list was cut, or the graph cannot be laid out, no graph is drawn. The Map says why; it never shows a map with a missing arrow or a guessed Apply card.
-- **State.** Pan, zoom, selection and focus belong to one change in one worktree (`scopeKey`). They survive view switches and Refresh. A Refresh returns focus to the focused card once the reply is drawn, and a resize keeps it on the focused card or tool. Card IDs follow the artifact. If the selected artifact is removed, selection moves to the next card. A retired reading drops everything.
+- **Under the map** stand the documents as pages, and beside them what comes next: the first group that is not done, with its boxes, once tasks can be worked on; before that the document that can be written now and what it unlocks. An archived change has the pages only.
+- **Unknown.** If the schema or artifacts cannot be read, a prerequisite is not an artifact of the reading, an apply list was cut, or the graph cannot be laid out, no graph is drawn. The Map says why; it never shows a map with a missing arrow or a guessed group.
+- **State.** Pan, zoom, selection and focus belong to one change in one worktree (`scopeKey`). They survive view switches and Refresh. A Refresh returns focus to the focused card once the reply is drawn, and a resize keeps it on the focused card or tool. A card's ID follows its artifact or group. If the selected one is removed, the selection goes with it and focus moves to the next card. A retired reading drops everything.
 - **Size.** The plan limit on prerequisites per task does not apply; the OpenSpec reply budget bounds the graph. Duplicate cards, prerequisites that are not cards, and cycles are refused.
