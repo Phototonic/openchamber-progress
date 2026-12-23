@@ -124,6 +124,7 @@ test('an earlier moment changes the cards in place and gives everything back', a
   assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(m.card), nodes, 'the same cards');
   assert.deepEqual(['a', 'b', 'd'].map(id => m.card(id).dataset.mark), ['working', 'waiting', 'pending']);
   assert.ok(m.card('d').hasAttribute('data-absent') && !m.card('a').hasAttribute('data-absent'), 'a task that was not in the plan yet is faint');
+  assert.equal(m.get('map-key').querySelectorAll('[data-mark="pending"]').length, 0, 'and the key leaves it out');
   assert.match(m.card('a').getAttribute('aria-label')!, /Collect notes\. In progress\. Earlier/);
   assert.doesNotMatch(region.textContent!, /Needs you/);
   assert.ok(region.querySelector('[data-from="a"][data-to="b"]')!.getAttribute('data-tone') === 'open');

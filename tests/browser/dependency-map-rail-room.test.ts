@@ -22,6 +22,7 @@ const size = (frame: 'board' | 'rail', coarse: boolean, h: number, vars: Record<
 test('with a mouse the canvas, the row under it and the footer bar fill the frame exactly', () => {
   const rail = { '--ap-map-top': 150, '--ap-map-below': 282, '--ap-rail-footer-height': 49 };
   assert.equal(size('rail', false, 1290, rail), 1290 - 150 - 282 - 49);
+  assert.equal(size('rail', false, 1290, { '--ap-map-top': 150, '--ap-map-below': 282 }), 1290 - 150 - 282 - 49, 'a bar that appears moves nothing: its place is kept');
   assert.equal(size('board', false, 900, { '--ap-map-top': 196, '--ap-map-below': 240 }), 900 - 196 - 240);
   assert.equal(size('rail', false, 1290, rail, 120), 1290 - 150 - 282 - 49, 'a small plan gets the same canvas, so the row under it never moves');
 });

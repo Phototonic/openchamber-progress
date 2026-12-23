@@ -473,7 +473,7 @@ export function createPlanPaint(canvas: MapCanvas) {
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;
           node.setAttribute('marker-end', moment ? arrowHead(cue as ArrowCue, node.dataset.tone, !!node.dataset.path) : marker);
         }
-        const kinds = [...new Set(cards.map(card => card.node.dataset.mark!))].sort(), now = kinds.join();
+        const kinds = [...new Set(cards.filter(card => !card.node.hasAttribute('data-absent')).map(card => card.node.dataset.mark!))].sort(), now = kinds.join();
         if (now !== keyed) { keyed = now; key(kinds); }
         const said = moment ? near.map(id => moment.statusOf(id) ?? '-').join() : '';
         if (selected && said !== detailed) {
