@@ -422,12 +422,15 @@ async function fit() {
     await refreshed(); await check('the list with its fold open');
     await page.about('tool-plans-corner'); await check('what the list says about itself'); await page.press('Escape');
     await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card'); await check('Map');
+    // The views keep their places, whichever is open. The chosen one is bold and a little wider.
+    const places = () => page.guest<number[]>(`return ['map','list','document'].flatMap(v=>{const r=d.querySelector('[data-testid="plan-view-'+v+'"]').getBoundingClientRect();return [r.left,r.width]})`), tabs = await places();
+    const keeps = async (what: string) => { const now = await places(); assert.ok(now.every((x, i) => Math.abs(x - tabs[i]!) <= 6), `${page.phase}: the views keep their places in ${what}: ${tabs} / ${now}`); };
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
     await page.guest(`[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('T012')).click();return 1`);
     await page.exists(hook('map-inspector')); await check('Map with details');
-    await page.view('list', 'tool-plan'); await page.exists(hook('tool-item-details')); await check('List');
+    await page.view('list', 'tool-plan'); await page.exists(hook('tool-item-details')); await check('List'); await keeps('List');
     await page.about('tool-plan-corner'); await check('what the plan says about itself'); await page.press('Escape');
-    await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await check('Document');
+    await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await check('Document'); await keeps('Document');
     await page.click(button('tool-document-mode-text'), `!!d.querySelector('[data-testid="document-text"]')`); await check('Document as text', false);
     for (const [tool, title] of [['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) { await toList(); await page.openPlan(tool, title); await check(title); }
     done('every view, long names, plain words');

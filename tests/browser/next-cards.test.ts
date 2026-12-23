@@ -31,6 +31,6 @@ test('the row is not there when it has nothing to say, and a card opens its task
   assert.equal(row([['a', 'working']], { lifecycle: 'finished' }).root, null, 'a closed plan has no next');
   assert.equal(row([['a', 'working']], { detail: null }).root, null, 'nothing is said before the tasks are known');
   const { root, picked } = row([['a', 'working']]);
-  root!.querySelector<HTMLElement>('.ap-tp-next-title')!.click();
+  (root!.querySelector('.ap-tp-next-title') as unknown as HTMLElement).click();
   assert.deepEqual(picked, ['a']);
 });
