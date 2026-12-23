@@ -50,7 +50,7 @@ export type Census =
   /** The host refused the stream, or the root's project is outside the watched set. */
   | { state: 'unavailable'; rootId: string; reason: 'error' | 'not-watched' | 'no-project' }
   /** The root's project stream is ready but does not list this session (or lists it ambiguously). */
-  | { state: 'not-seen'; rootId: string; project: LiveProject }
+  | { state: 'not-seen'; rootId: string; project: LiveProject; /** Present when the list may still hold it: it is not fully read, or names it ambiguously. */ unsure?: true }
   | { state: 'ready'; rootId: string; project: LiveProject; root: ObservedRow; rows: ObservedRow[]; omitted: number; gaps: CensusGap[] };
 
 export const isComplete = (c: Census) => c.state === 'ready' && c.gaps.length === 0;
@@ -88,7 +88,7 @@ export function censusFor(rootId: string | null | undefined, directory: string |
   const others = new Map<string, LiveSession[]>();
   for (const [pid, e] of live.sessions) if (pid !== project.id) for (const r of e.records) if (byId.has(r.id)) others.set(r.id, [...(others.get(r.id) ?? []), r]);
   const conflicted = (r: LiveSession) => r.projectId !== project.id || (others.get(r.id) ?? []).some((o) => o.projectId !== r.projectId || directoryKey(o.directory) !== directoryKey(r.directory));
-  if (!rootRecord || conflicted(rootRecord)) return { state: 'not-seen', rootId, project };
+  if (!rootRecord || conflicted(rootRecord)) return { state: 'not-seen', rootId, project, ...(gaps.size || byId.has(rootId) ? { unsure: true } : {}) };
   // The root's own parent chain must not loop back to it (self-parent included): in a cyclic
   // component no parent link ends at a real root, so no descendant is verified.
   const up = new Set<string>();

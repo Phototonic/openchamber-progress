@@ -150,7 +150,8 @@ try {
     run('resumed', 'completed', 50, { attempt: 2, endedAt: NOW - 3 * min }), run('proposed', 'awaiting-approval', 6), run('asking', 'waiting', 12, { currentPhase: 'Decide' }), run('busy', 'running', 5, { agents })];
   await step('Every state in plain words: waiting, running, the run that ended last, and the rest folded', async () => {
     await show('panel', 360); await answer(ready(every)); await reload(); await wait(`by('workflow-entry')`);
-    assert.equal(await guest(`return by('workflow-entry').textContent`), '2 workflows waiting for you, 1 running');
+    assert.equal(await guest(`return by('workflow-entry').textContent`), '1 workflow running');
+    assert.equal(await guest(`return by('needs-you-count').textContent`), '2', 'the two that wait are counted where everything that waits is');
     await openSheet();
     assert.deepEqual(await guest(`return [...by('workflow-runs').children].map(n=>n.dataset.testid)`), ['asking', 'proposed', 'busy', 'resumed'].map(x => `workflow-run-${x}`));
     assert.deepEqual(await guest(`return [...by('workflow-earlier').querySelectorAll('li')].map(n=>n.dataset.testid)`), ['stopped', 'failed', 'declined', 'done-old'].map(x => `workflow-run-${x}`));
@@ -259,12 +260,12 @@ try {
   await step('Recorded host snapshot of 2.10.2', async () => {
     const recorded = JSON.parse(readFileSync(new URL('../fixtures/host-reads/workflows-main.json', import.meta.url), 'utf8'));
     await push({ ...recorded, sessionId: 'M', runs: recorded.runs.map((r: object) => ({ ...r, sessionId: 'M' })) });
-    await wait(`by('workflow-entry').textContent==='1 workflow waiting for you'`);
+    await wait(`by('workflow-entry').textContent==='1 workflow waiting'`);
     assert.equal(await guest(`return d.querySelectorAll('.ap-wf-run').length`), 6);
     assert.match((await row('wf_synthetic0006'))!.text, /Needs your answer.*Attempt 2 · Phase 2 of 3: Decide · 2 agents/);
   });
   await step('Three languages at 280, 360 and phone width, light and dark', async () => {
-    const words = { en: '2 workflows waiting for you, 1 running', ru: 'Рабочие процессы ждут вас: 2, выполняются: 1', 'zh-CN': '2 个工作流等待你处理，1 个运行中' };
+    const words = { en: '1 workflow running', ru: '1 рабочий процесс выполняется', 'zh-CN': '1 个工作流运行中' };
     for (const [language, entry] of Object.entries(words)) for (const [size, phone] of [[280, false], [360, false], [390, true]] as const) {
       await evaluate(`qa.ready(undefined,{locale:${js(language)},device:{formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});true`);
       await show('panel', size); await wait(`d.documentElement.lang===${js(language)}`);
@@ -279,12 +280,64 @@ try {
     await evaluate(`qa.ready(undefined,{locale:'en',device:undefined});true`); await show('panel', 360); await wait(`d.documentElement.lang==='en'`); await shot('rail-dark-360');
     await press('Escape');
   });
+  /** The rows of the Needs you list, each as one line. */
+  const waits = () => guest<string[]>(`return [...d.querySelectorAll('[data-testid="needs-you-observed-row"]')].map(n=>n.innerText.replace(/\\s+/g,' ').trim())`);
+  const activity = (session: string, value: string) => evaluate(`wf.sessions=wf.sessions.map(s=>s.id===${js(session)}?{...s,activity:${js(value)}}:s);qa.pushWorkspace('panel');qa.pushWorkspace('page');true`);
+  await step('Needs you on the rail: runs and sub-agents that wait, each once, with their own way in', async () => {
+    const asking = run('asking', 'waiting', 12, { currentPhase: 'Decide', agents: [agent(0, 'running', 'C1')] }), proposed = run('proposed', 'awaiting-approval', 6);
+    await push(ready([run('busy', 'running', 5)])); await wait(`by('workflow-entry')&&!by('needs-you-count')`);
+    await push(ready([asking, proposed, run('busy', 'running', 5)])); await wait(`by('needs-you-count')?.textContent==='2'`);
+    await guest(`by('needs-you-toggle').focus()`); await press('Enter'); await wait(`d.activeElement===by('needs-you-heading')`);
+    assert.deepEqual(await waits(), ['sample-asking Workflow · Needs your answer · Phase 2 of 3: Decide Open', 'sample-proposed Workflow · Needs your approval Open'], 'oldest first');
+    // The agent of the waiting run asks: one wait, told by the session that asks. A second session waits on its own.
+    await activity('C1', 'waiting-question'); await activity('C2', 'waiting-permission'); await wait(`by('needs-you-count').textContent==='3'`);
+    assert.deepEqual(await waits(), ['Review the first file Sub-agent · Question · in sample-asking Open session', 'Same words as a run Sub-agent · Permission Open session', 'sample-proposed Workflow · Needs your approval Open']);
+    assert.equal(await guest(`return d.activeElement===by('needs-you-heading')`), true, 'an update takes no focus');
+    assert.equal(await guest(`return by('needs-you-sheet').querySelectorAll('[data-testid="needs-you-hide"],time').length`), 0);
+    await shot('rail-needs-you');
+    await evaluate(`wf.opened.length=0;true`); await click(id('needs-you-open-agent-C2')); await wait('window.wf.opened.length'); assert.deepEqual(await evaluate('wf.opened'), [['panel', 'C2']]);
+    // Opening a run says why it did not open, in this list too.
+    await evaluate(`wf.open='NOT_FOUND';true`); await guest(`by('needs-you-run-open-proposed').focus()`); await press('Enter');
+    await wait(`by('needs-you-run-open-refused')?.textContent==='OpenChamber no longer has this run.'&&d.activeElement===by('needs-you-run-open-proposed')`);
+    await evaluate(`wf.open='ok';true`); await press('Enter'); await wait(`!by('needs-you-run-open-refused')`);
+    // A list that may lack runs makes the whole number a lower bound, and says so in the list.
+    await push(ready([asking, proposed], { complete: false })); await wait(`by('needs-you-count').textContent==='3+'&&by('needs-you-observed-partial')`);
+    await push(ready([asking, proposed])); await wait(`by('needs-you-count').textContent==='3'&&!by('needs-you-observed-partial')`);
+    // A row that goes hands its focus on; the last one takes the entry with it.
+    await guest(`by('needs-you-run-open-proposed').focus()`); await push(ready([asking, run('proposed', 'declined', 6)]));
+    await wait(`d.activeElement===by('needs-you-heading')&&d.body.innerText.includes('That no longer waits for you, so focus moved to Needs you.')`);
+    await press('Tab'); await press('Tab'); await activity('C1', 'running'); await activity('C2', 'running'); await wait(`by('needs-you-count').textContent==='1'`);
+    await guest(`by('needs-you-run-open-asking').focus()`); await push(ready([run('asking', 'completed', 12), run('busy', 'running', 5)]));
+    await wait(`!by('needs-you-sheet')&&!by('needs-you-toggle')`); await settled();
+    assert.equal(await guest(`return d.activeElement!==d.body&&d.activeElement.isConnected`), true, 'focus is not lost');
+  });
+  await step('Needs you list: three languages, 280 px and phone, light and dark, nothing cut', async () => {
+    await activity('C1', 'waiting-question'); await push(ready([run('proposed', 'awaiting-approval', 6), run('asking', 'waiting', 12, { currentPhase: 'Decide', name: 'a-rather-long-workflow-name-without-any-space-in-it' })]));
+    for (const language of ['en', 'ru', 'zh-CN']) for (const [size, phone] of [[280, false], [390, true]] as const) {
+      await evaluate(`qa.ready(undefined,{locale:${js(language)},device:{formFactor:${js(phone ? 'phone' : 'desktop')},pointer:${js(phone ? 'coarse' : 'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});true`);
+      await show('panel', size); await wait(`d.documentElement.lang===${js(language)}&&by('needs-you-count')?.textContent==='3'`);
+      if (!await guest(`return !!by('needs-you-sheet')`)) await click(id('needs-you-toggle')); await wait(`by('needs-you-observed')`); await settled();
+      assert.deepEqual(await guest(`const cw=d.documentElement.clientWidth;return [d.documentElement.scrollWidth<=cw,[...by('needs-you-sheet').querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>cw+.5).map(n=>n.className)]`), [true, []], `${language} ${size}: nothing is cut off`);
+      if (phone) assert.deepEqual(await guest(`return [...by('needs-you-sheet').querySelectorAll('button')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().height<43.5).map(n=>n.dataset.testid)`), [], 'touch targets');
+      await shot(`rail-needs-you-${language}-${size}`);
+    }
+    await evaluate(`qa.ready(undefined,{locale:'en',device:undefined});true`); await wait(`d.documentElement.lang==='en'`); await press('Escape'); await wait(`!by('needs-you-sheet')`);
+    await activity('C1', 'running'); await show('panel', 360);
+  });
   await step('Board: the runs of the selected plan’s session, with a way on when they cannot open there', async () => {
     await answer(ready(every)); await show('page', 1200); await context('B'); await reload();
     await wait(`by('plan-row-other-plan')`); assert.equal(await guest(`return !!by('workflow-activity')&&!by('plan-title')`), false);
     await click(id('plan-row-sample-plan')); await wait(`by('workflow-line')`);
-    assert.equal(await guest(`return by('workflow-line').querySelector('.ap-census-lead,summary').textContent.replace(/\\s+/g,' ').trim()`), 'Workflows 2 waiting for you, 1 running');
+    assert.equal(await guest(`return by('workflow-line').querySelector('.ap-census-lead,summary').textContent.replace(/\\s+/g,' ').trim()`), 'Workflows 1 running');
     await guest(`by('workflow-line').querySelector('summary').focus()`); await press('Enter'); await wait(`by('workflow-line').open`);
+    // Needs you holds the selected plan's waits beside every plan's reported tasks, and tells of a refusal in its own list only.
+    await click(id('needs-you-toggle')); await wait(`by('needs-you-observed')`);
+    assert.equal(await guest(`return by('needs-you-count').textContent`), '2');
+    assert.equal(await guest(`return by('needs-you-observed-heading').textContent`), 'This plan’s session, as shown by OpenChamber');
+    assert.deepEqual((await waits()).map(x => x.split(' ')[0]), ['sample-proposed', 'sample-asking']);
+    await shot('board-needs-you');
+    assert.deepEqual(await guest(`return [by('state-word').textContent,by('plan-row-sample-plan').innerText.match(/needs|waiting/i)]`), ['In progress', null], 'the plan keeps its own state and mark');
+    await click(id('needs-you-toggle')); await wait(`!by('needs-you-observed')`); await guest(`by('workflow-line').querySelector('summary').focus()`);
     assert.ok(await guest(`return [...d.querySelectorAll('.ap-wf-run')].filter(n=>n.getClientRects().length).every(n=>n.getBoundingClientRect().height<=40)`), 'one line for each run on a wide board');
     await shot('board-dark');
     await click(id('workflow-agents-busy')); await wait(`by('subagent-line').open&&d.activeElement===by('subagent-line').querySelector('summary')`);
@@ -309,7 +362,6 @@ try {
     assert.equal(await evaluate(`qa.requests.every(q=>q.method==='GET'||!/plan/.test(q.path))`), true);
     assert.equal(JSON.stringify(['sample-plan', 'other-plan'].map(x => f.store.get(source, x))), before);
     await show('panel', 360); await context('M'); await wait(`by('workflow-entry')`);
-    assert.doesNotMatch(await guest<string>(`return by('needs-you-toggle')?.textContent??''`), /[1-9]/);
   });
   assert.deepEqual(c.errors, []);
   passed = true;

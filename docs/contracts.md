@@ -2258,8 +2258,8 @@ source/session-keyed recorded identity lookup per plan. Missing, malformed or
 unreadable parent identity is `unknown`, not top-level. Snapshots and stored
 reports are never rewritten, migrated or deleted for this rule.
 
-Person-facing membership uses the shared `isNeedsYou` predicate: valid current
-decision/review details, reported by the plan's main session, whose recorded
+Person-facing membership of reported tasks uses the shared `isNeedsYou`
+predicate: valid current decision/review details, reported by the plan's main session, whose recorded
 identity positively establishes no parent. A top-level main-session relay counts;
 a sub-agent's direct or handoff report does not, even for its own plan. Unknown
 parent status does not count. Excluded tasks remain blocked with their literal
@@ -2268,6 +2268,13 @@ retaining the details' reporter and reported revision, not the category-only wir
 counts. Missing row facts from older services make Needs you unavailable with
 update-together guidance, never a guessed empty. Older guests ignore this
 additive fact and retain their earlier behavior; capability revision stays 1.
+
+Guests also list and count sub-agents and workflow runs that OpenChamber shows
+waiting for the person, from the host reads they already hold for the session on
+screen. These are observations, not reports: they are labelled apart, never
+enter this window, `isNeedsYou`, a plan's state, counts or badges, session marks,
+handoffs or storage, and cannot be hidden. One wait is counted once, joined only
+by exact session ID. See [waits OpenChamber shows](ui/needs-you.md#waits-openchamber-shows).
 
 Absent/invalid annotations contain no text;
 future categories preserve only validated prose/provenance with `unclassified`.
@@ -4040,8 +4047,10 @@ store-wide; its age or acknowledgement cannot establish unaffected history.
 A complete recorded completed-run count is not qualified merely because the
 host census or a row page is incomplete; complete map/task counts remain exact.
 Needs you remains qualified while its scope's traversal or session plan list
-is incomplete. The selected-plan inbox conservatively uses the source-wide
-traversal's completeness because independent per-plan coverage is unavailable.
+is incomplete, or a host read that adds waiting sub-agents or workflow runs may
+lack one. A host read that is off, refused or unsupported adds nothing. The
+selected-plan inbox conservatively uses the source-wide traversal's completeness
+because independent per-plan coverage is unavailable.
 
 Dismissal uses only the existing bounded device view record, separately for rail
 and board, keyed by store, the canonical reason set and recording-gap detection

@@ -12,7 +12,7 @@
 
 1. Title and position, with a plus for a partial total. The title takes two lines at most; its full text is in the tooltip and the picker's name.
 2. [State word](plan-header.md#plan-status-word), whole-plan count and bar. The fraction never breaks across lines.
-3. Activity (`status-activity`), only when nonzero: running sub-agents, waiting sub-agents, and the **session's** Needs you count. That count can be positive while the featured plan is In progress. Working tasks never become running agents.
+3. Activity (`status-activity`), only when nonzero: running sub-agents, and the **session's** [Needs you](needs-you.md) count, which holds its reported tasks and its sub-agents that wait. It holds no workflow runs, because this card reads none. That count can be positive while the featured plan is In progress. Working tasks never become running agents.
 4. Only when needed: the last report's age for an active plan older than one hour, or **Recording is off**.
 5. **Open progress**, which opens the rail (`openSurface`). It selects nothing there. The Needs you count does the same: it passes no task and expands nothing.
 

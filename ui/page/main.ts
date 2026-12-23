@@ -17,8 +17,10 @@ import { CaptureController } from '../shared/capture-comparison.ts';
 import { captureComparisonBlock } from '../shared/capture-comparison-view.ts';
 import { digestBlock } from '../shared/change-digest-view.ts';
 import { planProject, projectFor } from '../shared/live.ts';
-import { censusFor, planFacts } from '../shared/census.ts';
+import { censusFor, planFacts, type Census } from '../shared/census.ts';
 import { runClaim, subagentLine } from '../shared/census-view.ts';
+import { observedWaits } from '../shared/observed-waits.ts';
+import { observedList } from '../shared/observed-waits-view.ts';
 import { runName, workflowLine } from '../shared/workflow-runs-view.ts';
 import type { PlanView, SearchHitView } from '../shared/model.ts';
 import { resolveLanguage } from '../shared/i18n.ts';
@@ -592,9 +594,30 @@ function openInbox(vc: ViewContext<Ui>, row: InboxRowView) {
   revealInboxTask(vc.reading, selectedPlan(vc), row, id => boardMap.revealTask(id));
 }
 const compactInbox = new CompactInbox();
+/**
+ * The waits OpenChamber shows for the coordinator of the plan on screen, from what its detail pane reads for this paint: run
+ * records only on Map and List, else the host's own list. None while something else than a plan stands in the board's place.
+ */
+function boardWaits(vc: ViewContext<Ui>, plan: PlanView | null) {
+  const { env, workflows } = vc;
+  if (!vc.read || !plan || otherReading(vc) || !trusted(plan, env)) return null;
+  const census = censusFor(plan.ownerSessionId, plan.directory, vc.live);
+  const waits = observedWaits({
+    surface: 'page', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource), runs: planRuns(vc, plan, census), verified: true, currentSession: null, liveSeq: vc.live.seq,
+  }, { panel: workflows, mayMiss: vc.workflowsMayMiss }, resolveLanguage('auto', env.locale));
+  return observedList(waits, 'page', env, workflows, { announce: text => vc.announce(text, vc.currentContext), offerSession: true });
+}
+/** The plan's own run request on the views that show sub-agents. */
+const planRunRequest = (vc: ViewContext<Ui>, plan: PlanView) => vc.read && (vc.ui.tab === 'progress' || vc.ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
+/** One run visit for this plan's verified coordinator, shared by Needs you, the separate roster and the map cards. */
+const planRuns = (vc: ViewContext<Ui>, plan: PlanView, census: Census | null) => {
+  const request = planRunRequest(vc, plan);
+  return request && trusted(plan, vc.env) ? vc.runs(request, census ?? undefined) : null;
+};
 function compactInboxSection(vc: ViewContext<Ui>, triggerMount: HTMLElement) {
   const plan = selectedPlan(vc);
   return inboxSection(vc.inbox!, vc.env, {
+    observed: boardWaits(vc, plan),
     open: row => openInbox(vc, row), stale: vc.failure && vc.lastGoodAt ? vc.lastGoodAt : null,
     state: compactInbox, surface: 'page', keys: new Set(plan ? [plan.key] : []), scopeComplete: true,
     identity: ownerOf(vc), plans: vc.read?.plans ?? [], shownPlan: plan?.key, changed: () => vc.setUi({}), retry: vc.retry, triggerMount,
@@ -1015,10 +1038,9 @@ function unfold(line: 'workflow-line' | 'subagent-line') {
 function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, compareSession: string | null) {
   const { env, ui } = vc;
   // Keep count observations current even when a surface panel replaces the ordinary DOM.
-  const runRequest = vc.read && (ui.tab === 'progress' || ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
+  const runRequest = planRunRequest(vc, plan);
   const census = trusted(plan, env) ? censusFor(plan.ownerSessionId, plan.directory, vc.live) : null;
-  // One run visit for this plan's verified coordinator, shared by the separate roster and map cards.
-  const runs = runRequest && trusted(plan, env) ? vc.runs(runRequest, census ?? undefined) : null;
+  const runs = planRuns(vc, plan, census);
   if (surface(detail, vc, plan)) { detail.append(cleanupBlock(vc, plan)); return; }
   const { workflows } = vc;
   planPane(detail, vc, plan, {

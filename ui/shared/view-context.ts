@@ -153,6 +153,8 @@ export interface ViewContext<U> {
   knowledge: ProjectKnowledge | null;
   /** OpenChamber's own workflow runs of `spec.workflowSession`; null while there is none to show, whatever the reason. */
   workflows: WorkflowRunsPanel | null;
+  /** That list was read but may lack runs, also when it holds none. */
+  workflowsMayMiss: boolean;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */

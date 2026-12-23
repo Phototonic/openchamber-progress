@@ -60,6 +60,13 @@ export function scopeInbox(model: InboxModel, keys: ReadonlySet<string> | null, 
     hidden: hidden.filter(inside), other: counted.filter(r => !inside(r)).length };
 }
 
+/** Reported and observed waits (observed-waits.ts) as one number, or null for none. It is exact only while every source that adds to it is complete. */
+export function needsYouTotal(m: Pick<InboxModel, 'availability' | 'counts' | 'complete'> | null, observed: { count: number; partial: boolean } | null) {
+  const ready = m?.availability === 'ready';
+  const n = (ready ? m.counts.needsYou : 0) + (observed?.count ?? 0);
+  return n ? { n, exact: ready && m.complete && !observed?.partial } : null;
+}
+
 export interface PlanInbox {
   needsYou: InboxRowView[]; alsoBlocked: InboxRowView[]; hidden: InboxRowView[];
   counts: { needsYou: number; alsoBlocked: number };

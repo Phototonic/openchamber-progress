@@ -10,6 +10,7 @@ import { clockTime, formatCount, plural } from '../shared/format.ts';
 import { planProject } from '../shared/live.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim } from '../shared/census-view.ts';
+import { agentsMayMiss, waitingAgents } from '../shared/observed-waits.ts';
 import { rosterFor } from '../shared/subagents.ts';
 import { lifecycleLabel, showsLiveness, summaryText, type PlanSummary, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
@@ -19,7 +20,7 @@ import { StatusSelection } from './selection.ts';
 import { projectStatus, type StatusProjection } from './projection.ts';
 import { FoldedSummary } from './folded-summary.ts';
 import { afterAnimationFrames, HeightSync } from '../shared/height.ts';
-import { scopeInbox } from '../shared/inbox.ts';
+import { needsYouTotal, scopeInbox } from '../shared/inbox.ts';
 import { planStatus, type PlanStatus } from '../shared/plan-status.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 import { childRollupText } from '../shared/child-plan-progress.ts';
@@ -208,25 +209,23 @@ startView<Ui>({
     const session = vc.session?.id;
     const runs = session && read.binding.verified && plan.sourceId === env.boundSource
       ? vc.runs(runClaim(read, session, plan)) : null;
-    const roster = session && read.binding.verified && plan.sourceId === env.boundSource
-      ? rosterFor({
-        surface: 'status', plan, census: censusFor(session, vc.directory, vc.live), facts: planFacts(plan, vc.detail(plan), env.boundSource),
-        runs, verified: true, currentSession: session, liveSeq: vc.live.seq,
-      }, resolveLanguage('auto', env.locale)) : null;
+    const census = session && read.binding.verified && plan.sourceId === env.boundSource ? censusFor(session, vc.directory, vc.live) : null;
+    const roster = census && rosterFor({
+      surface: 'status', plan, census, facts: planFacts(plan, vc.detail(plan), env.boundSource),
+      runs, verified: true, currentSession: session!, liveSeq: vc.live.seq,
+    }, resolveLanguage('auto', env.locale));
     const activity = testid(el('div', 'ap-status-activity'), 'status-activity');
-    for (const part of [...(roster?.summary ?? [])].sort((a, b) => Number(b.kind === 'running') - Number(a.kind === 'running'))) {
-      if (part.kind === 'running' || part.kind === 'waiting') {
-        if (activity.childNodes.length) activity.append(' · ');
-        activity.append(el('span', '', part.text));
-      }
-    }
+    const running = roster?.summary.find(part => part.kind === 'running');
+    if (running) activity.append(el('span', '', running.text));
     const inbox = vc.inbox?.model ? scopeInbox(vc.inbox.model, new Set(scope.plans.map(p => p.key)), !failure && !read.truncated, vc.inbox.device, vc.inbox.storeId).model : null;
     const compact = compactMessages[resolveLanguage('auto', env.locale)];
-    if (inbox?.availability === 'ready' && inbox.counts.needsYou > 0) {
+    // Sub-agents that wait count here as on the rail. This surface reads no workflow runs, so it claims nothing about them.
+    const needs = needsYouTotal(inbox, census && { count: waitingAgents(census, roster).length, partial: agentsMayMiss(census, roster) });
+    if (needs) {
       if (activity.childNodes.length) activity.append(' · ');
-      const count = testid(el('button', 'ap-link', compact.needs(`${formatCount(inbox.counts.needsYou, env.locale)}${inbox.complete ? '' : '+'}`)), 'needs-you-count');
+      const count = testid(el('button', 'ap-link', compact.needs(`${formatCount(needs.n, env.locale)}${needs.exact ? '' : '+'}`)), 'needs-you-count');
       count.type = 'button';
-      Object.assign(count.dataset, { count: String(inbox.counts.needsYou), exact: String(inbox.complete) });
+      Object.assign(count.dataset, { count: String(needs.n), exact: String(needs.exact) });
       count.setAttribute('aria-label', `${count.textContent}. ${t.open}`);
       count.addEventListener('click', () => openRail(vc));
       activity.append(count);

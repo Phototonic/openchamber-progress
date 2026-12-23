@@ -22,8 +22,8 @@ None is inferred from another. A finished run is not a finished task, and a clai
 
 ## Counts
 
-- The lead line shows waiting, running, failed and interrupted. Finished and unknown are the quiet group's line. Zero parts are omitted. **Nothing running now** becomes **None seen running** when the count could be low; never **0+**.
-- Each child is in exactly one part, and waiting wins. Waiting adds nothing to Needs you. A recorded child is counted once, loaded or not. A host child without a record is added only when every recorded child is loaded. Until then a waiting child may be one of the recorded running ones, so it lowers the known running count and both parts keep a plus. Running is never lower than the Running rows shown.
+- The open sheet's lead line shows waiting, running, failed and interrupted. The rail entry and the board's closed line leave waiting out beside another count, and say it quietly (**1 sub-agent waiting**) when it is the only one: the one call for attention is Needs you. The cards keep **Waiting for you**. Finished and unknown are the quiet group's line. Zero parts are omitted. **Nothing running now** becomes **None seen running** when the count could be low; never **0+**.
+- Each child is in exactly one part, and waiting wins. Each waiting child is one entry in [Needs you](needs-you.md#waits-openchamber-shows). A recorded child is counted once, loaded or not. A host child without a record is added only when every recorded child is loaded. Until then a waiting child may be one of the recorded running ones, so it lowers the known running count and both parts keep a plus. Running is never lower than the Running rows shown.
 - "Finished" means that the host run succeeded, never task progress.
 
 ## Cards
@@ -62,7 +62,7 @@ The meaning of the plus and of dismissal is fixed in [count qualification](../co
 
 | Count | Reasons that qualify it |
 | --- | --- |
-| Needs you and other blocked work, session or all plans | incomplete or gapped inbox read, stale read, incomplete session plan list |
+| Needs you and other blocked work, session or all plans | incomplete or gapped inbox read, stale read, incomplete session plan list; for Needs you also what qualifies waiting below, and a list of workflow runs that may lack some |
 | Needs you on a board row | failed refresh, or that plan's items may not all be read; older unloaded plans do not count |
 | Needs you, selected plan | its items may not all be read, including any incomplete source-wide read |
 | Running, waiting | incomplete host census, recorded children not all loaded, or a cut run traversal; not other incomplete history |

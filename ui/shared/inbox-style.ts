@@ -51,6 +51,14 @@ export const INBOX_CSS = `
 @media(pointer:coarse){.ap-inbox-open{min-height:44px}}
 [data-device-pointer="coarse"] .ap-inbox-open{min-height:44px}
 @media(min-width:760px){.ap-inbox-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:8px;align-items:start}}
+.ap-inbox-group{margin:4px 0 0;font-size:11.5px;font-weight:600}
+.ap-inbox-compact .ap-inbox-seen{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:4px 0;cursor:auto}
+.ap-inbox-compact .ap-inbox-seen:hover{background:transparent}
+.ap-inbox-seen .ap-inbox-task{font-size:12.5px;font-weight:500}
+.ap-inbox-seen-meta{grid-column:1;min-width:0;font-size:11.5px;color:var(--oc-muted);overflow-wrap:anywhere}
+.ap-inbox-seen-ask{color:var(--oc-warning-text,var(--oc-warning))}
+.ap-inbox-seen>.ap-sub-open{grid-column:2;grid-row:1/span 2;white-space:nowrap}
+.ap-inbox-seen>.ap-wf-refused{grid-column:1/-1}
 @media(max-width:480px){.ap-inbox{padding:10px}.ap-inbox-row{padding:8px}}
 @media(forced-colors:active){.ap-inbox,.ap-inbox-row{border-color:CanvasText}.ap-inbox-count{forced-color-adjust:none;background:CanvasText;color:Canvas}}
 `;

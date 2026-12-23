@@ -61,6 +61,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
 | `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
 | `workflow-runs*.ts` | The runs of the session on screen: state, then rail sheet and board line |
+| `observed-waits*.ts` | Sub-agents and runs that wait for the person: what they are and how they count, then their rows in Needs you |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
 | `openspec*.ts` | OpenSpec model, shell and its four views |

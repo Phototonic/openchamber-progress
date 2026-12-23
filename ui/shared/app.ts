@@ -970,6 +970,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       planningTools,
       knowledge,
       workflows: workflows?.panel() ?? null,
+      workflowsMayMiss: workflows?.mayMiss ?? false,
     };
     return view;
   }
@@ -1000,7 +1001,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     cleanup.beginPaint();
     previews.prepare();
     let vc = context();
-    if (workflows) { workflows.follow(spec.workflowSession!(vc), live.snapshot); vc.workflows = workflows.panel(); }
+    if (workflows) { workflows.follow(spec.workflowSession!(vc), live.snapshot); vc.workflows = workflows.panel(); vc.workflowsMayMiss = workflows.mayMiss; }
     languagePaint = paintedLanguage !== null && paintedLanguageSignature !== languageSignature;
 
     const place = continuity.capture(sameContext);
