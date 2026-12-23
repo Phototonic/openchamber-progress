@@ -4,6 +4,7 @@ import {
   frontmatter, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
+import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
 
 // What each tool's plan text is read as. Every plan is synthetic and written in the tool's documented form.
 
@@ -184,6 +185,10 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   // An id is taken as a whole: U1.3 is not U1.
   const dotted = readSlimPlan('| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | a | none |\n| U2 | b | U1.3 |\n| U3.1 | c | U1. |\n| U4 | d | U3.1, U1 |\n');
   assert.deepEqual(waits(dotted), { U2: ['?U1.3'], 'U3.1': ['U1'], U4: ['U3.1', 'U1'] });
+  // An id of the table's form that it does not have is unresolved; a number in a sentence is not an id.
+  const slim = (rows: string) => waits(readSlimPlan(`| Unit | Outcome | Prerequisites |\n|--|--|--|\n${rows}`));
+  assert.deepEqual(slim('| 1 | a | none |\n| 2 | b | 3 |\n| 4 | c | 1-2 |\n| 5 | d | 1; frozen for 30 days |\n'), { 2: ['?3'], 4: ['1', '2'], 5: ['1', '"1; frozen for 30 days"'] });
+  assert.deepEqual(slim('| U1.1 | a | none |\n| U1.2 | b | U1.3 |\n'), { 'U1.2': ['?U1.3'] });
   const hash = readSlimPlan('| # | Outcome | Prerequisites |\n|--|--|--|\n| 1 | Store | none |\n| 2 | Queue | 1 |\n');
   assert.deepEqual([hash.items.map(item => item.title), hash.items[1]!.waits], [['Store', 'Queue'], [hash.items[0]!.key]]);
   assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
@@ -242,4 +247,13 @@ test('long and hostile text stays bounded and quick', () => {
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('what the limits leave out is said, and still counts against an id given twice', () => {
+  const rows = Array.from({ length: PROJECT_PLAN_LIMITS.itemsPerPlan - 2 }, (_, n) => `- [ ] T${n + 10} x\n`).join('');
+  const plan = readSpecKitTasks(`- [ ] T1 a\n- [ ] T2 b (depends on T1)\n${rows}- [ ] T1 again\n`);
+  assert.deepEqual([plan.items.length, plan.complete, waits(plan)], [PROJECT_PLAN_LIMITS.itemsPerPlan, false, { T2: ['?T1'] }]);
+  const detailed = (count: number) => readOmoPlan(`## TODOs\n- [ ] 1. a\n${Array.from({ length: count }, (_, n) => `  **Part ${String.fromCharCode(65 + n)}**: text\n`).join('')}`);
+  const most = PROJECT_PLAN_LIMITS.detailsPerItem;
+  assert.deepEqual([detailed(most), detailed(most + 1)].map(at => [at.items[0]!.details.length, at.complete]), [[most, true], [most, false]]);
 });

@@ -138,9 +138,9 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
     times.set(base, n);
     return n === 1 ? base : `${base}.${n}`;
   });
-  // An id given twice names nothing for certain.
+  // An id given twice names nothing for certain, also when one of the two is past the limit.
   const byLabel = new Map<string, string | null>();
-  kept.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n]!); } });
+  found.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n] ?? null); } });
   const items = kept.map((item, n): ProjectPlanItem => {
     const waits: string[] = [], unresolved: string[] = [];
     for (const ref of item.refs) {
@@ -154,7 +154,7 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
       if (group === null && groups.length < L.groupsPerPlan) { group = groups.push(name) - 1; places.set(name, group); }
       if (group === null) complete = false;
     }
-    if (item.steps.length > L.stepsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
+    if (item.steps.length > L.stepsPerItem || item.details.length > L.detailsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
     return {
       key: keys[n]!, label: item.label === null ? null : clean(item.label, T.label), title: clean(item.title, T.title), kind: item.kind, group, state: item.state, evidence: item.evidence,
       steps: item.steps.slice(0, L.stepsPerItem), stepsTotal: item.steps.length, stepsDone: item.steps.filter(at => at.done).length,
@@ -400,17 +400,20 @@ export function readSlimPlan(text: string): PlanContent {
     return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
   });
   const labels = rows.map(at => at.label).sort((a, b) => b.length - a.length);
-  // Ids of one form (U1, U2, …) are one pattern, however many there are.
-  const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(literal);
-  // Also the ids of the same form that the table does not have, so that a wrong one is said and not lost.
-  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
+  // Ids of one form (U1, U1.2, 3, …) are one pattern, however many there are. It also finds the ids of that form
+  // that the table does not have, so that a wrong one is said and not lost.
+  const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
+  const escaped = labels.filter(at => !FORM.test(at)).map(literal);
+  const forms = [...new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
   return finish(rows.map(({ row, label, rest }) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
       : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? 'done' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
       : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
     const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status'), named = prerequisites(row[needs] ?? '', id);
-    item.refs = named.refs; item.waitText = named.text; item.group = table.group;
+    // In a sentence, a bare number that is no id of the table is only a number.
+    item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || labels.some(at => at.toLowerCase() === ref.toLowerCase()));
+    item.waitText = named.text; item.group = table.group;
     item.details = table.head.flatMap((name, n) => n === 0 || n === needs || (n === titled && !rest) || tidy(row[n] ?? '') === '' ? [] : [{ name: clean(name, T.detailName), text: clean(row[n]!, T.detail) }]);
     return item;
   }), about);
