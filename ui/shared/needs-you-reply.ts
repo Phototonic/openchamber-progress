@@ -234,7 +234,10 @@ export class Replies {
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
         delivered = !NOT_DELIVERED.includes(code);
-        if (delivered) { this.finish(attempt, 'unsure', message); return; }
+        // The rail begins by opening its own panel, and the host then gives up an item whose receipt is still on its way ("A newer
+        // item replaced this one"), although the rail has it. The code is the same when no panel took the item: either way the page
+        // first looks whether the chat opens.
+        if (delivered && code !== 'HOST_UNAVAILABLE') { this.finish(attempt, 'unsure', message); return; }
       }
       if (delivered) {
         // The rail opens the chat now, which ends this page.

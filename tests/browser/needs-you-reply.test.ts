@@ -209,14 +209,18 @@ test('board: an item that did not reach the rail is copied instead; an unknown f
   });
   for (const code of ['HOST_UNAVAILABLE', 'HOST_TIMEOUT', undefined]) await t.test(String(code), async s => {
     const f = fixture(s, 'page', { openSurface: () => { throw failure(code); } });
-    f.replies.type(row(), 'CSV'); await f.press();
+    f.replies.type(row(), 'CSV');
+    const { done } = f.start(); await flush();
+    // The host also answers this when the rail has the item and went on with it: the chat may open any moment.
+    if (code === 'HOST_UNAVAILABLE') { await f.pass(5900); assert.equal(f.view().state, 'busy'); assert.deepEqual(f.of('toast'), []); await f.pass(200); }
+    await done;
     assert.deepEqual(f.names().filter(n => n !== 'dirty'), ['openSurface', 'toast']);
-    assert.equal(f.view().state, 'unsure');
+    assert.equal(f.view().state, 'unsure', 'and a failure is still told');
   });
 });
 
-test('board: when the person stays because of another unsent answer, the pressed one was not added, and nothing else is claimed', async t => {
-  const f = fixture(t, 'page');
+for (const replaced of [false, true]) test(`board: when the person stays because of another unsent answer, the pressed one was not added, and nothing else is claimed${replaced ? ', also when the rail was quicker than the host' : ''}`, async t => {
+  const f = fixture(t, 'page', replaced ? { openSurface: () => { throw failure('HOST_UNAVAILABLE'); } } : {});
   f.replies.type(row('other'), 'JSON'); f.replies.type(row(), 'CSV');
   const { done } = f.start(); await f.pass(6100); await done;
   assert.deepEqual([f.view().state, f.view().text, f.view().button, f.view().line], ['typing', 'CSV', en.add, en.notAdded]);
@@ -495,4 +499,24 @@ test('the box keeps its keys, except Escape and Tab, and Escape too while an inp
   const field = outer.querySelector('textarea')!;
   for (const init of [{ key: 'Enter' }, { key: 'a' }, { key: 'Escape', isComposing: true }, { key: 'Escape', keyCode: 229 }, { key: 'Tab' }, { key: 'Escape' }]) field.fire('keydown', { bubbles: true, ...init } as any);
   assert.deepEqual(out, ['Tab', 'Escape']);
+});
+
+test('a box in the map and one in Needs you: each keeps an unsent answer whose task has left the list', t => {
+  const f = fixture(t), one = row('one'), two = row('two');
+  f.replies.settle([one, two], true);
+  f.replies.type(one, 'CSV'); f.replies.type(two, 'JSON');
+  assert.equal(f.replies.kept(one.rowKey), null); assert.equal(f.replies.kept(two.rowKey, 'map'), null);
+  f.replies.settle([], true);
+  assert.deepEqual([f.replies.kept(one.rowKey)?.task.id, f.replies.kept(two.rowKey, 'map')?.task.id], ['one', 'two']);
+  assert.deepEqual(f.said, [en.gone, en.gone]);
+  assert.equal(f.replies.kept(null, 'map'), null);
+  assert.deepEqual([f.view(two).text, f.view(one).text], ['', 'CSV'], 'closing one leaves the other');
+});
+
+test('two boxes on screen are each scrolled into view for their own field', async t => {
+  const f = fixture(t), { page, ui } = loadSurface('panel'), { replyBox } = ui.module('ui/shared/reply-box.ts'), env = { ...f.env, reply: f.replies };
+  const boxes = ['one', 'two'].map(id => replyBox(row(id), env)); page.body.append(...boxes); await flush();
+  assert.deepEqual([...f.replies.reveals.keys()], [row('one').rowKey, row('two').rowKey]);
+  boxes[0].remove(); const again = replyBox(row('two'), env); page.body.append(again); await flush();
+  assert.deepEqual([...f.replies.reveals.keys()], [row('two').rowKey], 'a box that is gone is forgotten');
 });
