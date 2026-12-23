@@ -743,7 +743,7 @@ test('every slot gets the same callbacks and nothing else that reads or writes',
     for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'backToPlan', 'composeDraft', 'copyText', 'openPlan', 'openUrl', 'refresh', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
-  same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);
+  same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement', 'viewSwitch']);
   same(keys(f.slots.header!.at(-1)), ['actions', 'calls', 'change', 'frame', 'fromPlan', 'locale', 'placement', 'scope', 'stage']);
   same(keys(f.slots.stage!.at(-1)), ['drafts', 'drawings', 'locale', 'stage']);
   same(keys(f.slots.drafts!.at(-1)), ['calls', 'change', 'locale', 'placement', 'scope']);

@@ -77,7 +77,7 @@ test('a waiting issue names its blocker, the ancestor it comes through, a gate a
   assert.equal(say('app-15'), 'Its parent Send saved changes is waiting for Store changes made without a connection');
   // A card of the map counts them in one short line; the sentence is its name.
   const card = (id: string, locale: 'en' | 'ru' = 'en') => cardWord(at(tree, id), tree, locale);
-  assert.deepEqual(['app-12', 'app-14', 'app-15', 'app-18', 'app-21', 'app-24', 'app-25'].map(id => card(id)), ['Ready', 'Waits for 1', 'Waits for 1', 'Waits for 2', 'Outside epic', 'Needs a person', 'review']);
+  assert.deepEqual(['app-12', 'app-14', 'app-15', 'app-18', 'app-21', 'app-24', 'app-25'].map(id => card(id)), ['Ready', 'Waits for 1', 'Waits for 1', 'Waits for 2', 'Outside epic', 'By a person', 'review']);
   assert.equal(card('app-23'), 'Deferred', 'until when is in its name and details');
   assert.equal(card('app-18', 'ru'), 'Ждёт: 2');
   assert.equal(waitRest(at(tree, 'app-15'), 'en'), null);

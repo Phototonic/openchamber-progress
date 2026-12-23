@@ -28,7 +28,7 @@ const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 /** The Map's words. The card, apply and unlock strings are the approved ones; the rest name the map's own controls for artifacts. */
 export const mapViewStrings = {
   cardWritten: t('Written', 'Написано', '已写好'),
-  cardReady: t('Can be written now', 'Можно писать', '现在可以编写'),
+  cardReady: t('Can be written now', 'Можно писать', '现在可以编写'), cardToWrite: t('To write', 'Написать', '可编写'),
   cardWaiting: t('Waiting', 'Ждёт', '等待中'),
   cardSkipped: t('Skipped', 'Пропущено', '已跳过'),
   cardAfter: t('After: {list}', 'После: {list}', '前置：{list}'),
@@ -160,7 +160,7 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
   const cards = projection.cards.map((card: ArtifactCard): ChangeMapCard => {
     const missing = card.state === 'waiting' ? stillMissing(card.waitingOn, card.requires) : [], word = say(CARD_WORD[card.state], language), name = artifactName(card.id, language);
     return {
-      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word: card.state === 'waiting' ? waitingWord(missing, language) : word, keyWord: word,
+      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word: card.state === 'waiting' ? waitingWord(missing, language) : card.state === 'ready' ? say('cardToWrite', language) : word, keyWord: word,
       name: sentences([name, ...named(word, missing)], language),
       requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', ...(settled.has(card.id) ? {} : { outside: true }),
     };

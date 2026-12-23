@@ -102,7 +102,7 @@ export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
 export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
-  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560, ...(supplied && !coarse ? { compact: 0, across: 1.15 } : {}) };
+  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560, ...(supplied && !coarse ? { compact: 0, across: 1.3 } : {}) };
 }
 
 /**

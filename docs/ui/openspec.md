@@ -35,7 +35,7 @@
 - **Board.** Only a plan that follows a change has it. The change's header paints it in the same place, and only while that change is the one the plan opened. **Plan** returns with search, filters and selection untouched.
 - Focus stays on the switch both ways. **Hide** in [Planning tools](shared.md#planning-tools) removes it.
 
-![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the plan's own change trim-notes with 2 of 2 tasks done, its Map, its documents as little pages and Design as what comes next (synthetic example)](../images/openspec-switch-rail.png)
+![The rail in dark theme with, at the top, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the plan's own change trim-notes with 2 of 2 tasks done, its Map, its documents as little pages and Design as what comes next (synthetic example)](../images/openspec-switch-rail.png)
 
 ## Changes in the list
 
@@ -93,7 +93,7 @@ The change map uses the plan map's canvas, toolbar, keyboard, touch and announce
 - **Bundles.** `createMapFrame` registers this map's frame, so only the rail and board carry map code. Work Status links the slot but must carry none. A change map has no Follow work.
 - **Cards.** One per artifact in the reading's order, then one per group of tasks (a heading of a task file) with its ticks and how many are left. An artifact is **Written**, **Can be written now**, **Waiting** or **Skipped**; one that is not written has a dashed card. Tasks that are known only in part stand as one card without a total. The accessible name has the full name, the state and every missing prerequisite. A title takes two lines at most and is whole in its tooltip. The number of a group's heading is left out on compact cards, so the words have the room; the accessible name keeps it.
 - **Arrows.** Every prerequisite the schema records draws one. A group has arrows from what the schema asks for before the tasks, and none from another group, because no file records an order between groups. It is green once the prerequisite is written, and dashed when it was skipped.
-- **What it waits for.** A waiting card counts only what it still needs (**Waits for 2**); a written or skipped prerequisite does not count.
+- **What it waits for.** A waiting card counts only what it still needs (**Waits for 2**), and one that can be written now says **To write**; a written or skipped prerequisite does not count.
 - **Under the map** stand the documents as pages, and beside them what comes next: the first group that is not done, with its boxes, once tasks can be worked on; before that the document that can be written now and what it unlocks. An archived change has the pages only.
 - **Unknown.** If the schema or artifacts cannot be read, a prerequisite is not an artifact of the reading, an apply list was cut, or the graph cannot be laid out, no graph is drawn. The Map says why; it never shows a map with a missing arrow or a guessed group.
 - **State.** Pan, zoom, selection and focus belong to one change in one worktree (`scopeKey`). They survive view switches and Refresh. A Refresh returns focus to the focused card once the reply is drawn, and a resize keeps it on the focused card or tool. A card's ID follows its artifact or group. If the selected one is removed, the selection goes with it and focus moves to the next card. A retired reading drops everything.

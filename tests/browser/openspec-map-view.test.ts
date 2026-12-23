@@ -109,8 +109,8 @@ test('every word the Map shows is plain: no internal terms, in any language', ()
 test('proposal only: specs and design can be written, tasks waits on both, and the line says writing both unlocks tasks', () => {
   const r = proposalOnly(), cards = cardsOf(r);
   assert.deepEqual(cards.map(c => [c.id, c.kind, c.title, c.mark, c.word, c.outside ?? false]), [
-    ['card-0', 'artifact', 'Proposal', 'done', 'Written', false], ['card-1', 'artifact', 'Specs', 'ready', 'Can be written now', true],
-    ['card-2', 'artifact', 'Design', 'ready', 'Can be written now', true], ['card-3', 'artifact', 'Tasks', 'waiting', 'Waits for 2', true],
+    ['card-0', 'artifact', 'Proposal', 'done', 'Written', false], ['card-1', 'artifact', 'Specs', 'ready', 'To write', true],
+    ['card-2', 'artifact', 'Design', 'ready', 'To write', true], ['card-3', 'artifact', 'Tasks', 'waiting', 'Waits for 2', true],
   ], 'an unwritten document looks unwritten, and no group stands for tasks nobody wrote');
   const tasks = cards[3]!;
   // Two prerequisites still missing: a count on the card, both arrows, both names in its accessible name.

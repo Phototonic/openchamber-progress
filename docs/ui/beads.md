@@ -46,7 +46,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which every tool's plans share ([
 ## Map
 
 - One card for each issue with its state as icon and one short line. Arrows go from what comes first to what waits for it. Nesting is never an arrow; what an issue belongs to is in its accessible name and details. Related and discovered-from links are in the details only.
-- An issue outside the epic, shown because it holds something back, has a dashed card and says **Outside epic**, or that it needs a person. Something Beads does not list, or that is in another project, has such a card too.
+- An issue outside the epic, shown because it holds something back, has a dashed card and says **Outside epic**, or **By a person**. Something Beads does not list, or that is in another project, has such a card too.
 - A link that counts only after a failure is dashed, and one that waits for the issues in another issue is dotted. Both are named below the map when they are on it, and in the details.
 - A waiting issue says for how many things it waits, and **Deferred** where it only waits for a date. The arrows show which; the accessible name and the details say each of them, also those that come from an issue above.
 - Cards without an arrow stand in rows below the linked ones, so a flat epic does not become one tall column. They have no numbers: `bd` gives no order.

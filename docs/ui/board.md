@@ -24,7 +24,7 @@
 - **Plan | Project plans** stands first in the plan column, over the list's heading and beside the Plans menu, and leads to [Project plans](project-plans.md#entry-and-leaving) and back. A project without a planning tool has no such line.
 - During search the results own navigation and the chooser is absent.
 
-![The top of the board's plan list in dark theme: the switch Plan and Project plans, and beside it the open Plans menu with Select plans, Archive closed plans…, Insights and Plans & to-dos (synthetic example)](../images/board-plans-menu-project-plans.png)
+![The top of the board's plan list in dark theme: the switch Plan and Project plans, and beside it the open Plans menu with Select plans, Archive closed plans…, Insights, Plans & to-dos and Today (synthetic example)](../images/board-plans-menu-project-plans.png)
 
 ## Plans & to-dos
 
