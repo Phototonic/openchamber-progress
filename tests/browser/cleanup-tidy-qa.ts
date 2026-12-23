@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 import { selectionCopy, tidyCopy } from '../../ui/shared/cleanup.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -130,7 +130,7 @@ try {
     const png = await c.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height: 844, scale: 1 } });
     writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64'));
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context('M');true`);
   await wait('panel', `!!d.querySelector('[data-testid="surface-header"]')`);
   for (const size of [390, 375, 320, 1280]) for (const locale of ['en', 'ru', 'zh-CN']) for (const mode of ['light', 'dark']) for (const s of ['page']) {

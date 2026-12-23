@@ -28,6 +28,9 @@ import { mapItems } from '../fixtures/dependency-map.ts';
 import { productionMapQa } from './dependency-map-final-qa.ts';
 import { designRefactorQa } from './design-refactor-qa.ts';
 import { configureFreshSetup } from './fresh-setup-fixture.ts';
+import { PLANNING_TOOLS } from '../../shared/planning-tools.ts';
+import { toolRecord } from '../../ui/shared/planning-tools.ts';
+import { openPage } from './phone-cdp.ts';
 import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -139,7 +142,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/${onlyLarge ? '?largeList=1' : ''}` });
+  await openPage(c, `${origin}/${onlyLarge ? '?largeList=1' : ''}`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });
@@ -289,7 +292,7 @@ try {
     Object.assign(facts, { production: true, fixture: onlyMapLarge ? LARGE_PLAN_VERSION : 'dependency-map-v1', ...(onlyMapLarge ? { seed: LARGE_PLAN_SEED } : {}), commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), runtime: process.version, serviceClass: built ? 'built generated service' : 'TypeScript service', browser: browserVersion, bundles: Object.fromEntries(['build/service/main.js', ...['page', 'panel', 'status'].map(f => `ui/${f}/main.js`)].map(p => [p, createHash('sha256').update(readFileSync(p)).digest('hex')])) });
     await productionMapQa({ mode: onlyRailChoice ? 'rail-choice' : onlyMapLarge ? 'large' : onlyMapAccessibility ? 'accessibility' : onlyMapOwner ? 'owner' : 'final', ownerSmoke: process.argv.includes('--owner-fixture-smoke'), artifacts, c, evaluate, guest, wait, key, click, show, shot, frames2, theme, check, count, fx, facts, perf, pageErrors, restart: async () => {
       await fx.stop(); fx = await startSearchShell(built, false, 'dependency-map-large', false, true); origin = `http://127.0.0.1:${fx.port}`;
-      await c.send('Page.navigate', { url: `${origin}/` }); return fx;
+      await openPage(c, `${origin}/`); return fx;
     } });
     replies = await evaluate('qa.replies');
     throw new OnlyDone();
@@ -896,7 +899,7 @@ try {
     for (const [index, [surface, width]] of ([['page', 1100], ['panel', 360], ['panel', 600]] as const).entries()) {
       if (index) {
         await fx.stop(); fx = await startSearchShell(built, false, 'dependency-map-large'); origin = `http://127.0.0.1:${fx.port}`;
-        await c.send('Page.navigate', { url: `${origin}/` });
+        await openPage(c, `${origin}/`);
       }
       const name = `${surface}-${width}`, destination = join(artifacts, name); mkdirSync(destination, { recursive: true });
       await show([surface], width); await evaluate(`qa.visibility('${surface === 'page' ? 'panel' : 'page'}',false);document.querySelector('iframe[data-frame="${surface}"]').style.height='850px';true`);
@@ -3172,7 +3175,7 @@ try {
 
   // ======================================================= 7. Saved views blocked: zero preference storage
   const storage = await evaluate<any[]>(`qa.storage.filter(s=>s.frame==='page'&&s.at>=${storageMark})`);
-  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', 'planning-tool-openspec.v1', 'planning-tool-beads.v1', 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, planning tools, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
+  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', ...PLANNING_TOOLS.map(toolRecord), 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, planning tools, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
   check('S1:no-saved-view-controls', !(await guest<boolean>('page', `return !!d.querySelector('[data-testid^="view-"],[data-testid="views-status"]')`)));
   facts.pageStorageOpsDuringRun = storage.map((s: any) => `${s.op}:${s.scope}`);
 

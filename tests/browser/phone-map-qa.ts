@@ -541,7 +541,8 @@ try {
     const f=w.frameElement.getBoundingClientRect();
     const isBackground=(x,y)=>{const hit=d.elementFromPoint(x,y);return canvas.contains(hit)&&!hit?.closest('.ap-map-card')};
     let panAt=null;
-    for(let y=c.bottom-8;y>=c.top+56&&!panAt;y-=8)
+    // A finger is wider than a point: closer to the bar the browser gives the touch to the bar.
+    for(let y=c.bottom-24;y>=c.top+56&&!panAt;y-=8)
       for(let x=c.right-24;x>c.left+c.width/2;x-=16)
         if(isBackground(x,y)){panAt=[f.left+x,f.top+y];break;}
     return {top:c.top,bottom:c.bottom,height:c.height,footerTop:b.top,footerBottom:b.bottom,footerHeight:b.height,

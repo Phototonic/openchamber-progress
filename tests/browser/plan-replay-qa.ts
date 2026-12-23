@@ -11,7 +11,7 @@ import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { replayStory } from '../fixtures/plan-timeline.ts';
 import { internalCopy } from './interface-copy.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -62,9 +62,7 @@ try {
     const url = await evaluate<string>(`qa.ctx.locale=${js(locale)};qa.show('${on}',${width});frame('${on}').style.height='${height}px';qa.reload('${on}');frame('${on}').src`);
     await wait(`w.location.href===${js(url)}&&d.documentElement.lang===${js(locale)}&&!!at('plan-view-history')`);
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
-  // On a busy machine the address answers before the page has run its scripts.
-  await evaluate(`(async()=>{while(document.readyState!=='complete')await new Promise(r=>setTimeout(r,20))})()`);
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await evaluate(`const meta=document.createElement('meta');meta.name='viewport';meta.content='width=device-width, initial-scale=1';document.head.append(meta);qa.context('M');const day=structuredClone(theme);qa.light=()=>{theme.mode='light';Object.assign(theme.tokens,day.tokens);qa.ready()};true`);
 
   const pause = (ms: number) => evaluate(`new Promise(r=>setTimeout(()=>r(true),${ms}))`);

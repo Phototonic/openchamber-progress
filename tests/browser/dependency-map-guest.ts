@@ -39,6 +39,13 @@ const interaction = new DependencyMapInteraction(command => {
   if (command.type === 'filters') { latest?.reading?.set({ status: command.status }); if (!painting) latest?.setUi({ group: command.group }); }
   if (command.type === 'list') { view.clearAnnouncements(); view.clearHelp(); listReveal = command.id; latest?.setUi({ presentation: 'list' }); }
 });
+// As in the real frame: a selected task's details take their height from the canvas, and the cards stay.
+const sizes = new ResizeObserver(() => {
+  const now = document.querySelector<HTMLElement>('[data-testid="map-viewport"]');
+  if (painting || !now || now.clientWidth !== canvasWidth || now.clientHeight === canvasHeight) return;
+  canvasHeight = now.clientHeight;
+  if (!interaction.resize({ width: canvasWidth, height: canvasHeight }, true)) latest?.setUi({});
+});
 const binding: MapInteractionBinding = { state: () => interaction.value, dispatch: event => interaction.dispatch(event), focusOwner: owns => interaction.focusOwner(owns) };
 if (interactive) flags.mapPreview = {
   get state() { return interaction.value; }, get commands() { return commands; }, get cpu() { return cpu; },
@@ -135,6 +142,7 @@ startView<Ui>({
   afterPaint(root, vc) {
     if (!interactive) return;
     const viewport = root.querySelector<HTMLElement>('[data-testid="map-viewport"]');
+    sizes.disconnect(); if (viewport) sizes.observe(viewport);
     if (viewport && (viewport.clientWidth !== canvasWidth || viewport.clientHeight !== canvasHeight)) { canvasWidth = viewport.clientWidth; canvasHeight = viewport.clientHeight; vc.setUi({}); }
     if (listReveal) { const id = listReveal; listReveal = null; const p = current(vc), article = root.querySelector<HTMLElement>('article.ap-plan'); if (p && article) revealCurrentTask(article, p, id, 'Selected map task'); }
   },

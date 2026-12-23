@@ -443,7 +443,9 @@ export async function productionMapQa(d: Driver) {
   const canvasBefore=await wideCanvas(),zoomBefore=await zoomLevel();
   const far=await guest<string>('page',`return [...d.querySelectorAll('${viewport} .ap-map-card')].sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0].dataset.task`);
   await select('page',far);
-  check('board:wide:canvas-unchanged-on-selection',await wideCanvas()===canvasBefore,[canvasBefore]);
+  // Without a timeline the details take their height from the canvas: never its width, and closing them gives it back.
+  const canvasWith=await wideCanvas();
+  check('board:wide:canvas-gives-only-height-to-details',canvasWith.split('x')[0]===canvasBefore.split('x')[0]&&Number(canvasWith.split('x')[1])<Number(canvasBefore.split('x')[1]),[canvasBefore,canvasWith]);
   check('board:wide:far-right-selection-whole-same-zoom',await whole(far)&&await zoomLevel()===zoomBefore,[far]);
   await key('Tab');check('board:wide:tab-canvas-then-details',await guest('page',`return d.activeElement?.dataset.testid==='map-inspector'`));
   await key('Tab');check('board:wide:close-control-named',await guest('page',`const a=d.activeElement;return a?.dataset.testid==='map-inspector-close'&&a.getAttribute('aria-label')==='Close task details'`));
@@ -498,22 +500,24 @@ export async function productionMapQa(d: Driver) {
   await list('page');await pickBoard('P-map','source-beta');await open('page');
   check('identity:foreign-title-not-stale-picture',await guest('page',`return d.querySelector('${hook('map-title')}').textContent==='Independent source counterpart'&&!d.querySelector('[data-testid^="map-card-live-"]')`));
   await list('page');await pickBoard();await open('page');
+  // A second report gives the plan its timeline, which takes room from the map once. What follows is about a change of status alone.
+  fx.reportMap('P-map',{op:'change',changes:[{id:'C',status:'working'}]});await ready('page',2);await wait('page',`d.querySelector('.ap-map-under .ap-strip-lanes')`,'timeline under the map');
   await select('page','B');await key(']');await frames2();check('keyboard:direct-dependent',await selected('page')==='D');await photo('downstream-highlight','page');
   await key('[');await frames2();check('keyboard:direct-prerequisite',await selected('page')==='B');await photo('upstream-highlight','page');
   await guest('page',`d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`);
   const pointer=await evaluate<number[]>(`(()=>{const fr=frame('page').getBoundingClientRect(),r=frame('page').contentDocument.querySelector('${viewport}').getBoundingClientRect();return[fr.x+r.right-5,fr.y+r.bottom-5]})()`);
   await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:pointer[0],y:pointer[1]});await c.send('Input.dispatchMouseEvent',{type:'mousePressed',x:pointer[0],y:pointer[1],button:'left',buttons:1,clickCount:1});
   await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:pointer[0]-20,y:pointer[1]-10,button:'left',buttons:1});await frames2();
-  const original=await positions('page'),panBefore=await coords('page');fx.reportMap('P-map',{op:'change',changes:[{id:'C',status:'working'}]});await ready('page',2);
+  const original=await positions('page'),panBefore=await coords('page');fx.reportMap('P-map',{op:'change',changes:[{id:'E',status:'working'}]});await ready('page',3);
   check('pointer:captured-pan-survives-status-refresh',await guest('page',`return d.querySelector('${viewport}').hasPointerCapture(1)`));
   await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:pointer[0]-40,y:pointer[1]-20,button:'left',buttons:1});await c.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:pointer[0]-40,y:pointer[1]-20,button:'left',buttons:0,clickCount:1});await frames2();
   check('pointer:pan-continues-after-repaint',panBefore!==await coords('page'));await photo('pan-zoom','page');
   check('refresh:status-only-no-movement',JSON.stringify(original)===JSON.stringify(await positions('page')));
   // Finish/reopen changes readiness guidance, not topology.
   fx.reportMap('P-map',{op:'change',changes:['B','C','D','E','F','W','I'].map(id=>({id,status:'done'}))});
-  fx.reportMap('P-map',{op:'finish',outcome:'finished'});await ready('page',4);
+  fx.reportMap('P-map',{op:'finish',outcome:'finished'});await ready('page',5);
   check('lifecycle:finished-no-ready',await guest('page',`return !d.querySelector('.ap-map-card[data-mark="ready"]')`));
-  fx.reportMap('P-map',{op:'revise',reopen:true,items:mapItems.map(i=>i.kind==='task'?{...i,status:i.id==='C'?'pending':i.id==='S'?'skipped':'done'}:i)});await ready('page',5);
+  fx.reportMap('P-map',{op:'revise',reopen:true,items:mapItems.map(i=>i.kind==='task'?{...i,status:i.id==='C'?'pending':i.id==='S'?'skipped':'done'}:i)});await ready('page',6);
   check('lifecycle:reopened-guidance-and-stable-geometry',await guest('page',`return d.querySelector('${hook('map-card-C')}')?.dataset.mark==='ready'`)&&JSON.stringify(original)===JSON.stringify(await positions('page')));
   await fx.setCapture(false);await polls('page');check('capture:off-explicit',await guest('page',`return !!d.querySelector('${hook('capture-off')}')`));await fx.setCapture(true);await polls('page');
   // Held graph across leaving Map cannot revive cards or steal focus.

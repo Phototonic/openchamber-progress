@@ -392,7 +392,8 @@ try {
     const withPanel = await measure('page');
     const stillContinues = withPanel.cards.some((n: any) => n.right > withPanel.cw + .5);
     const panelFacts = await guest('page', `const p=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {below:p.top-v.bottom,height:v.height}`);
-    fcheck('board-1280:selection-keeps-canvas-and-fade', stillContinues && withPanel.fade.right && withPanel.cw === board.cw && withPanel.ch === board.ch, { fade: withPanel.fade, stillContinues });
+    // This plan has no timeline, so the details take their height from the canvas; the cards stay.
+    fcheck('board-1280:selection-keeps-width-and-fade', stillContinues && withPanel.fade.right && withPanel.cw === board.cw && withPanel.ch < board.ch, { fade: withPanel.fade, stillContinues });
     fcheck('board-1280:details-under-the-canvas', panelFacts.below >= 0, panelFacts);
     fcheck('board-1280:left-fade-follows-content', withPanel.fade.left === withPanel.cards.some((n: any) => n.left < -.5), withPanel.fade);
     await shot('page', 'board-1280-panel-open');

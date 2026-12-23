@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifactDirectory, option } from './driver-options.ts';
-import { chromiumPath } from './phone-cdp.ts';
+import { chromiumPath, openPage } from './phone-cdp.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 
 const output=artifactDirectory('reporting-health-qa.ts --chromium <path> --artifacts <dir>');
@@ -51,7 +51,7 @@ try{
     await wait(`!d.querySelector('${troubleshooting}')&&d.activeElement===d.querySelector('${settings}')`, 'Troubleshooting closed and focus returned to Settings');
   };
   await send('Runtime.enable');await send('Page.enable');await send('Network.enable');await send('Emulation.setFocusEmulationEnabled',{enabled:true});
-  await send('Page.navigate',{url:`http://127.0.0.1:${fx.port}/`});await evaluate(`qa.show(['page'],1100);true`);
+  await openPage({send},`http://127.0.0.1:${fx.port}/`);await evaluate(`qa.show(['page'],1100);true`);
   // The first complete list adopts the service's Store/source identity and retires
   // earlier reporting observations. Start the interaction only in that reading.
   await wait(`!!d.querySelector('[data-testid="plan-view-list"] button')&&!d.querySelector('[data-testid="state-loading"]')&&!!d.querySelector('${settings}')`,'adopted initial reading');
