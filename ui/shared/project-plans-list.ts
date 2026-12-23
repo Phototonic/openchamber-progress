@@ -220,9 +220,9 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
     const heading = testid(el('h2', 'ap-sr', psay('entry', locale)), 'tool-plans-heading');
     heading.tabIndex = -1;
     head.append(heading, ...(slots.lead ? [slots.lead] : []));
-    box.append(head);
-    // In the narrow column the folder has a line of its own.
-    if (choice) (model.beside ? box : head).append(choice);
+    // In the narrow column the folder has a line of its own, and both stay while the cards scroll: the switch is the way back.
+    if (model.beside) { const top = testid(el('div', 'ap-tp-list-top'), 'tool-plans-top'); top.append(head, ...(choice ? [choice] : [])); box.append(top); }
+    else { head.append(...(choice ? [choice] : [])); box.append(head); }
   }
   if (scope.problem === 'waiting') { box.append(loadingBlock(locale)); return box; }
   if (scope.problem) { box.append(note('tool-plans-unavailable', psay(scope.problem === 'removed' ? 'folderGone' : 'notKnownFolder', locale))); return box; }
@@ -264,6 +264,9 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
 
 export const PLAN_LIST_CSS = `
 .ap-board.ap-tool-plans-board>.ap-plan-list.ap-tool-plans-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
+/* The column is as high as the plan beside it, at least the rest of the window and at most the window: however many cards it has, it never makes the page scroll. */
+@media(min-width:820px){html:not([data-device-form-factor="phone"]) .ap[data-surface="page"]:has(>.ap-tool-plans-board){min-block-size:100dvh}html:not([data-device-form-factor="phone"]) .ap-tool-plans-board{flex:1 1 auto}
+  html:not([data-device-form-factor="phone"]) .ap-tool-plans-board>.ap-tool-plans-column{height:0;min-height:min(100%,calc(100dvh - 24px))}}
 .ap-board.ap-tool-plans-board.ap-tool-plans-whole{grid-template-columns:minmax(0,1fr)}
 /* Without a plan the cards stand on the board itself, so the switch is where the plan list has it. */
 .ap-board.ap-tool-plans-whole>.ap-detail:has(>[data-testid="tool-plans-listing"]){padding:0;border:0;background:none;box-shadow:none}
@@ -298,6 +301,7 @@ export const PLAN_LIST_CSS = `
 .ap-tp-person[data-edge]{position:absolute;top:138px;inset-inline-end:12px;max-width:calc(100% - 24px);box-sizing:border-box;height:22px;padding:0 9px 0 5px;border:1px solid var(--oc-warning);border-radius:11px;background:var(--oc-elevated,var(--oc-bg));white-space:nowrap}
 .ap-tp-card-line{font-size:12px;line-height:1.4;color:var(--oc-muted);overflow-wrap:anywhere}
 .ap-tp-card-tool{margin-top:auto;font-size:11.5px;color:var(--oc-muted)}
+.ap-tp-list-top{position:sticky;top:0;z-index:3;display:flex;flex-direction:column;gap:8px;margin-inline:-6px;padding:0 6px 8px;background:var(--oc-bg)}
 .ap-tp-list[data-beside] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
 .ap-tp-list[data-beside] .ap-tp-thumb{height:92px}
 .ap-tp-list[data-beside] .ap-tp-thumb[data-counted]{display:none}

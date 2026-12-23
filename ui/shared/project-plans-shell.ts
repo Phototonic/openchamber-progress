@@ -486,6 +486,9 @@ export class ToolPlans {
   private revealCard(root: HTMLElement): void {
     const { opened } = this, column = this.open && opened ? root.querySelector<HTMLElement>('.ap-tool-plans-column') : null;
     if (!column || !opened) { this.marked = null; return; }
+    // The switch and the folder stay at the column's top: a card, or a control under focus, has the room below them.
+    const lead = column.querySelector<HTMLElement>('.ap-tp-list-top')?.offsetHeight ?? 0;
+    column.style.scrollPaddingTop = `${lead + CARD_EDGE}px`;
     const plan = rowKey(opened.tool, opened.key);
     if (this.marked?.plan !== plan) this.marked = { plan, top: column.scrollTop, settled: false };
     const { marked } = this;
@@ -493,7 +496,7 @@ export class ToolPlans {
     if (Math.abs(column.scrollTop - marked.top) > 1) { marked.settled = true; return; }
     const card = column.querySelector<HTMLElement>(cardOf(opened.tool, opened.key));
     if (card) {
-      const at = card.getBoundingClientRect(), box = column.getBoundingClientRect(), top = Math.max(box.top, 0) + CARD_EDGE, bottom = Math.min(box.bottom, innerHeight) - CARD_EDGE;
+      const at = card.getBoundingClientRect(), box = column.getBoundingClientRect(), top = Math.max(box.top, 0) + Math.max(lead, CARD_EDGE), bottom = Math.min(box.bottom, innerHeight) - CARD_EDGE;
       const by = at.top < top || at.height > bottom - top ? at.top - top : Math.max(0, at.bottom - bottom);
       if (by) column.scrollTop += by;
     }

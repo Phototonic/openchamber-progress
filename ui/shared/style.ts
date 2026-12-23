@@ -1026,7 +1026,8 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-fold-toggle[aria-expanded="true"] .ap-icon{transform:none}
 .ap-board-fold[hidden]{display:none}
 @media(forced-colors:active){.ap-fold-toggle{border:1px solid CanvasText}}
-@media(min-width:820px){.ap-board{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}.ap-plan-list{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+/* The list ends where the window does under the page's header, so that a long one never makes the page scroll beside a map that fits. */
+@media(min-width:820px){.ap-board{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}.ap-plan-list{position:sticky;top:12px;max-height:calc(100vh - 90px);overflow:auto}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 ${PHONE_CSS}
 /* Surface shell: one menu and one view switch, independent of the Map/List owner. */
