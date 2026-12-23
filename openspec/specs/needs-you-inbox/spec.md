@@ -145,6 +145,12 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
 - **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
+#### Scenario: Answer on the map
+- **WHEN** the reader selects a task on the map that is in Needs you, while its item there is closed
+- **THEN** its details show the same answer field and button beside the request, with the words typed for it on this surface, and no second button that opens the session
+- **AND** no field is shown there while the item is open in Needs you, or while the map shows an earlier moment, and the words are kept
+- **AND** on a phone with its keyboard up, one tap on the button is enough
+
 #### Scenario: Add from the board
 - **WHEN** the reader adds an answer on the board
 - **THEN** the board hands it to the side panel, which opens the chat and adds it once however often the host delivers it

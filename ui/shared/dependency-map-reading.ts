@@ -58,6 +58,8 @@ export interface DependencyMapViewInput extends MapSnapshot {
   time?: (id: string) => HTMLElement | null;
   /** The selected task's proven running session: its latest tool call, or null. Only the details show it, never a card. */
   latest?: (id: string) => HTMLElement | null;
+  /** The selected task's answer box while it waits for the person here, or null (reply-box.ts). */
+  answer?: (id: string) => HTMLElement | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */

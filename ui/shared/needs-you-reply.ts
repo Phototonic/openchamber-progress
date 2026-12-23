@@ -158,14 +158,14 @@ export class Replies {
   private readonly deps: ReplyDeps;
   private readonly answers = new Map<string, Answer>();
   private latest: { rows: Map<string, InboxRowView>; complete: boolean; since: number } | null = null;
-  /** The task whose box is open, as of the last paint. */
-  private open: string | null = null;
+  /** The tasks whose boxes are open, as of the last paint: one in the Needs you list, one in the map's details. */
+  private readonly open = { list: null as string | null, map: null as string | null };
   private attempt: Attempt | null = null;
   private readonly taken = new Set<string>();
   private reported = false;
   private disposed = false;
-  /** Set by the painted box: scrolls all of it into view while its field has focus. */
-  onReveal: (() => void) | null = null;
+  /** Of each painted box, by task: scrolls all of it into view while its field has focus. */
+  readonly reveals = new Map<string, () => void>();
 
   constructor(deps: ReplyDeps) { this.deps = deps; }
 
@@ -232,7 +232,8 @@ export class Replies {
       if (delivered) try {
         await this.deps.host.openSurface(PANEL_SURFACE_ID, { item: { providerId: PANEL_ID, id: `reply-${at}`, title: 'Answer', url: SETUP_GUIDE_URL, data } });
       } catch (error) {
-        delivered = !NOT_DELIVERED.includes((error as { code?: unknown } | null)?.code);
+        const code = (error as { code?: unknown } | null)?.code;
+        delivered = !NOT_DELIVERED.includes(code);
         if (delivered) { this.finish(attempt, 'unsure', message); return; }
       }
       if (delivered) {
@@ -270,10 +271,13 @@ export class Replies {
   /** A closed row holds an answer that went nowhere. */
   unsent(rowKey: string) { const a = this.answers.get(rowKey); return !!a && unsent(a); }
 
-  /** Each paint names the open row, or null. When that row left the list and its answer went nowhere, it is returned and stays painted. */
-  kept(rowKey: string | null): InboxRowView | null {
-    this.open = rowKey;
-    for (const [key, a] of this.answers) if (a.gone && key !== rowKey && a.state !== 'busy') this.answers.delete(key);
+  /**
+   * Each paint names the task whose box is open at this place, or null. When it left the list of waiting tasks and its answer went
+   * nowhere, its row is returned and stays painted.
+   */
+  kept(rowKey: string | null, place: 'list' | 'map' = 'list'): InboxRowView | null {
+    this.open[place] = rowKey;
+    for (const [key, a] of this.answers) if (a.gone && !this.isOpen(key) && a.state !== 'busy') this.answers.delete(key);
     this.guard();
     const a = rowKey === null ? undefined : this.answers.get(rowKey);
     return a?.missing && (a.gone || a.state === 'busy' || unsent(a)) ? a.row : null;
@@ -289,10 +293,11 @@ export class Replies {
     if (fresh && !this.fresh) this.deps.changed();
   }
 
-  reveal() { this.onReveal?.(); }
+  reveal() { for (const reveal of this.reveals.values()) reveal(); }
   /** Another account or store: its answers end here, and so does a running attempt. */
   retire() { this.attempt = null; this.answers.clear(); this.latest = null; this.guard(); }
-  dispose() { this.disposed = true; this.attempt = null; this.onReveal = null; }
+  dispose() { this.disposed = true; this.attempt = null; this.reveals.clear(); }
+  private isOpen(key: string) { return key === this.open.list || key === this.open.map; }
 
   private reconcile(key: string, a: Answer) {
     if (!this.latest) return;
@@ -305,7 +310,7 @@ export class Replies {
     if (!row) {
       if (!this.latest.complete) return;
       if (a.gone) return;
-      if (key !== this.open || !unsent(a)) { this.answers.delete(key); return; }
+      if (!this.isOpen(key) || !unsent(a)) { this.answers.delete(key); return; }
       a.gone = true; this.deps.announce(() => replyCopy(this.deps.language()).gone);
       return;
     }
@@ -314,7 +319,7 @@ export class Replies {
     a.revision = revisionOf(row); a.again = false;
     if (!unsent(a)) { this.answers.delete(key); return; }
     a.state = 'typing'; a.note = 'changed';
-    if (key === this.open) this.deps.announce(() => replyCopy(this.deps.language()).changed);
+    if (this.isOpen(key)) this.deps.announce(() => replyCopy(this.deps.language()).changed);
   }
 
   private begin(key: string, answer: Answer | null, route: ReplyRoute, own: string | null = null): Attempt {

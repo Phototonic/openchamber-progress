@@ -304,6 +304,10 @@ export const MAP_CSS = `
 .ap-map-inspector .ap-latest-lead{margin:0;color:var(--oc-fg);overflow-wrap:anywhere}
 .ap-map-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;font-size:12px;min-width:0}
 .ap-map-facts>div{display:contents}
+/* The request and the box that answers it, side by side where there is room. */
+.ap-map-ask{display:flex;flex-wrap:wrap;align-items:flex-start;gap:9px 16px;min-width:0}
+.ap-map-ask>.ap-map-facts{flex:1 1 220px}
+.ap-map-ask>.ap-reply{flex:1.4 1 280px;width:auto;margin-block:0}
 .ap-map-facts dt{color:var(--oc-muted)}
 .ap-map-facts dd{min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 /* Very narrow map (a 360 px rail at 400% zoom): labels stack above values, help phrases wrap */

@@ -34,14 +34,15 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
     inspector.toggleAttribute('data-scroll-transient', v.frame === 'rail' && !v.current);
     inspector.dataset.selected = id;
     inspector.dataset.mark = kind;
-    // What the reader can do stands beside the title. A reply to the agent of a task that needs the person belongs right
-    // under this row, before the blocker's own words.
+    // What the reader can do stands beside the title, except an answer to the agent that waits: that box is below, beside the request.
+    const answer = moment ? null : v.answer?.(id) ?? null;
     const head = el('div', 'ap-map-inspector-head'), actions = el('div', 'ap-map-inspector-actions');
     head.append(mark(kind), heading, actions);
     const who = attributionOf(id), named = whoOf(id);
     // The proven running session, or, for a task that waits for the person, the chat that asked.
     const session = who.live && who.session ? v.attribution?.get(id)?.assignment?.childSessionId : state.needs ? plan.ownerSessionId : null;
-    const open = !moment && session ? v.sessionAction?.(session) : null;
+    // The empty box has the same action.
+    const open = !moment && !answer && session ? v.sessionAction?.(session) : null;
     if (open) actions.append(open);
     if (b) {
       const close = testid(el('button', 'ap-map-tool ap-map-close'), 'map-inspector-close');
@@ -83,8 +84,8 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
         for (const [label, part] of [[c.reason, 'reason'], [c.next, 'nextAction']] as const) {
           const row = el('div'); row.append(el('dt', '', label), el('dd', '', blockerPart(selected.reportedBlocker, part, language))); facts.append(row);
         }
-        inspector.append(facts);
-      }
+        if (answer) { const ask = testid(el('div', 'ap-map-ask'), 'map-ask'); ask.append(facts, answer); inspector.append(ask); } else inspector.append(facts);
+      } else if (answer) inspector.append(answer);
       // Only proven session activity belongs in this summary. Full assignment and report provenance is in
       // Troubleshooting → Advanced details; a missing projection is never “unassigned”.
       const latest = v.latest?.(id);

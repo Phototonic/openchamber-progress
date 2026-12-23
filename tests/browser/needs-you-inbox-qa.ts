@@ -707,6 +707,84 @@ async function verifyAnswerSizes() {
   await wait('panel', `w.innerWidth===600&&d.documentElement.lang==='en'&&!d.documentElement.hasAttribute('data-device-pointer')`);
 }
 
+/** The same box in the details of the map's selected task (`--map`, a run of its own). */
+async function verifyMapAnswers() {
+  const ASK = '[data-testid="map-inspector"] [data-testid="map-ask"]', card = (id: string) => `[data-testid="map-card-${id}"]`;
+  const openMap = async (f: string) => { await click(f, '[data-testid="plan-view-map"] button', false, undefined, true); await wait(f, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&!!d.querySelector('${card('task-a')}')`); };
+  // Pressed where it is: a card of the map is brought into view by the map, not by scrolling the page to it.
+  const select = async (f: string, id: string) => { await guest(f, `d.querySelector('${card(id)}').click();return true`); await wait(f, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); };
+  const size = async (f: string, width: number, height: number, options: { phone?: boolean; keyboard?: number; dark?: boolean; locale?: string } = {}) => {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.phone ? 2 : 1, mobile: !!options.phone });
+    await c.send('Emulation.setTouchEmulationEnabled', options.phone ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+    await evaluate(`qa.phone=${!!options.phone};qa.keyboard=${options.keyboard ?? 0};qa.dark=${!!options.dark};qa.locale=${js(options.locale ?? 'en')};qa.tall(${height});qa.show(${js(f)},${width});qa.ready();true`);
+    await wait(f, `w.innerWidth===${width}&&w.innerHeight===${height}&&d.documentElement.lang===${js(options.locale ?? 'en')}&&d.documentElement.dataset.ocTheme===${js(options.dark ? 'dark' : 'light')}`);
+    for (let i = 0; i < 4; i++) await guest(f, 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
+  };
+  /** The whole box is inside the details, above the keyboard and the rail's bar, and nothing is wider than the frame. */
+  const whole = (f: string, keyboard = 0) => guest<{ whole: boolean }>(f, `const b=d.querySelector('${ASK} [data-testid="needs-you-reply"]').getBoundingClientRect(),i=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),r=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect();
+    return {whole:b.top>=Math.max(0,i.top)-1&&b.bottom<=i.bottom+1&&b.bottom<=Math.min(w.innerHeight-${keyboard},r?.top??Infinity)+1&&d.documentElement.scrollWidth<=d.documentElement.clientWidth,box:[b.top,b.bottom],details:[i.top,i.bottom],bar:r?.top,scroll:w.scrollY}`);
+
+  await openMap('panel'); await select('panel', 'task-a'); await clearHost();
+  const empty = await box('panel');
+  check('map-answer-empty', empty.boxes === 1 && !empty.focused && empty.button === 'Open session' && await guest('panel', `return !!d.querySelector('${ASK}')&&!d.querySelector('[data-testid="map-open-session"]')`), empty);
+  check('map-answer-beside-the-request', await guest('panel', `const t=d.querySelector('${ASK}').textContent;return t.includes('Two formats meet the brief.')&&t.includes('Pick CSV or JSON')`));
+  // New data waits while the person types; another card and back, a paint of the host's and the list keep what was typed.
+  await click('panel', FIELD); await guest('panel', `w.answerNode=d.querySelector(${js(FIELD)});return true`); await type('CSV, please.');
+  await background('typing'); real.conflict(); await reads('panel');
+  check('map-answer-typing-holds-background-paint', await guest('panel', 'return w.answerNode.isConnected&&d.activeElement===w.answerNode'));
+  await guest('panel', 'w.answerNode.setSelectionRange(3,5);return true');
+  await evaluate(`qa.locale='ru';qa.ready();true`); await wait('panel', `d.documentElement.lang==='ru'`);
+  const russian = await box('panel');
+  check('map-answer-survives-a-paint', russian.text === 'CSV, please.' && russian.focused && russian.start === 3 && russian.end === 5 && russian.button === 'Добавить в чат', russian);
+  await evaluate(`qa.locale='en';qa.ready();true`); await wait('panel', `d.documentElement.lang==='en'`);
+  await select('panel', 'task-b'); check('map-answer-of-another-task-is-its-own', (await box('panel')).text === '', await box('panel'));
+  await select('panel', 'task-a'); check('map-answer-kept-for-its-task', (await box('panel')).text === 'CSV, please.' && (await box('panel')).button === 'Add to chat', await box('panel'));
+  // One box for a task: while it is open in Needs you the map has none, and both are the same answer.
+  await sheet(); await click('panel', open('task-a')); await wait('panel', `!!d.querySelector('${row('task-a')} ${FIELD}')`);
+  const listed = await box('panel');
+  check('map-answer-gives-way-to-needs-you', listed.boxes === 1 && listed.text === 'CSV, please.' && await guest('panel', `return !d.querySelector('${ASK}')&&d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-a'`), listed);
+  await append(' Thanks.'); await sheet(false); await wait('panel', `!!d.querySelector('${ASK}')`);
+  check('map-answer-comes-back', (await box('panel')).boxes === 1 && (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // An earlier moment has no box; now has it again, with the words.
+  const moment = (to: string) => guest('panel', `const r=d.querySelector('[data-testid="replay-range"]');r.value=r[${js(to)}];r.dispatchEvent(new w.Event('input',{bubbles:true}));return true`);
+  await moment('min'); await wait('panel', `!d.querySelector(${js(FIELD)})`);
+  check('map-answer-none-at-an-earlier-moment', await guest('panel', `return d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-a'`));
+  await moment('max'); await wait('panel', `!!d.querySelector('${ASK}')`);
+  check('map-answer-back-with-now', (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // The map's keys do not work in a field. Closing the details leaves the task, not the words.
+  await click('panel', FIELD); await key('Escape'); check('map-answer-escape-does-nothing', (await box('panel')).focused);
+  await click('panel', '[data-testid="map-inspector-close"]'); await wait('panel', `!d.querySelector('[data-testid="map-inspector"]')?.dataset.selected`);
+  await select('panel', 'task-a'); check('map-answer-survives-close', (await box('panel')).text === 'CSV, please. Thanks.');
+  await click('panel', PRESS); await wait('panel', 'qa.composed.length===1'); await wait('panel', line('Added to the chat. You send it there.'));
+  check('map-answer-added-once', await evaluate(`qa.composed.length===1&&qa.composed[0].session===${js(S.M)}&&qa.composed[0].text===${js(`${FRAME_A}CSV, please. Thanks.`)}`), await evaluate('qa.composed'));
+
+  for (const [name, width, height, options] of [
+    ['rail-420-light', 420, 900, {}], ['rail-420-dark', 420, 900, { dark: true }], ['rail-320-ru', 320, 740, { locale: 'ru' }], ['rail-900-light', 900, 800, {}],
+    ['phone-light', 390, 844, { phone: true }], ['phone-keyboard-light', 390, 844, { phone: true, keyboard: 336 }], ['phone-keyboard-dark', 390, 844, { phone: true, keyboard: 336, dark: true }],
+    ['phone-keyboard-ru', 360, 740, { phone: true, keyboard: 300, locale: 'ru' }],
+  ] as const) {
+    await size('panel', width, height, options);
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.blur();n.focus();n.select();return true`); await type('CSV, please.\nKeep the header row.'); await painted();
+    const at = await whole('panel', 'keyboard' in options ? options.keyboard : 0);
+    await shot(`map-answer-${name}`); check(`map-answer-whole-${name}`, at.whole, at);
+  }
+  // One tap with the keyboard up: nothing may move under the finger.
+  for (const [name, width, height, keyboard] of [['390', 390, 844, 336], ['360', 360, 740, 300], ['landscape', 844, 390, 170]] as const) {
+    await size('panel', width, height, { phone: true, keyboard });
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.blur();n.focus();n.select();return true`); await type(`CSV ${name}`); await painted(); await clearHost(); await shot(`map-answer-tap-${name}`);
+    await tapHere(PRESS); await new Promise(resolve => setTimeout(resolve, 600));
+    check(`map-answer-tap-with-keyboard-${name}`, await evaluate(`qa.composed.length===1&&qa.composed[0].text.endsWith('CSV ${name}')`), await evaluate('qa.composed'));
+  }
+  // The board: beside the timeline or alone, and handed to the rail.
+  await size('page', 1200, 900); await wait('page', count(3)); await click('page', '[data-testid="plan-row-plan-alpha"]', false, undefined, true); await openMap('page');
+  await select('page', 'task-a'); await clearHost(); await click('page', FIELD); await type('JSON is fine too.');
+  for (const [name, width, dark] of [['light', 1200, false], ['dark', 1200, true], ['wide', 1700, false]] as const) { await size('page', width, 900, { dark }); const at = await whole('page'); await shot(`map-answer-board-${name}`); check(`map-answer-whole-board-${name}`, at.whole, at); }
+  await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
+  check('map-answer-from-board', await evaluate(`qa.composed[0].f==='panel'&&qa.composed[0].text.endsWith('JSON is fine too.')&&qa.dirty.at(-1).dirty===false`), await evaluate('[qa.composed,qa.dirty]'));
+  check('map-answer-reports-nothing', await evaluate(`qa.requests.every(q=>q.method==='GET')`));
+}
+
+const mapDone = Symbol('map');
 let failure: string | null = null;
 try {
   await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -714,6 +792,7 @@ try {
   await evaluate(`new Promise(r=>{const end=()=>window.qa?r():requestAnimationFrame(end);end()})`);
   await evaluate(`qa.show('panel',600);true`);
   await wait('panel', count(2));
+  if (process.argv.includes('--map')) { await verifyMapAnswers(); throw mapDone; }
   check('rail-default-session-collapsed', await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false' && !d.querySelector(${js(row('task-d'))})`));
   await tabTo('panel', '[data-testid="needs-you-toggle"]'); await key('Enter');
   await wait('panel', `d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='true'`);
@@ -1011,7 +1090,7 @@ try {
   check('membership-read-does-not-rewrite-store', membership.unchanged());
   await stateWords();
   check('no-browser-errors', c.errors.length === 0, c.errors);
-} catch (error) { failure = String(error); await shot('failure'); }
+} catch (error) { if (error !== mapDone) { failure = String(error); await shot('failure'); } else if (c.errors.length) failure = c.errors.join('\n'); }
 finally {
   writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ failure, results, browser: browser.version, service: 'actual HTTP and disposable SQLite', limits: 'synthetic host/device, emulated phone, AX names not speech' }, null, 2));
   try { writeFileSync(join(artifacts, 'requests.json'), JSON.stringify(await evaluate('qa.requests'), null, 2)); } catch {}

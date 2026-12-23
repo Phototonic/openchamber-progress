@@ -34,7 +34,7 @@ Three kinds, each with its own label and way in. The rules for reported tasks ar
 
 ## Answering
 
-The person types an answer in the opened item and presses its one button. The chat of the session that asked opens with the answer in its message box, **unsent**. The person presses Send there. Agent Progress sends nothing, changes no task and removes no item: the item stays until the agent reports. "Added" is therefore never worded as sent or answered. `needs-you-reply.ts` holds the text and decides, `reply-box.ts` is the box, and a task has at most one box on screen. Waits that OpenChamber shows have no box.
+The person types an answer in the opened item and presses its one button. The chat of the session that asked opens with the answer in its message box, **unsent**. The person presses Send there. Agent Progress sends nothing, changes no task and removes no item: the item stays until the agent reports. "Added" is therefore never worded as sent or answered. `needs-you-reply.ts` holds the text and decides, `reply-box.ts` is the box, and a task has at most one box on screen: this one, or the one in [the map's details](map.md#selected-task-details) while this item is closed. Both hold the same words. Waits that OpenChamber shows have no box.
 
 The button always names what it can do, before the press:
 

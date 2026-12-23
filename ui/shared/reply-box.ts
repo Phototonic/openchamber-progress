@@ -6,7 +6,7 @@ import type { InboxRowView } from './model.ts';
 import { replyCopy, type Replies } from './needs-you-reply.ts';
 
 let boxes = 0;
-const painted = new WeakMap<Replies, { rowKey: string; field: HTMLTextAreaElement }>();
+const painted = new WeakMap<Replies, Map<string, HTMLTextAreaElement>>();
 
 /** The answer box of one waiting task, or null where the frame offers none. A task has at most one box on screen. */
 export function replyBox(row: InboxRowView, env: Env): HTMLElement | null {
@@ -62,12 +62,16 @@ export function replyBox(row: InboxRowView, env: Env): HTMLElement | null {
   foot.append(line, holder); box.append(field, foot);
   update();
 
-  const before = painted.get(replies), old = before?.rowKey === row.rowKey && before.field.isConnected ? before.field : null;
+  // Another task's box can be on screen too: one in the Needs you list, one in the map's details.
+  const fields = painted.get(replies) ?? new Map<string, HTMLTextAreaElement>(), before = fields.get(row.rowKey), old = before?.isConnected ? before : null;
   const top = old?.scrollTop ?? 0;
   if (old) field.setSelectionRange(old.selectionStart, old.selectionEnd, old.selectionDirection);
-  painted.set(replies, { rowKey: row.rowKey, field });
-  replies.onReveal = reveal;
+  painted.set(replies, fields.set(row.rowKey, field));
+  replies.reveals.set(row.rowKey, reveal);
   // Height and scroll need the attached field: this runs as soon as the paint has ended.
-  queueMicrotask(() => { if (field.isConnected) { grow(); field.scrollTop = top; } });
+  queueMicrotask(() => {
+    if (field.isConnected) { grow(); field.scrollTop = top; }
+    for (const [key, other] of fields) if (!other.isConnected) { fields.delete(key); replies.reveals.delete(key); }
+  });
   return box;
 }

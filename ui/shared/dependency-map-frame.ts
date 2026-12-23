@@ -21,7 +21,8 @@ import { DependencyMap, mapReadingKey, type MapClaim, type MapPicture, type MapS
 import { resolveLanguage } from './i18n.ts';
 import { canOpen, coverageFor } from './live.ts';
 import { latestLine } from './latest-call.ts';
-import { itemNeedsYou, type PlanView } from './model.ts';
+import { itemNeedsYou, type InboxRowView, type PlanView } from './model.ts';
+import { replyBox } from './reply-box.ts';
 import { registerBeadsMap } from './beads-map-view.ts';
 import { registerChangeMap } from './openspec-map-view.ts';
 import { registerFilePlanMap } from './project-plans-file-view.ts';
@@ -43,6 +44,8 @@ export interface MapFramePaint {
   strip?: HTMLElement | null;
   /** The plan at an earlier time. `showMoment` changes it without a paint; the next paint says it again. */
   moment?: MapMoment | null;
+  /** The task whose answer box is open in Needs you (`rowKey`). */
+  answering?: string | null;
 }
 /**
  * One production map frame (board or rail): the frame-local snapshot coordinator, full-plan layout
@@ -195,6 +198,19 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     account: vc.ctx.connection?.account ?? '', scope, read: vc.read!, plan, detail: vc.detailResult(plan), health: vc.health,
     refreshSerial: vc.refreshSerial, active: shown, visible: document.visibilityState !== 'hidden', failure: vc.failure,
   });
+  /** The selected task whose answer box was painted last: it stays while it holds an unsent answer, also once the task waits no more. */
+  let answered: { plan: string; task: string; rowKey: string } | null = null;
+  /** The waiting row of the selected task, unless its box is open in Needs you: a task has at most one on screen. */
+  function answerRow(vc: ViewContext<U>, { plan, answering }: MapFramePaint, task: string | null): InboxRowView | null {
+    const { reply } = vc.env;
+    if (!reply) return null;
+    const listed = task && vc.inbox?.model.needsYou.find(r => r.planKey === plan.key && r.task.id === task) || null;
+    if (listed) answered = { plan: plan.key, task: listed.task.id, rowKey: listed.rowKey };
+    else if (answered?.task !== task || answered?.plan !== plan.key) answered = null;
+    if (answered && answered.rowKey === answering) answered = null;
+    const kept = reply.kept(answered?.rowKey ?? null, 'map');
+    return answered && (listed ?? kept);
+  }
   let graphKey: string | null = null;
   const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); arrangement.clear(); interaction.reset(); base = lastGraph = null; measured = UNMEASURED; reveal = null; };
   addEventListener('resize', () => { if (shown) latest?.invalidate(); });
@@ -222,7 +238,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       graphKey = nextGraphKey;
       interaction.identify(identity);
       if (want && !interaction.value.active) interaction.enter(false);
-      if (!want) { view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
+      if (!want) { vc.env.reply?.kept(null, 'map'); answered = null; view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
     },
     enter(task) {
       cancelListTransition(); reveal = null;
@@ -281,6 +297,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       const timed = snapshot.current ? snapshot.picture?.detail.detail : null;
       const known = timed && new Map(timed.items.filter(i => i.status === 'working' ? !!timed.timing?.[i.id] : i.status === 'done' && timed.reportedDurations?.doneMs.has(i.id)).map(i => [i.id, i]));
       const agents = snapshot.current && snapshot.picture ? sessionAgents(input.plan, snapshot.picture.detail.detail, vc.env) : null;
+      const waiting = answerRow(vc, input, state.selected);
       host.dataset.canvasWidth = String(measured.width);
       view.render(host, {
         reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
@@ -293,6 +310,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           return label && label.dataset.kind !== 'unknown' ? label : null;
         },
         latest: latestOf,
+        answer: id => waiting && waiting.task.id === id ? replyBox(waiting, vc.env) : null,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;

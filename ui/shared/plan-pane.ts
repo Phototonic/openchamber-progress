@@ -33,6 +33,8 @@ export interface PlanPane<U> {
   map: MapFrame<U>;
   /** The Map view is the one painted now. The rail has no Map without a selected session. */
   mapShown: boolean;
+  /** The task whose answer box is open in Needs you (`rowKey`), or null: the map shows no second one. */
+  answering?: () => string | null;
   /** The rail has no view switch without a selected session. */
   switchable: boolean;
   scope: string;
@@ -87,7 +89,7 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
     });
     // Without a timeline to draw, the row says what is under way and what can start.
     const row = strip ?? nowNext({ plan, detail, own: !!bound?.verified && bound.sourceId === plan.sourceId, locale: env.locale, pick: id => { map.revealTask(id); } });
-    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip: row, moment });
+    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip: row, moment, answering: pane.answering?.() ?? null });
     navigation.map(mapHost, painted);
     shell.progress?.line.select(painted.selected); shell.replay.select(painted.selected);
     shell.pickTask = id => { map.revealTask(id); };

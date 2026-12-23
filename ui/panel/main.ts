@@ -13,6 +13,7 @@ import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { recovers } from '../shared/focus-handoff.ts';
 import { Replies } from '../shared/needs-you-reply.ts';
+import { NEEDS_YOU_SHEET } from '../shared/inbox.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
@@ -469,6 +470,7 @@ startView<Ui>({
       if (plan) planPane(root, vc, plan, {
         view: vc.ui.presentation, choose: view => chooseView(vc, view),
         pending: viewChoice.current.pending, shell, map: railMap, mapShown, switchable: !!session, scope: `rail:${session}`,
+        answering: () => vc.overlay.isOpen(NEEDS_YOU_SHEET) ? compactInbox.opened : null,
         compareSession: scope.kind === 'session' ? scope.sessionId : null,
         runs: runRequest ? { request: runRequest.request, panel: runs } : null,
         census: () => censusFor(session!, vc.directory, vc.live),

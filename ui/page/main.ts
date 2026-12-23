@@ -1084,6 +1084,7 @@ function detailPane(detail: HTMLElement, vc: ViewContext<Ui>, plan: PlanView, co
   planPane(detail, vc, plan, {
     view: ui.tab === 'progress' ? 'list' : ui.tab, choose: view => chooseTab(vc, view === 'list' ? 'progress' : view),
     pending: viewChoice.current.pending, shell, map: boardMap, mapShown: ui.tab === 'map', switchable: true, scope: readingScope(vc), compareSession,
+    answering: () => compactInbox.expanded ?? vc.inbox?.device?.expanded('page') ? compactInbox.opened : null,
     runs: runRequest ? { request: runRequest.request, panel: runs } : null,
     census: () => censusFor(plan.ownerSessionId, plan.directory, vc.live),
     comparison: () => vc.read && captureComparisonBlock(captures.claim({
