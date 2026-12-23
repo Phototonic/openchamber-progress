@@ -715,6 +715,8 @@ try {
       await drawn();
       const afterList = world.invocations();
       await openFromBoard('2026-01-10-retire-old-format');
+      // The card's facts stand in until the change is read, and they cannot say yet how it was.
+      await wait(`(${by(hook('openspec-change-corner-about'))}?.textContent||'').includes('iles read directly')`, 'the archived change is read');
       const archivedHeader = await header();
       assert.equal(archivedHeader.chip, 'Archived'); assert.equal(archivedHeader.shown, '1/3'); assert.match(archivedHeader.facts, /1\/3 tasks.*2 tasks unchecked/);
       // On the command route the archived entry says its files were read on purpose; the file route never tried the command.

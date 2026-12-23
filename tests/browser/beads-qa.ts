@@ -79,7 +79,8 @@ async function flow() {
     assert.deepEqual(await page.texts('[data-testid="beads-list"] .ap-pgroup-h'), ['Needs a person · 1', 'Ready · 2', 'In progress · 2', 'Waiting · 7', 'Unknown · 1', 'Outside this epic · 1', 'Done · 1'], page.phase);
     const send = page.row((await page.keyOf(SEND))!), store = page.row((await page.keyOf(STORE))!);
     assert.match(await page.text(send) ?? '', /^Send saved changes Waiting for Store changes made without a connection$/, page.phase);
-    assert.match(await page.text(store) ?? '', /Finishing this releases Send saved changes.*Beads: robin/, page.phase);
+    assert.match(await page.text(store) ?? '', /^Store changes made without a connection Finishing this releases Send saved changes, Send in the order they were made$/, `${page.phase}: one line under a title`);
+    assert.match(await page.guest<string>(`return d.querySelector(${js(store)}).getAttribute('aria-label')`), /Finishing this releases Send saved changes.*Beads: robin/, `${page.phase}: the name says the rest too`);
     await page.click(send, `!!d.querySelector('[data-testid="beads-details"]')`);
     assert.equal(await page.guest(`return d.querySelector(${js(send)}).getAttribute('aria-expanded')`), 'true', page.phase);
     await page.click(`${hook('beads-waits')} button`, `d.querySelector(${js(store)}).getAttribute('aria-expanded')==='true'`);
