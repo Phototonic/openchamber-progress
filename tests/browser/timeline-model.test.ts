@@ -100,7 +100,7 @@ test('long silences are folded on the axis unless a run is recorded in them', ()
 test('newer reports join on top and the window drops the oldest', () => {
   const size = TIMELINE_WINDOW, old = data(Array.from({ length: size }, (_, i) => i), { a: [[1, size, 'working', null]], gone: [[2, 3, 'blocked', null], [1, 1, 'working', null]] });
   const top: TimelineData = { revision: size + 2, oldest: size, reports: [size + 2, size + 1, size].map(revision => ({ revision, reportedAt: iso(revision - 1), lifecycle: 'active' })), tasks: new Map([['a', { id: 'a', title: 'New title', spans: [[size + 2, size + 2, 'done', null], [size, size + 1, 'working', null]] }]]), runs: null };
-  const joined = trimTimeline(joinTimeline(top, old));
+  const joined = trimTimeline(joinTimeline(top, old)!);
   assert.equal(joined.reports.length, size); assert.equal(joined.oldest, 3);
   assert.deepEqual(joined.tasks.get('a'), { id: 'a', title: 'New title', spans: [[size + 2, size + 2, 'done', null], [3, size + 1, 'working', null]] });
   assert.deepEqual(joined.tasks.get('gone')!.spans, [[3, 3, 'blocked', null]]);
@@ -127,11 +127,27 @@ test('a task a reply left out keeps the state both replies agree on when they ar
   // Revision 4 is in both. "settled" was done by then and is left out of the newer reply; "late" was still pending in the older one.
   const joined = joinTimeline(
     page(4, 6, { late: [[6, 6, 'working', null], [4, 5, 'pending', null]] }),
-    page(1, 4, { settled: [[3, 4, 'done', null], [1, 2, 'working', null]] }));
+    page(1, 4, { settled: [[3, 4, 'done', null], [1, 2, 'working', null]] }))!;
   const m = timelineMoments(joined, new Map());
   assert.deepEqual(m.reports.map(r => r.revision), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(m.reports.map((_, i) => m.states(i).get('settled')), ['working', 'working', 'done', 'done', 'done', 'done']);
   assert.deepEqual(m.reports.map((_, i) => m.states(i).get('late')), ['pending', 'pending', 'pending', 'pending', 'pending', 'working']);
+});
+
+test('replies meet at a report both of them list, not at a revision one of them had to skip', () => {
+  const page = (revision: number, oldest: number, listed: number[], tasks: Tasks): TimelineData => ({ revision, oldest, reports: listed.map(n => ({ revision: n, reportedAt: iso(n), lifecycle: 'active' as const })), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), runs: null });
+  // The first reply skipped revision 3 and says that it ended there; the next one goes on from 4.
+  const older = page(4, 1, [4, 2, 1], { settled: [[4, 4, 'done', null], [2, 2, 'done', null], [1, 1, 'working', null]] });
+  const joined = joinTimeline(page(6, 3, [6, 5, 4], { late: [[6, 6, 'working', null], [4, 5, 'pending', null]] }), older)!;
+  const m = timelineMoments(joined, new Map());
+  assert.deepEqual(m.reports.map(r => r.revision), [1, 2, 4, 5, 6]);
+  assert.deepEqual(m.reports.map((_, i) => m.states(i).get('settled')), ['working', 'done', 'done', 'done', 'done']);
+  assert.deepEqual(m.reports.map((_, i) => m.states(i).get('late')), ['pending', 'pending', 'pending', 'pending', 'working']);
+  assert.deepEqual(timelineUpdates(m).map(u => [u.revision, u.removed]), [[6, 0], [2, 0], [1, 0]]);
+  // Revision 3, the newest report known, is dated after revision 4: what 4 left out may have changed with it.
+  const known = page(3, 1, [3, 2, 1], { x: [[1, 3, 'working', null]] });
+  assert.equal(joinTimeline(page(4, 3, [4], {}), known), null);
+  assert.equal(joinTimeline(page(4, 3, [], {}), known), null);
 });
 
 test('a moment holds exactly the tasks and states its report gave', () => {

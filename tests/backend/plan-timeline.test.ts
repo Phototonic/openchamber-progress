@@ -72,7 +72,7 @@ test('replies share one revision and join into the same timeline whatever the pa
     f.change(50, { id: 'a', status: 'done' });
     const next = read(f, { after: 300 });
     assert.deepEqual([next.reports.map(r => r.revision), next.next], [[301, 300], null]);
-    assert.deepEqual(joinTimeline(pageData(next), data).tasks, all(f).data.tasks);
+    assert.deepEqual(joinTimeline(pageData(next), data)!.tasks, all(f).data.tasks);
   } finally { f.cleanup(); }
 });
 
