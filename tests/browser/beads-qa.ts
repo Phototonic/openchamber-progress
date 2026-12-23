@@ -177,10 +177,10 @@ async function flow() {
     await page.fresh(RAIL); await page.openEntry();
     assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);
     assert.equal(await page.present(hook('tool-plans-row')), false);
-    // The wide board does not ask for a choice there is not.
+    // The wide board has no empty place beside the words.
     await page.fresh(BOARD); await page.openEntry();
     assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);
-    assert.equal(await page.present(hook('tool-plans-choose')), false, `${page.phase}: nothing to choose, so nothing asks for it`);
+    assert.equal(await page.present('.ap-tool-plans-column'), false, `${page.phase}: one place, over the whole width`);
   }
   state.world = release({ reasons: ['request-timed-out'] });
   await open(RAIL); await page.view('list');

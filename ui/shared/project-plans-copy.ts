@@ -10,7 +10,6 @@ export const projectPlansStrings = {
   entryHint: t('Show the plans this project keeps in its planning tools', 'Показать планы, которые проект ведёт в инструментах планирования', '显示此项目在规划工具中保存的计划'),
   allPlans: t('All project plans', 'Все планы проекта', '全部项目计划'),
   backToPlans: t('Back to plans', 'К планам', '返回计划'),
-  choose: t('Choose a plan', 'Выберите план', '选择一个计划'),
   scopeLabel: t('Show plans of', 'Показать планы для', '显示计划来自'),
   scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
   scopeWorktree: t('worktree', 'рабочее дерево', '工作树'),
@@ -45,6 +44,7 @@ export const projectPlansStrings = {
   incomplete: t('Not all of this plan could be read.', 'Этот план прочитан не полностью.', '此计划未能完整读取。'),
   // A card
   needsYou: t('Needs you', 'Нужно ваше участие', '需要你处理'),
+  startNew: t('Start something new', 'Начать новое', '开始新的内容'),
   noTasksShort: t('No tasks found', 'Задач не найдено', '未找到任务'),
   // One word for a plan of files. Each is what its files say, never what runs now.
   wordCurrent: t('Current', 'Текущий', '当前'),

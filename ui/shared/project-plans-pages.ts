@@ -213,9 +213,17 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans button.ap-tp-next-title:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
 .ap-tp-next-bar,.ap-tp-sheet-count{display:flex;align-items:center;gap:12px;min-width:0}
 .ap-tp-next>p{margin:0}
-/* The details of the selected card stand beside the strip, in the place of what comes next. */
-.ap-map-under[data-details] .ap-tp-strip[data-pages="true"] .ap-tp-strip-in{grid-template-columns:minmax(0,1fr)}
-.ap-map-under[data-details] .ap-tp-strip[data-pages="true"] .ap-tp-next{display:none}
+/* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
+   details take the place of what comes next, or of the cards after the first, and scroll inside it. */
+@container ap-map (min-width:760px){
+.ap-tool-plans .ap-tp-map .ap-map-under:has(>.ap-map-strip){grid-template-columns:repeat(3,minmax(0,1fr));height:auto}
+.ap-tool-plans .ap-tp-map .ap-map-under:has(.ap-tp-strip[data-pages="true"]){grid-template-columns:minmax(0,1fr) minmax(0,340px)}
+.ap-tool-plans .ap-map-under>.ap-map-strip{grid-area:1/1/2/-1;height:auto;overflow:visible}
+.ap-tool-plans .ap-map-under>.ap-map-strip~.ap-map-inspector{grid-area:1/2/2/-1;height:auto;contain:size}
+.ap-map-under .ap-tp-strip-in{min-height:160px}
+.ap-map-under .ap-tp-next{max-height:226px}
+.ap-map-under[data-details] .ap-tp-next:nth-of-type(n+2){visibility:hidden}
+}
 @container ap-strip (max-width:660px){
 .ap-tp-strip[data-pages="false"] .ap-tp-strip-in{grid-template-columns:repeat(2,minmax(0,1fr))}
 .ap-tp-strip .ap-tp-next:nth-of-type(n+3){display:none}

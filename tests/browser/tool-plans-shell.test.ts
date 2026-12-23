@@ -83,7 +83,7 @@ test('one entry stands for every tool the service can read and the settings offe
 test('every plan is the same card in one grid, in the order of what is open, and with several tools each names its own quietly', async () => {
   const f = fixture();
   await f.open();
-  assert.deepEqual(f.titles(), ['Phase 1: Base', 'Offline mode', 'Phase 2: Accounts', 'Billing', 'add-export', 'Share an album', 'Search', 'Faster search', 'Sync', 'trim-notes']);
+  assert.deepEqual(f.titles(), ['Offline mode', 'Phase 2: Accounts', 'Billing', 'add-export', 'Share an album', 'Search', 'Phase 1: Base', 'Faster search', 'Sync', 'trim-notes']);
   assert.equal(f.root.querySelector('h3'), null, 'no headings of tools');
   assert.deepEqual(f.cards().map(card => text(card.querySelector('.ap-tp-card-tool'))).filter(name => !name), []);
   assert.equal(f.row('Billing')!.getAttribute('aria-label'), 'Billing. 1 of 4 done, Paused. Oh My OpenAgent.');
@@ -164,8 +164,10 @@ test('the first six cards are drawn: read once each, one after another, and neve
   for (let again = 0; again < 3; again++) { f.paint(); await f.settle(); }
   assert.equal(plans().length, 6);
   assert.equal(f.state.asked.some(at => at.path === '/v1/openspec/evidence'), false, 'a drawing asks nothing about agents');
-  const places = f.root.hook('tool-plans-cards')!.hooks('tool-plans-row').map(card => !!card.querySelector('.ap-tp-thumb'));
-  assert.deepEqual(places, [true, true, true, true, true, true, false, false, false, false], 'only a card that is read keeps a place for its drawing');
+  const grid = f.root.hook('tool-plans-cards')!.hooks('tool-plans-row'), places = grid.map(card => !!card.querySelector('.ap-tp-thumb'));
+  assert.deepEqual(places, [true, true, true, true, true, true, true, true, false, false], 'a card without tasks keeps no place for a drawing');
+  assert.deepEqual(grid.map(card => card.querySelector('.ap-tp-thumb')?.dataset.counted === ''), [false, false, false, false, false, false, true, true, false, false], 'past the first six the picture is what the list counted');
+  assert.deepEqual(f.row('Phase 1: Base')!.querySelectorAll('.ap-wall > i').map(block => block.dataset.k), ['done', 'done']);
   assert.ok(f.cards().slice(0, 6).every(card => card.querySelector('.ap-tp-thumb')!.getAttribute('aria-hidden') === 'true'));
   // Opening a plan and coming back reads the plan, and no card again.
   f.state.hold = false;
@@ -301,14 +303,52 @@ test('one plan is open at a time, whichever tool it belongs to; All project plan
   }
 });
 
-test('on the wide board the list stays beside the plan, and one Refresh reads both', async () => {
+test('on the wide board the cards have all the room until a plan is open, then stand beside it; the way back reads nothing', async () => {
+  const f = fixture({ surface: 'page' }), listing = () => f.root.hook('tool-plans-list')!, plans = () => f.state.asked.filter(at => !LISTS.includes(at.path)).length;
+  assert.equal((await f.open())!.column, null, 'nothing is open: no column, no empty place beside it');
+  assert.equal(listing().dataset.beside, undefined);
+  await f.drawn();
+  assert.equal(plans(), 6, 'more room draws no more cards');
+  f.row('Billing')!.click();
+  assert.notEqual(f.paint()!.column, null);
+  assert.equal(listing().dataset.beside, '');
+  assert.equal(f.page.document.activeElement, f.row('Billing'), 'focus goes with the chosen card');
+  await f.settle(); await f.drawn();
+  await f.pick('Search');
+  assert.equal(text(f.root.hook('tool-plan-name')), 'Search', 'another card opens in the same place');
+  const asked = f.state.asked.length;
+  f.root.hook('tool-plans-all')!.click();
+  assert.equal(f.paint()!.column, null);
+  assert.equal(f.page.document.activeElement, f.row('Search'), 'focus is on the card that was open');
+  await f.settle(); await f.drawn();
+  assert.equal(f.plans.planOpen, false);
+  assert.equal(f.state.asked.length, asked, 'and nothing is read');
+});
+
+test('what a tool’s next plan begins with is the last card, for OpenSpec only, also without any plan', async () => {
+  const f = fixture();
+  await f.open();
+  const last = f.root.hook('tool-plans-cards')!.children.at(-1)!, card = last.hook('tool-plans-new')!;
+  assert.equal(f.root.hooks('tool-plans-new').length, 1);
+  assert.equal(card.getAttribute('aria-label'), 'OpenSpec: Start something new');
+  assert.ok(card.hook('openspec-draft-explore') && card.hook('openspec-draft-propose'));
+  assert.equal(text(card.querySelector('.ap-tp-card-tool')), 'OpenSpec', 'named while there are other tools');
+  const alone = fixture({ health: { openspecChanges: 1 }, single: true });
+  await alone.open();
+  alone.plans.showList(); alone.paint();
+  assert.equal(alone.root.hook('tool-plans-new')!.getAttribute('aria-label'), 'Start something new');
+  assert.equal(alone.root.hook('tool-plans-new')!.querySelector('.ap-tp-card-tool'), null);
+  const other = fixture({ health: { beadsIssues: 1 }, uses: { beads: true } });
+  await other.open();
+  assert.equal(other.root.hook('tool-plans-new'), null);
+});
+
+test('beside the plan one Refresh reads both', async () => {
   const f = fixture({ surface: 'page' });
-  assert.equal((await f.open())!.column !== null, true);
-  assert.equal(text(f.root.hook('tool-plans-choose')), 'Choose a plan');
+  await f.open();
   await f.pick('Billing');
   assert.equal(f.row('Billing')!.getAttribute('aria-current'), 'true');
   assert.equal(f.root.querySelectorAll('[aria-current="true"]').length, 1);
-  assert.equal(f.root.hook('tool-plans-all'), null);
   assert.equal(f.root.querySelectorAll('[data-testid$="-refresh"]').length, 1);
   const before = f.state.asked.length;
   await f.refresh();

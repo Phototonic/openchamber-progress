@@ -1,4 +1,4 @@
-// Slot: the workflow drafts. Explore and Propose are one row of draft buttons under the list of plans; Apply ("Continue in chat") and
+// Slot: the workflow drafts. Explore and Propose are the two draft buttons of the card for something new, after the plans; Apply ("Continue in chat") and
 // Archive sit in an open change's header. Activating one builds a fixed sentence and hands it to `slot.calls.composeDraft`, the only way
 // a view reaches the host (compose in append mode). Nothing is sent, started, generated or written.
 //
@@ -22,8 +22,8 @@ import { psay } from './project-plans-copy.ts';
 const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const draftsStrings = {
   ...composeDraftStrings,
-  explore: t('Explore', 'Исследовать', '探索'),
-  propose: t('Propose', 'Предложить', '提议'),
+  explore: t('Explore an idea', 'Обсудить идею', '探讨想法'),
+  propose: t('Propose a change', 'Предложить изменение', '提出变更'),
   archive: t('Archive', 'Архивировать', '归档'),
   applyNeedsTasks: t('Write tasks first; then the change can be applied.', 'Сначала напишите tasks, затем изменение можно выполнять.', '请先编写 tasks，然后才能执行此变更。'),
   applyUnknown: t('Not all Apply prerequisites are shown.', 'Показаны не все условия для выполнения.', '未显示执行变更所需的全部前置条件。'),
@@ -129,7 +129,7 @@ function factsOf(change: ChangeReading): DraftFacts | null {
   return lastFacts.get(change.scopeKey) ?? null;
 }
 
-/** Explore and Propose, beside the list. */
+/** Explore and Propose, for the list's last card. */
 function renderDrafts(slot: DraftsSlot): HTMLElement {
   const { locale } = slot, box = testid(el('div', 'ap-drafts'), 'openspec-drafts-stage');
   rows.stage.render(box, JSON.stringify(['stage', slot.scope.directory, slot.scope.store]), locale, slot.calls,

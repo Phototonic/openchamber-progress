@@ -8,7 +8,7 @@ Show OpenSpec changes read-only on the rail and board: their cards in Project pl
 
 ### Requirement: The Project plans list picks a change
 
-The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what asks for a person, what is under way, what has not begun, what has no tasks yet, and last what is complete. No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage. Archived changes SHALL be behind the list's one fold.
+The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what needs a person, what is under way, what has open problems, what has not begun, what has no tasks yet, and last what is complete. No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage. Archived changes SHALL be behind the list's one fold.
 
 Small maps SHALL be read for at most the first six cards, one after another, after the list is shown, SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
 
@@ -43,7 +43,7 @@ Small maps SHALL be read for at most the first six cards, one after another, aft
 
 ### Requirement: The list takes an existing place on each surface
 
-On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the plan list's column, and the detail column below the 820 CSS pixel browse breakpoint, with one action back to plans. Above its cards it SHALL show that return, its heading, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side in one row below the cards.
+On the rail Project plans SHALL be a temporary panel under the plan header with Back, as Sessions is. On the board it SHALL take the place of the plan list and the plan reading, with one action back to plans: the whole width while no plan is open, and at or above the 820 CSS pixel browse breakpoint the plan list's column beside an open one. Above its cards it SHALL show that return, its heading, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side on one last card for starting something new, also while there is no change.
 
 #### Scenario: Rail
 - **WHEN** the reader chooses Project plans in the rail's More
@@ -52,8 +52,8 @@ On the rail Project plans SHALL be a temporary panel under the plan header with 
 
 #### Scenario: Wide board
 - **WHEN** the reader chooses Project plans in the Plans menu on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the list replaces the plan list in its column, with Back to plans above its heading, and a chosen change opens in the detail column beside it
-- **AND** while nothing is chosen yet the detail column shows a plain Choose a plan line, and not the previous plan reading
+- **THEN** the cards take the whole width in as many columns as fit, with Back to plans above their heading, and neither the plan list nor the previous plan reading is shown
+- **AND** a chosen change opens in the detail column, with the cards in the list column beside it and focus on the chosen card
 
 #### Scenario: Narrow board
 - **WHEN** the reader chooses Project plans on a board below the 820 CSS pixel browse breakpoint
@@ -88,12 +88,13 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 - **THEN** the header shows Planning, its information says 1 of 4 artifacts, Map shows the four artifacts, List says that no task file is written yet, and Document shows the proposal
 
 #### Scenario: Switching changes
-- **WHEN** a change is open where the list is not beside it and the reader chooses All project plans
+- **WHEN** a change is open and the reader chooses All project plans
 - **THEN** the list is shown with focus on that change's card, and another card opens its plan
 
 #### Scenario: Beside the list
 - **WHEN** a change is open on a board at or above the 820 CSS pixel browse breakpoint
-- **THEN** the list stays in the list column, the header has no way back to all plans, and choosing another card opens that change
+- **THEN** the list stays in the list column, and choosing another card opens that change
+- **AND** All project plans in the header gives the cards the whole width again, with focus on that change's card, and reads nothing
 
 #### Scenario: Back to plans
 - **WHEN** the reader returns to plans from a change

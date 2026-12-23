@@ -882,8 +882,8 @@ const otherReading = (vc: ViewContext<Ui>) => !!vc.toolPlans?.checked || showing
 const closeReadings = (vc: ViewContext<Ui>) => { closeToday(); if (vc.toolPlans?.checked) vc.toolPlans.close(); };
 
 /**
- * Project plans in the board's place. Wide: the list takes the list column and an open plan (or a neutral empty state) the detail
- * column. Narrow: it takes the detail column, and the list column is not painted. The search, filters and selection are not
+ * Project plans in the board's place. Wide with a plan open: the list takes the list column and the plan the detail column.
+ * Otherwise either of them has the whole width, and the list column is not painted. The search, filters and selection are not
  * touched, so Back to plans finds them as they were left.
  */
 function toolPlansBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: ToolPlansParts) {
@@ -895,9 +895,9 @@ function toolPlansBoard(root: HTMLElement, vc: ViewContext<Ui>, parts: ToolPlans
     column.setAttribute('aria-label', vc.toolPlans!.entryText(resolveLanguage('auto', vc.env.locale)).entry);
     column.append(parts.column);
     board.append(column);
-  }
+  } else board.classList.add('ap-tool-plans-whole');
   const detail = testid(el('section', 'ap-detail'), 'tool-plans-detail');
-  detail.setAttribute('aria-label', copy(vc.env.locale).detail);
+  detail.setAttribute('aria-label', vc.toolPlans!.planOpen ? copy(vc.env.locale).detail : vc.toolPlans!.entryText(resolveLanguage('auto', vc.env.locale)).entry);
   detail.append(parts.detail);
   if (parts.detail.childElementCount) board.append(detail);
   root.append(board);

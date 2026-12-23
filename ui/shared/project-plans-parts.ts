@@ -14,8 +14,8 @@ import { info } from './reading-ui.ts';
 /** What the shell gives the detail of an open plan. */
 export interface PlanFrame {
   placement: Placement;
-  /** Back to the list, where the plan has taken its place; null beside the list. */
-  all: (() => void) | null;
+  /** Back to all plans, which have the plan's place then. */
+  all: () => void;
 }
 
 export const note = (id: string, text: string, className = 'ap-note'): HTMLElement => { const line = testid(el('p', className, text), id); line.setAttribute('role', 'status'); return line; };
@@ -114,8 +114,7 @@ export function planHead(o: {
   title.tabIndex = -1;
   title.title = o.title.full ?? o.title.text;
   const lead = el('div', 'ap-tp-lead');
-  if (frame.all) lead.append(iconButton('tool-plans-all', 'back', psay('allPlans', locale), frame.all));
-  lead.append(title);
+  lead.append(iconButton('tool-plans-all', 'back', psay('allPlans', locale), frame.all), title);
   top.append(lead);
   const tools = el('div', 'ap-tp-tools');
   if (o.end) tools.append(o.end);

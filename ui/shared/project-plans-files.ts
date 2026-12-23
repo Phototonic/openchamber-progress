@@ -258,11 +258,11 @@ export class FilePlansReading implements ToolReading {
 
   private row(plan: ProjectPlanSummary, locale: InterfaceLanguage): PlanRow {
     const key = projectPlanKey(plan.id), card = this.drawn.get(key), now = card?.summary ?? plan;
-    const title = cleanName(plan.title), { total, done, stopped, unknown } = now.counts, counted = total > 0 && !isUntracked(now), needs = plan.verification === 'person' || plan.verification === 'gaps';
+    const title = cleanName(plan.title), { total, done, stopped, unknown } = now.counts, counted = total > 0 && !isUntracked(now), asks = plan.verification === 'person' ? PLAN_RANK.person : plan.verification === 'gaps' ? PLAN_RANK.problems : null;
     return {
       key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, parts: { stopped, unknown }, person: now.verification === 'person',
       ...(counted || isUntracked(now) ? {} : { noCount: psay('noTasksShort', locale) }),
-      rank: needs ? PLAN_RANK.attention : plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched,
+      rank: asks ?? (plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched),
       draws: plan.counts.total > 0, ...(card ? { drawing: card.drawing } : {}),
     };
   }

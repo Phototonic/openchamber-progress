@@ -698,7 +698,7 @@ try {
       assert.deepEqual([await present('.ap-tool-plans h3'), await present('.ap-tp-card-tool')], [false, false], `${phase}: one tool has no heading and is not named on its cards`);
       assert.equal(await stageRoute(), route === 'files' ? 'Files read directly, standard layout only' : `Read by openspec ${LATEST}`, `${phase}: how it was read`);
       assert.equal(world.invocations() > before, route === 'standin', `${phase}: the stand-in ${route === 'standin' ? 'ran' : 'did not run'}`);
-      if (cs.placement === 'board') assert.equal(await text(hook('tool-plans-choose')), 'Choose a plan');
+      assert.equal(await present('.ap-tool-plans-column'), false, `${phase}: with nothing open the cards have the whole width`);
       assert.equal((await openspecRequests(entryAt)).every((q) => q.method === 'POST'), true);
 
       // Archived: closed until opened, then read once; the change with unfinished work says so, from its files on either route.
@@ -1225,22 +1225,22 @@ try {
       const expectedStage = ['info-trigger', 'tool-plans-refresh', 'tool-plans-row:add-export', 'tool-plans-row:outline-only', 'tool-plans-row:trim-notes', 'openspec-draft-explore', 'openspec-draft-propose', 'tool-plans-fold-toggle'];
       assert.deepEqual(stageOrder, expectedStage, `${phase}: list order ${JSON.stringify(stageOrder)}`);
       let names = await axNames();
-      for (const [role, pattern] of [['button', /^Explore$/], ['button', /^Propose$/], ['button', /^Refresh$/], ['button', /^add-export\. 2 of 4 done, In progress/], ['button', /^outline-only\. .*Planning/], ['button', /^Back/]] as const) {
+      for (const [role, pattern] of [['button', /^Explore an idea$/], ['button', /^Propose a change$/], ['button', /^Refresh$/], ['button', /^add-export\. 2 of 4 done, In progress/], ['button', /^outline-only\. .*Planning/], ['button', /^Back/]] as const) {
         assert.ok(names.some((n) => n.role === role && pattern.test(n.name.replace(/\s+/g, ' '))), `${phase}: a ${role} named ${pattern} in ${JSON.stringify(names.filter((n) => n.role === 'button').map((n) => n.name))}`);
       }
       assert.deepEqual(names.filter((n) => NAMED.has(n.role) && n.name.trim() === ''), [], `${phase}: every control has a name`);
-      // Change: the way back (rail and narrow board), Continue in chat, Archive, the corner and the view switch, in that order, then Map.
+      // Change: the way back, Continue in chat, Archive, the corner and the view switch, in that order, then Map.
       await openFromBoard('add-export');
       await settled();
       await exists(PART_CARD);
       const start = placement === 'board' ? `${hook('tool-plans-back')} button` : placement === 'rail' ? hook('surface-panel-heading') : `${hook('tool-plans-back')} button`;
       const changeOrder = await focusOrder(start, placement === 'board' ? 20 : 14);
       const at = (id: string) => changeOrder.findIndex((s) => s === id || s.startsWith(`${id}:`));
-      const sequence = [...(placement === 'board' ? [] : ['tool-plans-all']), 'openspec-draft-apply', 'openspec-draft-archive', 'openspec-change-refresh', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history'];
+      const sequence = ['tool-plans-all', 'openspec-draft-apply', 'openspec-draft-archive', 'openspec-change-refresh', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history'];
       const indexes = sequence.map(at);
       assert.ok(indexes.every((v, i) => v >= 0 && (i === 0 || v > indexes[i - 1])), `${phase}: change order ${JSON.stringify(changeOrder)} → ${JSON.stringify(indexes)}`);
       names = await axNames();
-      for (const [role, pattern] of [['button', /^Continue in chat$/], ['button', /^Archive$/], ['button', /^Map$/], ['button', /^History$/], ['button', /^Proposal\. Written/], ['button', /\. 0 of 1 done\.|\. \d of \d done\./], ...(placement === 'board' ? [] : [['button', /^All project plans$/] as const])] as const) {
+      for (const [role, pattern] of [['button', /^Continue in chat$/], ['button', /^Archive$/], ['button', /^Map$/], ['button', /^History$/], ['button', /^Proposal\. Written/], ['button', /\. 0 of 1 done\.|\. \d of \d done\./], ['button', /^All project plans$/]] as const) {
         assert.ok(names.some((n) => n.role === role && pattern.test(n.name.replace(/\s+/g, ' '))), `${phase}: a ${role} named ${pattern} in ${JSON.stringify(names.filter((n) => n.role === 'button').map((n) => n.name))}`);
       }
       assert.deepEqual(names.filter((n) => NAMED.has(n.role) && n.name.trim() === ''), [], `${phase}: every control of a change has a name`);

@@ -55,11 +55,12 @@ export interface ToolPlansHooks {
   now?(): number;
 }
 
-/** The two columns of the wide board; elsewhere `column` is null and the detail holds whichever part is shown. */
+/** The two columns of the wide board with a plan open; elsewhere `column` is null and the detail holds whichever part is shown. */
 export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElement }
 
 export const TOOL_PLANS_CSS = PLAN_VISUALS_CSS + PLAN_LIST_CSS + PLAN_PARTS_CSS + PLAN_PAGES_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
 const TITLE = '.ap-tp-head .ap-plan-title';
+const cardOf = (tool: PlanningTool, key: string) => `[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(tool, key))}"]`;
 /** So many of the first unfinished plans are read for the small maps on their cards. */
 export const CARD_DRAWINGS = 6;
 
@@ -87,6 +88,8 @@ export class ToolPlans {
   private onBack: (() => void) | null = null;
   /** Where focus goes after the next paint: the first of these that is painted. */
   private focus: string[] | null = null;
+  /** A plan took the whole board's place: its head is brought into view after the next paint, wherever the cards were scrolled to. */
+  private showHead = false;
   /** The reader pressed Refresh beside the list, and what came of it was not said yet. */
   private asked = false;
   private batching = 0;
@@ -230,7 +233,7 @@ export class ToolPlans {
     this.arriving = false;
     this.batch(() => {
       for (const reader of this.readers) reader.leave();
-      this.focus = [`[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(opened.tool, opened.key))}"]`, '[data-testid="tool-plans-heading"]', '[data-testid="surface-panel-heading"]'];
+      this.focus = [cardOf(opened.tool, opened.key), '[data-testid="tool-plans-heading"]', '[data-testid="surface-panel-heading"]'];
       this.changed();
     });
   }
@@ -261,10 +264,13 @@ export class ToolPlans {
     const reader = this.readerOf(tool);
     if (!reader) return;
     this.arriving = false;
+    const whole = this.placement === 'board' && !this.planOpen;
     this.batch(() => {
       if (!reader.openRow(tool, key)) return;
       for (const other of this.readers) if (other !== reader) other.leave();
-      if (this.placement !== 'board') this.focus = [TITLE];
+      // From the cards over the whole board, focus goes with the chosen card into the column beside its plan.
+      this.focus = this.placement !== 'board' ? [TITLE] : whole ? [cardOf(tool, key)] : null;
+      this.showHead = whole;
       this.changed();
     });
   }
@@ -397,7 +403,7 @@ export class ToolPlans {
     const list = () => {
       const { directory, problem } = this.scope, options = this.scopeChoices();
       return part('listing', toolPlanList({
-        placement, sections: shown, cards, pending, notes, unread, busy: this.busy(), asked: this.asked, foldOpen: this.folded, drawn: CARD_DRAWINGS, open: opened && { tool: opened.tool, key: opened.key },
+        placement, beside: placement === 'board' && opened !== null, sections: shown, cards, pending, notes, unread, busy: this.busy(), asked: this.asked, foldOpen: this.folded, drawn: CARD_DRAWINGS, open: opened && { tool: opened.tool, key: opened.key },
         scope: {
           problem, options, value: directory === null ? null : JSON.stringify(this.store === null ? ['directory', directory] : ['store', directory, this.store]),
           label: this.store ?? this.scope.label, kind: this.store !== null ? 'repository' : this.scope.worktree ? 'worktree' : 'project',
@@ -408,19 +414,13 @@ export class ToolPlans {
       }, locale));
     };
     const detail = opened ? (() => {
-      const frame: PlanFrame = { placement, all: placement === 'board' ? null : () => this.showList() }, box = part('plan');
+      const frame: PlanFrame = { placement, all: () => this.showList() }, box = part('plan');
       if (placement === 'board-narrow') button(box, 'tool-plans-back', psay('backToPlans', locale), () => { this.close(); this.onBack?.(); }, 'ghost');
       box.append(opened.reader.renderPlan(locale, frame));
       return box;
     })() : null;
-    if (placement !== 'board') return { column: null, detail: detail ?? list() };
-    const empty = () => {
-      // Nothing to choose, nothing to say: the list beside it says why.
-      const box = part('none-open', ...(pending || cards.length ? [note('tool-plans-choose', psay('choose', locale), '')] : []));
-      box.classList.add('ap-tp-none-open');
-      return box;
-    };
-    return { column: list(), detail: detail ?? empty() };
+    // With nothing open the cards have the whole board; beside an open plan they are its column.
+    return detail && placement === 'board' ? { column: list(), detail } : { column: null, detail: detail ?? list() };
   }
 
   /**
@@ -435,14 +435,15 @@ export class ToolPlans {
 
   /** The frame attached its paint: a move of the reader's puts focus where it led. */
   afterPaint(root: HTMLElement): void {
-    const wanted = this.focus;
-    this.focus = null;
+    const wanted = this.focus, { showHead } = this;
+    this.focus = null; this.showHead = false;
     if (!this.open) return;
     this.drawCards();
     for (const reader of this.readers) if (reader.afterPaint(root)) return;
     for (const selector of wanted ?? []) {
       const found = root.querySelector<HTMLElement>(selector);
-      if (found) { found.focus(); return; }
+      if (found) { found.focus(); break; }
     }
+    if (showHead) root.querySelector<HTMLElement>(TITLE)?.scrollIntoView({ block: 'nearest' });
   }
 }

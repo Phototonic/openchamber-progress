@@ -11,8 +11,11 @@ import { nameTrigger, note, quietCorner } from './project-plans-parts.ts';
 import type { Placement, ScopeProblem } from './project-plans-scope.ts';
 import { blockBar, blockWall, miniMap, type Blocks, type MiniTask } from './project-plans-visuals.ts';
 
-/** Where a plan stands among the open ones, from what the list itself says: a drawing that arrives later moves no card. */
-export const PLAN_RANK = { attention: 0, started: 1, untouched: 2, noTasks: 3, over: 4 } as const;
+/**
+ * Where a plan stands among the open ones, from what the list itself says: a drawing that arrives later moves no card. `problems`:
+ * its tasks may all be done, and its tool found something that is not.
+ */
+export const PLAN_RANK = { person: 0, started: 1, problems: 2, untouched: 3, noTasks: 4, over: 5 } as const;
 export interface PlanRow {
   /** Unique among the tool's plans; what the reader opens. */
   key: string;
@@ -80,6 +83,8 @@ export interface PlanCard { tool: PlanningTool; row: PlanRow }
 export interface ScopeChoice { id: string; label: string; kind: 'project' | 'worktree' | 'repository' }
 export interface PlanListModel {
   placement: Placement;
+  /** The list is the narrow column beside an open plan. Otherwise it has the whole width to itself. */
+  beside: boolean;
   scope: { problem: ScopeProblem; label: string; kind: ScopeChoice['kind']; value: string | null; /** Null on the rail, where the folder is the session's. */ options: readonly ScopeChoice[] | null };
   sections: readonly ToolSection[];
   /** The unfinished plans, in their order. */
@@ -105,7 +110,7 @@ export interface PlanListCalls {
 }
 
 export const rowKey = (tool: PlanningTool, key: string): string => `${tool}:${key}`;
-/** The unfinished plans of every tool: what asks for attention, what is under way, what waits, and last what only has to be put away. */
+/** The unfinished plans of every tool: what needs a person, what is under way, what has open problems, what has not begun, and last what only has to be put away. */
 export const orderedCards = (sections: readonly ToolSection[]): PlanCard[] =>
   sections.flatMap(section => section.rows.map(row => ({ tool: section.tool, row }))).sort((a, b) => a.row.rank - b.row.rank);
 
@@ -128,6 +133,13 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
     if (drawing) place.append(drawing);
     else if (row.drawing === null && row.count) place.append(blockWall({ ...row.count, ...row.parts }));
     card.append(place);
+  } else if (row.count && !how.small) {
+    // Its tasks are not read: what the list counted is the picture. It keeps the card as high as its neighbours; in one column it is not needed.
+    const place = el('span', 'ap-tp-thumb');
+    place.setAttribute('aria-hidden', 'true');
+    place.dataset.counted = '';
+    place.append(blockWall({ ...row.count, ...row.parts }));
+    card.append(place);
   }
   const body = el('span', 'ap-tp-card-body'), top = el('span', 'ap-tp-card-top'), title = el('span', 'ap-tp-card-title', row.title);
   title.title = row.full ?? row.title;
@@ -146,6 +158,19 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
   if (asks && edge) { asks.dataset.edge = ''; card.append(asks); }
   card.addEventListener('click', () => calls.pick(tool, row.key));
   item.append(card);
+  return item;
+}
+
+/** The last card: how a tool's next plan begins. It stands among the plans, because that is what it becomes, and also where there is none yet. */
+function newCard(tool: PlanningTool, actions: HTMLElement, named: boolean, locale: InterfaceLanguage): HTMLElement {
+  const item = el('li', 'ap-tp-cell'), box = testid(el('div', 'ap-tp-new'), 'tool-plans-new'), head = el('p', 'ap-tp-new-h'), plus = el('span', 'ap-tp-plus');
+  plus.setAttribute('aria-hidden', 'true');
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', named ? colon(TOOL_NAMES[tool], psay('startNew', locale), locale) : psay('startNew', locale));
+  head.append(plus, el('span', '', psay('startNew', locale)));
+  box.append(head, actions);
+  if (named) box.append(el('span', 'ap-tp-card-tool', TOOL_NAMES[tool]));
+  item.append(box);
   return item;
 }
 
@@ -182,6 +207,7 @@ function scopeChoice(scope: PlanListModel['scope'], calls: PlanListCalls, locale
 
 export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement {
   const { scope, placement, sections, cards } = model, box = testid(el('section', 'ap-tp-list'), 'tool-plans-list'), rail = placement === 'rail';
+  if (model.beside) box.dataset.beside = '';
   // On the rail the temporary panel paints the return and the heading; the corner stands beside them.
   const head = rail ? box : el('div', 'ap-tp-list-head');
   if (!rail) {
@@ -209,21 +235,22 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
     }, locale));
   }
   box.append(...model.notes, ...sections.flatMap(section => section.notes));
-  if (cards.length) {
-    const grid = testid(el('ul', 'ap-tp-grid'), 'tool-plans-cards');
-    grid.setAttribute('aria-label', psay('entry', locale));
-    grid.append(...cards.map((card, i) => planCard(card, { small: false, place: i < model.drawn, named: several }, model, calls, locale)));
-    box.append(grid);
-  } else if (!model.pending) {
+  if (!cards.length && !model.pending) {
     // Without a card there is nothing for the ⓘ to speak about: what was not read is said here.
     const failed = sections.some(section => section.state === 'failed') || model.notes.length > 0;
     const lines = [...new Set(unread.length ? unread : finished.length ? [psay('noOpen', locale)] : sections.flatMap(section => section.empty ?? []))];
     if (lines.length) box.append(...lines.map(line => testid(el('p', 'ap-note', line), 'tool-plans-empty')));
     else if (!failed && !sections.some(section => section.state === 'reading' || section.more)) box.append(note('tool-plans-none', psay('none', locale)));
   }
+  const starts = sections.flatMap(section => section.actions ? [newCard(section.tool, section.actions, several, locale)] : []);
+  if (cards.length || starts.length) {
+    const grid = testid(el('ul', 'ap-tp-grid'), 'tool-plans-cards');
+    grid.setAttribute('aria-label', psay('entry', locale));
+    grid.append(...cards.map((card, i) => planCard(card, { small: false, place: i < model.drawn, named: several }, model, calls, locale)), ...starts);
+    box.append(grid);
+  }
   for (const section of sections) if (section.more) box.append(section.more);
   if (model.pending || sections.some(section => section.state === 'reading')) box.append(loadingBlock(locale));
-  for (const section of sections) if (section.actions) box.append(section.actions);
   const fold = foldBlock(sections, several, model, calls, locale);
   if (fold) box.append(fold);
   return box;
@@ -231,7 +258,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
 
 export const PLAN_LIST_CSS = `
 .ap-board.ap-tool-plans-board>.ap-plan-list.ap-tool-plans-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
-.ap-board.ap-tool-plans-board .ap-tp-none-open{min-height:8rem}
+.ap-board.ap-tool-plans-board.ap-tool-plans-whole{grid-template-columns:minmax(0,1fr)}
 .ap-surface-panel[data-tool-plans]{position:relative}
 .ap-surface-panel[data-tool-plans] .ap-tool-plans{margin-top:4px}
 /* An open plan has its own title and its own way back to the plans; the switch at the top leads to the agent's plan. */
@@ -244,6 +271,8 @@ export const PLAN_LIST_CSS = `
 .ap-tool-plans[data-placement="rail"]>.ap-tp-list>.ap-tp-corner{position:absolute;top:6px;inset-inline-end:12px;margin:0}
 .ap-tool-plans ul.ap-tp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:16px;margin:0;padding:0;list-style:none}
 .ap-tp-cell{display:flex;min-width:0}
+/* A card without a picture is as high as its words, also beside one with a picture. */
+.ap-tp-cell:not(:has(.ap-tp-thumb)){align-items:flex-start}
 .ap-tool-plans button.ap-tp-card{position:relative;display:flex;flex-direction:column;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:0;border:1px solid var(--oc-border);border-radius:12px;background:var(--oc-elevated,var(--oc-bg));color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden}
 .ap-tool-plans button.ap-tp-card:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var(--oc-bg))}
 .ap-tool-plans button.ap-tp-card:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
@@ -259,10 +288,15 @@ export const PLAN_LIST_CSS = `
 .ap-tp-person[data-edge]{position:absolute;top:138px;inset-inline-end:12px;max-width:calc(100% - 24px);box-sizing:border-box;height:22px;padding:0 9px 0 5px;border:1px solid var(--oc-warning);border-radius:11px;background:var(--oc-elevated,var(--oc-bg));white-space:nowrap}
 .ap-tp-card-line{font-size:12px;line-height:1.4;color:var(--oc-muted);overflow-wrap:anywhere}
 .ap-tp-card-tool{margin-top:auto;font-size:11.5px;color:var(--oc-muted)}
-.ap-tool-plans[data-placement="board"] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
-.ap-tool-plans[data-placement="board"] .ap-tp-thumb{height:92px}
-.ap-tool-plans[data-placement="board"] .ap-tp-person[data-edge]{top:77px}
-.ap-tool-plans[data-placement="board"] .ap-tp-card-body{gap:7px;padding:11px 12px}
+.ap-tp-list[data-beside] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+.ap-tp-list[data-beside] .ap-tp-thumb{height:92px}
+.ap-tp-list[data-beside] .ap-tp-thumb[data-counted]{display:none}
+.ap-tp-list[data-beside] .ap-tp-person[data-edge]{top:77px}
+.ap-tp-list[data-beside] .ap-tp-card-body{gap:7px;padding:11px 12px}
+.ap-tp-new{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:100%;min-width:0;padding:14px;border:1px dashed color-mix(in srgb,var(--oc-fg) 26%,var(--oc-bg));border-radius:12px}
+.ap-tp-new-h{display:flex;align-items:center;gap:9px;margin:0;font-size:13px;font-weight:600;color:var(--oc-muted)}
+.ap-tp-plus{flex:none;box-sizing:border-box;width:22px;height:22px;border-radius:50%;border:1px solid var(--oc-border);background:linear-gradient(currentColor,currentColor) center/10px 1.5px no-repeat,linear-gradient(currentColor,currentColor) center/1.5px 10px no-repeat}
+.ap-tp-list[data-beside] .ap-tp-new{gap:10px;padding:11px 12px}
 .ap-tp-fold>:not(summary){margin-top:10px}
 .ap-tool-plans button.ap-tp-card[data-small]:not([aria-current="true"]){background:none}
 .ap-tp-card[data-small]:not(:hover,[aria-current="true"]) :is(.ap-blocks,.ap-tp-thumb>svg){opacity:.6}
@@ -274,6 +308,6 @@ export const PLAN_LIST_CSS = `
 .ap-tp-scope .oc-sdk-select{width:auto;max-width:100%}
 .ap-tp-scope .oc-sdk-trigger{max-width:100%}
 .ap-tp-scope .oc-sdk-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:560px){.ap-tp-thumb{height:112px}.ap-tp-person[data-edge]{top:102px}}
-@media(forced-colors:active){.ap-tp-card[data-small] .ap-blocks{opacity:1}.ap-tool-plans button.ap-tp-card[aria-current="true"]{outline:2px solid Highlight;outline-offset:1px}.ap-tp-thumb{background:Canvas}}
+@media(max-width:560px){.ap-tp-thumb{height:112px}.ap-tp-thumb[data-counted]{display:none}.ap-tp-person[data-edge]{top:102px}}
+@media(forced-colors:active){.ap-tp-card[data-small] .ap-blocks{opacity:1}.ap-tool-plans button.ap-tp-card[aria-current="true"]{outline:2px solid Highlight;outline-offset:1px}.ap-tp-thumb{background:Canvas}.ap-tp-new{border-color:CanvasText}.ap-tp-plus{forced-color-adjust:none;color:CanvasText;border-color:CanvasText}}
 `;

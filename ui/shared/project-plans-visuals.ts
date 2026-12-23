@@ -42,10 +42,11 @@ export function blockBar(counts: Blocks, className = ''): HTMLElement {
   return bar;
 }
 
-/** The same blocks in rows, where a plan has too many tasks for a small map. */
+/** The same blocks in rows, where a plan has no small map: the fewer they are, the larger. */
 const WALL_MAX = 200;
 export function blockWall(counts: Blocks): HTMLElement {
   const wall = hidden(el('span', 'ap-wall')), scale = Math.max(1, counts.total / WALL_MAX);
+  if (counts.total <= 24) wall.dataset.few = counts.total <= 8 ? 'large' : '';
   for (const [kind, n] of shares(counts)) for (let i = Math.max(1, Math.round(n / scale)); i > 0; i--) { const block = el('i'); block.dataset.k = kind; wall.append(block); }
   return wall;
 }
@@ -122,6 +123,8 @@ export const PLAN_VISUALS_CSS = `
 :is(.ap-blocks,.ap-wall)>i:is([data-k="person"],[data-k="stopped"]){background:var(--oc-warning)}
 .ap-wall{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:4px;box-sizing:border-box;width:100%;height:100%;padding:14px 22px}
 .ap-wall>i{width:9px;height:9px;border-radius:2.5px;background:color-mix(in srgb,var(--oc-fg) 17%,var(--oc-bg))}
+.ap-wall[data-few]{gap:6px}.ap-wall[data-few]>i{width:18px;height:18px;border-radius:4px}
+.ap-wall[data-few="large"]{gap:8px}.ap-wall[data-few="large"]>i{width:28px;height:28px;border-radius:6px}
 :is(.ap-blocks,.ap-wall)>i[data-k="unknown"]{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oc-fg) 30%,var(--oc-bg))}
 .ap-blocks.ap-blocks-big{height:16px;gap:3px}
 .ap-blocks-big>i{border-radius:4px}

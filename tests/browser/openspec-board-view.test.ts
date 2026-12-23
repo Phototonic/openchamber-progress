@@ -85,7 +85,7 @@ function headerSlot(o: { locale?: Language; placement?: string; chooser?: boolea
   const reading = { ...change(identity, 'in-progress'), taskCounts: tracked(5, 12), artifactCounts: arts(4, 4), schema: { name: 'spec-driven', resolved: true }, artifacts: [], applyRequires: [], applyMissing: [], taskFiles: [], tasks: [], documents: [] };
   const slot = {
     locale: o.locale ?? 'en', placement, calls: c.calls, scope: { directory: DIRECTORY, store: o.store ?? null }, stage: changesSlot().slot.stage,
-    frame: { placement, all: placement === 'board' ? null : () => { c.log.push(['all']); } }, fromPlan: o.fromPlan ?? false, actions: null,
+    frame: { placement, all: () => { c.log.push(['all']); } }, fromPlan: o.fromPlan ?? false, actions: null,
     change: {
       identity, change: o.loading ? { state: 'loading' } : ready(o.reply ?? { route: COMMAND, reading, completeness: { complete: true, reasons: [] } }),
       evidence: { state: 'loading' }, view: 'map', setView() {}, documents: {},
@@ -186,7 +186,7 @@ test('empty and failed states say which, and a failure never says there is nothi
 
   const noChanges = render(changesSlot({ active: ready(page([])) }).slot);
   assert.equal(noChanges.hook('tool-plans-empty')!.textContent, S.noChanges!.en);
-  assert.ok(noChanges.hook('openspec-drafts'), 'the drafts are how a first change is begun');
+  assert.ok(noChanges.hook('tool-plans-new')!.hook('openspec-drafts'), 'the drafts are how a first change is begun');
   assert.equal(sectionOf(changesSlot({ active: ready(page([])), archived: ready(page(ARCHIVED)) }).slot).empty, 'No active changes.');
 
   for (const active of [{ state: 'failed', reason: 'failed', failure: FAILURE }, ready(page([], { reply: { ...page([]).reply, root: { state: 'openspec-folder-unusable', token: null } } }))]) {
@@ -329,9 +329,9 @@ test('continuation: Show more, its reading and its failure', () => {
   assert.deepEqual(a.more, [true]);
 });
 
-test('header: the name, how many tasks are done and the bar; the stage and the documents are behind the ⓘ; the way back only where the list is not beside it', () => {
+test('header: the name, how many tasks are done and the bar; the stage and the documents are behind the ⓘ; the way back is there beside the list too', () => {
   const wide = headerSlot({ placement: 'board' }).header();
-  assert.equal(wide.hook('tool-plans-all'), null);
+  assert.equal(wide.hook('tool-plans-all')!.getAttribute('aria-label'), 'All project plans');
   assert.equal(wide.hook('openspec-change-name')!.tagName, 'H2');
   assert.equal(wide.hook('openspec-change-name')!.textContent, 'trim-notes');
   assert.equal(wide.hook('openspec-change-counts')!.querySelector('.ap-sr')!.textContent, '5 of 12 done');

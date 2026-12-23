@@ -270,7 +270,7 @@ test('old budget replies with a stage past planning keep Apply available when th
 });
 
 test('Explore and Propose depend on no change; a change not read yet offers nothing until its reading comes', () => {
-  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore', 'Propose']);
+  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore an idea', 'Propose a change']);
   assert.equal(paint(changeSlot({ state: 'loading' }).slot), null);
   assert.equal(paint(changeSlot({ state: 'failed' }).slot), null);
   // Read once, then read again: the row stays while the reading comes back.

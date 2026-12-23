@@ -76,6 +76,10 @@ async function flow() {
     assert.equal(await page.guest(`return new Set([...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].map(n=>w.getComputedStyle(n).font+w.getComputedStyle(n).padding+n.offsetWidth)).size`), 1, `${page.phase}: no tool's card looks different`);
     const tall = await page.guest<number[]>(`return [...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].map(n=>n.offsetHeight)`);
     const reads = await page.drawn();
+    // With nothing open the cards use all the room there is, and what a next plan begins with is the last of them.
+    const [column, across, room, last] = await page.guest<[boolean, number, number, boolean]>(`const n=d.querySelector('[data-testid="tool-plans-cards"]');return [!!d.querySelector('.ap-tool-plans-column'),w.getComputedStyle(n).gridTemplateColumns.split(' ').length,n.clientWidth,!!n.lastElementChild.querySelector('[data-testid="tool-plans-new"] [data-testid="openspec-draft-propose"]')]`);
+    assert.deepEqual([column, last], [false, true], `${page.phase}: one grid, the new card last`);
+    assert.ok(room > page.width - 100 && across >= Math.floor(room / 340), `${page.phase}: ${across} columns over ${room} px`);
     const rows = await page.texts(hook('tool-plans-row'));
     for (const row of ['Offline mode 1/13 Beads Needs you', 'Phase 2: Accounts 0/3 GSD', 'Billing 1/4 Paused Oh My OpenAgent', 'add-export 4/9 OpenSpec', 'Share an album 2/6 Spec Kit', 'Search 1/3 Superpowers']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
     assert.ok(rows.some(row => /^Sync Progress not tracked /.test(row)), `${page.phase}: no count is made up for a plan without one ${JSON.stringify(rows)}`);
@@ -114,6 +118,15 @@ async function flow() {
     assert.equal(await page.guest(`return d.querySelectorAll('.ap-map-card').length`), 6, page.phase);
     const edges = await page.guest<string[]>(`const names=Object.fromEntries([...d.querySelectorAll('.ap-map-card')].map(n=>[n.dataset.task,n.getAttribute('aria-label').split(' ')[0]]));return [...new Set([...d.querySelectorAll('.ap-map-edge')].map(e=>names[e.dataset.from]+'>'+names[e.dataset.to]))].sort()`);
     assert.deepEqual(edges, ['T002>T010', 'T010>T011', 'T010>T012', 'T011>T012', 'T011>T020'], `${page.phase}: an arrow only from a prerequisite the plan names`);
+    // The row under the map is as high as what it holds, and selecting a card changes neither it nor the map.
+    const sizes = () => page.guest<number[]>(`const u=d.querySelector('.ap-map-under'),v=d.querySelector('.ap-map-viewport');return [u.getBoundingClientRect().height,v.getBoundingClientRect().height,v.clientWidth].map(Math.round)`);
+    const still = await sizes();
+    if (still[2]! >= 758) {
+      assert.ok(still[0]! >= 150 && still[0]! <= 226, `${page.phase}: ${still[0]} px under the map`);
+      await page.click('.ap-map-card', `!!d.querySelector('.ap-map-inspector:not([hidden])')`);
+      assert.deepEqual(await sizes(), still, `${page.phase}: the details take a place that is there`);
+      await page.press('Escape');
+    }
     await page.view('list', 'tool-plan');
     const task = (id: string) => `${hook('tool-item')}[data-focus-key="${id}"]`;
     assert.match(await page.text(task('T012')) ?? '', /^T012 Show who can open the album Waits for T010, T011$/, page.phase);
