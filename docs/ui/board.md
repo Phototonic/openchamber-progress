@@ -60,7 +60,7 @@
 
 ## Closed-plan Insights
 
-**Insights** compares up to six closed plans per page under the current filters, one page read at a time. If the page or filters change during a read, the page then shown is read next. An unknown duration reads **Unknown** and a measured zero **0 min**. Partial blocked time says **Covered revisions only**. Two tasks blocked for the same minute give two task-minutes. Selecting a title opens its History. There the median reported span of completed tasks always stands beside how many of them have timing evidence. Missed-report rates and reporter rankings are not offered, because the store does not keep the evidence. See the [contract](../contracts.md#closed-plan-insights).
+**Insights** takes the board's place, with **Back to plans** beside its heading as in Today; focus then goes to the Plans menu. It compares up to six closed plans per page under the current filters, one page read at a time. If the page or filters change during a read, the page then shown is read next. An unknown duration reads **Unknown** and a measured zero **0 min**. Partial blocked time says **Covered revisions only**. Two tasks blocked for the same minute give two task-minutes. Selecting a title opens its History. There the median reported span of completed tasks always stands beside how many of them have timing evidence. Missed-report rates and reporter rankings are not offered, because the store does not keep the evidence. See the [contract](../contracts.md#closed-plan-insights).
 
 ![Closed plans with their reported spans, blocked task time and revision coverage](../images/closed-plan-insights.png)
 

@@ -7,6 +7,7 @@ import { loadingBlock, recoveredNotice } from '../shared/notices.ts';
 import { elapsedText } from '../shared/format.ts';
 import type { PlanView } from '../shared/model.ts';
 import { derivedBoard, ownerOf, type Ui } from './board-state.ts';
+import { TODAY_COPY } from './today-copy.ts';
 
 export function showingInsights(vc: ViewContext<Ui>) {
   return !!vc.read && vc.health?.planInsights === 1 && vc.ui.insightsPage != null && !vc.ui.search;
@@ -22,8 +23,8 @@ export const insightLabels = {
   'zh-CN': { title: '分析', plan: '计划', span: '报告时长', blocked: '任务受阻时间', covered: '仅限已覆盖的修订', coverage: '修订覆盖范围', unknown: '未知', previous: '上一页', next: '下一页', empty: '此视图中没有已关闭的计划。', partial: '仅显示已加载的计划。', zero: '0 分钟', failed: '无法加载指标。', retry: '重新加载指标' },
 };
 
-/** `lead`: the library's header row around the heading, if it has one. `open`: shows a plan's History. */
-export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) => HTMLElement | null, open: (plan: PlanView) => void) {
+/** `lead`: the library's header row around the heading and the way back, if it has one. `open`: shows a plan's History. `leave`: goes back to the plans. */
+export function insightsPage(vc: ViewContext<Ui>, lead: (...parts: HTMLElement[]) => HTMLElement | null, open: (plan: PlanView) => void, leave: () => void) {
   const words = insightLabels[vc.env.locale], read = vc.read!;
   const plans = derivedBoard(vc).plans.filter(p => p.lifecycle !== 'active');
   const offset = Math.min(vc.ui.insightsPage ?? 0, Math.max(0, Math.floor((plans.length - 1) / 6) * 6));
@@ -46,7 +47,10 @@ export function insightsPage(vc: ViewContext<Ui>, lead: (heading: HTMLElement) =
   const section = testid(el('section', 'ap-section ap-insights'), 'insights-page');
   const heading = testid(el('h2', '', words.title), 'insights-heading');
   heading.tabIndex = -1;
-  section.append(lead(heading) ?? heading);
+  const back = el('div');
+  button(back, 'insights-back', TODAY_COPY[vc.env.locale].back, leave, 'ghost');
+  const head = lead(heading, back);
+  section.append(...(head ? [head] : [heading, back]));
   if (read.truncated) section.append(el('p', 'ap-note', words.partial));
   if (!page.length) section.append(el('p', 'ap-note', words.empty));
   else if (!insightPage.rows) section.append(loadingBlock(vc.env.locale));
