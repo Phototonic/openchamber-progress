@@ -1120,12 +1120,13 @@ try {
       await wait(`d.querySelectorAll(${js(`${FOLD} ${ROW}`)}).length>=2`, 'archived rows');
       assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: the list with Archived fits`);
       await copyScan('the list with Archived');
-      // The highlight of a row reaches past its text: the wide board's column, which scrolls, must not cut it.
-      if (cs.placement === 'board') assert.deepEqual(await guest<string[]>(`const z=n=>n.getBoundingClientRect(),c=d.querySelector('.ap-tool-plans-column'),b=z(c);return [...d.querySelectorAll(${js(ROW)})].filter(n=>z(n).left<b.left-.5||z(n).right>b.left+c.clientWidth+.5).map(n=>n.textContent.slice(0,40))`), [], `${phase}: a row's highlight is whole`);
       const rowHeights = await guest<number[]>(`return [...d.querySelectorAll(${js(ROW)})].map(n=>Math.round(n.getBoundingClientRect().height))`);
       // A header: the long name is cut for the eye and whole in the tooltip and the accessible name.
       await openFromBoard(LONG_CHANGES[0]);
       await settled();
+      // The highlight of a row reaches past its text: the wide board's column, which scrolls, must not cut it.
+      if (cs.placement === 'board') assert.deepEqual(await fitOf(STAGE_SELECTORS), { page: true, clipped: [] }, `${phase}: the cards beside the plan fit`);
+      if (cs.placement === 'board') assert.deepEqual(await guest<string[]>(`const z=n=>n.getBoundingClientRect(),c=d.querySelector('.ap-tool-plans-column'),b=z(c);return [...d.querySelectorAll(${js(ROW)})].filter(n=>z(n).left<b.left-.5||z(n).right>b.left+c.clientWidth+.5).map(n=>n.textContent.slice(0,40))`), [], `${phase}: a row's highlight is whole`);
       const headerFit = await fitOf(HEADER_SELECTORS);
       assert.deepEqual(headerFit, { page: true, clipped: [] }, `${phase}: header fits`);
       await copyScan('the header');
