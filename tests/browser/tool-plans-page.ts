@@ -127,6 +127,9 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
         qa.ready(undefined,{locale:${js(locale)},directory:${js(PROJECT)},device:{formFactor:${js(coarse ? 'phone' : 'desktop')},pointer:${js(coarse ? 'coarse' : 'fine')}}});
         qa.show(${js(page.surface)},${at.width});${at.height ? `frame(${js(page.surface)}).style.height='${at.height}px';` : ''}return true})()`);
       await page.exists(hook(at.placement === 'rail' ? 'more-trigger' : offered ? 'plans-trigger' : 'board-filters-trigger'));
+      // The plan that arrives closes an open menu, so nothing is pressed before it is here.
+      if (at.placement === 'rail') await page.exists(hook('plan-view'));
+      await page.wait(`!d.querySelector('[data-testid="detail-loading"]')`, 'the reported plan was read');
     },
     async openEntry(): Promise<void> {
       const [trigger, entry] = page.placement === 'rail' ? ['more-trigger', 'more-tool-plans'] : ['plans-trigger', 'board-tool-plans'];

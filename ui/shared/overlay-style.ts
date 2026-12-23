@@ -8,7 +8,10 @@ export const OVERLAY_CSS = `
 /* A flex row would drop the checkmark's trailing space; keep it so a checked row with a value matches a plain one */
 .ap-more-row[data-value]::before{white-space:pre}
 .ap-more-row[data-value] .ap-more-label{min-width:0;overflow-wrap:anywhere}
+.ap-more-row[data-value][data-drill=""] .ap-more-label{min-width:min-content;overflow-wrap:normal}
 .ap-more-value{margin-inline-start:auto;padding-inline-start:12px;flex:none;color:var(--oc-muted);font-variant-numeric:tabular-nums}
+/* A long choice takes a second line before the name beside it is broken */
+.ap-more-row[data-value][data-drill=""] .ap-more-value{flex:0 1 auto;text-align:end}
 .ap-more-row[data-drill=""]::after{content:'›';flex:none;padding-inline-start:12px;color:var(--oc-muted)}
 .ap-more-row[data-drill=""]:not([data-value])::after{margin-inline-start:auto}
 .ap-more-popup[data-align="start"]{right:auto;left:0}

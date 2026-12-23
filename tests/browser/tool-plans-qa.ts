@@ -332,6 +332,8 @@ async function setting() {
     await page.click(hook('more-trigger'), inMenu('settings')); await page.click(row('settings'), inMenu('planning-tools'));
     const fits = `const m=d.querySelector('${OPEN}'),r=m.getBoundingClientRect();return r.left>=0&&r.right<=w.innerWidth+1&&m.scrollWidth<=m.clientWidth+1`;
     await page.click(row('planning-tools'), inMenu('planning-omo')); assert.equal(await page.guest(fits), true, `${page.phase}: the tools fit 280 px`);
+    // A name breaks between words only.
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${OPEN} [data-menu-id^="planning-"] .ap-more-label')].filter(n=>{const r=d.createRange();r.selectNodeContents(n);return new Set([...r.getClientRects()].map(x=>Math.round(x.top))).size>n.textContent.trim().split(' ').length}).map(n=>n.textContent)`), [], page.phase);
     await sleep(150); await page.shot(`setting-rail-280-${locale}-${dark ? 'dark' : 'light'}`);
     await page.click(row('planning-omo'), inMenu('planning-omo-hide')); assert.equal(await page.guest(fits), true, `${page.phase}: the choices fit 280 px`);
   }

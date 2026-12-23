@@ -36,7 +36,7 @@ const SEEN_KEPT = 1024;
 
 const COPY = {
   en: { title: 'Planning tools', auto: 'Automatic', show: 'Always show', hide: 'Hide', about: 'Automatic shows a tool only when a project uses it.', unsupported: 'This version of OpenChamber can’t save these choices.', saving: 'Saving…', saved: 'Saved.', readFailed: 'Couldn’t read a saved choice. Using Automatic.', saveFailed: 'Couldn’t save this choice. Keeping the previous one.' },
-  ru: { title: 'Инструменты планирования', auto: 'Автоматически', show: 'Всегда показывать', hide: 'Скрывать', about: 'В автоматическом режиме инструмент виден, только если проект его использует.', unsupported: 'Эта версия OpenChamber не может сохранить этот выбор.', saving: 'Сохранение…', saved: 'Сохранено.', readFailed: 'Не удалось прочитать сохранённый выбор. Используется автоматический режим.', saveFailed: 'Не удалось сохранить выбор. Прежний выбор сохранён.' },
+  ru: { title: 'Инструменты планирования', auto: 'Авто', show: 'Всегда показывать', hide: 'Скрывать', about: 'В автоматическом режиме инструмент виден, только если проект его использует.', unsupported: 'Эта версия OpenChamber не может сохранить этот выбор.', saving: 'Сохранение…', saved: 'Сохранено.', readFailed: 'Не удалось прочитать сохранённый выбор. Используется автоматический режим.', saveFailed: 'Не удалось сохранить выбор. Прежний выбор сохранён.' },
   'zh-CN': { title: '规划工具', auto: '自动', show: '始终显示', hide: '隐藏', about: '选择“自动”时，仅在项目使用该工具时显示。', unsupported: '此版本的 OpenChamber 无法保存这些选择。', saving: '正在保存…', saved: '已保存。', readFailed: '无法读取已保存的选择。将使用“自动”。', saveFailed: '无法保存此选择。将保留之前的选择。' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 export const planningToolsCopy = (locale: InterfaceLanguage) => COPY[locale];

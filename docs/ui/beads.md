@@ -33,7 +33,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which every tool's plans share ([
 - The header has the epic's state only when it says more than its counts: waiting, on hold, done, unknown or a state of the project's own. An epic that is ready goes without saying.
 - Which `bd` read them is behind the ⓘ of the reading line. A store of the main checkout or of another listed folder is named in the section.
 - On the wide board the list's Refresh reads the open epic too, and the epic shows its own age only when it differs by a minute or more. On the rail and the narrow board an open epic has its own age and Refresh. A reason that both share is said once.
-- A folder without Beads, listed because Beads is set to **Always show**, says **This project does not use Beads.**
+- A folder without Beads, listed because Beads is set to **Always show**, says **No Beads plans in this folder.** in its section.
 - Each reason has one short sentence that says what to do. Rare ones share a sentence, and their exact cause is behind the ⓘ.
 
 ## List
