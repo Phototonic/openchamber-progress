@@ -547,6 +547,9 @@ the first list or freshness page when asked, and list filters never narrow it.
   Needs you.
 - `Store.mainSessionKind` supplies that fact from one recorded lookup per plan. It asks no live host.
 - Count-only reads scan no history. Timing for shown rows shares one budget.
+- One window reads at most 256 open plans and 8 MiB of them. Closed plans use no place; at most 4,096
+  of them, or 256 MiB, are passed over per window. The limit is a count because a time limit would move
+  the cursor between two equal reads and restart the list.
 - See [the contract](contracts.md#needs-you-inbox-revision-1-additive-v2-read).
 
 ### Plan timeline
@@ -763,9 +766,10 @@ them. See [the exact rules](contracts.md#command-route-permission-and-enforcemen
   `service/command-process.ts` to name a process interface and holds its list of program names to the
   exact text. Running tests watch every process entry point, worker threads included.
 - **One retry.** The runner starts a command once more when it failed within two seconds with no JSON on
-  stdout. It was added for early exits of OpenSpec 2.2.0 on Windows. It waits a tenth of a second.
-  Deadline, output-limit and request stops, start failures, refused forms and parsed replies are never
-  retried.
+  stdout. It was added for early exits of OpenSpec 2.2.0 on Windows: six of some 240 runs of the Windows CI
+  job met one (`exit 1`, no output), and each run still passed. Keep it while 2.2.0 is a tested release. It
+  waits a tenth of a second. Deadline, output-limit and request stops, start failures, refused forms and
+  parsed replies are never retried.
 - **Working directory.** A command always starts in a run folder of the service's own, never in a
   worktree or store, so start-up files in a repository are not loaded. The run folder is removed only
   after the exit is reported: the link first, as a link, then the empty folder. An error leaves it as it

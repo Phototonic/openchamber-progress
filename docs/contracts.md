@@ -975,8 +975,13 @@ text is returned. Validation bounds remain **1000** items and **64** links per p
 SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
 before a slot is spent or text is returned, so retained history cannot use up the
 slots. Closed plans are not validated: damage in one does not reject the lookup.
-A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
-stays open, takes a slot and is still rejected as corrupt.
+A plan counts as closed without a full parse only when its first 2,048 characters
+are the Store's own fields for exactly that row (ID, source, revision and a closed
+lifecycle) and its last 2,048 bytes hold the document reference, the Store's last
+field, through to a complete end. A row that was cut short therefore never passes
+this way. Every other row up to 8 MiB is parsed as a whole. A plan that neither check
+proves closed (unknown lifecycle, unreadable JSON, over 8 MiB) stays open, takes a
+slot and is still rejected as corrupt.
 The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
 metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
 plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,
@@ -1402,8 +1407,12 @@ turn the refusal into a version-check failure or a coverage gap.
   `~`; for the archived list `a:` plus base64url of the last entry name. The
   command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
-  file listing shown because the root's files were refused continues in the
-  command's form, and the next page makes the check again. A
+  file listing shown because the root's files were refused, or because the command
+  failed, continues in the command's form, and the next page makes the check and
+  tries the command again. So every change stays reachable while the command keeps
+  failing, each page says so by its reason, and the command takes over once it
+  works. A page whose command fails or becomes unusable starts where that page was
+  to start, never at the first change. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
@@ -2282,9 +2291,14 @@ Optional timing is reported blocked time, exact or lower-bound, never activity;
 missing timing is unknown/unavailable, not zero. Annotation text remains bounded
 to 512 code units per field and is never interpreted as markup.
 
-Each read transaction admits at most 64 raw plan-slot attempts (including an
+Each read transaction admits at most 256 open-plan slot attempts (including an
 exhaustion lookup), 1,000 items per plan, 8 MiB snapshot input, 50 rows and 256 KiB
-encoded output. Timing for displayed rows shares one budget of 128 snapshot
+encoded output. Closed plans (finished, cancelled, failed, archived or deleted) are
+passed over by the check the [resume lookup](#adopted-bounds--compatibility--progress-resume)
+uses. They take no slot, appear in no `work` counter, are not validated and are no gap,
+because nothing in them can wait for anyone. One window passes over at most 4,096 of
+them and 256 MiB of their stored text, then continues from its cursor. These limits are
+counts, not time, so two reads of the same data end at the same cursor. Timing for displayed rows shares one budget of 128 snapshot
 visits and 8 MiB history input across the entire window, not per task or plan.
 No timing scan is performed for a count-only window. The service has no full-table
 count, background job, cache or automatic continuation.
