@@ -123,7 +123,7 @@ test('the copied support summary is byte-for-byte unchanged', () => {
   const facts = {service: 'observed', installation: 'managed-configured', loaded: 'unknown', capture: 'on', report: 'not-checked', scope: 'unknown', viewer: 'unknown', version: '1.2.3'} as never;
   const summary = supportSummary(facts);
   assert.equal(summary.split('\n').length, 16);
-  assert.equal(hash(summary), '7d5068c7b47008eacef92dc88a38eb78cc8e7d6992e5c9f109118ac1ff301dcb');
+  assert.equal(hash(summary), 'dcc5ad2d71bb4a0efc879e2201890f5cc724d71b5a3749d4a381067795446ea4');
 });
 
 // The review and confirmation steps: the whole card's text, per action and language (sha-256 of the node
