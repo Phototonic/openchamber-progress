@@ -3,7 +3,7 @@
 //
 // Reads happen only when the reader opens the list, a plan or a document, or refreshes. What was read stays on screen while it is
 // read again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
-import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, type ProjectPlanGap, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
@@ -11,7 +11,7 @@ import { TOOL_NAMES, type PlanningTool } from './planning-tools.ts';
 import { filePlanView } from './project-plans-file-view.ts';
 import { psay, readFailureText } from './project-plans-copy.ts';
 import type { PlanRow, ToolSection } from './project-plans-list.ts';
-import { cleanName, filePlan, gapFiles, isFinished, isUntracked, planWord, toolOfFile, type FilePlan, type FilePlanView } from './project-plans-model.ts';
+import { cleanName, filePlan, gapText, isFinished, isUntracked, planWord, toolOfFile, unreadGaps, type FilePlan, type FilePlanView } from './project-plans-model.ts';
 import { note, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
@@ -241,13 +241,13 @@ export class FilePlansReading implements ToolReading {
       const base = { tool, busy, at: reply ? at : 0, how: null, rows: [], fold: null, notes: [], empty: null };
       const failure = failed ? [note(`tool-plans-failed-${tool}`, readFailureText(failed, 'list', locale))] : [];
       if (!reply) return { ...base, state: failed ? 'failed' : 'reading', notes: failure };
-      const plans = reply.plans.filter(plan => plan.id.tool === tool), files = gapFiles(reply.gaps.filter(gap => toolOfFile(gap.file) === tool));
-      if (!plans.length && !files.length && !reply.tools.includes(tool)) return { ...base, state: 'none', notes: failure, empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
+      const plans = reply.plans.filter(plan => plan.id.tool === tool), gaps = reply.gaps.filter(gap => toolOfFile(gap.file) === tool), files = unreadGaps(gaps);
+      if (!plans.length && !gaps.length && !reply.tools.includes(tool)) return { ...base, state: 'none', notes: failure, empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
       const over = plans.filter(isFinished), rows = plans.filter(plan => !isFinished(plan)).map(plan => this.row(plan, locale)), hidden = this.hiddenIn(tool);
       return {
         ...base, state: 'read', how: psay('byFiles', locale), rows,
-        notes: [...failure, ...unreadFiles(tool, files, locale), ...(files.length === 0 && plans.some(plan => !plan.complete) ? [note(`tool-plans-incomplete-${tool}`, psay('mayBeIncomplete', locale))] : [])],
-        empty: rows.length ? null : over.length ? psay('noOpen', locale) : files.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
+        notes: [...failure, ...unreadFiles(tool, files, locale), ...(gaps.some(gap => gap.reason === 'bound-reached') || (files.length === 0 && plans.some(plan => !plan.complete)) ? [note(`tool-plans-incomplete-${tool}`, psay('mayBeIncomplete', locale))] : [])],
+        empty: rows.length ? null : over.length ? psay('noOpen', locale) : gaps.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
         after: hidden ? [note(`tool-plans-hidden-${tool}`, psay('hidden', locale, { n: hidden }))] : [],
         fold: over.length ? { label: psay('finished', locale), read: true, busy: false, rows: over.map(plan => this.row(plan, locale)), notes: [], empty: null } : null,
       };
@@ -260,7 +260,7 @@ export class FilePlansReading implements ToolReading {
   notes(locale: InterfaceLanguage): HTMLElement[] {
     const { reply } = this.list;
     if (!reply) return [];
-    const loose = reply.gaps.filter(gap => toolOfFile(gap.file) === null), files = gapFiles(loose);
+    const loose = reply.gaps.filter(gap => toolOfFile(gap.file) === null), files = unreadGaps(loose);
     return [
       ...(reply.hidden > 0 && this.full().length !== 1 ? [note('tool-plans-hidden', psay('hidden', locale, { n: reply.hidden }))] : []),
       ...(files.length ? unreadFiles('other', files, locale) : loose.length ? [note('tool-plans-incomplete', psay('mayBeIncomplete', locale))] : []),
@@ -301,9 +301,9 @@ export class FilePlansReading implements ToolReading {
   }
 }
 const documentKey = (plan: FilePlanState, id: string) => JSON.stringify([plan.key, id]);
-const unreadFiles = (id: string, files: readonly string[], locale: InterfaceLanguage): HTMLElement[] => {
+const unreadFiles = (id: string, files: readonly ProjectPlanGap[], locale: InterfaceLanguage): HTMLElement[] => {
   if (!files.length) return [];
   const line = note(`tool-plans-unread-${id}`, psay('notRead', locale, { n: files.length }));
-  line.append(' ', info(`tool-plans-unread|${id}`, psay('notRead', locale, { n: files.length }), files.map(file => cleanName(file, 512))));
+  line.append(' ', info(`tool-plans-unread|${id}`, psay('notRead', locale, { n: files.length }), files.map(gap => gapText(gap, locale))));
   return [line];
 };

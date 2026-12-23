@@ -112,8 +112,9 @@ const RANGE = 50;
 function prerequisites(source: string, id: RegExp): { refs: string[]; text: string | null } {
   const whole = tidy(source), text = whole.replace(/\([^()]*\)/g, ' ');
   if (NOTHING.test(text.trim())) return { refs: [], text: null };
-  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-])`, id.flags.includes('i') ? 'gi' : 'g');
-  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-])`, pattern.flags), (all, from: string, to: string) => {
+  // The whole of an id counts: U1.3 is not U1.
+  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
+  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-]|\\.\\w)`, pattern.flags), (all, from: string, to: string) => {
     const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
     if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
     const first = Number(a[2]), last = Number(b[2]);
@@ -137,9 +138,9 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
     times.set(base, n);
     return n === 1 ? base : `${base}.${n}`;
   });
-  // An id given twice names nothing for certain.
+  // An id given twice names nothing for certain, also when one of the two is past the limit.
   const byLabel = new Map<string, string | null>();
-  kept.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n]!); } });
+  found.forEach((item, n) => { if (item.label !== null) { const label = item.label.toLowerCase(); byLabel.set(label, byLabel.has(label) ? null : keys[n] ?? null); } });
   const items = kept.map((item, n): ProjectPlanItem => {
     const waits: string[] = [], unresolved: string[] = [];
     for (const ref of item.refs) {
@@ -153,7 +154,7 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
       if (group === null && groups.length < L.groupsPerPlan) { group = groups.push(name) - 1; places.set(name, group); }
       if (group === null) complete = false;
     }
-    if (item.steps.length > L.stepsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
+    if (item.steps.length > L.stepsPerItem || item.details.length > L.detailsPerItem || waits.length > L.waitsPerItem || unresolved.length > L.waitsPerItem) complete = false;
     return {
       key: keys[n]!, label: item.label === null ? null : clean(item.label, T.label), title: clean(item.title, T.title), kind: item.kind, group, state: item.state, evidence: item.evidence,
       steps: item.steps.slice(0, L.stepsPerItem), stepsTotal: item.steps.length, stepsDone: item.steps.filter(at => at.done).length,
@@ -190,7 +191,7 @@ export function readSpecKitTasks(text: string): PlanContent {
     let rest = [box.text, ...more].join(' ');
     const label = SPECKIT_LABEL.exec(rest);
     if (label) rest = rest.slice(label[0].length);
-    const item = raw(label?.[1] ?? null, '', box.mark === 'done' ? 'done' : 'open', 'checkbox');
+    const item = raw(label?.[1] ?? null, '', box.mark, 'checkbox');
     item.steps = steps;
     for (let mark = /^\[([^\]]*)\]\s*/.exec(rest); mark && /^(?:P|US\d+)$/i.test(mark[1]!); mark = /^\[([^\]]*)\]\s*/.exec(rest)) {
       if (/^p$/i.test(mark[1]!)) item.parallel = true; else item.story = mark[1]!.toUpperCase();
@@ -243,7 +244,7 @@ export function readSuperpowersPlan(text: string): PlanContent {
     }
     if (!box) continue;
     if (task) { close(); task.item.steps.push(step(box)); }
-    else if (box.indent === 0) { const item = raw(null, box.text, box.mark === 'done' ? 'done' : 'open', 'checkbox'); item.group = group; loose.push(item); }
+    else if (box.indent === 0) { const item = raw(null, box.text, box.mark, 'checkbox'); item.group = group; loose.push(item); }
   }
   close();
   for (const item of items) if (item.steps.length) { item.state = item.steps.every(at => at.done) ? 'done' : 'open'; item.evidence = 'steps'; }
@@ -260,6 +261,8 @@ const stateOf = (box: Checkbox): ProjectItemState => box.mark;
 export function readOmoPlan(text: string): PlanContent {
   // Its own checklist does not leave comments out, so neither does this one.
   const lines = linesOf(text, true);
+  /** Tasks whose own lines say what they wait for, also when that is nothing. */
+  const stated = new Set<RawItem>();
   const collect = (structured: boolean): RawItem[] => {
     const items: RawItem[] = [];
     let section: 'todo' | 'final' | null = null, group: string | null = null, current: RawItem | null = null, open: ProjectPlanDetail | null = null, margin: { depth: number; list: boolean } | null = null;
@@ -287,13 +290,14 @@ export function readOmoPlan(text: string): PlanContent {
       const body = line.text.trim();
       if (body === '') { open = null; continue; }
       if (!/^[ \t]/.test(line.text)) { current = null; continue; }
-      const order = /^(?:[-*]\s+)?\**(Can Run In Parallel|Parallel Group|Blocks|Sequential)\b\**\s*:/i.exec(body);
-      if (order || /\bBlocked By\b/i.test(body) || /^\W*Paralleli[sz]ation\b/i.test(body)) {
+      // Only a field of its own says what a task waits for, not an instruction that has the same words in it.
+      const order = /^(?:[-*]\s+)?\**(Can (?:Run In )?Parallel|Parallel Group|Paralleli[sz]ation|Blocks|Blocked By|Sequential)\b\**\s*:/i.exec(body);
+      if (order) {
         open = null;
         const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
         if (wave) current.wave = Number(wave[1]);
-        if (/^can/i.test(order?.[1] ?? '') && /\byes\b/i.test(body)) current.parallel = true;
-        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; }
+        if (/\bCan (?:Run In )?Parallel\b\**\s*:\**\s*yes\b/i.test(body)) current.parallel = true;
+        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
         continue;
       }
       const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z][^:*|`]{1,80}?)\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
@@ -309,13 +313,13 @@ export function readOmoPlan(text: string): PlanContent {
   };
   const sections = lines.some(line => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
   const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
-  // The dependency table fills in for tasks whose own lines name nothing.
+  // The dependency table fills in for tasks whose own lines do not say.
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
       const label = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i').exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && items.find(at => at.label?.toLowerCase() === label);
-      if (!item || item.refs.length || item.waitText !== null) continue;
+      if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
       const named = prerequisites(row[needs] ?? '', OMO_ID);
       item.refs = named.refs; item.waitText = named.text;
     }
@@ -381,7 +385,9 @@ function tablesOf(lines: readonly Line[]): Table[] {
   }
   return tables;
 }
-const SLIM_FIRST = /^(?:ids?|#|units?|components?|tasks?|work units?)\b/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+/** A text as a pattern that matches only itself. */
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
 export function readSlimPlan(text: string): PlanContent {
   const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
   const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
@@ -395,17 +401,20 @@ export function readSlimPlan(text: string): PlanContent {
     return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
   });
   const labels = rows.map(at => at.label).sort((a, b) => b.length - a.length);
-  // Ids of one form (U1, U2, …) are one pattern, however many there are.
-  const escaped = labels.filter(at => !/^[A-Za-z]+[-.]?\d+$/.test(at)).map(at => at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  // Also the ids of the same form that the table does not have, so that a wrong one is said and not lost.
-  const forms = [...new Set(labels.flatMap(at => /^([A-Za-z]+[-.]?)\d+$/.exec(at)?.[1] ?? []))].map(at => `${at.replace(/[.-]/g, '\\$&')}\\d+`);
+  // Ids of one form (U1, U1.2, 3, …) are one pattern, however many there are. It also finds the ids of that form
+  // that the table does not have, so that a wrong one is said and not lost.
+  const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
+  const escaped = labels.filter(at => !FORM.test(at)).map(literal);
+  const forms = [...new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
   return finish(rows.map(({ row, label, rest }) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
       : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? 'done' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
       : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
     const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status'), named = prerequisites(row[needs] ?? '', id);
-    item.refs = named.refs; item.waitText = named.text; item.group = table.group;
+    // In a sentence, a bare number that is no id of the table is only a number.
+    item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || labels.some(at => at.toLowerCase() === ref.toLowerCase()));
+    item.waitText = named.text; item.group = table.group;
     item.details = table.head.flatMap((name, n) => n === 0 || n === needs || (n === titled && !rest) || tidy(row[n] ?? '') === '' ? [] : [{ name: clean(name, T.detailName), text: clean(row[n]!, T.detail) }]);
     return item;
   }), about);
@@ -492,6 +501,13 @@ export function readGsdVerification(text: string): ProjectVerification {
 export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null } | null }
 export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
   const names = new Set<string>();
+  /** `02` in a plan of phase 03 is that phase's plan 03-02. */
+  const inPhase = (ref: string, id: string): string => {
+    const number = /^(\d+)([a-z]?)$/i.exec(ref), own = id.slice(0, id.lastIndexOf('-') + 1);
+    if (!number) return ref;
+    const same = files.find(at => { const other = /^(\d+)([a-z]?)$/i.exec(at.id.slice(own.length)); return at.id.startsWith(own) && other && Number(other[1]) === Number(number[1]) && other[2]!.toLowerCase() === number[2]!.toLowerCase(); });
+    return same?.id ?? own + ref;
+  };
   const items = files.map(({ id, text, summary }) => {
     const keys = frontmatter(text ?? ''), objective = /<objective>\s*([^<]*)/i.exec(text ?? '')?.[1]?.split(/\r?\n\s*\r?\n/)[0];
     const halted = summary !== null && word(frontmatter(summary.text ?? ''), 'status').toLowerCase() === 'halted';
@@ -501,12 +517,14 @@ export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | nu
     const wave = Number(word(keys, 'wave'));
     if (word(keys, 'wave') !== '' && Number.isSafeInteger(wave) && wave >= 0) item.wave = wave;
     const needs = keys.get('depends_on'), list = typeof needs === 'string' ? needs.split(',') : needs ?? [];
-    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)))];
+    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)).map(at => inPhase(at, id)))];
     // Each piece runs from one opening tag to the next, so no text is looked at twice.
     for (const piece of (text ?? '').split(/<task(?=[\s>])/i).slice(1)) {
       const tag = piece.indexOf('>'), end = piece.search(/<\/task>/i);
       if (tag < 0 || end < tag) continue;
-      const body = piece.slice(tag + 1, end), name = /<name>([^<]*)/i.exec(body)?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? '';
+      const body = piece.slice(tag + 1, end), options = body.search(/<options?[\s>]/i);
+      // The options of a decision have names of their own.
+      const name = /<name>([^<]*)/i.exec(options < 0 ? body : body.slice(0, options))?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? '';
       item.steps.push({ text: clean(tidy(name).replace(/^Task \d+ ?: ?/i, ''), T.step) || '…', done: null, person: /\stype\s*=\s*["']checkpoint/i.test(piece.slice(0, tag)) });
     }
     for (const [key, name] of [['files_modified', 'Files'], ['requirements', 'Requirements']] as const) { const value = keys.get(key), listed = Array.isArray(value) ? value.join('; ') : value ?? ''; if (listed) item.details.push({ name, text: clean(listed, T.detail) }); }

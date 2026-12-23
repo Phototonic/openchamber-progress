@@ -38,6 +38,10 @@ export const projectPlansStrings = {
   counted: t('{d} of {t} done', 'выполнено {d} из {t}', '已完成 {d}/{t}'),
   hidden: t('Plans not listed here: {n}.', 'Не показано планов: {n}.', '未列出的计划：{n} 个。'),
   notRead: t('Files not read: {n}.', 'Не прочитано файлов: {n}.', '未读取的文件：{n} 个。'),
+  gapFile: t('{file}: {why}', '{file}: {why}', '{file}：{why}'),
+  gapLinked: t('a link, and links are not followed', 'это ссылка, а по ссылкам чтение не идёт', '这是链接，不会跟随链接读取'),
+  gapOversized: t('too large', 'слишком большой', '文件过大'),
+  gapNotText: t('not a text file', 'это не текстовый файл', '不是文本文件'),
   mayBeIncomplete: t('The list may be incomplete.', 'Список может быть неполным.', '列表可能不完整。'),
   incomplete: t('Not all of this plan could be read.', 'Этот план прочитан не полностью.', '此计划未能完整读取。'),
   // One word for a plan of files. Each is what its files say, never what runs now.

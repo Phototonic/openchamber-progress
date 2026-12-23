@@ -198,3 +198,52 @@ test('the routes are bounded POSTs with fixed refusals, and Automatic sees each 
   assert.equal(projectPlansEnabled(await (await fetch(`${without}/health`, { headers })).json()), false);
   assert.notEqual((await post(without, PROJECT_PLAN_ROUTES.list, { directory: dir }))[0], 200);
 });
+
+test('the plans that are listed first are those whose files changed last, not whose folder did', async () => {
+  const many = PROJECT_PLAN_LIMITS.plansPerTool + 1, number = (n: number) => String(n + 1).padStart(3, '0');
+  for (const [tool, plan, extra] of [
+    ['speckit', (n: number) => [`specs/${number(n)}-a`, 'tasks.md'], { '.specify/feature.json': '{}' }],
+    ['gsd', (n: number) => [`.planning/phases/${number(n)}-a`, `${number(n)}-01-PLAN.md`], {}],
+  ] as const) {
+    const all = Array.from({ length: many }, (_, n) => plan(n)), dir = folder({ ...extra, ...Object.fromEntries(all.map(at => [at.join('/'), '- [ ] T001 a\n'])) });
+    // The folder made first is the oldest one; then only its file is edited.
+    all.forEach(([name], n) => utimesSync(path.join(dir, name!), 1_700_000_000 + n, 1_700_000_000 + n));
+    utimesSync(path.join(dir, ...all[0]!), 1_700_009_999, 1_700_009_999);
+    const reply = await list(dir);
+    assert.deepEqual([reply.plans.length, reply.hidden, reply.plans[0]!.id], [many - 1, 1, { tool, path: all[0]![0] }]);
+    assert.ok(!reply.plans.some(at => at.id.path === all[1]![0]), 'the oldest of the others is left out');
+  }
+});
+
+test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {
+  const outside = folder({ 'tasks.md': '- [x] T001 secret\n', 'done.md': '---\nstatus: complete\n---\n', 'progress.md': '# secret\n' });
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/spec.md': '# Spec', '.planning/phases/01-a/01-01-PLAN.md': '<objective>\nBuild\n</objective>', '.slim/deepwork/tidy/notes.md': '# Notes' });
+  symlinkSync(path.join(outside, 'tasks.md'), path.join(dir, 'specs/001-a/tasks.md'));
+  symlinkSync(outside, path.join(dir, 'specs/001-a/checklists'));
+  symlinkSync(path.join(outside, 'done.md'), path.join(dir, '.planning/phases/01-a/01-01-SUMMARY.md'));
+  symlinkSync(path.join(outside, 'progress.md'), path.join(dir, '.slim/deepwork/tidy/progress.md'));
+  const reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.tool, plan.complete, plan.counts.done]), [['speckit', false, 0], ['slim', false, 0], ['gsd', false, 0]]);
+  assert.ok(!JSON.stringify(reply).includes('secret'));
+  const feature = await read(dir, { tool: 'speckit', path: 'specs/001-a' }), phase = await read(dir, { tool: 'gsd', path: '.planning/phases/01-a' });
+  assert.deepEqual([feature!.items, feature!.complete, feature!.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted()], [[], false, ['file-linked specs/001-a/checklists', 'file-linked specs/001-a/tasks.md']]);
+  assert.deepEqual([phase!.items[0]!.state, phase!.complete, phase!.gaps[0]], ['unknown', false, { reason: 'file-linked', file: '.planning/phases/01-a/01-01-SUMMARY.md' }]);
+  const tasks = feature!.documents.find(at => at.path === 'specs/001-a/tasks.md')!;
+  assert.deepEqual(await document(dir, { tool: 'speckit', path: 'specs/001-a' }, tasks.id), { page: null, reason: 'file-linked' });
+});
+
+test('a plan is as new as its newest file, whichever that is, in the list and when it is opened', async () => {
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/tasks.md': '- [ ] T001 a\n', 'specs/002-b/tasks.md': '- [ ] T001 b\n', 'specs/003-c/plan.md': '# Plan', 'specs/001-a/spec.md': '# Spec' });
+  const reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.path, plan.changedAt]), [['specs/001-a', 1_700_000_004_000], ['specs/003-c', 1_700_000_003_000], ['specs/002-b', 1_700_000_002_000]]);
+  assert.equal((await read(dir, { tool: 'speckit', path: 'specs/001-a' }))!.changedAt, 1_700_000_004_000);
+});
+
+test('only what is known to be a plan is counted as hidden', async () => {
+  const many = PROJECT_PLAN_LIMITS.plansPerTool, plan = '> Use superpowers:executing-plans\n### Task 1: a\n- [ ] a\n';
+  const of = (place: string, count: number) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`${place}/${n}.md`, plan]));
+  const shared = await list(folder({ 'docs/plans/mine.md': '# Mine\n', ...of('docs/plans', many) }));
+  assert.deepEqual([shared.plans.length, shared.hidden, shared.gaps], [many, 0, [{ reason: 'bound-reached', file: 'docs/plans' }]]);
+  const own = await list(folder(of('docs/superpowers/plans', many + 2)));
+  assert.deepEqual([own.plans.length, own.hidden, own.gaps], [many, 2, []]);
+});

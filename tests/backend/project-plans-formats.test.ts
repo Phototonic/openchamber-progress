@@ -4,6 +4,7 @@ import {
   frontmatter, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
+import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
 
 // What each tool's plan text is read as. Every plan is synthetic and written in the tool's documented form.
 
@@ -51,6 +52,10 @@ description: "Task list"
   assert.deepEqual(plan.counts, { total: 7, done: 2, stopped: 0, unknown: 0 });
   assert.equal(readSpecKitCurrent('{"feature_directory":"specs/001-albums"}'), 'specs/001-albums');
   assert.equal(readSpecKitCurrent('not json'), null);
+});
+
+test('Spec Kit: a longer id is not taken for the task whose id it starts with', () => {
+  assert.deepEqual(waits(readSpecKitTasks('- [ ] T001 a\n- [ ] T002 b (depends on T001.2)\n')), { T002: ['"T001.2"'] });
 });
 
 test('Superpowers: a task is as far as its steps, and one without steps is not known', () => {
@@ -120,6 +125,12 @@ const OMO = `# billing - Work Plan
 ## Success criteria
 - [ ] Not a task
 `;
+test('a box marked [~] is stopped, not open, for a task that is only a box', () => {
+  for (const plan of [readSpecKitTasks('- [~] T001 Blocked\n- [ ] T002 b\n'), readSuperpowersPlan('- [~] Blocked\n- [ ] b\n')]) {
+    assert.deepEqual([plan.items.map(item => item.state), plan.counts], [['stopped', 'open'], { total: 2, done: 0, stopped: 1, unknown: 0 }]);
+  }
+});
+
 test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker comes from the task or the table', () => {
   const plan = readOmoPlan(OMO);
   assert.deepEqual([plan.title, plan.goal], ['billing', 'Invoices by email.']);
@@ -132,6 +143,11 @@ test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker 
   // Published plans also write it as nested lists, and T1 for task 1.
   const nested = readOmoPlan('## TODOs\n- [ ] 1. a\n  **What to do**:\n  - Add: x\n  **Parallelization**:\n  - **Can Run In Parallel**: YES\n  - **Parallel Group**: Wave 3\n  - **Blocks**: 2\n  - **Blocked By**: None (can start immediately)\n- [ ] 2. b\n  - **Blocked By**: Task T1\n');
   assert.deepEqual([waits(nested), nested.items[0]!.parallel, nested.items[0]!.wave, nested.items[0]!.details], [{ 2: ['1'] }, true, 3, [{ name: 'What to do', text: '- Add: x' }]]);
+  // The table fills in for a task that does not say, never for one that says it waits for nothing.
+  assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  Blocked By: none\n- [ ] 3. c\n- [ ] 4. d\n  Blocked By: <tasks>\n\n## Order\n| Task | Depends On |\n|--|--|\n| 2 | 1 |\n| 3 | 1 |\n| 4 | 1 |\n')), { 3: ['1'], 4: ['1'] });
+  // Words of an instruction are not a field.
+  const prose = readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  What to do: Show Blocked By: 1 in the example\n- [ ] 3. c\n  **Parallelization**: Can Parallel: YES | Wave 2 | Blocks: none | Blocked By: 1\n');
+  assert.deepEqual([waits(prose), prose.items[1]!.details, prose.items[2]!.parallel, prose.items[2]!.wave], [{ 3: ['1'] }, [{ name: 'What to do', text: 'Show Blocked By: 1 in the example' }], true, 2]);
   // Without the sections, or with nothing counted in them, every box at the margin is a task.
   assert.deepEqual(brief(readOmoPlan('# x\n- [ ] one\n  - [ ] inner\n* [x] two\n')), ['- open one', '- done two']);
   assert.deepEqual(brief(readOmoPlan('## TODOs\n- [ ] no number\n')), ['- open no number']);
@@ -169,6 +185,15 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(brief(plan), ['U1 done Store', 'U2 open Queue', 'U10 stopped Merge', 'U11 unknown Ship']);
   assert.deepEqual(waits(plan), { U2: ['U1'], U10: ['U1', 'U2', '"U1, U2; schema frozen"'], U11: ['U10', '?U99'] });
   assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
+  // An id is taken as a whole: U1.3 is not U1.
+  const dotted = readSlimPlan('| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | a | none |\n| U2 | b | U1.3 |\n| U3.1 | c | U1. |\n| U4 | d | U3.1, U1 |\n');
+  assert.deepEqual(waits(dotted), { U2: ['?U1.3'], 'U3.1': ['U1'], U4: ['U3.1', 'U1'] });
+  // An id of the table's form that it does not have is unresolved; a number in a sentence is not an id.
+  const slim = (rows: string) => waits(readSlimPlan(`| Unit | Outcome | Prerequisites |\n|--|--|--|\n${rows}`));
+  assert.deepEqual(slim('| 1 | a | none |\n| 2 | b | 3 |\n| 4 | c | 1-2 |\n| 5 | d | 1; frozen for 30 days |\n'), { 2: ['?3'], 4: ['1', '2'], 5: ['1', '"1; frozen for 30 days"'] });
+  assert.deepEqual(slim('| U1.1 | a | none |\n| U1.2 | b | U1.3 |\n'), { 'U1.2': ['?U1.3'] });
+  const hash = readSlimPlan('| # | Outcome | Prerequisites |\n|--|--|--|\n| 1 | Store | none |\n| 2 | Queue | 1 |\n');
+  assert.deepEqual([hash.items.map(item => item.title), hash.items[1]!.waits], [['Store', 'Queue'], [hash.items[0]!.key]]);
   assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
   assert.deepEqual(readSlimRouter('status: active\nslug: sync-engine\n'), { slug: 'sync-engine', state: 'active' });
   assert.equal(readSlimRouter('status: active\n'), null);
@@ -195,6 +220,12 @@ test('GSD: a plan is done once its summary is there, and its result is a separat
   assert.deepEqual(brief(phase), ['01-01 done Scaffold the app', '01-02 stopped Add accounts.', '01-03 open Add accounts.', '01-04 unknown 01-04']);
   assert.deepEqual(waits(phase), { '01-02': ['01-01'], '01-03': ['01-02', '?00-01'] });
   assert.deepEqual([phase.items[0]!.wave, phase.items[0]!.steps, phase.items[0]!.details], [2, [{ text: 'Table', done: null, person: false }, { text: 'Sign-in', done: null, person: true }], [{ name: 'Files', text: 'src/a.ts; src/b.ts' }]]);
+  // A plan may name another of its phase by the number alone, and the options of a decision have names too.
+  const local = (needs: string, body = '') => `---\ndepends_on: ${needs}\n---\n<tasks>${body}</tasks>`;
+  const choice = '<task type="checkpoint:decision" gate="blocking"><decision>Choose database</decision><options><option id="a"><name>Postgres</name></option><option id="b"><name>SQLite</name></option></options></task>';
+  const short = readGsdPhase([{ id: '03-01', text: local('[]', choice), summary: null }, { id: '03-02', text: local('["01"]'), summary: null }, { id: '03-03', text: local('["2", "03-01", "09"]'), summary: null }], null);
+  assert.deepEqual(waits(short), { '03-02': ['03-01'], '03-03': ['03-02', '03-01', '?03-09'] });
+  assert.deepEqual(short.items[0]!.steps, [{ text: 'Choose database', done: null, person: true }]);
   const inserted = gsdRoadmapPhase(roadmap, '02.1-hotfix')!;
   assert.deepEqual([inserted.goal, inserted.dependsOn], [null, 'Phase 1']);
   assert.deepEqual(['passed', 'gaps_found', 'human_needed', 'odd'].map(status => readGsdVerification(`---\nstatus: ${status}\n---\n`)), ['passed', 'gaps', 'person', 'other']);
@@ -225,4 +256,13 @@ test('long and hostile text stays bounded and quick', () => {
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('what the limits leave out is said, and still counts against an id given twice', () => {
+  const rows = Array.from({ length: PROJECT_PLAN_LIMITS.itemsPerPlan - 2 }, (_, n) => `- [ ] T${n + 10} x\n`).join('');
+  const plan = readSpecKitTasks(`- [ ] T1 a\n- [ ] T2 b (depends on T1)\n${rows}- [ ] T1 again\n`);
+  assert.deepEqual([plan.items.length, plan.complete, waits(plan)], [PROJECT_PLAN_LIMITS.itemsPerPlan, false, { T2: ['?T1'] }]);
+  const detailed = (count: number) => readOmoPlan(`## TODOs\n- [ ] 1. a\n${Array.from({ length: count }, (_, n) => `  **Part ${String.fromCharCode(65 + n)}**: text\n`).join('')}`);
+  const most = PROJECT_PLAN_LIMITS.detailsPerItem;
+  assert.deepEqual([detailed(most), detailed(most + 1)].map(at => [at.items[0]!.details.length, at.complete]), [[most, true], [most, false]]);
 });

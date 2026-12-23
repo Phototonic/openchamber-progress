@@ -40,7 +40,13 @@ export function toolOfFile(file: string | null): ProjectPlanTool | null {
   if (place) return place.tool;
   return under('.specify') ? 'speckit' : under('.omo') || under('.sisyphus') ? 'omo' : under('.slim') ? 'slim' : under('.planning') ? 'gsd' : null;
 }
-export const gapFiles = (gaps: readonly ProjectPlanGap[]): string[] => [...new Set(gaps.flatMap(gap => gap.file === null ? [] : [gap.file]))];
+/** The files that were not read, each once. A bound that was reached names a folder that was not looked through to its end: that is no unread file. */
+export const unreadGaps = (gaps: readonly ProjectPlanGap[]): ProjectPlanGap[] => [...new Map(gaps.filter(gap => gap.file !== null && gap.reason !== 'bound-reached').map(gap => [gap.file, gap])).values()];
+/** One such file, with the reason where it helps the reader. */
+export function gapText(gap: ProjectPlanGap, locale: InterfaceLanguage): string {
+  const why = gap.reason === 'file-linked' ? 'gapLinked' : gap.reason === 'file-oversized' ? 'gapOversized' : gap.reason === 'file-not-text' ? 'gapNotText' : null, file = cleanName(gap.file ?? '', 512);
+  return why ? psay('gapFile', locale, { file, why: psay(why, locale) }) : file;
+}
 
 /** An open plan's items by key, with what names what. */
 export interface FilePlan {

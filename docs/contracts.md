@@ -975,8 +975,13 @@ text is returned. Validation bounds remain **1000** items and **64** links per p
 SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
 before a slot is spent or text is returned, so retained history cannot use up the
 slots. Closed plans are not validated: damage in one does not reject the lookup.
-A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
-stays open, takes a slot and is still rejected as corrupt.
+A plan counts as closed without a full parse only when its first 2,048 characters
+are the Store's own fields for exactly that row (ID, source, revision and a closed
+lifecycle) and its last 2,048 bytes hold the document reference, the Store's last
+field, through to a complete end. A row that was cut short therefore never passes
+this way. Every other row up to 8 MiB is parsed as a whole. A plan that neither check
+proves closed (unknown lifecycle, unreadable JSON, over 8 MiB) stays open, takes a
+slot and is still rejected as corrupt.
 The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
 metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
 plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,
@@ -1402,8 +1407,12 @@ turn the refusal into a version-check failure or a coverage gap.
   `~`; for the archived list `a:` plus base64url of the last entry name. The
   command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
-  file listing shown because the root's files were refused continues in the
-  command's form, and the next page makes the check again. A
+  file listing shown because the root's files were refused, or because the command
+  failed, continues in the command's form, and the next page makes the check and
+  tries the command again. So every change stays reachable while the command keeps
+  failing, each page says so by its reason, and the command takes over once it
+  works. A page whose command fails or becomes unusable starts where that page was
+  to start, never at the first change. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
@@ -1869,7 +1878,8 @@ asked for by an id from the plan's own listing, which is made again for each pag
   same confined reader as OpenSpec changes: no link or hard link is followed, no
   process is started, nothing is written or kept, and no absolute path is in a
   reply. A path a tool wrote down counts only when it lies in this folder.
-- **Limits.** 40 plans of a tool, the last changed first (`hidden` counts the rest);
+- **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
+  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead;
   1,000 items of a plan, whose counts are still of all; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
   then steps, then items. Whatever was left out makes `complete` false or stands in
@@ -2339,9 +2349,14 @@ Optional timing is reported blocked time, exact or lower-bound, never activity;
 missing timing is unknown/unavailable, not zero. Annotation text remains bounded
 to 512 code units per field and is never interpreted as markup.
 
-Each read transaction admits at most 64 raw plan-slot attempts (including an
+Each read transaction admits at most 256 open-plan slot attempts (including an
 exhaustion lookup), 1,000 items per plan, 8 MiB snapshot input, 50 rows and 256 KiB
-encoded output. Timing for displayed rows shares one budget of 128 snapshot
+encoded output. Closed plans (finished, cancelled, failed, archived or deleted) are
+passed over by the check the [resume lookup](#adopted-bounds--compatibility--progress-resume)
+uses. They take no slot, appear in no `work` counter, are not validated and are no gap,
+because nothing in them can wait for anyone. One window passes over at most 4,096 of
+them and 256 MiB of their stored text, then continues from its cursor. These limits are
+counts, not time, so two reads of the same data end at the same cursor. Timing for displayed rows shares one budget of 128 snapshot
 visits and 8 MiB history input across the entire window, not per task or plan.
 No timing scan is performed for a count-only window. The service has no full-table
 count, background job, cache or automatic continuation.
@@ -4260,3 +4275,17 @@ Ready health advertises taskHistory revision 1. Supply source, plan, item and th
 ## Closed-plan insights
 
 Ready health advertises planInsights revision 1. The history route accepts source, plan, through and insights=1 for a closed plan. The response pins the identity and oldest proved revision, and returns reported span and blocked task time in milliseconds. Unknown values are null.
+
+## Plan timeline
+
+Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when each task of one plan was recorded in progress, blocked or in another state, revision by revision, and the sub-agent runs recorded beside it. It is an additive read: it writes nothing, creates no schema object and is never cached. A service without the flag answers 404, and a page without support never asks.
+
+**Request.** `storeId`, `binding` (as on the other pinned reads), `source`, `plan`, `cleanupRev` and `revision`, the revision the reader shows; optional `from` (default `revision`) and `after` (default 1), with `after <= from <= revision`. A store, binding or cleanup mismatch, or a `revision` above the live one, is 409/conflict. A later live revision is not a conflict: stored revisions do not change. A missing or deleted plan is 404/not-found, an unknown field 404, a malformed value 400.
+
+**Reply.** One reply walks from `from` down towards `after` and stops after 128 revisions, 8 MiB of snapshot text or about 256 KiB of output, whichever comes first, but never before its second revision. `oldest` is the last revision it looked at. `next` is the `from` of the next reply, or null once `after` was reached. Neighbouring replies share one revision, so a change between them is never lost.
+
+- `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
+- `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason.
+- `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
+
+The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

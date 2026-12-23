@@ -88,6 +88,11 @@ test('a file that was not read is told to the tool whose folder holds it, or to 
     ['speckit', 'speckit', 'superpowers', 'omo', 'omo', 'slim', 'gsd', null, null, null]);
 });
 
+test('a file that was not read comes once, with the reason that helps; a bound names a folder and no file', () => {
+  const gaps = [{ reason: 'file-linked', file: 'docs/a.md' }, { reason: 'file-linked', file: 'docs/a.md' }, { reason: 'bound-reached', file: 'docs/plans' }, { reason: 'request-timed-out', file: null }, { reason: 'file-unreadable', file: 'docs/b.md' }];
+  assert.deepEqual(model.unreadGaps(gaps).map((gap: unknown) => model.gapText(gap, 'en')), ['docs/a.md: a link, and links are not followed', 'docs/b.md']);
+});
+
 test('the map has an arrow for each named prerequisite and for nothing else', () => {
   const draw = (plan: ReturnType<typeof filePlanOf>, selected: string | null = null) => {
     const read = model.filePlan(plan), cards = new Map(plan.items.map((at, n) => [at.key, `i${n + 1}`]));

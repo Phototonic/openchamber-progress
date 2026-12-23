@@ -15,7 +15,7 @@ import { icon, statusMark } from './primitives.ts';
 import { colon, listOf, psay, readFailureText, sentences } from './project-plans-copy.ts';
 import { itemDraft, planDraft, type PlanDraft } from './project-plans-draft.ts';
 import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
-import { cleanName, documentName, fullName, gapFiles, isUntracked, itemGroups, markOfItem, marksLine, openWaits, planWord, stateText, stepsTracked, waitsLine, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
+import { cleanName, documentName, fullName, gapText, isUntracked, itemGroups, markOfItem, marksLine, openWaits, planWord, stateText, stepsTracked, unreadGaps, waitsLine, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
 import { busyLine, documentPane, documentText, factList, failedLine, linkButton, linkSection, note, openingRow, ownAge, planHead, readingLine, type LinkLine } from './project-plans-parts.ts';
 import { info } from './reading-ui.ts';
 
@@ -81,8 +81,8 @@ function header(slot: FilePlanSlot): HTMLElement {
   if (state.lost) head.append(note('tool-plan-selection-gone', psay('selectedGone', locale)));
   if (!plan) { if (read.busy && !state.gone) head.append(loadingBlock(locale)); return head; }
   if (!r!.complete || r!.gaps.length) {
-    const line = note('tool-plan-incomplete', psay('incomplete', locale)), files = gapFiles(r!.gaps);
-    if (files.length) line.append(' ', info(`tool-plan-incomplete|${state.key}`, psay('notRead', locale, { n: files.length }), [psay('notRead', locale, { n: files.length }), ...files.map(file => cleanName(file, 512))]));
+    const line = note('tool-plan-incomplete', psay('incomplete', locale)), files = unreadGaps(r!.gaps);
+    if (files.length) line.append(' ', info(`tool-plan-incomplete|${state.key}`, psay('notRead', locale, { n: files.length }), [psay('notRead', locale, { n: files.length }), ...files.map(gap => gapText(gap, locale))]));
     head.append(line);
   }
   if (isUntracked(r!)) head.append(note('tool-plan-untracked', psay('untracked', locale)));

@@ -1,0 +1,260 @@
+// What a plan's Timeline may draw (docs/ui/document-history.md, Timeline): reading and joining the service's replies, and the
+// stretches, silences and sub-agent runs they record. Nothing here estimates: work lasts only while reports
+// follow each other, and a blocked task stays blocked until a report changes it, as its blocked time elsewhere does.
+import { PLAN_TIMELINE, TIMELINE_LIMITS, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineRun, type TimelineRuns, type TimelineSpan, type TimelineTask } from '../../shared/plan-timeline.ts';
+import { identifier, type Status } from '../../shared/progress.ts';
+import { ContractError } from './adapter.ts';
+import type { ReadFailure } from './source.ts';
+
+/** Revisions one timeline covers, newest first, and the replies it may take. Beyond either it says that it is cut. */
+export const TIMELINE_WINDOW = 250;
+export const TIMELINE_PAGES = 40;
+/** Display rule: reports further apart than this leave open whether work went on between them. */
+export const SILENCE_MS = 3_600_000;
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const int = (v: unknown, min = 0): v is number => Number.isSafeInteger(v) && Number(v) >= min;
+const textOrNull = (v: unknown, max: number) => v === null || typeof v === 'string' && v.length <= max;
+function check(ok: unknown): asserts ok { if (!ok) throw new ContractError('The progress service sent an unreadable timeline.'); }
+const STATUSES: unknown[] = ['pending', 'working', 'blocked', 'done', 'skipped'];
+const LIFECYCLES: unknown[] = ['active', 'finished', 'cancelled', 'failed'];
+const RUN_STATES: unknown[] = ['unknown', 'running', 'succeeded', 'failed', 'interrupted'];
+
+/** A reply is used only when it echoes exactly what was asked and is in order; anything else is refused whole. */
+export function parseTimelinePage(body: string, r: TimelineRequest): TimelinePage {
+  const v: unknown = JSON.parse(body);
+  check(isRec(v) && v.protocolVersion === 2 && v.schemaVersion === 2 && v.planTimeline === PLAN_TIMELINE);
+  check(v.storeId === r.storeId && isRec(v.sourceBinding) && v.sourceBinding.sourceId === r.binding.sourceId && v.sourceBinding.verified === r.binding.verified);
+  check(v.source === r.source && v.plan === r.plan && v.cleanupRev === r.cleanupRev && v.revision === r.revision && v.from === r.from);
+  const { oldest, next } = v;
+  check(int(oldest, r.after) && oldest <= r.from && (next === null ? oldest === r.after : oldest > r.after && int(next, r.after) && next < r.from && next >= oldest));
+  check(Array.isArray(v.reports) && Array.isArray(v.tasks) && v.tasks.length <= 100_000);
+  let before = r.from + 1, time = Infinity;
+  for (const report of v.reports) {
+    check(isRec(report) && int(report.revision, oldest) && report.revision < before && typeof report.reportedAt === 'string' && LIFECYCLES.includes(report.lifecycle) && (report.user === undefined || report.user === true));
+    const at = Date.parse(report.reportedAt);
+    check(Number.isFinite(at) && at <= time);
+    before = report.revision; time = at;
+  }
+  const ids = new Set<unknown>();
+  for (const task of v.tasks) {
+    check(isRec(task) && identifier(task.id) && !ids.has(task.id) && typeof task.title === 'string' && task.title.length <= 512 && Array.isArray(task.spans));
+    ids.add(task.id);
+    let last = r.from + 1;
+    for (const span of task.spans) {
+      check(Array.isArray(span) && (span.length === 4 || span.length === 5 && typeof span[4] === 'string'));
+      check(int(span[0], oldest) && int(span[1], span[0]) && span[1] < last && STATUSES.includes(span[2]) && (span[3] === null || identifier(span[3])));
+      last = span[0];
+    }
+  }
+  if (v.runs !== null) {
+    check(isRec(v.runs) && int(v.runs.revision) && typeof v.runs.partial === 'boolean' && Array.isArray(v.runs.rows) && v.runs.rows.length <= TIMELINE_LIMITS.runs);
+    for (const run of v.runs.rows) {
+      check(isRec(run) && typeof run.id === 'string' && textOrNull(run.child, 80) && textOrNull(run.agent, 1000) && textOrNull(run.description, 4096) && RUN_STATES.includes(run.state) && typeof run.replaced === 'boolean');
+      check(int(run.updatedAt) && [run.requestedAt, run.startedAt, run.endedAt].every(at => at === null || int(at)));
+    }
+  }
+  return v as unknown as TimelinePage;
+}
+
+/** One plan's joined replies. Reports and spans are newest first, as sent. */
+export interface TimelineData {
+  revision: number;
+  /** Oldest revision looked at; above 1 the timeline is cut. */
+  oldest: number;
+  reports: TimelineReport[];
+  tasks: Map<string, TimelineTask>;
+  runs: TimelineRuns | null;
+}
+
+/** The Timeline choice of one plan's reading and what was read for it (timeline-reading.ts). */
+export interface TimelineVisit {
+  scope: string; chosen: boolean;
+  data: TimelineData | null;
+  /** The one read under way; a reply under any other claim is dropped. */
+  loading: object | null;
+  /** The read of this revision failed. It is asked again by the reader or once the plan has moved on, never by a repaint. */
+  failed: { revision: number; failure: ReadFailure } | null;
+  rows: number;
+}
+
+const joinSpans = (newer: readonly TimelineSpan[], older: readonly TimelineSpan[]): TimelineSpan[] => {
+  const last = newer.at(-1), first = older[0];
+  // The shared revision was read twice; its span continues.
+  return last && first && last[0] <= first[1]
+    ? [...newer.slice(0, -1), [Math.min(first[0], last[0]), last[1], last[2], last[3], ...last.slice(4)] as TimelineSpan, ...older.slice(1)]
+    : [...newer, ...older];
+};
+
+/** Adds the reply below what is known. `newer` null starts a timeline. */
+export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'runs'>): TimelineData {
+  if (!newer) return older;
+  const last = newer.reports.at(-1);
+  const reports = older.reports.filter(r => !last || r.revision < last.revision && r.reportedAt <= last.reportedAt);
+  const tasks = new Map(newer.tasks);
+  for (const [id, task] of older.tasks) {
+    const known = tasks.get(id);
+    tasks.set(id, known ? { ...known, spans: joinSpans(known.spans, task.spans) } : task);
+  }
+  return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...reports], tasks, runs: newer.runs };
+}
+export const pageData = (p: TimelinePage): TimelineData => ({ revision: p.revision, oldest: p.oldest, reports: p.reports, tasks: new Map(p.tasks.map(t => [t.id, t])), runs: p.runs });
+
+/** Drops what lies below the window after newer reports were added on top. */
+export function trimTimeline(d: TimelineData): TimelineData {
+  const floor = d.revision - TIMELINE_WINDOW + 1;
+  if (d.oldest >= floor) return d;
+  const tasks = new Map<string, TimelineTask>();
+  for (const [id, task] of d.tasks) {
+    const spans = task.spans.filter(s => s[1] >= floor).map(s => [Math.max(s[0], floor), ...s.slice(1)] as TimelineSpan);
+    if (spans.length) tasks.set(id, { ...task, spans });
+  }
+  return { ...d, oldest: floor, reports: d.reports.filter(r => r.revision >= floor), tasks };
+}
+
+export type StretchKind = 'working' | 'blocked';
+/**
+ * Why a stretch stops where it does. A status or `removed`: the next report said so. `last`: no later report. `silence`: work
+ * was reported and the next report came too late. `gap`: the next revision could not be read. `closed`: this report closed the plan.
+ */
+export type StretchEnd = Status | 'removed' | 'last' | 'silence' | 'gap' | 'closed';
+export interface Stretch { kind: StretchKind; from: number; to: number; end: StretchEnd; /** Already so in the oldest report shown. */ earlier: boolean; reasons: string[] }
+/** Time no report covers, or a closed plan. `folded` parts are drawn at a fixed small width. */
+export interface Silence { from: number; to: number; why: 'silence' | 'gap' | 'closed'; /** The whole plan counts as blocked meanwhile. */ blocked: boolean }
+export interface RunBar { run: TimelineRun; from: number; to: number; /** Its end was not recorded, so it stops at its last record. */ open: boolean; lane: number }
+export interface TimelineRow { id: string; title: string; stretches: Stretch[]; working: number; blocked: number; runs: RunBar[]; first: number }
+export interface TimelineView {
+  from: number; to: number;
+  reports: { at: number; user: boolean }[];
+  plan: Pick<Stretch, 'kind' | 'from' | 'to'>[];
+  totals: { working: number; blocked: number; unknown: number };
+  silences: Silence[];
+  folds: { from: number; to: number }[];
+  rows: TimelineRow[];
+  loose: RunBar[];
+  /** Position of a time on the axis, 0 to 1. */
+  at(time: number): number;
+  /** The time at a position, or null inside a folded part. */
+  time(position: number): number | null;
+}
+
+const runStart = (r: TimelineRun) => r.startedAt ?? r.requestedAt ?? r.updatedAt;
+const runEnd = (r: TimelineRun) => Math.max(runStart(r), r.endedAt ?? r.updatedAt);
+
+/** Null without one readable report. */
+export function timelineView(d: TimelineData): TimelineView | null {
+  const reports = [...d.reports].reverse(), last = reports.length - 1;
+  if (last < 0) return null;
+  const at = reports.map(r => Date.parse(r.reportedAt)), index = new Map(reports.map((r, i) => [r.revision, i]));
+  /** What lies between report i and the next: null when the reports follow each other. */
+  const between = (i: number): Silence['why'] | null => reports[i].lifecycle !== 'active' ? 'closed'
+    : reports[i + 1].revision !== reports[i].revision + 1 ? 'gap' : at[i + 1] - at[i] > SILENCE_MS ? 'silence' : null;
+  const breaks = reports.slice(0, -1).map((_, i) => between(i));
+  const busy = { working: new Array<boolean>(last + 1).fill(false), blocked: new Array<boolean>(last + 1).fill(false) };
+
+  const rows: TimelineRow[] = [];
+  /** Per session: when each task was assigned to it, `to` null while it still is. */
+  const assigned = new Map<string, { row: TimelineRow; from: number; to: number; open: boolean }[]>();
+  for (const task of d.tasks.values()) {
+    const states = new Array<TimelineSpan | null>(last + 1).fill(null);
+    for (const span of task.spans) for (let revision = span[0]; revision <= span[1]; revision++) { const i = index.get(revision); if (i !== undefined) states[i] = span; }
+    const row: TimelineRow = { id: task.id, title: task.title, stretches: [], working: 0, blocked: 0, runs: [], first: Infinity };
+    let open: Stretch | null = null;
+    const close = (to: number, end: StretchEnd) => {
+      if (!open) return;
+      open.to = to; open.end = end; row[open.kind] += to - open.from;
+      row.stretches.push(open); open = null;
+    };
+    for (let i = 0; i <= last; i++) {
+      const state = states[i], kind = state?.[2] === 'working' || state?.[2] === 'blocked' ? state[2] : null;
+      if (open && (open as Stretch).kind !== kind) close(at[i], state ? state[2] : 'removed');
+      const shut = reports[i].lifecycle !== 'active';
+      // A closing report ends what was open; it does not start anything.
+      if (kind && !open && !shut) open = { kind, from: at[i], to: at[i], end: 'last', earlier: i === 0 && reports[0].revision > 1, reasons: [] };
+      if (!open) continue;
+      if (kind) busy[kind][i] = true;
+      if (state?.[4] && !(open as Stretch).reasons.includes(state[4])) (open as Stretch).reasons.push(state[4]);
+      if (shut) close(at[i], 'closed');
+      else if (i === last) close(at[i], 'last');
+      else if (breaks[i] && !(kind === 'blocked' && breaks[i] === 'silence')) close(at[i], breaks[i]!);
+    }
+    const spans = [...task.spans].reverse().filter(s => s[3]);
+    for (const [oldest, newest, status, session] of spans) {
+      const from = index.get(oldest), to = index.get(newest);
+      if (from === undefined || to === undefined) continue;
+      const list = assigned.get(session!) ?? [];
+      list.push({ row, from: at[from], to: to === last ? Infinity : at[to + 1], open: status !== 'done' && status !== 'skipped' });
+      assigned.set(session!, list);
+    }
+    row.first = row.stretches[0]?.from ?? Infinity;
+    rows.push(row);
+  }
+
+  const from = at[0], closed = reports[last].lifecycle !== 'active', runs = d.runs?.rows ?? [];
+  // A run that ended before the first report shown, or began after the plan closed, has no place here.
+  const shown = runs.filter(r => runEnd(r) >= from && (!closed || runStart(r) <= at[last])).sort((a, b) => runStart(a) - runStart(b));
+  const to = closed ? at[last] : Math.max(at[last], ...shown.map(runEnd));
+  const bar = (run: TimelineRun): RunBar => ({ run, from: Math.min(to, Math.max(from, runStart(run))), to: Math.min(to, runEnd(run)), open: run.endedAt === null, lane: 0 });
+  const tied = new Set<TimelineRun>();
+  const tie = (row: TimelineRow, run: TimelineRun) => { tied.add(run); if (!row.runs.some(b => b.run === run)) row.runs.push(bar(run)); };
+  for (const [session, list] of assigned) {
+    const own = shown.filter(r => r.child === session);
+    for (const a of list) {
+      const during = a.open ? own.filter(r => runStart(r) < a.to && runEnd(r) >= a.from) : [];
+      for (const run of during) tie(a.row, run);
+    }
+    // The coordinator often names the session only with the result: then its latest run before that report.
+    for (const a of list) if (!a.row.runs.some(b => b.run.child === session)) {
+      const before = own.filter(r => runStart(r) <= a.from).at(-1);
+      if (before) tie(a.row, before);
+    }
+  }
+  const loose = shown.filter(r => !tied.has(r)).map(bar);
+  const lanes = (bars: RunBar[]) => {
+    const ends: number[] = [];
+    bars.sort((a, b) => a.from - b.from);
+    for (const b of bars) { let lane = ends.findIndex(end => end < b.from); if (lane < 0) lane = ends.length; ends[lane] = b.to; b.lane = lane; }
+  };
+  for (const row of rows) { lanes(row.runs); row.first = Math.min(row.first, row.runs[0]?.from ?? Infinity); }
+  lanes(loose);
+
+  const silences: Silence[] = [], plan: TimelineView['plan'] = [], totals = { working: 0, blocked: 0, unknown: 0 };
+  for (let i = 0; i < last; i++) {
+    const why = breaks[i], state = busy.working[i] ? 'working' : busy.blocked[i] ? 'blocked' : null;
+    const kind = !why || why === 'silence' && state === 'blocked' ? state : null;
+    if (why && at[i + 1] > at[i]) silences.push({ from: at[i], to: at[i + 1], why, blocked: kind === 'blocked' });
+    if (!kind) { if (why && why !== 'closed') totals.unknown += at[i + 1] - at[i]; continue; }
+    totals[kind] += at[i + 1] - at[i];
+    const previous = plan.at(-1);
+    if (previous && previous.kind === kind && previous.to === at[i]) previous.to = at[i + 1];
+    else plan.push({ kind, from: at[i], to: at[i + 1] });
+  }
+
+  // Long parts of a silence without a recorded run in them are folded, so that days of nothing do not flatten the work.
+  const covered = shown.map(bar);
+  const folds = silences.flatMap(s => {
+    const parts: { from: number; to: number }[] = [];
+    let start = s.from;
+    for (const b of covered.filter(b => b.to > s.from && b.from < s.to).sort((a, b) => a.from - b.from)) { if (b.from > start) parts.push({ from: start, to: b.from }); start = Math.max(start, b.to); }
+    if (start < s.to) parts.push({ from: start, to: s.to });
+    return parts.filter(p => p.to - p.from > SILENCE_MS);
+  });
+  return { from, to, reports: at.map((time, i) => ({ at: time, user: reports[i].user === true })), plan, totals, silences, folds,
+    rows: rows.filter(r => r.stretches.length || r.runs.length).sort((a, b) => a.first - b.first), loose, ...scale(from, to, folds) };
+}
+
+function scale(from: number, to: number, folds: readonly { from: number; to: number }[]): Pick<TimelineView, 'at' | 'time'> {
+  const drawn = to - from - folds.reduce((sum, f) => sum + f.to - f.from, 0);
+  const fold = folds.length ? (drawn > 0 ? Math.min(.08, .4 / folds.length) : 1 / folds.length) : 0;
+  const rate = drawn > 0 ? (1 - fold * folds.length) / drawn : 0;
+  const parts: { from: number; to: number; start: number; end: number; folded: boolean }[] = [];
+  let time = from, start = 0;
+  const push = (end: number, folded: boolean) => { if (end <= time) return; const width = folded ? fold : (end - time) * rate; parts.push({ from: time, to: end, start, end: start + width, folded }); time = end; start += width; };
+  for (const f of folds) { push(f.from, false); push(f.to, true); }
+  push(to, false);
+  return {
+    at: value => { const p = parts.find(p => value <= p.to); return !p ? (parts.length ? 1 : 0) : Math.min(1, p.start + Math.max(0, value - p.from) / (p.to - p.from) * (p.end - p.start)); },
+    time: position => { const p = parts.find(p => position <= p.end + 1e-9); return !p || p.folded ? null : p.from + (position - p.start) / (p.end - p.start) * (p.to - p.from); },
+  };
+}

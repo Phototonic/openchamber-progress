@@ -51,6 +51,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'fullscreen-layout', file: 'fullscreen-layout-qa.ts', env: { BOARD_LAYOUT_ARTIFACTS: '{artifacts}' }, build: 'guests', seconds: 14, timeout: 120 },
   { id: 'history', file: 'history-qa.ts', args: SOURCE, seconds: 4, timeout: 90 },
   { id: 'history-map', file: 'history-map-qa.ts', env: { HISTORY_MAP_SCREENSHOT: '{artifacts}/history-map.png' }, build: 'guests', seconds: 11, timeout: 90 },
+  { id: 'timeline', file: 'timeline-qa.ts', args: SOURCE, seconds: 6, timeout: 120 },
   { id: 'interface-language', file: 'interface-language-qa.ts', build: 'guests', seconds: 15, timeout: 120 },
   { id: 'interface-language-reading', file: 'interface-language-reading-qa.ts', build: 'service', seconds: 14, timeout: 120 },
   { id: 'joint-readiness-preview', file: 'joint-readiness-preview-qa.ts', env: { MAP_PREVIEW_SCREENSHOT: '{artifacts}/map.png', PREVIEW_SCREENSHOT: '{artifacts}/preview.png' }, build: 'guests', seconds: 22, timeout: 120 },

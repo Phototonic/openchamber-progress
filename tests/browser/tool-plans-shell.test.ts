@@ -152,6 +152,19 @@ test('a tool that failed says so in its own section, and the others stay', async
   assert.equal(g.root.hooks('tool-plans-failed').length, 1, 'which of the five tools are used is not known, so none is named');
 });
 
+test('what was not read is said with its reason, and a list that was cut is not called unread files', async () => {
+  const f = fixture({ uses: { beads: false, openspec: false, gsd: false, slim: false, speckit: false } });
+  f.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { tools: ['superpowers', 'omo'], gaps: [
+    { reason: 'bound-reached', file: 'docs/plans' }, { reason: 'file-linked', file: '.omo/plans/linked.md' }, { reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
+  await f.open();
+  assert.equal(f.root.hook('tool-plans-unread-superpowers'), null);
+  assert.equal(text(f.root.hook('tool-plans-incomplete-superpowers')), 'The list may be incomplete.');
+  assert.equal(f.root.hook('tool-plans-empty-superpowers'), null, 'and nobody says that there is none');
+  assert.match(text(f.root.hook('tool-plans-unread-omo')), /^Files not read: 2\./);
+  assert.equal(f.root.hook('tool-plans-incomplete-omo'), null);
+  assert.ok(f.row('Billing'));
+});
+
 test('Refresh reads every tool once, stays painted, and says once that it is done', async () => {
   const f = fixture();
   await f.open();

@@ -1069,8 +1069,10 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 @media(min-width:820px){.ap[data-surface="page"]:has(.ap-document-view)>.ap-board{grid-template-rows:minmax(0,1fr)}.ap[data-surface="page"]:has(.ap-document-view)>.ap-board>.ap-plan-list{max-height:100%}}
 @media(max-width:819px){.ap[data-surface="page"]:has(>.ap-board.ap-selecting){min-block-size:0;block-size:auto}.ap[data-surface="page"]>.ap-board.ap-selecting{flex:none;grid-template-rows:none}}
 .ap-detail:has(.ap-document-view){display:flex;flex-direction:column;align-self:stretch;min-height:0;gap:6px}
-.ap-detail:has(.ap-document-view)>:not(.ap-document-view){flex-shrink:0}
-.ap:has(.ap-document-view)>:not(.ap-board,.ap-document-view){flex-shrink:0}
+/* These two hold everywhere and matter only where a document bounds the height. Asking :has() here, with a subject
+   that names nothing, made every text change restyle the whole frame (stylesheet-has-rules.test.ts). */
+.ap-detail>:not(.ap-document-view){flex-shrink:0}
+.ap>:not(.ap-board,.ap-document-view){flex-shrink:0}
 /* Back and the panel's name share a line; the name is the main heading of what is open. */
 .ap-surface-panel{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px 6px}
 .ap-surface-panel>.ap-h{margin:0;text-transform:none;letter-spacing:0;font-size:16px;color:var(--oc-fg)}

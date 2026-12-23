@@ -26,6 +26,8 @@ import { PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, type PlanningToolsReply,
 import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES, parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlansEnabled, type ProjectPlanDocumentRequest, type ProjectPlanGapReason, type ProjectPlanListReply, type ProjectPlanListRequest, type ProjectPlanReply, type ProjectPlanRequest, type ProjectPlanRoute } from '../../shared/project-plans.ts';
 import { BEADS_ROUTES, beadsEnabled, parseBeadsGraphReply, parseBeadsRootsReply, type BeadsGraphReply, type BeadsGraphRequest, type BeadsRootsReply, type BeadsRootsRequest } from '../../shared/beads.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
+import { PLAN_TIMELINE_ROUTE, type TimelinePage, type TimelineRequest } from '../../shared/plan-timeline.ts';
+import { parseTimelinePage } from './timeline-model.ts';
 import type { InboxWindowView } from './model.ts';
 import type { DigestRequest, DigestView, ContributionView, DocumentBody, HistoryEntry, ItemView, PlanDetail, PlanView, SearchKeyView, SearchRequest, SearchStateView, SearchWindowView, SetupTargets, SetupView, StoreRead } from './model.ts';
 
@@ -561,6 +563,11 @@ export async function readTaskHistory(host: ServiceHost, r: PlanActivityRequest,
   const resumed = await page(first.resume);
   if (resumed.resume) throw new ContractError('Invalid task history continuation.');
   return resumed;
+}
+
+export async function readTimelinePage(host: ServiceHost, r: TimelineRequest): Promise<CaptureRead<TimelinePage>> {
+  try { return { ok: true, value: parseTimelinePage(await call(host, PLAN_TIMELINE_ROUTE, query({ ...r, binding: JSON.stringify(r.binding) })), r) }; }
+  catch (error) { return { ok: false, failure: classify(error) }; }
 }
 
 export async function readPlanInsights(host: ServiceHost, r: PlanActivityRequest) {
