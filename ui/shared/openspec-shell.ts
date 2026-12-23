@@ -24,6 +24,7 @@ import {
   readOpenSpecChange, readOpenSpecChanges, readOpenSpecDocumentText, readOpenSpecEvidence,
   type OpenSpecDocumentText, type OpenSpecFailureReason, type OpenSpecRead, type ReadFailure, type ServiceHost,
 } from './source.ts';
+import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftOutcome } from './compose-draft.ts';
 import { drafts } from './openspec-drafts.ts';
 import { boardView, BOARD_VIEW_CSS } from './openspec-board-view.ts';
@@ -130,6 +131,8 @@ export interface OpenSpecCalls {
   announce(text: string): void;
   /** Append a draft to the active chat composer. Never sends. The shell does not retry, and an uncertain result is not an answer. */
   composeDraft(text: string): Promise<DraftOutcome>;
+  /** Copy a draft the host refused. */
+  copyText(text: string): Promise<CopyResult>;
 }
 
 export interface ScopeOption {
@@ -288,6 +291,7 @@ export interface OpenSpecHooks {
   evidenceSource(): { storeId: string; binding: Envelope['sourceBinding'] } | null;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  copyText(text: string): Promise<CopyResult>;
   /** The frame's own way to open a link (the host opens it; a refusal is toasted). */
   openUrl(url: string): void;
   /** A session id as the live snapshot titles it, else its short label. */
@@ -847,6 +851,7 @@ export class OpenSpecReading {
       refreshList: () => this.refreshList(),
       chooseChange: identity => this.chooseChange(identity),
       composeDraft: text => composeDraft(this.hooks.compose, text),
+      copyText: text => this.hooks.copyText(text),
     };
   }
 

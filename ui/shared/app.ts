@@ -58,6 +58,7 @@ import { preserveFocusedTaskRow } from './focus-targets.ts';
 import { ProjectKnowledge } from './project-knowledge.ts';
 import { SESSION_PLAN_CSS } from './session-plan-link.ts';
 import { BEADS_CSS, BeadsReading } from './beads-shell.ts';
+import { copyText } from './clipboard.ts';
 import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
 import { PlanningTools } from './planning-tools.ts';
 import { incompleteZeroShown, listedFolder, OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, settledWorkspaceEntries, type WorkspaceEntry } from './openspec-shell.ts';
@@ -314,6 +315,7 @@ export function startView<U>(spec: ViewSpec<U>) {
     retireReads: () => retireParts(),
     reload: p => { details.load([p], true); versions.ui++; schedule(); retry(); },
     repaint: () => { versions.ui++; schedule(); },
+    copyText: text => copyText(host, text),
     announce: (text, current) => announceStatus(text, current),
   });
   const continuing = createContinueSession({
@@ -470,8 +472,9 @@ export function startView<U>(spec: ViewSpec<U>) {
     service: (current: () => boolean) => guardedHost(current),
     context: () => ({ account: ctx?.connection?.account ?? null, session: spec.surface === 'panel' ? session?.id ?? null : null, directory: spec.surface === 'panel' ? directory : null, workspace: listedFolders(ctx?.connection?.account ?? null) }),
     changed: () => bump(),
-    /** The one host call the two readings can cause: a draft for the person to send. */
+    /** The host calls the two readings can cause: a draft for the person to send and, when it was refused, a copy of it. */
     compose: (text: string) => host.compose({ text, mode: 'append' }),
+    copyText: (text: string) => copyText(host, text),
     announce: (text: string) => announceStatus(() => text),
     language: () => language.snapshot().language,
     wide: spec.surface === 'page' && typeof matchMedia === 'function' ? (() => {
@@ -957,6 +960,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       ...cleanup.controls(actionContext),
       reading: continuity.view(),
       summary: previews.view,
+      copyText: text => copyText(host, text),
       continueSession,
       digest: (p) => {
         if (spec.surface !== 'page' || disposed || !read || !identity || readScope !== scopeKey(currentScope()) || !read.plans.includes(p)) return null;

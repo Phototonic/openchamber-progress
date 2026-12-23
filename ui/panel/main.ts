@@ -81,7 +81,7 @@ const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'));
 const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;
-const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
+const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copyText: text => frame!.copyText(text) });
 /** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
 function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
   if (plan) return false;

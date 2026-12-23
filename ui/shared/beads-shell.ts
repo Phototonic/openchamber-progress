@@ -11,6 +11,7 @@ import { epicsView, EPICS_VIEW_CSS } from './beads-epics-view.ts';
 import { listView, LIST_VIEW_CSS } from './beads-list-view.ts';
 import { mapView, BEADS_MAP_CSS } from './beads-map-view.ts';
 import { DETAILS_CSS } from './beads-details.ts';
+import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { ReadingGate, type ReadingContext, type RetireReason } from './openspec.ts';
@@ -105,6 +106,7 @@ export interface BeadsHooks {
   announce(text: string): void;
   /** Host compose in append mode. */
   compose(text: string): Promise<void>;
+  copyText(text: string): Promise<CopyResult>;
   language(): InterfaceLanguage;
   wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
   now?(): number;
@@ -404,6 +406,7 @@ export class BeadsReading {
       epic: epic && { ...epic, view: this.view },
       calls: {
         announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text),
+        copyText: text => this.hooks.copyText(text),
         back: () => { this.close(); this.onBack?.(); },
         epics: () => this.showEpics(), refresh: () => this.refresh(), refreshList: () => this.refreshList(),
         choose: (id, name) => this.choose(id, name),

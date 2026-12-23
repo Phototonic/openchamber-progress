@@ -96,7 +96,7 @@ The rail and the board can read the OpenSpec changes of a worktree. They show a 
 - **Apply** needs an active change whose apply step waits on no artifact and whose tasks are not all checked; otherwise the header says why. **Archive** is offered for any active change and says how many tasks are unchecked, or that this is not known. The draft text is the same either way. Neither is offered for an archived change or before the change is read.
 - If an apply list was cut to fit, Archive stays, Apply is withheld and the header says that not all prerequisites are shown.
 - Apply and Archive need a change name (and repository ID) matching `^[a-z0-9][a-z0-9._-]{0,63}$`. Any other name gets no draft and an explanation.
-- **Outcomes.** Added: the draft is in the active chat, which can differ from the shown worktree's session, and was not sent. Refused: the same text in a read-only box with **Copy**. Uncertain: check the chat before trying again, with no copy offer. There is no automatic retry and one draft at a time per row. Buttons are `aria-disabled` while the host is asked. The result is said once and is dropped with the reading or when the change or scope changes.
+- **Outcomes.** Added: the draft is in the active chat, which can differ from the shown worktree's session, and was not sent. Refused: the same text in a read-only box with **Copy**, which [asks the host](summaries-sessions.md#preview-and-copy) and, if that is refused, selects the text. Uncertain: check the chat before trying again, with no copy offer. There is no automatic retry and one draft at a time per row. Buttons are `aria-disabled` while the host is asked. The result is said once and is dropped with the reading or when the change or scope changes.
 
 ## Map for an OpenSpec change
 

@@ -458,14 +458,14 @@ try {
     if (locale === 'en' && ((surface === 'panel' && size === 390 && theme === 'light') ||
         (surface === 'page' && size === 1280 && theme === 'dark'))) await shot(`${id}-header`, 230);
     if (size === 390 && locale === 'en' && theme === 'light') {
-      await guest(surface, `w.layoutCopies=0;Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{w.layoutCopies++}}});return true`);
+      await evaluate('hostClipboard.copied=[];true');
       for (const mode of ['progress', 'handoff']) {
         await click(surface, '[data-testid="more-trigger"]');
         await click(surface, `[data-testid="more-summary-${mode}"]`);
         await wait(surface, `!!d.querySelector('[data-testid="summary-text"]')?.value&&d.querySelector('[data-testid="summary-preview"]')?.getAttribute('role')==='dialog'`);
         await click(surface, '[data-testid="summary-close"]');
         await wait(surface, `!d.querySelector('[data-testid="summary-preview"]')&&d.activeElement===d.querySelector('[data-testid="more-trigger"]')`);
-        check(`${surface}-summary-${mode}-opens-and-closes-without-copy`, await guest(surface, 'return w.layoutCopies===0'));
+        check(`${surface}-summary-${mode}-opens-and-closes-without-copy`, await evaluate('hostClipboard.copied.length===0'));
       }
     }
     await click(surface, '[data-testid="more-trigger"]');

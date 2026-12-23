@@ -30,7 +30,7 @@ function slotOf(selected: string, o: { rows?: Row[]; locale?: Language; key?: st
   assert.ok(result.state === 'read');
   const composed: string[] = [], announced: string[] = [], tree = beadsTree(result.graph, new BeadsKeys('epic'));
   const refuse = (name: string) => () => { throw new Error(`${name} must not be called by a draft`); };
-  const calls = { announce: (text: string) => { announced.push(text); }, composeDraft: (text: string) => { composed.push(text); return (o.answer ?? (async () => 'added' as const))(); }, select: refuse('select'), refresh: refuse('refresh'), back: refuse('back') };
+  const calls = { announce: (text: string) => { announced.push(text); }, composeDraft: (text: string) => { composed.push(text); return (o.answer ?? (async () => 'added' as const))(); }, copyText: refuse('copyText'), select: refuse('select'), refresh: refuse('refresh'), back: refuse('back') };
   return { composed, announced, tree, slot: { locale: o.locale ?? 'en', placement: 'rail', calls, epic: { key: o.key ?? 'epic', id: 'app-10', name: 'Offline mode', selected, tree } } };
 }
 function list(slot: any): FakeElement { body.replaceChildren(); const box = listView.render(slot) as FakeElement; body.append(box); return box; }

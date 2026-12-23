@@ -79,6 +79,7 @@ function shellFixture(options: { entry?: boolean; surface?: 'panel' | 'page'; wi
     context: () => ({ account: state.account, session: state.session, directory: state.directory, workspace: state.workspace }),
     evidenceSource: () => state.evidenceSource,
     compose: (text: string) => { state.composed.push(text); return state.compose(text); },
+    copyText: async () => 'copied',
     openUrl: (url: string) => { state.urls.push(url); },
     sessionLabel: (id: string) => `label:${id}`,
     announce: (text: string) => { state.announced.push(text); },
@@ -756,7 +757,7 @@ test('every slot gets the same callbacks and nothing else that reads or writes',
   stage.reading.render('en');
   f.slots.stage!.push(...stage.slots.stage!);
   for (const slots of [f.slots.stage!, f.slots.header!, f.slots.map!, f.slots.drafts!]) {
-    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'backToPlan', 'chooseChange', 'composeDraft', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
+    for (const slot of slots) same(Object.keys(slot.calls).sort(), ['announce', 'back', 'backToPlan', 'chooseChange', 'composeDraft', 'copyText', 'openPlan', 'openUrl', 'refresh', 'refreshList', 'sessionLabel']);
   }
   const keys = (slot: object) => Object.keys(slot).sort();
   same(keys(f.slots.map!.at(-1)), ['calls', 'change', 'locale', 'placement']);

@@ -14,10 +14,9 @@ const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta
 const LANGUAGES = ['en', 'ru', 'zh-CN'] as const;
 type Language = typeof LANGUAGES[number];
 
-/** The clipboard the page writes to, and whether it refuses. */
+/** What the drafts hand to the frame to copy, and whether that is refused. */
 const clipboard = { writes: [] as string[], fail: false };
-const navigator = { clipboard: { writeText: (text: string) => { clipboard.writes.push(text); return clipboard.fail ? Promise.reject(new Error('denied')) : Promise.resolve(); } } };
-const { page, exports } = loadUi('ui/shared/openspec-drafts.ts', { globals: { navigator } });
+const { page, exports } = loadUi('ui/shared/openspec-drafts.ts');
 const { document, body } = page;
 /** Presses the button inside a hook's holder. */
 const press = (box: FakeElement, id: string) => box.querySelector(`[data-testid="${id}"] button`)!.click();
@@ -35,7 +34,7 @@ const tracked = (checked: number, total: number) => ({ tracking: 'tracked', chec
 const COMMAND = { kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: false };
 
 type Outcome = 'added' | 'refused' | 'uncertain';
-/** Calls in which everything but `composeDraft` and `announce` throws: a draft reaches nothing else. */
+/** Calls in which everything but `composeDraft`, `copyText` and `announce` throws: a draft reaches nothing else. */
 function calls(answer: () => Promise<Outcome> = async () => 'added') {
   const composed: string[] = [], announced: string[] = [];
   const refuse = (name: string) => () => { throw new Error(`${name} must not be called by a draft`); };
@@ -44,6 +43,7 @@ function calls(answer: () => Promise<Outcome> = async () => 'added') {
     openPlan: refuse('openPlan'), back: refuse('back'), refresh: refuse('refresh'), chooseChange: refuse('chooseChange'),
     openUrl: refuse('openUrl'), sessionLabel: refuse('sessionLabel'),
     composeDraft: (text: string) => { composed.push(text); return answer(); },
+    copyText: async (text: string) => { clipboard.writes.push(text); return clipboard.fail ? 'refused' : 'copied'; },
   } };
 }
 const scope = (store: string | null = null) => ({ directory: DIRECTORY, store, label: store ?? 'sample', unavailable: null, options: null, choose: () => {} });
@@ -331,7 +331,7 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     assert.deepEqual(change.announced, [S.draftFailed![l], S.copied![l], S.copyFailed![l]]);
     assert.equal(document.activeElement, again.hook('openspec-draft-text'));
     assert.deepEqual([againArea.selectionStart, againArea.selectionEnd], [0, area.value.length], 'the whole text is selected');
-    assert.equal(change.composed.length, 1, 'copying never calls the host');
+    assert.equal(change.composed.length, 1, 'copying drafts nothing');
   }
   clipboard.fail = false;
   // The whole sentence shows: the box takes its content's height, and else a row per 28 characters (what 320 px fits).
@@ -389,13 +389,14 @@ test('an answer that arrives after the reading ended, or for another change, pai
 
 // --- the host call and the layout -------------------------------------------------------------------
 
-test('the only way out is the shell\'s compose callback: no host, send, session, file, model or storage call', () => {
+test('the only ways out are the shell\'s compose and copy callbacks: no host, send, session, file, model or storage call', () => {
   const source = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
   const code = source('ui/shared/openspec-drafts.ts'), row = source('ui/shared/compose-draft.ts');
   const imports = [...code.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]);
   assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './compose-draft.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts']);
   assert.match(code, /^import type \{[^}]*\} from '\.\/openspec-shell\.ts'/m, 'only types from the seam');
-  assert.deepEqual([...row.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]), ['./components.ts', './i18n.ts'], 'the shared row knows neither reading');
+  assert.deepEqual([...row.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]), ['./components.ts', './clipboard.ts', './i18n.ts'], 'the shared row knows neither reading');
+  assert.match(row, /^import type \{ CopyResult \} from '\.\/clipboard\.ts'/m, 'and copies through its caller');
   assert.equal([...row.matchAll(/calls\.composeDraft\(/g)].length, 1, 'one place asks');
   assert.equal([...row.matchAll(/\bcompose\(/g)].length, 1);
   for (const text of [code, row]) {

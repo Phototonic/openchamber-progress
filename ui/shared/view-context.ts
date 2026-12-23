@@ -2,6 +2,7 @@
 import type { HostClient, HostReadyContext, SessionSnapshot } from '@openchamber/sdk';
 import type { SetupAction } from './adapter.ts';
 import type { SelectionRequest, CleanupPlan, CleanupScan, CleanupState, CleanupTarget } from './cleanup.ts';
+import type { CopyResult } from './clipboard.ts';
 import type { Env } from './components.ts';
 import type { LiveSnapshot } from './live.ts';
 import type { Replies, ReplyDeps } from './needs-you-reply.ts';
@@ -119,6 +120,8 @@ export interface ViewContext<U> {
    */
   handoff: (h: Handoff) => void;
   summary: (plan: PlanView) => SummaryView | null;
+  /** Copies exactly this text through the host, or says why not. */
+  copyText: (text: string) => Promise<CopyResult>;
   /** Rail only: starts a new session with this plan's handoff, or a closed plan's steps, as an unsent draft; null when it cannot be offered. */
   continueSession?: (plan: PlanView) => { disabled: boolean; run: () => void } | null;
   /** Full-page History digest of this plan in the current read; null elsewhere (rail, status). */

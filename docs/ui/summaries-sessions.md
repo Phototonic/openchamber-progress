@@ -9,8 +9,10 @@ Both are rows in the plan's More menu on the rail and board; a closed plan also 
 ### Preview and copy
 
 - Opening never copies. The read-only box shows the exact Markdown that **Copy Markdown** copies.
-- "Markdown copied." shows only after the clipboard write resolves. A missing, throwing or refusing clipboard says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it. If the reading moved on before the menu choice, the dialog tries once with the new reading, else does not open. It is never blank.
+- **Every copy button goes through the host.** The frames are sandboxed without a clipboard permission, so the browser's own clipboard refuses in them. `clipboard.ts` is the one place that copies, with the host's `writeClipboard`. No other file may, and a unit test checks that.
+- "Markdown copied." shows only after the host confirms the write. A refusal, or no answer in time, says so and leaves the text selectable. Copy is disabled without text or while a write is pending. If the Markdown changes, an earlier write can no longer confirm it. If the reading moved on before the menu choice, the dialog tries once with the new reading, else does not open. It is never blank.
 - A refresh with the same text keeps selection, scroll and feedback. The copy result is announced once and never takes focus back.
+- **At most 32,000 characters** can be copied that way. The host does not answer a longer text, so it is not asked: nothing is cut or copied, and the status says that the text is too long for the button and has to be selected. Only an update or a handoff of a very large plan gets there; the other texts are bounded far below it.
 - Titles that contain Markdown or HTML stay text. Line breaks in titles are flattened.
 - A copy checks its binding synchronously and captures the displayed text before the clipboard call. It never waits for a read and copies later. A write already started cannot be recalled, but a retired one announces nothing.
 

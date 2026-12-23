@@ -1,5 +1,6 @@
 import type { PlanView, SetupView, StoreRead } from './model.ts';
 import { readPlanHead, setupCall, type ServiceHost } from './source.ts';
+import type { CopyResult } from './clipboard.ts';
 import { resolveLanguage } from './i18n.ts';
 import { COUNT_REASONS, emptyCountFacts, type CountFacts } from './incomplete-counts.ts';
 import { CENSUS_LIMITS } from './census.ts';
@@ -51,7 +52,7 @@ export function countSupportLines(f: CountFacts) {
   ];
 }
 interface Visit { serial:number; key: string; claim: HealthClaim; open: boolean; busy: boolean; epoch: number; facts: HealthFacts | null; copy: keyof typeof en }
-interface ReportingHost {service:(current:()=>boolean)=>ServiceHost;visible:()=>boolean;changed:()=>void;copy:(text:string)=>Promise<void>}
+interface ReportingHost {service:(current:()=>boolean)=>ServiceHost;visible:()=>boolean;changed:()=>void;copyText:(text:string)=>Promise<CopyResult>}
 export class ReportingHealth {
   private visit: Visit | null=null;
   private serial=0;
@@ -65,7 +66,7 @@ export class ReportingHealth {
     return {observation:`${v.serial}:${v.epoch}`,open:v.open,busy:v.busy,facts:v.facts,counts:claim.counts,copy:reportingCopyText(v.copy,locale),copyState:v.copy,
       toggle:()=>{if(!own())return;if(v.open){v.open=false;v.epoch++;v.busy=false;v.facts=null;v.copy='idle';this.host.changed();}else{v.open=true;void this.refresh(v);}},
       refresh:()=>{if(own())void this.refresh(v);},
-      copySummary:()=>{if(!own()||!v.open||!v.facts)return;const epoch=v.epoch;v.copy='copying';this.host.changed();void this.host.copy(supportSummary(v.facts,v.claim.counts)).then(()=>finish('copied'),()=>finish('failed'));function finish(message:keyof typeof en){if(own()&&v.open&&epoch===v.epoch){v.copy=message;thisController.host.changed();}}const thisController=this;},
+      copySummary:()=>{if(!own()||!v.open||!v.facts)return;const epoch=v.epoch;v.copy='copying';this.host.changed();void this.host.copyText(supportSummary(v.facts,v.claim.counts)).then(result=>finish(result==='copied'?'copied':'failed'));function finish(message:keyof typeof en){if(own()&&v.open&&epoch===v.epoch){v.copy=message;thisController.host.changed();}}const thisController=this;},
     };
   }
   private async refresh(v:Visit){

@@ -122,6 +122,11 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 - **THEN** the preview opens as a labelled dialog titled Progress update or Handoff note, holding the text, Copy and Close; its existing loading, retry and summary-only states remain and nothing is copied on opening
 - **AND** Close or an unhandled Escape returns focus to More, and a background repaint keeps the dialog, its scroll position and its focused control
 
+#### Scenario: Copying a displayed text
+- **WHEN** the reader presses a copy button of a summary, the steps, the support summary or a refused draft
+- **THEN** the host is asked to copy exactly the displayed text, and the copy is confirmed only after the host confirmed it
+- **AND** when the host refuses, or the text is longer than the 32,000 characters the host takes, nothing is copied or cut, the reader is told, and the whole text stays selectable
+
 #### Scenario: Preview completions from More
 - **WHEN** the reader chooses Preview completions
 - **THEN** List is shown, on the board through the same view change as choosing its segment, and its existing completion preview opens with its existing meaning; List shows its existing preview toggle only while the preview is open, as the control that closes it, and shows no preview opener of its own

@@ -5,6 +5,7 @@
 // A chat of another project or worktree would end the rail too, so there the answer is copied first and pasted by the person.
 // The text lives in this frame's memory only (docs/ui/needs-you.md, Answering).
 import type { HostClient } from '@openchamber/sdk';
+import { copyText } from './clipboard.ts';
 import type { Env } from './components.ts';
 import { PANEL_ID, PANEL_SURFACE_ID } from './config.ts';
 import { composeWhenVisible } from './continue-session.ts';
@@ -240,7 +241,7 @@ export class Replies {
       }
       if (a) a.undelivered = true;
     }
-    const copied = this.current(attempt) && await this.deps.host.writeClipboard(message).then(() => true, () => false);
+    const copied = this.current(attempt) && await copyText(this.deps.host, message) === 'copied';
     if (this.finish(attempt, copied ? 'copied' : 'uncopied', message) && copied && v.route !== 'copy') env.openSession?.(session);
   }
 

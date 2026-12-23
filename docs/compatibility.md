@@ -117,7 +117,7 @@ OpenChamber 2.10.2 and 2.11.1 (web build, headless Chromium), first with a probe
 - OpenChamber selects the text of a message box some 60 ms after it opens the chat, also without the extension. A draft added 250 ms after the chat is visible leaves no selection.
 - A side panel in its own window gets no session list: it stays on loading. A draft added there is reported as added and reaches no chat.
 - After a reload of the app, a side panel tied to a session names that session whatever chat opens, until the panel is opened without options.
-- The extension's frames have no clipboard permission; the host's `writeClipboard` works.
+- The extension's frames have no clipboard permission; the host's `writeClipboard` works. It takes 32,000 characters; one more and it neither copies nor answers. Every copy button therefore [goes through it](ui/summaries-sessions.md#preview-and-copy).
 - Hosts with the page guard (`pageDirtyGuard`) ask before they leave a full page that holds an unsent answer.
 
 ### Turn observation approval

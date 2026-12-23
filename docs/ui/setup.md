@@ -115,7 +115,7 @@ A verified managed Setup of a service with [`storageCare:1`](../contracts.md#sto
 **Settings → Troubleshooting** works even when the normal read fails or Setup is incomplete. The observations are defined in the [contract](../contracts.md#reporting-health-observations).
 
 - Opening it, or **Check again**, makes one bounded read-only check. Delivery, matching load, capture, recorded revision and viewer freshness stay separate. A different load is a warning and does not block authorised reporting. A match is not proof that every instance or child session has the tool.
-- **Copy support summary** is explicit and confirms only after the clipboard accepts. It holds fixed observation values and a version, with no plan text or file paths. Existing lines keep their order and values; new facts are added after them. Nothing is uploaded, cached, repaired or restarted.
+- **Copy support summary** is explicit and confirms only after the host has [copied it](summaries-sessions.md#preview-and-copy); otherwise the preview text is to be selected. It holds fixed observation values and a version, with no plan text or file paths. Existing lines keep their order and values; new facts are added after them. Nothing is uploaded, cached, repaired or restarted.
 - **Advanced details** (`advanced-details`) is the one place for source and store IDs, binding, plan and structural revisions, paths, capture state and hash, coverage, diagnostics, report authorship and count reasons. Work Status has none of it.
 - A change of account, store, source, selection, filters, search or capture retires the check.
 

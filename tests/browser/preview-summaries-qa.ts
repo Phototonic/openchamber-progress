@@ -75,14 +75,11 @@ try {
   browser = await connect(version.webSocketDebuggerUrl);
   const targets = await (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json() as { type: string; webSocketDebuggerUrl: string }[];
   page = await connect(targets.find((t) => t.type === 'page')!.webSocketDebuggerUrl);
-  const c = page, b = browser;
+  const c = page;
   await c.send('Runtime.enable');
   await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  // Test-granted clipboard access for this disposable origin only.
-  const grant = () => b.send('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
-  await grant();
   await c.send('Page.navigate', { url: `${origin}/` });
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
@@ -148,8 +145,9 @@ try {
   const loading = (s: string) => `${has(s, 'summary-preview')}&&!${has(s, 'summary-text')}&&d.querySelector('${hook(s, 'summary-copy')}')?.disabled===true&&d.querySelector('${hook(s, 'summary-preview')}').textContent.includes('Loading complete plan')`;
   const announced = (s: string, words: string) => `(()=>{const n=d.querySelector('${hook(s, 'summary-status')}'), live=d.querySelector('#root + [role="status"]'), words=${javascriptLiteral(words)};
     return n?.textContent===words&&!n.hasAttribute('role')&&live?.getAttribute('aria-atomic')==='true'&&live.textContent===words})()`;
-  const clipboard = () => evaluate<string>('navigator.clipboard.readText()');
-  const setClipboard = (value: string) => evaluate(`navigator.clipboard.writeText(${javascriptLiteral(value)}).then(()=>true)`);
+  /** What the host copied last. */
+  const clipboard = () => evaluate<string>('hostClipboard.copied.at(-1)');
+  const setClipboard = (value: string) => evaluate(`hostClipboard.copied=[${javascriptLiteral(value)}];true`);
   const SENTINEL = 'synthetic clipboard sentinel';
   /** Side effects a preview/copy action must never cause. Fixture setup is counted separately. */
   const effects = () => evaluate<{ document: number; history: number; mutations: number; navigation: number }>(`({document:qa.requests.filter(q=>q.path==='/v1/document').length,history:qa.requests.filter(q=>q.path==='/v1/history').length,mutations:qa.requests.filter(q=>q.method!=='GET').length,navigation:qa.messages.filter(m=>m.type==='open-session').length})`);
@@ -213,40 +211,24 @@ try {
   const handoff = await openAndCopy('panel', 'handoff', 'P-summary', 'S1:rail');
   check('S1:rail:handoff-fields', handoff.includes('Recorded reports: 5 direct; 2 parent-relay') && handoff.includes('Coverage: full (revision 7)') && handoff.includes('Review rollout checklist\n\n## Freshness'), ['5 direct / 2 parent-relay', 'Labelled suggestion is Review rollout checklist']);
 
-  // ------------------------------------------------ Step 2: denied/rejecting/absent clipboard
+  // ------------------------------------------------ Step 2: the host refuses
   await quiet('S2:fallback', async () => {
     const failed = 'Clipboard unavailable. Select and copy the preview text below.';
     await setClipboard(SENTINEL);
-    await b.send('Browser.resetPermissions', {});
-    await b.send('Browser.setPermission', { origin, permission: { name: 'clipboard-write' }, setting: 'denied' });
-    await b.send('Browser.setPermission', { origin, permission: { name: 'clipboard-read' }, setting: 'granted' });
+    const own = await evaluate<string>(`frame('panel').contentWindow.navigator.clipboard.writeText('past the host').then(()=>'copied',error=>error.name)`);
+    check('S2:frame-has-no-clipboard-of-its-own', own === 'NotAllowedError', ['As in OpenChamber, the browser refuses a copy made by the frame itself'], own);
+    await evaluate('hostClipboard.refuse=true');
     await click('panel', hook('panel', 'summary-copy'));
-    await wait('panel', `d.querySelector('${hook('panel', 'summary-status')}').textContent!=='Copying…'&&${copyEnabled('panel')}&&d.querySelector('${hook('panel', 'summary-status')}').textContent!==''`, 'denied copy settles');
-    const denied = await guest<string>('panel', `return d.querySelector('${hook('panel', 'summary-status')}').textContent`);
-    await grant();
-    const deniedClip = await clipboard();
-    facts.permissionDenied = denied === failed && deniedClip === SENTINEL ? 'failure-reported' : denied;
-    check('S2:permission-denied-not-success', denied === failed && deniedClip === SENTINEL, ['Denied browser permission reports failure, clipboard unchanged']);
-    // Test-only API seams inside the guest window (never in a shipped bundle).
-    await guest('panel', `const cb=w.navigator.clipboard;Object.defineProperty(cb,'writeText',{configurable:true,value:()=>Promise.reject(new w.DOMException('synthetic','NotAllowedError'))});return true`);
-    await click('panel', hook('panel', 'summary-copy'));
-    await wait('panel', announced('panel', failed), 'rejecting API reports failure');
-    check('S2:rejecting-api-not-success', (await clipboard()) === SENTINEL);
+    await wait('panel', announced('panel', failed), 'refusal reported');
+    check('S2:refused-copy-not-success', (await clipboard()) === SENTINEL, ['A refusal of the host is reported, never as success']);
     await wait('panel', `d.activeElement?.dataset?.testid==='summary-copy'`, 'focus on Copy after failed copy', 5000).catch(() => {});
     check('S2:copy-focus-after-failure', await guest<boolean>('panel', `return d.activeElement?.dataset?.testid==='summary-copy'`), ['Focus returns to Copy after a failed write']);
-    await guest('panel', `delete w.navigator.clipboard.writeText;Object.defineProperty(w.navigator,'clipboard',{configurable:true,get:()=>undefined});return true`);
-    // A distinct preview generation so the absent-API status is a new announcement.
-    await progressUi.action('panel', 'summary-handoff');
-    await wait('panel', showsText('panel', handoff));
-    await click('panel', hook('panel', 'summary-copy'));
-    await wait('panel', announced('panel', failed), 'absent API reports failure');
-    check('S2:absent-api-not-success', (await clipboard()) === SENTINEL, ['Absent and rejecting clipboard APIs report failure, never success']);
     await click('panel', hook('panel', 'summary-text'));
     await key('a', 1, 2);
     const selected = await guest('panel', `const t=d.querySelector('${hook('panel', 'summary-text')}');return {focused:d.activeElement===t,all:t.selectionStart===0&&t.selectionEnd===t.value.length,equal:t.value.slice(t.selectionStart,t.selectionEnd)===${javascriptLiteral(handoff)},readOnly:t.readOnly}`);
     check('S2:keyboard-select-all-equals-preview', selected.focused && selected.all && selected.equal && selected.readOnly, ['Ctrl+A in the read-only textarea selects the full preview value'], selected);
     await shot('panel', 'clipboard-fallback', 'article.ap-plan .ap-summary');
-    await guest('panel', `delete w.navigator.clipboard;return !!w.navigator.clipboard?.writeText`);
+    await evaluate('hostClipboard.refuse=false;true');
   });
 
   // ------------------------------------------------ Work Status exposes no preview controls

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { GUEST_PERMISSIONS } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 import { launchChromium } from './phone-cdp.ts';
 import { inboxIntegration } from '../fixtures/inbox-integration.ts';
@@ -75,7 +76,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://fixture.invalid');
     if (url.pathname === '/') { res.setHeader('content-type', 'text/html'); res.end(html); return; }
     const asset = assets.read(url.pathname);
-    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(asset); return; }
+    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); res.end(asset); return; }
     if (url.pathname === '/service') {
       let text = ''; for await (const part of req) text += part;
       const q = JSON.parse(text);
