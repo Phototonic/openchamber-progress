@@ -15,7 +15,7 @@ import { OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, type OpenPlanOutcome, ty
 import type { PlanRef } from '../../shared/openspec.ts';
 import { directoryKey } from './path.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
-import { colon, listOf, psay } from './project-plans-copy.ts';
+import { colon, nameList, psay } from './project-plans-copy.ts';
 import { FilePlansReading } from './project-plans-files.ts';
 import { orderedCards, PLAN_LIST_CSS, PLAN_RANK, rowKey, toolPlanList, type PlanCard, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
 import { PLAN_PAGES_CSS } from './project-plans-pages.ts';
@@ -393,7 +393,7 @@ export class ToolPlans {
     // The plans of the tools that keep files are read together: one line for all of them. It names those known to be used here,
     // unless they are all there is; a first read that failed says nothing about which they are.
     const known = shown.filter(section => this.files.tools.includes(section.tool)), names = known.length < shown.length ? known.map(section => TOOL_NAMES[section.tool]) : [];
-    const notes = failed === null ? [] : [note('tool-plans-failed', names.length ? colon(listOf(names, locale), failed, locale) : failed)];
+    const notes = failed === null ? [] : [note('tool-plans-failed', names.length ? colon(nameList(names, locale), failed, locale) : failed)];
     const unread = asked ? this.files.unread(locale) : [];
     return { shown, pending, notes, unread };
   }

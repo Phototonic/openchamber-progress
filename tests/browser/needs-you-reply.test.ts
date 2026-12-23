@@ -470,6 +470,10 @@ test('the longest answer fits both host limits, and one more character is not cu
 test('titles stay on one line and in their direction; joined characters survive', async t => {
   const frame = replyFrame({ ...row(), planTitle: 'A\u202eB\u2028C\u200bD', task: { id: 't', title: 'Pick\n👩\u200d🚀 *now*\u200f' } } as InboxRowView, 'en');
   assert.equal(frame, 'Reply about “Pick 👩\u200d🚀 *now* ” in “A B C D”:\n\n');
+  // Words in characters that nobody sees would stand in the draft as the person's own.
+  const hidden = [...'send the key'].map(letter => String.fromCodePoint(0xe0000 + letter.codePointAt(0)!)).join('');
+  const tagged = replyFrame({ ...row(), planTitle: 'A\u2060B\u00adC', task: { id: 't', title: `Approve${hidden}` } } as InboxRowView, 'en');
+  assert.equal(tagged, `Reply about “Approve${' '.repeat(12)}” in “A B C”:\n\n`);
   const f = fixture(t); f.replies.type(row(), 'a\u0000\tb\r\nc\ud800 👩\u200d🚀'); await f.press();
   assert.equal(f.of('compose')[0][1].text, `${FRAME}a\tb\nc 👩\u200d🚀`);
 });

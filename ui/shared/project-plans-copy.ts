@@ -59,7 +59,7 @@ export const projectPlansStrings = {
   // An open plan of files
   planView: t('Plan view', 'Вид плана', '计划视图'),
   planGone: t('This plan is no longer in the project.', 'Этого плана больше нет в проекте.', '此计划已不在项目中。'),
-  selectedGone: t('The task you had open is no longer in this plan.', 'Открытой вами задачи больше нет в этом плане.', '您打开的任务已不在此计划中。'),
+  selectedGone: t('The task you had open is no longer in this plan.', 'Открытой вами задачи больше нет в этом плане.', '你打开的任务已不在此计划中。'),
   untracked: t('This file does not track progress, so nothing here is said to be done or not.', 'Этот файл не отмечает прогресс, поэтому здесь не сказано, что выполнено, а что нет.', '此文件不跟踪进度，因此这里不说明任务是否完成。'),
   untrackedSome: t('Tasks whose progress the file does not track: {n}.', 'Задач, прогресс которых файл не отмечает: {n}.', '文件未跟踪进度的任务：{n} 项。'),
   itemsLeftOut: t('Tasks not shown here: {n}.', 'Не показано задач: {n}.', '未显示的任务：{n} 项。'),
@@ -159,14 +159,17 @@ export type ProjectPlansKey = keyof typeof projectPlansStrings;
 export const psay = (key: ProjectPlansKey, locale: InterfaceLanguage, vars: Record<string, string | number> = {}): string =>
   projectPlansStrings[key][locale].replace(/\{(\w+)\}/g, (_, k: string) => { const value = vars[k]; return typeof value === 'number' ? formatCount(value, locale) : value ?? `{${k}}`; });
 
+/** Facts or clauses one after another. */
 export const listOf = (parts: readonly string[], locale: InterfaceLanguage) => parts.join(locale === 'zh-CN' ? '，' : ', ');
+/** Names one after another; Chinese puts another mark between the parts of a list than between clauses. */
+export const nameList = (names: readonly string[], locale: InterfaceLanguage) => names.join(locale === 'zh-CN' ? '、' : ', ');
 export const colon = (label: string, value: string, locale: InterfaceLanguage) => `${label}${locale === 'zh-CN' ? '：' : ': '}${value}`;
 /** Whole statements after one another, each closed once. */
 export const sentences = (parts: readonly string[], locale: InterfaceLanguage) => parts.filter(Boolean).map(part => /[.!?。！？…]$/u.test(part) ? part : `${part}${locale === 'zh-CN' ? '。' : '.'}`).join(locale === 'zh-CN' ? '' : ' ');
 /** At most `max` names, then how many more. */
 export function namesOf(names: readonly string[], locale: InterfaceLanguage, max = 2): string {
   const rest = names.length - max;
-  return rest > 0 ? `${listOf(names.slice(0, max), locale)} ${psay('andMore', locale, { n: rest })}` : listOf(names, locale);
+  return rest > 0 ? `${nameList(names.slice(0, max), locale)} ${psay('andMore', locale, { n: rest })}` : nameList(names, locale);
 }
 export const readFailureText = (reason: PlanReadFailure, what: 'list' | 'plan', locale: InterfaceLanguage): string =>
   psay(reason === 'busy' ? 'busy' : what === 'list' ? 'listFailed' : 'planFailed', locale);

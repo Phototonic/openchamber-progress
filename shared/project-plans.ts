@@ -157,7 +157,8 @@ export interface ProjectPlanDocumentRequest { directory: string; id: ProjectPlan
 export interface ProjectPlanListReply { tools: ProjectPlanTool[]; plans: ProjectPlanSummary[]; hidden: number; gaps: ProjectPlanGap[] }
 /** `plan` is null when the file or folder is gone. */
 export interface ProjectPlanReply { plan: ProjectPlanReading | null }
-/** Neither a page nor a reason: the plan has no such document any more. */
+/** Neither a page nor a reason: the plan has no such document any more. A later page of a file that has changed since is not read
+ * (`file-unreadable`), so that no text is ever put together from two versions. */
 export interface ProjectPlanDocumentReply { page: { document: string; path: string; text: string; next: string | null } | null; reason: ProjectPlanGapReason | null }
 
 // ---------------------------------------------------------------------------------------------
@@ -166,7 +167,8 @@ export interface ProjectPlanDocumentReply { page: { document: string; path: stri
 
 function isRec(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value); }
 const DOCUMENT_ID = /^d[0-9a-f]{1,16}$/;
-export const PROJECT_PLAN_CURSOR = /^p(\d{1,9})$/;
+/** Where the next page starts, and the first eight characters of the SHA-256 of the text it is a page of. */
+export const PROJECT_PLAN_CURSOR = /^p(\d{1,9})~([0-9a-f]{8})$/;
 const requestKeys = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
   isRec(body) && Object.keys(body).every(key => keys.includes(key)) && isPlanningDirectory(body.directory);
 
@@ -253,7 +255,7 @@ export const parseProjectPlanDocumentReply = (value: unknown, request: ProjectPl
   const page = orNull(r.page, v => {
     const p = rec(v, ['document', 'path', 'text', 'next']);
     need(p.document === request.document);
-    return { document: request.document, path: relative(p.path), text: text(p.text, TEXT_CAPS.documentPage), next: orNull(p.next, n => { const next = text(n, 10); need(PROJECT_PLAN_CURSOR.test(next)); return next; }) };
+    return { document: request.document, path: relative(p.path), text: text(p.text, TEXT_CAPS.documentPage), next: orNull(p.next, n => { const next = text(n, 19); need(PROJECT_PLAN_CURSOR.test(next)); return next; }) };
   });
   return { page, reason: orNull(r.reason, v => word(v, PROJECT_PLAN_GAPS)) };
 });

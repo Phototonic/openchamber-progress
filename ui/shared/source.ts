@@ -875,10 +875,12 @@ export interface OpenSpecDocumentText {
 export async function readOpenSpecDocumentText(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: Omit<DocumentRequest, 'cursor'>): Promise<OpenSpecChecked<OpenSpecDocumentText>> {
   let cursor: string | undefined;
   const seen = new Set<string>();
-  let text = '', shortened = false, path = '';
+  let text = '', shortened = false, path = '', again = false;
   for (let pages = 0; pages < MAX_OPENSPEC_DOCUMENT_PAGES; pages++) {
     const page = await readOpenSpecDocumentPage(host, health, { ...request, ...(cursor !== undefined ? { cursor } : {}) });
     if (!page.ok) return page;
+    // The file changed while its pages were read: once more from its start, as it is now.
+    if (page.reply.completeness && cursor !== undefined && !again) { again = true; cursor = undefined; text = ''; shortened = false; pages = -1; seen.clear(); continue; }
     if (page.reply.completeness) return { ok: true, reply: { id: page.reply.id, path: page.reply.path, text: '', shortened: false, complete: false, notRead: page.reply.completeness } };
     if (pages > 0 && page.reply.path !== path) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document changed between pages.')), status: null };
     path = page.reply.path; text += page.reply.text; shortened ||= page.reply.shortened;
@@ -967,13 +969,15 @@ const MAX_PLAN_DOCUMENT_PAGES = Math.ceil(PROJECT_PLAN_LIMITS.documentBytes / TE
 export interface ProjectPlanDocumentText { path: string | null; text: string | null; /** All of it was read. */ complete: boolean; reason: ProjectPlanGapReason | null }
 /** Reads one document to its end, page after page, or as far as it goes. */
 export async function readProjectPlanDocument(host: ServiceHost, health: FilePlansHealth, request: Omit<ProjectPlanDocumentRequest, 'cursor'>): Promise<PlanRead<ProjectPlanDocumentText>> {
-  let text = '', path: string | null = null, cursor: string | null = null;
+  let text = '', path: string | null = null, cursor: string | null = null, again = false;
   const seen = new Set<string>();
   for (let pages = 0; pages < MAX_PLAN_DOCUMENT_PAGES; pages++) {
     const read: PlanRead<{ page: { path: string; text: string; next: string | null } | null; reason: ProjectPlanGapReason | null }> =
       await filePlanCall(host, health, 'document', { ...request, cursor }, parseProjectPlanDocumentRequest, parseProjectPlanDocumentReply);
     if (!read.ok) return read;
     const page: { path: string; text: string; next: string | null } | null = read.reply.page, { reason } = read.reply;
+    // The file changed while its pages were read: once more from its start, as it is now.
+    if (!page && cursor !== null && !again) { again = true; cursor = null; text = ''; path = null; pages = -1; seen.clear(); continue; }
     if (!page) return { ok: true, reply: { path, text: path === null ? null : text, complete: false, reason } };
     // The file was replaced by another between two pages, or the pages go in a circle.
     if ((path !== null && page.path !== path) || (page.next !== null && seen.has(page.next))) return { ok: false, reason: 'malformed' };

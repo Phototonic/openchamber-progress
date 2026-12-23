@@ -94,7 +94,7 @@ Every tool's plan has the same frame: the title, one main button **Continue in c
   - A plan whose tasks are not all known is never shown as sections.
 - **A box is a picture of the file, not a control.** It takes no focus and no press; screen readers hear **Done** or **Not done** before each step, and that the boxes cannot be changed here. Everything from a file enters the page as text.
 
-View, selected task, map position, document and what is folded belong to the open plan and survive a Refresh. A task that is gone is said once; a plan that is gone keeps its last reading and says so.
+View, selected task, map position, document and what is folded belong to the open plan and survive a Refresh. A task that is gone is said once; a plan that is gone says so in place of its views, and the list is read again.
 
 ## Draft prompt
 

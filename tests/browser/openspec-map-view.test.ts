@@ -87,7 +87,7 @@ test('the approved card and unlock words are used as approved in all three langu
     unlockBoth: ['Can be written now: {ready}. Writing both unlocks {next}.', 'Сейчас можно писать: {ready}. Когда будут оба, откроется {next}.', '现在可以编写：{ready}。两者写好后即可编写 {next}。'],
     unlockOne: ['Can be written now: {ready}. Writing it unlocks {next}.', 'Сейчас можно писать: {ready}. После него откроется {next}.', '现在可以编写：{ready}。写好后即可编写 {next}。'],
     artifactsUnknown: ['The artifacts are not known: this change uses a schema that could not be read.', 'Артефакты неизвестны: не удалось прочитать схему этого изменения.', '工件未知：无法读取此变更使用的架构。'],
-    mapTooLarge: ['This change is too large to draw on the Map. List shows its tasks.', 'Изменение слишком велико для карты. Его задачи показаны в списке.', '此变更过大，无法在地图上绘制。可在列表中查看其任务。'],
+    mapTooLarge: ['This change is too large to draw on the Map. List shows its tasks.', 'Изменение слишком велико для карты. Его задачи показаны в списке.', '此变更过大，无法绘制依赖图。可在列表中查看其任务。'],
     tasksNotKnown: ['tasks not known', 'задачи неизвестны', '任务未知'],
   };
   for (const [key, [en, ru, zh]] of Object.entries(approved)) assert.deepEqual(mapViewStrings[key as keyof typeof mapViewStrings], { en, ru, 'zh-CN': zh }, key);

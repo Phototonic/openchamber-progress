@@ -61,8 +61,9 @@ const REPLY_COPY = {
 } satisfies Record<InterfaceLanguage, Record<string, unknown>>;
 export const replyCopy = (locale: string) => REPLY_COPY[resolveLanguage('auto', locale)];
 
-/** What a title may not bring into one line: control, line-break, zero-width-space and direction characters. The joiners U+200C and U+200D stay. */
-const UNSAFE_TITLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
+/** What a title may not bring into one line: control, line-break and invisible format characters, such as tag characters, which could carry
+ * words that the person does not see in the draft. The joiners U+200C and U+200D stay. */
+const UNSAFE_TITLE = /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 const plain = (title: string) => title.replace(UNSAFE_TITLE, ' ');
 /** The line that says what the answer is about: one session can wait for several tasks. */
 export const replyFrame = (row: InboxRowView, locale: string) => replyCopy(locale).frame(plain(row.task.title), plain(row.planTitle));
