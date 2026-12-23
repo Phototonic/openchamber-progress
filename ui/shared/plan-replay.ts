@@ -112,6 +112,10 @@ export class PlanReplay {
     }
     // Newer reports arrive before the timeline is read again: what was constant until then still was.
     if (this.steady?.scope !== timeline.scope) return null;
+    // A window that was read again leaves out other tasks: one that is in neither has a state here that nothing tells yet, and
+    // one from before every report of this window may have changed since.
+    const { map, tasks, revision } = this.steady;
+    if (revision !== data.revision && ((data.reports.at(-1)?.revision ?? Infinity) > revision || tasks.some(({ id }) => !map.has(id) && !data.tasks.has(id)))) return null;
     if (this.memo?.data !== data || this.memo.steady !== this.steady.map) this.memo = { data, steady: this.steady.map, moments: timelineMoments(data, this.steady.map) };
     return this.memo.moments;
   }

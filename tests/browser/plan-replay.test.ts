@@ -293,6 +293,33 @@ test('replay waits until every task’s state is known, and a closed plan says s
   h.range(300); assert.equal(h.at('replay-now').textContent, 'Back to the end');
 });
 
+test('a window that was read again shows no earlier report until every task it leaves out is known', () => {
+  const f = strip();
+  f.range(300);
+  assert.equal(f.states.at(-1)!.c, 'pending');
+  // The clock was set back: only the newest and the first report are left, and between them d alone changed. Its reply names neither
+  // b, which it named before, nor c.
+  const again = { ...data([0, 10, 20, 30, 40], { a: [[5, 5, 'done'], [1, 1, 'working']], d: [[5, 5, 'pending']] }), oldest: 1 };
+  again.reports = again.reports.filter(r => r.revision === 5 || r.revision === 1);
+  f.set({ reading: { data: again } });
+  assert.deepEqual([f.moment, (f.range() as unknown as { disabled: boolean }).disabled], [null, true], 'b is not said to be missing from the plan');
+  f.set({ detail: detail(5, { a: 'done', b: 'pending', c: 'pending', d: 'pending' }) }); f.range(100);
+  assert.deepEqual(f.states.at(-1), { a: 'working', b: 'pending', c: 'pending', d: undefined });
+  assert.match(f.range().getAttribute('aria-valuetext')!, /0 of 3 done/);
+});
+
+test('a state from before the window that was read again is not taken for the one in it', () => {
+  const f = strip();
+  // More reports than one window holds came in between; c, which only waited, is done in all that are left.
+  const later = { ...data([0, 0, 0, 0, 0, 50, 60, 70], { b: [[8, 8, 'done'], [6, 7, 'working']] }), oldest: 6 };
+  later.reports = later.reports.filter(r => r.revision >= 6);
+  later.tasks.set('a', { id: 'a', title: 'a', spans: [[7, 8, 'done', null], [6, 6, 'working', null]] }); later.tasks.set('d', { id: 'd', title: 'd', spans: [[7, 8, 'done', null], [6, 6, 'pending', null]] });
+  f.set({ reading: { data: later } }); f.range(100);
+  assert.equal(f.r.rewound, false, 'what c was in these reports is not known yet');
+  f.set({ detail: detail(8, { a: 'done', b: 'done', c: 'done', d: 'done' }) }); f.range(100);
+  assert.deepEqual(f.states.at(-1), { a: 'working', b: 'working', c: 'done', d: 'pending' });
+});
+
 test('an update of History opens the map at that report', () => {
   const f = strip(); f.paint(false);
   f.r.goTo('s', 2); f.paint();

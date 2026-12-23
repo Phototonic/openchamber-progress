@@ -81,7 +81,7 @@ Under the plan's map, `plan-replay.ts` draws the timeline as a strip: one lane p
 - **By hand** the plan is there at once: no holds, no winding back, no marks on the map.
 - **Reduced motion.** Nothing plays by itself. From now the button is **First update** and goes to the first report; then it is **Next update** and goes one change on, after the last one back to now. Each press says once what the slider's text says.
 - **New reports** do not move the reader: they stay at the report they wound back to while the scale grows. Another plan, session, view or panel, and a hidden frame, end the replay and its timers. It is never stored.
-- It waits until the state of every task is known: the timeline leaves out tasks that never changed, and their state comes from complete detail at the same revision. While the detail of a newer revision is read, the one before still names and counts them.
+- It waits until the state of every task is known: the timeline leaves out tasks that never changed, and their state comes from complete detail at the same revision. While the detail of a newer revision is read, the one before still names and counts them. It does not where the timeline had to be read again as a whole and now leaves out a task it named before, or lists no report as old as that detail: then the replay waits for the new detail.
 - **No strip**, and the room for the map, when there is nothing to draw: an older service, fewer than two readable reports, no task in progress or blocked, or a failed first read. The failure and its **Try again** are in History. A [low row](map.md#opening-view-and-canvas) then says what is under way and what can start.
 
 
