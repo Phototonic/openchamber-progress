@@ -28,6 +28,7 @@ const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 /** The Map's words. The card, apply and unlock strings are the approved ones; the rest name the map's own controls for artifacts. */
 export const mapViewStrings = {
   cardWritten: t('Written', 'Написано', '已写好'),
+  cardNever: t('Not written', 'Не написано', '未编写'),
   cardReady: t('Can be written now', 'Можно писать', '现在可以编写'),
   cardWaiting: t('Waiting', 'Ждёт', '等待中'),
   cardSkipped: t('Skipped', 'Пропущено', '已跳过'),
@@ -157,7 +158,7 @@ const LOOSE = 'tasks';
  * for (a written or skipped prerequisite is neither counted nor named); its arrows come from every prerequisite. A group comes
  * after what the schema asks for before the tasks, and after nothing where it records nothing.
  */
-export function changeMapCards(projection: KnownProjection, parts: readonly ChangePart[] | null, language: InterfaceLanguage, cardIds: ChangeCardIds = new ChangeCardIds()): { cards: ChangeMapCard[]; current: string[]; keys: ReadonlyMap<string, string> } {
+export function changeMapCards(projection: KnownProjection, parts: readonly ChangePart[] | null, language: InterfaceLanguage, cardIds: ChangeCardIds = new ChangeCardIds(), archived = false): { cards: ChangeMapCard[]; current: string[]; keys: ReadonlyMap<string, string> } {
   const { apply } = projection, loose = parts === null && (apply.tasks.kind === 'lower-bound' || apply.tasks.kind === 'unknown');
   const keys = cardIds.assign([...projection.cards.map(card => artifactKey(card.id)), ...(parts ?? []).map(part => partKey(part.id)), ...(loose ? [partKey(LOOSE)] : [])]);
   const settled = new Set(projection.cards.filter(c => c.state === 'done' || c.state === 'skipped').map(c => c.id));
@@ -166,13 +167,14 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
   const stillMissing = (waitingOn: readonly string[], requires: readonly string[]) => (waitingOn.length ? waitingOn : requires).filter(id => !settled.has(id));
   const ids = (requires: readonly string[]) => [...new Set(requires.flatMap(id => keys.get(artifactKey(id)) ?? []))];
   const named = (word: string, missing: readonly string[]) => missing.length ? [word, say('cardAfter', language, { list: listOf(missing.map(id => artifactName(id, language)), language) })] : [word];
+  // In an archived change nothing is still to be written: a document without a file was left out.
   // The one name of ours that is wider than a small card says where it may break.
   const cards = projection.cards.map((card: ArtifactCard): ChangeMapCard => {
-    const missing = card.state === 'waiting' ? stillMissing(card.waitingOn, card.requires) : [], word = say(CARD_WORD[card.state], language), name = artifactName(card.id, language);
+    const never = archived && !settled.has(card.id), missing = card.state === 'waiting' && !never ? stillMissing(card.waitingOn, card.requires) : [], word = say(never ? 'cardNever' : CARD_WORD[card.state], language), name = artifactName(card.id, language);
     return {
-      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word, keyWord: word,
+      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: never ? 'pending' : card.state, word, keyWord: word,
       after: prerequisiteLine(missing, language), name: sentences([name, ...named(word, missing)], language),
-      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', wraps: card.state === 'ready', ...(settled.has(card.id) ? {} : { outside: true }),
+      requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', wraps: card.state === 'ready' && !never, ...(settled.has(card.id) ? {} : { outside: true }),
     };
   });
   const waits = apply.state === 'waiting', missing = waits ? stillMissing(apply.waitingOn, apply.requires) : [], open: string[] = [];
@@ -213,7 +215,7 @@ export function changeMap(reading: ChangeReading, completeness: Completeness, la
     return { known: false, text: unknownText(reason, language) };
   }
   if (!resolves(projection)) return { known: false, text: unknownText(null, language) };
-  const parts = changeParts(reading), { cards, current, keys } = changeMapCards(projection, parts, language, ids);
+  const parts = changeParts(reading), { cards, current, keys } = changeMapCards(projection, parts, language, ids, reading.identity.archive !== null);
   const artifacts = projection.cards.length, tasks = projection.apply.tasks;
   const copy: SuppliedMapCopy = {
     map: say('artifactMap', language),
@@ -251,7 +253,7 @@ type KnownMap = Extract<ChangeMapReading, { known: true }>;
 /** An artifact's documents, and what comes before and after it; a group's tasks with their boxes. */
 function details(id: string, map: KnownMap, slot: MapSlot, reading: ChangeReading, jump: (id: string) => void): HTMLElement {
   const { locale } = slot, { cards } = map.model, card = cards.find(at => at.id === id)!, box = el('div', 'ap-tp-selected'), line = el('p', 'ap-tp-state'), key = [...map.keys].find(([, at]) => at === id)![0];
-  line.append(card.mark === 'pending' ? groupMark(card.ticks!.done, card.ticks!.total) : statusMark(card.mark, { decorative: true }), el('span', '', card.ticks ? psay('counted', locale, { d: card.ticks.done, t: card.ticks.total }) : card.word));
+  line.append(card.mark === 'pending' && card.ticks ? groupMark(card.ticks.done, card.ticks.total) : statusMark(card.mark, { decorative: true }), el('span', '', card.ticks ? psay('counted', locale, { d: card.ticks.done, t: card.ticks.total }) : card.word));
   const part = map.parts?.find(at => partKey(at.id) === key), artifact = map.projection.cards.find(at => artifactKey(at.id) === key);
   box.append(el('p', 'ap-map-inspector-title', part ? partTitle(part, locale) : artifact ? artifactName(artifact.id, locale) : card.title), line);
   if (part) box.append(tickList(partLines(part), 0, locale));
