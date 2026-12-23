@@ -45,6 +45,6 @@ total tasks of the plan the card shows, and when they were read (`folded-summary
 ## Height and refresh
 
 - The one-hour and seven-day limits are checked on the ordinary refresh, without another timer or request.
-- `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing.
+- `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing. A card painted while its frame had no size, as in a closed section, asks as soon as the frame has one again.
 - The section copies the look of the host's own Work Status rows, in one CSS block in `style.ts`: 26 px rows, 13 px regular text, 11 px notes, a 4 px bar and small pill buttons. Colours are host tokens. Sizes are `rem`, because the host sets the frame's `rem` to its own 14 px text step, so they follow the reader's interface size. Older hosts draw plain sections and newer ones draw cards; one look serves both, with no version check and no background of our own.
 - Everything wraps at 190 px without horizontal overflow. The host owns the side gutters and scrolling, so the frame adds no inset or scrollbar gutter.
