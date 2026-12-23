@@ -66,15 +66,15 @@ The map SHALL place steps across or down, with full or compact cards, whichever 
 
 ### Requirement: The canvas uses the height that is left
 
-With a fine pointer the canvas SHALL take the height left in the frame after the header, toolbar, the row under the canvas and the footer, whatever the plan's size, with a minimum of 280 CSS pixels below which the page scrolls instead. Selecting a task MUST NOT resize it while the row under it holds a strip. With a coarse pointer it SHALL stay within 56% of the frame and 480 CSS pixels and be no taller than the plan needs, so the page keeps scroll handles.
+With a fine pointer the canvas SHALL take the height left in the frame after the header, toolbar, the row under the canvas and the footer, whatever the plan's size, with a minimum of 180 CSS pixels below which the page scrolls instead. Selecting a task MUST NOT resize it while the row under it holds a strip. With a coarse pointer it SHALL stay within 56% of the frame and 480 CSS pixels and be no taller than the plan needs, so the page keeps scroll handles.
 
 #### Scenario: Tall rail
 - **WHEN** a plan opens on a rail about 1040 by 1290 CSS pixels with a fine pointer
 - **THEN** the canvas and the row under it fill the frame to its footer without a page scroll and without an empty page below
 
 #### Scenario: Short frame
-- **WHEN** less than 280 CSS pixels would be left
-- **THEN** the canvas keeps 280 CSS pixels and the page scrolls, except where the rail's footer bar limits it
+- **WHEN** less than 180 CSS pixels would be left
+- **THEN** the canvas keeps 180 CSS pixels and the page scrolls, except where the rail's footer bar limits it
 
 #### Scenario: Touch
 - **WHEN** a plan opens with a coarse pointer
@@ -160,8 +160,8 @@ A card SHALL show its state by a mark with its own shape and a tint, the literal
 When the rail shows its footer bar, the map frame SHALL end at or above the bar's top at scroll zero, including when the keyboard raises the bar, unless even the minimum cannot fit. The frame SHALL keep a minimum of 96 CSS pixels with scrolling to reveal it in that case. Landscape phone layouts SHALL reclaim space above the canvas without hiding controls or moving the bar off screen.
 
 #### Scenario: Short rail with the footer bar
-- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 560 CSS pixels whose map frame starts 184 CSS pixels down, above a 49 CSS pixel footer bar
-- **THEN** the map frame is 280 CSS pixels tall and ends above the bar at scroll zero
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 560 CSS pixels whose map frame starts 184 CSS pixels down, with a strip of 230 CSS pixels under the canvas, above a 49 CSS pixel footer bar
+- **THEN** the map frame is 180 CSS pixels tall and ends above the bar at scroll zero
 
 #### Scenario: Small phone with the footer bar
 - **WHEN** a large plan is shown with a coarse pointer on a rail 320 by 520 CSS pixels whose map frame starts 227 CSS pixels down, above a 61 CSS pixel footer bar
@@ -173,8 +173,8 @@ When the rail shows its footer bar, the map frame SHALL end at or above the bar'
 - **AND** the bar remains reachable above a 200 CSS pixel keyboard and the minimum canvas can be scrolled into view
 
 #### Scenario: Keyboard up with the footer bar
-- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 844 CSS pixels whose map frame starts 184 CSS pixels down, with a 49 CSS pixel footer bar and a 300 CSS pixel on-screen keyboard
-- **THEN** the map frame is 280 CSS pixels tall and ends above the bar raised above the keyboard
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 844 CSS pixels whose map frame starts 184 CSS pixels down, with a strip of 230 CSS pixels under the canvas, a 49 CSS pixel footer bar and a 300 CSS pixel on-screen keyboard
+- **THEN** the map frame is 180 CSS pixels tall and ends above the bar raised above the keyboard
 
 #### Scenario: Board map and the footer bar
 - **WHEN** the plan's map is shown on the board
