@@ -363,6 +363,15 @@ export interface TimelineUpdate {
 }
 const RANK: Record<Status, number> = { done: 0, blocked: 1, working: 2, skipped: 3, pending: 4 };
 const byNews = (a: TimelineChange, b: TimelineChange) => RANK[a.status] - RANK[b.status];
+/** What several reports, oldest first, changed together: each task from its state before the first to the one after the last. */
+export function joinUpdates(updates: readonly TimelineUpdate[]): TimelineUpdate | null {
+  const last = updates.at(-1); if (!last) return null;
+  if (updates.length === 1) return last;
+  const changes = new Map<string, TimelineChange>();
+  for (const u of updates) for (const c of u.changes) changes.set(c.id, { ...c, before: changes.has(c.id) ? changes.get(c.id)!.before : c.before });
+  return { ...last, changes: [...changes.values()].filter(c => c.before !== c.status).sort(byNews), joined: [...new Set(updates.flatMap(u => u.joined))], removed: updates.reduce((n, u) => n + u.removed, 0),
+    started: updates[0].started, closed: updates.findLast(u => u.closed)?.closed ?? null, reopened: updates.some(u => u.reopened) };
+}
 /** Newest first. Without the plan's first report nothing is said about how the oldest one shown came to be. */
 export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
   const out: TimelineUpdate[] = [];

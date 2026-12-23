@@ -13,7 +13,7 @@ import type { PlanStatus } from './plan-status.ts';
 import { icon, statusMark } from './primitives.ts';
 import type { BarTask } from './progress-bar.ts';
 import { replayPace, SWEEP_MS, type Pace } from './replay-pace.ts';
-import { timelineMoments, timelineUpdates, type TimelineData, type TimelineMoments, type TimelineUpdate, type TimelineView } from './timeline-model.ts';
+import { joinUpdates, timelineMoments, timelineUpdates, type TimelineData, type TimelineMoments, type TimelineUpdate, type TimelineView } from './timeline-model.ts';
 import type { TimelineReading } from './timeline-reading.ts';
 import { cover, dayTime, lanesOf, rowWords, stretchBars } from './timeline-view.ts';
 
@@ -62,6 +62,11 @@ interface Drawn {
 
 const calm = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+/** A task that waits for someone is the news; otherwise what was finished, then what began. */
+const newsFirst = (u: TimelineUpdate) => u.changes.find(c => c.status === 'blocked') ?? u.changes[0];
+/** The tasks a report changed or brought, the one the words name first. */
+const newsOf = (u: TimelineUpdate) => [...new Set([...(newsFirst(u) ? [newsFirst(u).id] : []), ...u.changes.map(c => c.id), ...u.joined])];
+
 export class PlanReplay {
   private scope: string | null = null;
   /** The report shown, and where the handle stands. Null: the plan as it is now. */
@@ -72,6 +77,8 @@ export class PlanReplay {
   private ended = false;
   /** The words keep the last change while the reports after it changed nothing. */
   private telling = false;
+  /** The changes the words tell of, by report. */
+  private told: readonly number[] = [];
   private surface: HTMLElement | null = null;
   /** The plan whose newest lanes were brought into view, and whether they still are. */
   private homed: string | null = null;
@@ -164,7 +171,7 @@ export class PlanReplay {
     return { index, label, words: t.of(index + 1, d.moments.reports.length), states: d.moments.states(index) };
   }
 
-  private halt() { if (this.playing) cancelAnimationFrame(this.playing.frame); this.playing = null; if (this.late) clearTimeout(this.late); this.late = 0; }
+  private halt() { if (this.playing) { cancelAnimationFrame(this.playing.frame); } this.playing = null; if (this.late) clearTimeout(this.late); this.late = 0; }
 
   /** Puts the handle at a place on the scale: the last report at or before it is shown. The right end is now. */
   private move(position: number) {
@@ -192,7 +199,7 @@ export class PlanReplay {
     // Without motion the button goes from change to change by itself being pressed.
     if (calm()) { this.land(index === undefined ? 0 : d.stops.find(i => i > index) ?? Infinity); return; }
     if (this.playing) { this.halt(); this.apply(true); return; }
-    this.ended = false; this.telling = true;
+    this.ended = false; this.telling = true; this.told = [];
     this.playing = { start: null, frame: 0, sweep: index === undefined, pace: this.pace(d) };
     this.apply(true);
     this.tick();
@@ -218,8 +225,9 @@ export class PlanReplay {
       } else {
         if (run.sweep) { run.sweep = false; run.start += SWEEP_MS; ms -= SWEEP_MS; arrived = true; }
         if (ms >= run.pace.total) { this.halt(); this.at = null; this.telling = false; this.ended = true; this.apply(true); this.home(true); return; }
-        const { index, position } = run.pace.at(ms);
+        const { index, position, now } = run.pace.at(ms);
         this.at = { revision: d.moments.reports[index].revision, position };
+        this.told = now?.stops ?? [];
       }
       // The first report may be on screen already, without its words.
       this.apply(arrived);
@@ -259,13 +267,15 @@ export class PlanReplay {
     const states = moment?.states ?? d.moments?.states(d.moments.reports.length - 1);
     for (const [id, lane] of d.lanes) lane.dataset.state = states?.get(id) ?? '';
     // What changed since the picture before, also in a report that was passed too fast to be drawn.
-    const passed = running && before !== undefined && before >= 0 && index > before ? d.stops.filter(i => i > before && i <= index).map(i => d.updates.get(i)!) : [], changes = passed.flatMap(u => u.changes), ids = [...changes.map(c => c.id), ...passed.flatMap(u => u.joined)];
+    const news = running && before !== undefined && before >= 0 && index > before ? this.update(d, d.stops.filter(i => i > before && i <= index)) : null, ids = news ? newsOf(news) : [];
     if (moment && !this.playing?.sweep) this.follow(d, moment, ids);
     if (facts) d.input.progress!.line.show(facts, moment?.label ?? null);
     d.input.pill?.(moment && this.status(d, moment));
     // Within a paint the map is given the moment itself; `show` then finds nothing painted yet.
-    if (d.root.isConnected) d.input.show(moment && { ...this.mapMoment(d, moment), ...(running?.pace.pointed && ids.length ? { changed: { ids, done: changes.filter(c => c.status === 'done').map(c => c.id) } } : {}) });
+    if (d.root.isConnected) d.input.show(moment && { ...this.mapMoment(d, moment), ...(ids.length ? { changed: { ids, done: news!.changes.filter(c => c.status === 'done').map(c => c.id) } } : {}) });
   }
+
+  private update(d: Drawn, stops: readonly number[]) { return joinUpdates(stops.map(i => d.updates.get(i)!)); }
 
   private mapMoment(d: Drawn, { index, label, states }: Moment): MapMoment {
     return { label, statusOf: id => states.get(id), task: id => d.moments!.task(index, id) };
@@ -273,10 +283,10 @@ export class PlanReplay {
 
   /** What the report shown changed: its mark, one task by name, its state, and how many more. Otherwise the report's place in the order. */
   private words(d: Drawn, moment: Moment): (Node | string)[] {
-    const { locale } = d.input, last = d.stops.findLast(i => i <= moment.index), u = last === undefined || !this.telling && last !== moment.index ? null : d.updates.get(last)!;
+    const { locale } = d.input, last = d.stops.findLast(i => i <= moment.index);
+    const u = last === undefined || !this.telling && last !== moment.index ? null : this.update(d, this.telling && this.told.includes(last) ? this.told : [last]);
     if (!u) return this.telling ? [] : [moment.words];
-    // A task that waits for someone is the news; otherwise what was finished, then what began.
-    const c = u.started === null ? u.changes.find(c => c.status === 'blocked') ?? u.changes[0] : undefined;
+    const c = u.started === null ? newsFirst(u) : undefined;
     if (!c) { const words = planChange(u, locale); return words ? [el('span', 'ap-strip-task', words)] : [moment.words]; }
     const task = el('span', 'ap-strip-task', d.titles.get(c.id) ?? c.id), rest = u.changes.length - 1 + u.removed;
     return [statusMark(c.status, { decorative: true, className: 'ap-glyph', locale }), task, ' ', el('span', 'ap-strip-state', c.asks && d.input.asks ? SHORT_TEXT[locale].needsYou : statusLabel(c.status, locale)),
