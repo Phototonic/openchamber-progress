@@ -10,6 +10,7 @@ import type { MapFrame } from './dependency-map-frame.ts';
 import { documentBlock, documentView } from './document-view.ts';
 import { historyMapReading, type HistoryMapLink } from './history-map-reading.ts';
 import type { PlanView } from './model.ts';
+import { nowNext } from './next-cards.ts';
 import { planDetail } from './plan-detail.ts';
 import { listFilterFor } from './plan-header.ts';
 import { updatesBlock, moreHistory } from './history-updates.ts';
@@ -84,7 +85,9 @@ export function planPane<U>(host: HTMLElement, vc: ViewContext<U>, plan: PlanVie
       pill: shell.pill, asks: !!bound?.verified && bound.sourceId === plan.sourceId,
       pick: id => { map.revealTask(id); }, show: map.showMoment, camera: map.camera, history: () => change('history'),
     });
-    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip, moment });
+    // Without a timeline to draw, the row says what is under way and what can start.
+    const row = strip ?? nowNext({ plan, detail, own: !!bound?.verified && bound.sourceId === plan.sourceId, locale: env.locale, pick: id => { map.revealTask(id); } });
+    const painted = map.paint(mapHost, vc, { plan, viewSwitch, scope: pane.scope, runs: pane.runs, census: pane.census(), strip: row, moment });
     navigation.map(mapHost, painted);
     shell.progress?.line.select(painted.selected); shell.replay.select(painted.selected);
     shell.pickTask = id => { map.revealTask(id); };

@@ -103,10 +103,10 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   const measureCanvas = () => {
     const now = view.measure();
     if (!now || now.width === measured.width && now.height === measured.height && now.room === measured.room) return;
-    const taller = now.width === measured.width;
+    const taller = now.width === measured.width, held = taller && (now.taken ?? 0) !== (measured.taken ?? 0);
     measured = now;
     // A canvas that only grew or shrank below keeps its cards: the viewport moves in place, without a second paint of the whole plan.
-    if (taller && drawn && base && latest && arrangement.arrange(base, mapRoom(now, mapCoarsePointer(latest.device))) === drawn && interaction.resize(now)) {
+    if (taller && drawn && base && latest && arrangement.arrange(base, mapRoom(now, mapCoarsePointer(latest.device))) === drawn && interaction.resize(now, held)) {
       view.command({ type: 'viewport', transform: interaction.value.transform });
       return;
     }

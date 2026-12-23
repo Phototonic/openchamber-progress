@@ -387,7 +387,7 @@ export class DependencyMapInteraction {
     this.state = { ...this.state, following: false, active: false, generation: this.state.generation + 1 };
     if (reveal) this.sink({ type: 'list', id });
   }
-  reconcile(next: MapInteractionInput) {
+  reconcile(next: MapInteractionInput, held = false) {
     this.identify(next.identity);
     const previous = this.input, oldOrder = previous?.layout.order ?? [];
     const { selected, roving } = this.state, oldSlot = selected ? previous?.layout.positions.get(selected) : undefined;
@@ -410,7 +410,10 @@ export class DependencyMapInteraction {
     }
     if (this.tour && previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height)) this.tour.stale = true;
     const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height);
-    if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
+    if (changed && held) {
+      const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
+      if (slot) { this.viewport(anchorSelection(slot, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
+    } else if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
       && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
       // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
       if (this.framed.by === 'fit') this.fit(); else this.current();
@@ -446,10 +449,13 @@ export class DependencyMapInteraction {
     this.followWorking();
     this.rove();
   }
-  /** The same plan in a canvas of another size: framing and selection follow as they do on a paint. False: nothing is shown to resize. */
-  resize(viewport: MapViewport): boolean {
+  /**
+   * The same plan in a canvas of another size: framing and selection follow as they do on a paint. False: nothing is shown to resize.
+   * `held`: the selected task's details came or went under the canvas. The cards stay where they are, and the selected one in view.
+   */
+  resize(viewport: MapViewport, held = false): boolean {
     if (!this.input || !this.state.active || this.input.viewport.width <= 0 || viewport.width <= 0 || viewport.height <= 0) return false;
-    this.reconcile({ ...this.input, status: this.state.status, viewport });
+    this.reconcile({ ...this.input, status: this.state.status, viewport }, held);
     return true;
   }
   /** A replay begins to lead the view. One that leads already keeps the place it began from. */

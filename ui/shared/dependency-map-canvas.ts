@@ -56,7 +56,11 @@ export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, layo
   return !layout.order.length ? `min(180px, ${room})` : coarse ? `min(${Math.max(200, Math.ceil(layout.height) + 2 * 48)}px, ${room})` : room;
 }
 /** What a frame lays a map out for. `room` is the height there is for the canvas, which a small plan on a touch screen does not use up. */
-export interface MapMeasure { width: number; height: number; room: number }
+export interface MapMeasure {
+  width: number; height: number; room: number;
+  /** How much of the room a selection's details have now. The plan is not laid out again for them. */
+  taken?: number;
+}
 /** The host's optional pointer hint wins, otherwise use the media query. Presentation only. */
 export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)): boolean {
   const hint = pointerHint(device);
@@ -90,12 +94,16 @@ export function mapRoom(measured: MapMeasure, coarse: boolean): ArrangeFor {
   return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < 560 ? .95 : .85, narrow: 560 };
 }
 
-/** The row under the canvas: the owner's strip and the selected card's details. Null when there is neither. */
+/**
+ * The row under the canvas: the owner's strip and the selected card's details. Null when there is neither. A quiet strip is a low
+ * row that gives its place to the details; the canvas gets back what they do not need.
+ */
 export function underCanvas(strip: HTMLElement | null | undefined, details: HTMLElement | null): HTMLElement | null {
   if (!strip && !details) return null;
   const under = testid(el('div', 'ap-map-under'), 'map-under');
-  if (strip) { const box = el('div', 'ap-map-strip'); box.append(strip); under.append(box); }
+  if (strip) { const box = el('div', 'ap-map-strip'); box.append(strip); under.append(box); if ('quiet' in strip.dataset) under.dataset.quiet = ''; }
   if (details) { under.append(details); if (!details.hidden) under.dataset.details = ''; }
+  under.hidden = !strip && !!details?.hidden;
   return under;
 }
 
@@ -127,28 +135,39 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   let painted = { key: '', viewport: null as HTMLElement | null };
   // What stands above and below the canvas, kept across root replacement so a repaint starts at the right height.
   let around: { top: number; below: number; bar: number } | null = null, underNarrow = 0, underStrip = 0, bar = 0;
+  /** Without a strip that keeps its place: the height of the row before a selection, and how much more the details take. */
+  let underQuiet = 0, taken = 0;
+  /** The room there was without them, and the frame it was measured in: the plan stays laid out for it. */
+  let free: { room: number; width: number; frame: number } | null = null;
   /** A footer bar stands, or may come to stand, under this canvas on the rail. */
   let footerBar = true;
   const useAround = (node: HTMLElement) => {
     if (!around) return;
     node.style.setProperty('--ap-map-top', `${around.top}px`); node.style.setProperty('--ap-map-below', `${around.below}px`); node.style.setProperty('--ap-map-bar', `${around.bar}px`);
   };
-  /** Measures both. The row under the canvas counts as it is without a selection, so selecting never resizes the canvas. */
+  /** Measures both. A row with a strip counts as it is without a selection, so selecting never resizes the canvas. Where there is none, or a quiet one, the details take their room from the canvas. */
   function measureAround(node: HTMLElement) {
     const region = node.closest<HTMLElement>('.ap-map'), surface = node.closest<HTMLElement>('.ap');
     if (!region || !node.getClientRects().length) return; // a hidden frame has no layout to measure
-    const box = node.getBoundingClientRect(), under = region.querySelector<HTMLElement>('.ap-map-under');
+    const box = node.getBoundingClientRect(), under = region.querySelector<HTMLElement>('.ap-map-under:not([hidden])');
     const row = under?.getBoundingClientRect().height ?? 0;
+    const gap = under ? under.getBoundingClientRect().top - box.bottom : 0, details = !!under && 'details' in under.dataset;
     let kept = 0;
     if (under) {
-      const wide = region.clientWidth >= MAP_WIDE, strip = !!under.querySelector(':scope>.ap-map-strip');
-      if (!('details' in under.dataset)) { if (!wide) underNarrow = row; else if (strip) underStrip = row; }
+      const wide = region.clientWidth >= MAP_WIDE, quiet = 'quiet' in under.dataset, strip = !quiet && !!under.querySelector(':scope>.ap-map-strip');
+      if (quiet && !details) kept = row;
+      else {
+      if (!details) { if (!wide) underNarrow = row; else if (strip) underStrip = row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
-      kept = wide ? strip ? underStrip || row : row : strip ? underNarrow || Math.round(innerHeight * .19) : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), underNarrow);
+      kept = wide ? strip ? underStrip || row : row : strip ? underNarrow || Math.round(innerHeight * .19) : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), strip ? underNarrow : 0);
+      }
       // The strip down to its handle: its lanes begin there.
       const lanes = under.querySelector('.ap-strip-lanes');
       if (lanes) { if (lanes.getClientRects().length) bar = Math.round(lanes.getBoundingClientRect().top - box.bottom + 6); } else if (strip) bar ||= 96; else bar = 0;
     }
+    const alone = !under || 'quiet' in under.dataset || !under.querySelector(':scope>.ap-map-strip');
+    if (!details) underQuiet = alone ? kept + gap : 0;
+    taken = alone && details ? Math.max(0, kept + gap - underQuiet) : 0;
     let end = box.bottom, pad = 0;
     for (let at: HTMLElement = node; at !== surface && at.parentElement; at = at.parentElement) {
       for (let next = at.nextElementSibling; next; next = next.nextElementSibling) {
@@ -159,9 +178,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       // Above the rail's bar, or the place kept for it, is the row gap; elsewhere the box's own end.
       pad += at.parentElement === surface && surface.dataset.surface === 'panel' && footerBar ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
     }
-    const gap = under ? under.getBoundingClientRect().top - box.bottom : 0;
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
-    const top = Math.round(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0)), below = Math.round(gap + kept + Math.min(MAP_TRAILING, after));
+    const top = Math.round(box.top + (node.ownerDocument.scrollingElement?.scrollTop ?? 0)), below = Math.ceil(gap + kept + Math.min(MAP_TRAILING, after) - .01);
     if (around?.top !== top || around.below !== below || around.bar !== bar) around = { top, below, bar };
     useAround(node);
   }
@@ -170,7 +188,10 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const v = viewportNode;
     if (!v?.isConnected || !v.getClientRects().length) return null;
     measureAround(v);
-    return { width: v.clientWidth, height: v.clientHeight, room: v.querySelector<HTMLElement>(':scope>.ap-map-room')?.offsetHeight ?? v.clientHeight };
+    const now = { room: v.querySelector<HTMLElement>(':scope>.ap-map-room')?.offsetHeight ?? v.clientHeight, width: v.clientWidth, frame: innerHeight };
+    if (!taken) free = now;
+    const room = !taken ? now.room : free?.width === now.width && free.frame === now.frame ? free.room : now.room + taken;
+    return { width: v.clientWidth, height: v.clientHeight, room, taken };
   }
   let listening: Document | null = null;
   // Each painted card's name without the selection-relative Upstream/Downstream phrase.

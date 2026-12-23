@@ -3,6 +3,7 @@
 import { documentFind } from './document-find.ts';
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
 import type { InterfaceLanguage } from './i18n.ts';
+import { nextCard, type NextCard } from './next-cards.ts';
 import { listOf, psay } from './project-plans-copy.ts';
 import { blockBar, groupMark, pageDrawing, stamp, tickList, type PageLine, type TickLine } from './project-plans-visuals.ts';
 
@@ -36,40 +37,6 @@ export function pageButton(page: PlanPage, how: { id: string; current: boolean; 
 // The strip under the map
 // ---------------------------------------------------------------------------------------------
 
-export interface NextCard {
-  /** Of the task it stands for: what its title opens. */
-  key: string;
-  heading: string;
-  /** The heading calls for a person. */
-  tone?: 'person' | null;
-  mark: HTMLElement;
-  title: string; full: string;
-  lines: readonly TickLine[]; more: number;
-  /** Steps the file only counts. */
-  bar?: { done: number; total: number } | null;
-  /** One short line where there are no steps to show. */
-  note?: string | null;
-  /** "Do this", and the place for what came of it. */
-  draft: { button: HTMLElement; result: HTMLElement } | null;
-  open(): void;
-}
-function nextCard(card: NextCard, locale: InterfaceLanguage): HTMLElement {
-  const box = testid(el('section', 'ap-tp-next'), 'tool-next'), head = el('div', 'ap-tp-next-head'), title = testid(el('button', 'ap-tp-next-title', card.title), 'tool-next-open');
-  box.setAttribute('aria-label', listOf([card.heading, card.full], locale));
-  box.dataset.focusKey = card.key;
-  if (card.tone) box.dataset.tone = card.tone;
-  title.type = 'button';
-  title.title = card.full;
-  title.dataset.focusKey = `next-${card.key}`;
-  title.addEventListener('click', card.open);
-  head.append(card.mark, title);
-  box.append(el('p', 'ap-tp-next-h', card.heading), head);
-  if (card.draft) { head.append(card.draft.button); box.append(card.draft.result); }
-  if (card.lines.length) box.append(tickList(card.lines, card.more, locale));
-  else if (card.bar && card.bar.total > 0) { const line = el('div', 'ap-tp-next-bar'); line.append(blockBar(card.bar), el('span', 'ap-tp-count', `${card.bar.done}/${card.bar.total}`)); box.append(line); }
-  else if (card.note) box.append(el('p', 'ap-tp-card-line', card.note));
-  return box;
-}
 /** Pages shown in the strip; the Document view has them all. */
 const STRIP_PAGES = 8;
 /** What stands under the map: the plan's pages when it has several, and what comes next. Null when there is neither. */
@@ -202,17 +169,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tp-strip-h{margin:0;font-size:12.5px;font-weight:600;color:var(--oc-fg)}
 .ap-tp-page-row{display:flex;align-items:flex-start;gap:14px;min-width:0;padding:3px 3px 8px;margin:-3px;overflow-x:auto}
 .ap-tp-page-row>.ap-link{flex:none;align-self:center}
-.ap-tp-next{display:flex;flex-direction:column;gap:9px;box-sizing:border-box;min-width:0;min-height:0;padding:12px 14px;border:1px solid var(--oc-border);border-radius:10px;background:var(--oc-elevated,var(--oc-bg));overflow:auto}
-.ap-tp-next-h{margin:0;font-size:11.5px;font-weight:600;color:var(--oc-primary-text,var(--oc-muted))}
-.ap-tp-next[data-tone="person"] .ap-tp-next-h{color:var(--oc-warning-text,var(--oc-warning))}
-.ap-tp-next-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
-.ap-tp-next-head>:is(.ap-mark,.ap-ring){margin-top:1px}
-.ap-tp-next-head>.ap-drafts{flex:none;margin:-3px 0}
-.ap-tool-plans button.ap-tp-next-title{flex:1 1 auto;min-width:0;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:13.5px;font-weight:600;line-height:1.35;text-align:start;cursor:pointer;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.ap-tool-plans button.ap-tp-next-title:hover{text-decoration:underline;text-underline-offset:3px}
-.ap-tool-plans button.ap-tp-next-title:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px;border-radius:4px}
 .ap-tp-next-bar,.ap-tp-sheet-count{display:flex;align-items:center;gap:12px;min-width:0}
-.ap-tp-next>p{margin:0}
 .ap-tool-plans .ap-map[data-kind="change"][data-compact] .ap-map-card-number{display:none}
 /* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
    details take the place of what comes next, or of the cards after the first, and scroll inside it. */

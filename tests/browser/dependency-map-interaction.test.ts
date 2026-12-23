@@ -484,3 +484,18 @@ test('after a replay a plan that was framed is framed again, also in a canvas th
   c.dispatch({ type: 'current' });
   assert.deepEqual(after, c.value.transform);
 });
+
+test('details that come and go under the canvas move no card, unless the selected one would be hidden', () => {
+  const { c, input } = setup(1600), start = c.value.transform, low = { ...input.viewport, height: 300 };
+  c.dispatch({ type: 'select', id: 'A' });
+  c.resize(low, true);
+  const slot = input.layout.positions.get('A')!, y = start.y + slot.y * start.zoom;
+  if (y >= 8 && y + metrics.height * start.zoom <= 292) assert.deepEqual(c.value.transform, start);
+  assert.equal(c.value.transform.zoom, start.zoom);
+  c.dispatch({ type: 'clear' }); c.resize(input.viewport, true);
+  assert.equal(c.value.transform.zoom, start.zoom);
+  // A canvas that changes for another reason is framed again, as before.
+  c.resize({ ...input.viewport, height: 200 });
+  const after = c.value.transform; c.dispatch({ type: 'current' });
+  assert.deepEqual(after, c.value.transform);
+});

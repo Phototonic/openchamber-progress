@@ -729,7 +729,7 @@ try {
         let clearHeard = (await said(surface)).length;
         await mouse('mouseMoved', clearPoint[0], clearPoint[1], { buttons: 0 });
         await mouse('mousePressed', clearPoint[0], clearPoint[1]); await mouse('mouseReleased', clearPoint[0], clearPoint[1]); await frames2();
-        check(`interaction:${tag}:background-clears`, (await state(surface)).selected === null && await guest(surface, `return !d.querySelector('[data-testid="map-inspector"]').dataset.selected && /Select a card/.test(d.querySelector('[data-testid="map-inspector"]').textContent) && !d.querySelector('[data-related],[data-path]')`) && (await active(surface)).inCanvas && (await said(surface)).slice(clearHeard).filter(s => s === 'Selection cleared.').length === 1);
+        check(`interaction:${tag}:background-clears`, (await state(surface)).selected === null && await guest(surface, `return !d.querySelector('[data-testid="map-inspector"]').dataset.selected && d.querySelector('[data-testid="map-inspector"]').hidden && !d.querySelector('[data-related],[data-path]')`) && (await active(surface)).inCanvas && (await said(surface)).slice(clearHeard).filter(s => s === 'Selection cleared.').length === 1);
         clearHeard = (await said(surface)).length; await key('Escape'); await frames2();
         check(`interaction:${tag}:repeated-clear-silent`, (await said(surface)).length === clearHeard);
         await command(surface, { type: 'select', id: 'D' }); await frames2(); await focusOn(surface, '[data-testid="map-card-D"]');

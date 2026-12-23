@@ -17,14 +17,13 @@ export function planInspector(canvas: MapCanvas, read: PlanMapReading, focusNext
   const { uid, binding } = canvas, b = v.interaction ?? null, st = b?.state() ?? null;
   // Literal text only; relationships are explicit records, never inferred.
   const inspector = testid(el('section', 'ap-map-inspector'), 'map-inspector');
-  // Without a strip the row under the canvas is the details' own, so it says what it is for.
-  inspector.hidden = !selected && (!!v.strip || !b);
+  inspector.hidden = !selected;
   const heading = el('h3', 'ap-map-inspector-title', selected?.title ?? c.selected); heading.id = `${uid}-inspector`;
   inspector.setAttribute('aria-labelledby', heading.id);
   if (!selected) {
     heading.className = 'ap-sr';
     inspector.dataset.selected = '';
-    inspector.append(heading, el('p', 'ap-note', tasks.length ? c.select : c.noInspect));
+    inspector.append(heading);
   } else {
     const id = selected.id, fact = facts?.get(id), state = shownState(selected, moment), kind = state.kind;
     // A focusable, labelled region so long content scrolls by keyboard; never modal.

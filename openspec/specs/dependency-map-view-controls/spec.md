@@ -66,7 +66,7 @@ The map SHALL place steps across or down, with full or compact cards, whichever 
 
 ### Requirement: The canvas uses the height that is left
 
-With a fine pointer the canvas SHALL take the height left in the frame after the header, toolbar, the row under the canvas and the footer, whatever the plan's size, with a minimum of 280 CSS pixels below which the page scrolls instead. Selecting a task MUST NOT resize it. With a coarse pointer it SHALL stay within 56% of the frame and 480 CSS pixels and be no taller than the plan needs, so the page keeps scroll handles.
+With a fine pointer the canvas SHALL take the height left in the frame after the header, toolbar, the row under the canvas and the footer, whatever the plan's size, with a minimum of 280 CSS pixels below which the page scrolls instead. Selecting a task MUST NOT resize it while the row under it holds a strip. With a coarse pointer it SHALL stay within 56% of the frame and 480 CSS pixels and be no taller than the plan needs, so the page keeps scroll handles.
 
 #### Scenario: Tall rail
 - **WHEN** a plan opens on a rail about 1040 by 1290 CSS pixels with a fine pointer
@@ -82,7 +82,7 @@ With a fine pointer the canvas SHALL take the height left in the frame after the
 
 ### Requirement: A row under the canvas holds the overview and the details
 
-The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas.
+The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas. Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view.
 
 #### Scenario: Selecting in a wide frame
 - **WHEN** a card is selected in a wide frame
@@ -91,6 +91,10 @@ The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels o
 #### Scenario: Selecting in a narrow frame
 - **WHEN** a card is selected in a narrow frame
 - **THEN** its details stand in the strip's place, and closing them brings the strip back
+
+#### Scenario: Nothing to draw or to say
+- **WHEN** a plan without a timeline has no task that is blocked, in progress or ready
+- **THEN** the canvas takes the whole height, and selecting a card shows its details under a lower canvas while the cards stay in place
 
 ### Requirement: One help-and-filters control
 

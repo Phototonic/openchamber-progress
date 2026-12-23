@@ -112,11 +112,11 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   const measure = () => {
     const now = measured?.isConnected ? view.measure() : null;
     if (!now || now.width === canvas.width && now.height === canvas.height && now.room === canvas.room) return;
-    const taller = now.width === canvas.width, was = layout;
+    const taller = now.width === canvas.width, held = taller && (now.taken ?? 0) !== (canvas.taken ?? 0), was = layout;
     canvas = now;
     if (model) layoutFor(model);
     // A canvas that only grew or shrank below keeps its cards, as a plan's map does.
-    if (taller && was && layout === was && interaction.resize(now)) { view.command({ type: 'viewport', transform: interaction.value.transform }); return; }
+    if (taller && was && layout === was && interaction.resize(now, held)) { view.command({ type: 'viewport', transform: interaction.value.transform }); return; }
     reconcile();
     if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout!, outline: false });
   };
@@ -124,7 +124,8 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
   }) : null;
   const onCanvas = (viewport: HTMLElement) => {
-    if (measured === viewport) return;
+    // A selection brings its own row under the same canvas.
+    if (measured === viewport) { const under = viewport.closest('.ap-map')?.querySelector('.ap-map-under'); if (under) observer?.observe(under); else measure(); return; }
     observer?.disconnect();
     measured = viewport;
     for (const node of [viewport, ...viewport.closest('.ap-map')?.querySelectorAll('.ap-map-room,.ap-map-under') ?? []]) observer?.observe(node);

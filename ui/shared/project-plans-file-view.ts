@@ -15,7 +15,8 @@ import { colon, listOf, psay, readFailureText, sentences } from './project-plans
 import { itemDraft, planDraft, type PlanDraft } from './project-plans-draft.ts';
 import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
 import { cleanName, documentName, fullName, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
-import { documentPages, planStrip, taskSheet, type NextCard, type PlanPage } from './project-plans-pages.ts';
+import type { NextCard } from './next-cards.ts';
+import { documentPages, planStrip, taskSheet, type PlanPage } from './project-plans-pages.ts';
 import { busyLine, documentText, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
 import { groupMark, taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
 

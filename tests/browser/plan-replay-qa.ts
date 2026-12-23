@@ -123,6 +123,30 @@ try {
   assert.deepEqual(await guest(`return [at('replay-play').innerText,d.querySelectorAll('[data-changed],.ap-map-light').length]`), ['Play again', 0]);
   await pause(400); await shot('played-rail-dark');
 
+  // Whole lanes only, at any height, wherever they are scrolled.
+  const cut = () => guest<string[]>(`const r=d.querySelector('.ap-strip-lanes'),b=r.getBoundingClientRect();return [...r.children].filter(n=>{const x=n.getBoundingClientRect();return x.bottom>b.top+1&&x.top<b.bottom-1&&(x.top<b.top-1||x.bottom>b.bottom+1)}).map(n=>n.dataset.testid)`);
+  for (const height of [1240, 860, 760, 700]) {
+    await open('panel', 1040, height); await ready(); await pause(200);
+    for (const top of [0, 25, 1000]) { await guest(`d.querySelector('.ap-strip-lanes').scrollTop=${top};return true`); await pause(60); assert.deepEqual(await cut(), [], `${height}, scrolled to ${top}`); }
+  }
+
+  // Where the map does not show the whole plan, a replay brings each change into view without zooming, and gives the view back.
+  const view = () => guest<string>(`return d.querySelector('.ap-map-world').style.transform`);
+  const follow = (ms: number, act = '') => evaluate<{ rings: number; hidden: string[]; moves: number }>(`(async()=>{const w=frame('${surface}').contentWindow,d=w.document,start=performance.now(),hidden=new Set(),rings=new Set(),moves=new Set();
+    while(performance.now()-start<${ms}){await new Promise(r=>requestAnimationFrame(r));const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),on=[...d.querySelectorAll('.ap-map-card')].filter(n=>n.getAnimations().some(a=>/ring/.test(a.animationName)&&a.currentTime<120));moves.add(d.querySelector('.ap-map-world').style.transform);
+      if(on.length){rings.add(on.map(n=>n.dataset.task).join());if(!on.some(n=>{const b=n.getBoundingClientRect();return b.left>=v.left-1&&b.right<=v.right+1&&b.top>=v.top-1&&b.bottom<=v.bottom+1}))hidden.add(on.map(n=>n.dataset.task).join())}
+      if(${js(act)}&&performance.now()-start>1800&&!w.__done){w.__done=true;d.querySelector('[data-testid="map-viewport"]').dispatchEvent(new w.WheelEvent('wheel',{bubbles:true,cancelable:true,deltaX:30}))}if(w.__done&&!w.__view&&performance.now()-start>2100)w.__view=d.querySelector('.ap-map-world').style.transform}
+    return{rings:rings.size,hidden:[...hidden],moves:moves.size}})()`);
+  await open('panel', 430, 620); await ready(); await pause(300);
+  const before = await view(); await click('replay-play');
+  const led = await follow(15_000);
+  assert.ok(led.rings >= 5 && led.moves > 10, JSON.stringify(led)); assert.deepEqual(led.hidden, []);
+  assert.deepEqual([(await facts()).past, await view()], [false, before], 'back where the reader had it');
+  await wind(300); await wind(500); assert.equal(await view(), before, 'the slider moves no map');
+  await click('replay-now'); assert.equal(await view(), before);
+  await click('replay-play'); await follow(5000, 'wheel');
+  assert.equal(await guest(`return d.querySelector('.ap-map-world').style.transform===w.__view`), true, 'a reader who scrolls keeps the view');
+
   // Another view, or a hidden frame, ends it.
   await click('replay-play'); await pause(600); await click('plan-view-list'); await wait(`!!at('item-toggle-queue')`);
   assert.equal(await guest(`return at('counts').querySelector('strong').textContent`), '4');
@@ -199,6 +223,15 @@ try {
   oldService = true;
   await open('panel', 1040, 1240); await pause(500);
   assert.equal(await guest(`return !!at('plan-strip')`), false); await shot('map-old-service');
+  // What is under way stands in a low row instead; the details of a task take its place and the cards stay.
+  const quiet = () => guest<number[]>(`return [at('map-viewport').clientHeight,at('map-under').getBoundingClientRect().height,d.scrollingElement.scrollHeight-w.innerHeight].map(Math.round)`), rest = await quiet(), still = await guest<string>(`return d.querySelector('.ap-map-world').style.transform`);
+  assert.ok(rest[1] > 30 && rest[1] < 110 && rest[2] <= 1, `${rest}`);
+  assert.match(await guest<string>(`return at('plan-next').innerText`), /Now[\s\S]*Queue changes while offline/);
+  assert.doesNotMatch(await guest<string>(`return d.body.innerText`), /Select a card/);
+  await guest(`at('plan-next-card-open').click();return true`); await wait(`at('map-inspector')?.dataset.selected&&!at('map-inspector').hidden`); await pause(300);
+  const opened = await quiet(); assert.ok(opened[0] < rest[0] && opened[2] <= 1, `${rest} / ${opened}`); await shot('map-old-service-selected');
+  await click('map-inspector-close'); await pause(300);
+  assert.deepEqual([await quiet(), await guest(`return d.querySelector('.ap-map-world').style.transform`)], [rest, still]);
   await click('plan-view-history'); await wait(`!!d.querySelector('.ap-history-row')`);
   assert.equal(await guest(`return !!at('history-timeline-view')||!!at('history-updates')||!!at('history-more')`), false);
   oldService = false;

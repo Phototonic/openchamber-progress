@@ -47,7 +47,10 @@ export const MAP_CSS = `
 /* Under the canvas: the owner's strip, with the selected task's details beside it in a row of fixed height, so
    selecting never moves anything. In a narrow frame the details take the strip's place. */
 .ap-map-under{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.ap-map-under[hidden]{display:none}
 .ap-map-strip{min-width:0;box-sizing:border-box}
+/* A low row that only says what is next gives its place to the details. */
+.ap-map-under[data-quiet][data-details]>.ap-map-strip{display:none}
 @container ap-map (max-width:${MAP_WIDE-1}px){
   .ap-map-under[data-details]>.ap-map-strip{display:none}
   /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
@@ -57,8 +60,10 @@ export const MAP_CSS = `
 @container ap-map (min-width:${MAP_WIDE}px){
   .ap-map-under{--ap-map-row:${MAP_UNDER};height:var(--ap-map-row)}
   .ap-map[data-pointer="coarse"] .ap-map-under{--ap-map-row:226px}
-  .ap-map-under[data-details]:has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
+  .ap-map-under[data-quiet]:not([data-details]){height:auto}
+  .ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
   .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:var(--ap-map-row);max-height:none;overflow:auto}
+  .ap-map-under[data-quiet]>.ap-map-strip{height:auto;overflow:visible}
 }
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}

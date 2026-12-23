@@ -35,4 +35,4 @@ Every plan view ends with one bar (`rail-footer`) with up to three entries: sub-
 
 ### Selected task
 
-The details of the selected task are in the row under the canvas ([map guide](map.md)). From 760 px of map width that row has a fixed height and its content scrolls inside. On a narrower rail the details take the hint's or strip's place with a ceiling of at least 340 px. If stale details shorten it, the same task returns to its earlier scroll position when they come back, unless the reader has scrolled on.
+The details of the selected task are in the row under the canvas ([map guide](map.md)). From 760 px of map width that row has a fixed height and its content scrolls inside. On a narrower rail the details take the strip's place, if there is one, with a ceiling of at least 340 px. If stale details shorten it, the same task returns to its earlier scroll position when they come back, unless the reader has scrolled on.

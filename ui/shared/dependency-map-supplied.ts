@@ -244,7 +244,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     }
     const chosen = selected ? model.selection : undefined;
     under?.remove();
-    under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, byId.get(selected!)!, v, uid) : model.selection && !model.strip ? hint(c.select) : null);
+    under = underCanvas(model.strip, chosen ? inspector(chosen, selected!, byId.get(selected!)!, v, uid) : null);
     if (under) body.append(under);
   };
   emphasise();
@@ -265,13 +265,6 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   return () => { emphasise(); restoreCanvas(viewport, b, null); v.onCanvas(viewport); };
 }
 
-/** The row under the canvas before anything is selected, when the owner has no strip for it. */
-function hint(text: string) {
-  const box = testid(el('div', 'ap-map-inspector'), 'map-hint');
-  box.dataset.selected = '';
-  box.append(el('p', 'ap-note', text));
-  return box;
-}
 /** The selected card's details, in the plan inspector's frame: its mark and full name stand in the head. */
 function inspector(selection: SuppliedSelection, id: string, card: SuppliedMapCard, v: SuppliedMapInput, uid: string) {
   const box = testid(el('section', 'ap-map-inspector'), 'map-inspector');
