@@ -279,7 +279,7 @@ try {
   await openRow('panel', 'add-export');
   await view('panel', 'list');
   await wait('panel', `d.querySelectorAll('[data-testid="openspec-agent-line"]').length>=2`);
-  await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-tool-plans'), { width: 390, height: 680 });
+  await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-tool-plans'), { width: 390, height: 520 });
 
   // Board: the Plans menu with OpenChamber's own plans, which a host that offers them adds, and Project plans last; then the list beside an open change's Map.
   await place('page', 1280, 900);
@@ -291,7 +291,7 @@ try {
   await openRow('page', 'add-export');
   await view('page', 'map');
   await wait('page', `!!d.querySelector('.ap-map-card[data-card="part"]')&&${stageRead}`);
-  await keep('page', 'board-openspec-map', has('openspec-map'), '.ap-tool-plans-board', { width: 1280, height: 600 });
+  await keep('page', 'board-openspec-map', has('openspec-map'), '.ap-tool-plans-board', { width: 1280, height: 900 });
   await guard('page', hook('openspec-change'), 'board-openspec-map change');
 
   if (c.errors.length) throw new Error('Documentation guest runtime error');

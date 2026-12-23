@@ -35,7 +35,7 @@
 - **Board.** Only a plan that follows a change has it. The change's header paints it in the same place, and only while that change is the one the plan opened. **Plan** returns with search, filters and selection untouched.
 - Focus stays on the switch both ways. **Hide** in [Planning tools](shared.md#planning-tools) removes it.
 
-![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the Project plans panel shows the plan's own change with its stage, counts and Map (synthetic example)](../images/openspec-switch-rail.png)
+![The rail in dark theme with a plan and, in its header, the switch between Plan and OpenSpec, with OpenSpec chosen: below it the plan's own change trim-notes with 2 of 2 tasks done, its Map, its documents as little pages and Design as what comes next (synthetic example)](../images/openspec-switch-rail.png)
 
 ## Changes in the list
 
@@ -72,7 +72,7 @@
 - **Document.** A page for each document, and the task file as [sections](project-plans.md#an-open-plan) unless its tasks are not all known. Text is read when chosen, once per request; a failed read is repeated only by **Try again**. A page says when its document is not written or was not read. Markdown is formatted and other files are literal. Links work only for http and https, through the host opener. Shortened text says **Only the first part of this document is shown.** **Back** and Escape return to Map.
 - **History.** It says **This view does not show the history of the files themselves.** Reports from the progress store stay apart from the files: plans for this change, updates that match no task (also when the task's file or text has changed since), and plans that may belong here (shown for an active and an archived change of the same name). Incomplete, empty, unavailable and unverified-setup states are distinct.
 
-![A change open on the rail in List: the switch between Plan and Project plans, the chooser add-export with its In progress chip and counts, the route line with All project plans, Apply and Archive with Tasks still unchecked: 2, then the tasks grouped under Export core and Documentation with disabled checkboxes, and an Agents line with status, session and age under each task an agent reported (synthetic example)](../images/openspec-change-list-rail.png)
+![A change open on the rail in List: an arrow back to all plans beside the name add-export, Continue in chat and Archive, 2 of 4 tasks with a bar, then the group Export core with a ring, its count and ticked and empty boxes, a line with status, session and age under each task an agent reported, and the closed group Documentation (synthetic example)](../images/openspec-change-list-rail.png)
 
 ## Workflow drafts
 
@@ -88,7 +88,7 @@
 
 The change map uses the plan map's canvas, toolbar, keyboard, touch and announcement rules ([map guide](map.md)). It never writes an artifact.
 
-![The wide board with Project plans beside an open change: Back to plans, the Show plans of choice and the changes with add-export selected on the left; on the right the change's header, route line, Apply and Archive, the Map, List, Document and History switch, the unlock line Every artifact is written. Tasks can be worked on., and the Map with proposal, specs, design and tasks marked Written and arrows leading to Apply tasks with 2/4 tasks done (synthetic example)](../images/openspec-change-map-board.png)
+![The wide board with an open change beside the cards: on the left the plans as small maps with add-export selected and Start something new; on the right 2 of 4 tasks with a bar, the views Map, List, Document and History, the Map with arrows from Proposal over Specs and Design to Tasks and on to the groups Export core and Documentation, and under it the documents as little pages beside what comes next with its boxes (synthetic example)](../images/openspec-change-map-board.png)
 
 - **Bundles.** `createMapFrame` registers this map's frame, so only the rail and board carry map code. Work Status links the slot but must carry none. A change map has no Follow work.
 - **Cards.** One per artifact in the reading's order, then one per group of tasks (a heading of a task file) with its ticks and how many are left. An artifact is **Written**, **Can be written now**, **Waiting** or **Skipped**; one that is not written has a dashed card. Tasks that are known only in part stand as one card without a total. The accessible name has the full name, the state and every missing prerequisite. A title takes two lines at most and is whole in its tooltip. The number of a group's heading is left out on compact cards, so the words have the room; the accessible name keeps it.

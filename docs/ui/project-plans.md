@@ -8,7 +8,7 @@ This page holds what they share and how plans kept in files are shown. What only
 - **Seen before read.** A map, bars and ticked boxes come first. How and when something was read, and what was not, is one step away behind an ⓘ. A failure is always said in the open.
 - **Not progress.** These plans are what files and tools say. They are never counted as reported work, and Work Status never has the entry.
 
-![The wide board in dark theme with Project plans: on the left the list with a section for each of the seven tools, on the right the Spec Kit plan Share an album with its counts, Draft prompt to continue, and a Map whose arrows lead from each task to the tasks that name it (synthetic example)](../images/project-plans-board.png)
+![The wide board in dark theme with Project plans and nothing open: a grid of cards over the whole width, each with a small map of its plan, the title, done of total and a bar with a block for each task; Offline mode has a Needs you chip, small lines name the tool of each card, and the last card is Start something new with Explore an idea and Propose a change (synthetic example)](../images/project-plans-board.png)
 
 ## Modules
 
@@ -60,7 +60,7 @@ Each tool's reader (`openspec-shell.ts`, `beads-shell.ts`, `project-plans-files.
 - **No tool waits for another.** What was read is shown while the rest is read. A tool that failed is named above the cards with the reason, keeps its last reading and empties no other. The five tools that keep files are one read, so their failure is said once. There is no polling; nothing is read before the entry is opened.
 - A repaint or a Refresh moves neither scroll, focus, the open plan nor what is unfolded.
 
-![Project plans on the rail in dark theme: Back, the heading, the folder, the reading line with Refresh, then a section for each tool with its plans, one word and done of total on each row (synthetic example)](../images/project-plans-rail.png)
+![Project plans on the rail in dark theme: Back, the heading with the information control and Refresh, then one card under another, each with a small map, the title, done of total, a bar and the name of its tool; the first has a Needs you chip (synthetic example)](../images/project-plans-rail.png)
 
 ## Plans kept in files
 
@@ -82,7 +82,7 @@ GSD, Oh My OpenAgent, OmO-Slim, Spec Kit and Superpowers.
 
 Every tool's plan has the same frame: the title, one main button **Continue in chat** where the plan has a [draft](#draft-prompt), the ⓘ and Refresh; under them done of total with the block bar; then **Map | List | Document**, of which it has those that make sense.
 
-- **Map** opens first for every plan with tasks and uses the [canvas for supplied states](map.md#maps-with-supplied-states). An arrow leads from a named prerequisite to the task that names it, and there are no others. A plan of files that names none is its tasks in the order of the file, numbered, without arrows, and its key says that the numbers are no prerequisites. A task with steps shows how many are ticked.
+- **Map** opens first for every plan with tasks and uses the [canvas for supplied states](map.md#maps-with-supplied-states). An arrow leads from a named prerequisite to the task that names it, and there are no others. A plan of files that names none is its tasks in the order of the file, numbered, without arrows, and its key says that the numbers are no prerequisites. A task with steps shows how many are ticked. The [key](map.md#cards-and-words) beside the tools is left out, because it has the words of a reported plan; every card says its own state.
 - **Under the map**, while no task is selected. Its panels are as high as what the fullest one holds, from 160 to 226 px where the map is at least 760 px wide, and scroll inside. A selected card's details take the place of all but the first there, so selecting changes no height:
   - A plan of several documents shows them as little pages. A written one has a ticked corner; one that is not written is a dashed, empty page; the page of the tasks has their real ticks as its lines and gets its corner once all are done. A page opens Document. Beside them stands what comes next.
   - A plan of one document shows up to three cards of what comes next.
