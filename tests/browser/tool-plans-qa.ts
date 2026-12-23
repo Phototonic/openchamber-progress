@@ -31,7 +31,7 @@ import { chromiumPath } from './phone-cdp.ts';
 import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
-const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'pictures', 'service'] as const;
+const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'service'] as const;
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
@@ -489,6 +489,56 @@ async function opening() {
   done('every kind of plan opens whole or on whole cards');
 }
 
+/** A selected card's details take the room that is free beside what stays under the map, and the open plan's card is in view in its column. */
+async function details() {
+  const cases: (Case & { height: number })[] = [{ placement: 'board', width: 1440, height: 960 }, { placement: 'board', width: 1280, height: 900 }, { placement: 'board', width: 900, height: 900 }, { placement: 'rail', width: 640, height: 944 }, { placement: 'rail', width: 430, height: 944 }];
+  for (const dark of [false, true]) for (const at of cases) {
+    const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
+    say(`details ${name}`);
+    everything();
+    await page.fresh({ ...at, dark }); await page.openEntry();
+    for (const [tool, title, card] of [['beads', 'Offline mode', 'Approve the release'], ['openspec', 'add-export', 'Export dialog'], ['speckit', 'Share an album', 'T011'], ['superpowers', 'Search', 'Answer a query']] as const) {
+      await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(250);
+      const row = () => page.guest<number[]>(`const u=d.querySelector('.ap-map-under').getBoundingClientRect(),v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [u.height,v.height].map(Math.round)`);
+      const before = await row();
+      const key = await page.guest<string>(`return [...d.querySelectorAll('.ap-map-card')].find(n=>n.querySelector('.ap-map-card-title').textContent.includes(${js(card)})).dataset.task`);
+      await page.click(`.ap-map-card[data-task="${key}"]`, `!!d.querySelector('.ap-map-inspector:not([hidden])')`); await sleep(200);
+      const seen = await page.guest<{ map: number; width: number; right: number; gap: number | null; hidden: number; low: number; fade: string; end: number }>(`d.scrollingElement.scrollTop=0;const i=d.querySelector('.ap-map-inspector'),u=d.querySelector('.ap-map-under').getBoundingClientRect(),r=i.getBoundingClientRect();
+        const left=[...d.querySelectorAll('.ap-map-strip :is(.ap-tp-next,.ap-tp-page)')].filter(n=>n.getClientRects().length&&w.getComputedStyle(n).visibility==='visible').map(n=>n.getBoundingClientRect().right);
+        const hidden=i.scrollHeight-i.clientHeight,fade=w.getComputedStyle(i,'::after');i.scrollTop=i.scrollHeight;
+        const last=[...i.querySelectorAll('*')].filter(n=>n.getClientRects().length&&!n.closest('.ap-sr')).map(n=>n.getBoundingClientRect().bottom),end=Math.round(i.getBoundingClientRect().bottom-Math.max(...last));i.scrollTop=0;
+        return {map:Math.round(u.width),width:Math.round(r.width),right:Math.round(u.right-r.right),gap:left.length?Math.round(r.left-Math.max(...left)):null,hidden,low:Math.round(w.innerHeight-r.bottom),fade:fade.position+' '+(fade.backgroundImage!=='none'),end}`);
+      assert.equal(seen.right, 0, `${page.phase}: ${title}: the details reach the edge ${JSON.stringify(seen)}`);
+      if (seen.map >= 760) {
+        assert.ok(seen.gap !== null && seen.gap >= 8 && seen.gap <= 24, `${page.phase}: ${title}: no hole beside the details ${JSON.stringify(seen)}`);
+        assert.deepEqual(await row(), before, `${page.phase}: ${title}: selecting changes no height`);
+      } else assert.ok(seen.width === seen.map && seen.low >= 0, `${page.phase}: ${title}: the details have the whole row and end inside the frame ${JSON.stringify(seen)}`);
+      assert.equal(seen.fade, 'sticky true', `${page.phase}: ${title}: text that goes on fades at the edge`);
+      assert.ok(seen.hidden <= 1 || seen.end >= 10, `${page.phase}: ${title}: at its end the last line is clear of the fade ${JSON.stringify(seen)}`);
+      await page.shot(`${name}-${tool}`);
+      await toList();
+    }
+    if (at.placement !== 'board') continue;
+    // The plan stands low in the grid: beside it its card would be below the fold of the column.
+    const place = () => page.guest<{ whole: boolean; top: number; page: number; focus: boolean; more: number }>(`const c=d.querySelector('.ap-tool-plans-column'),n=c.querySelector('[data-testid="tool-plans-row"][aria-current="true"]'),r=n.getBoundingClientRect(),b=c.getBoundingClientRect();return {whole:r.top>=Math.max(0,b.top)-1&&r.bottom<=Math.min(b.bottom,w.innerHeight)+1,top:Math.round(c.scrollTop),page:Math.round(d.scrollingElement.scrollTop),focus:n.contains(d.activeElement),more:Math.round(c.scrollHeight-c.clientHeight)}`);
+    await page.openPlan('openspec', 'trim-notes'); await sleep(200);
+    const opened = await place();
+    assert.ok(opened.whole && opened.top > 0, `${page.phase}: the open plan's card is in view ${JSON.stringify(opened)}`);
+    await page.shot(`${name}-column`);
+    // The reader scrolls the column: it stays where they put it.
+    const [x, y] = await page.guest<[number, number]>(`const f=w.frameElement.getBoundingClientRect(),b=d.querySelector('.ap-tool-plans-column').getBoundingClientRect();return [f.left+b.left+60,f.top+b.top+200]`);
+    await page.wheel(x, y, -5000); await page.wait(`d.querySelector('.ap-tool-plans-column').scrollTop===0`, 'the column scrolls');
+    await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(300);
+    assert.equal((await place()).top, 0, `${page.phase}: a repaint leaves the column where the reader put it`);
+    // Gone to the agents' plans and back: the page is drawn again with the plan open.
+    await page.leave(); await page.chooseEntry(); await page.wait(`!!d.querySelector('.ap-tool-plans-column [aria-current="true"]')`, 'the plan is open again'); await page.settled(); await sleep(300);
+    const again = await place();
+    assert.ok(again.whole && !again.focus, `${page.phase}: and its card is in view again, without focus ${JSON.stringify(again)}`);
+    assert.equal(again.page, 0, `${page.phase}: the page does not scroll`);
+  }
+  done('the row under the map and the open plan in its column');
+}
+
 async function pictures() {
   for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
@@ -565,7 +615,7 @@ async function service() {
   } finally { state.tools = null; server.close(); store.close(); rmSync(scratch, { recursive: true, force: true }); }
 }
 
-const RUN = { flow, draft, setting, fit, opening, pictures, service };
+const RUN = { flow, draft, setting, fit, opening, details, pictures, service };
 try {
   for (const part of PARTS) if (only === undefined || only === part) await RUN[part]();
   assert.deepEqual(page.errors, [], 'no browser errors');

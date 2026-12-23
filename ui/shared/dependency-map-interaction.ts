@@ -266,24 +266,27 @@ export function wholeCardsFrame(layout: MapLayout, shown: readonly string[], tar
       const own = aim[at] * zoom, least = Math.max(end - inset * 2 - high, inset / 2 - own), greatest = Math.min(inset * 2 - low, end - inset / 2 - own - length);
       // A card just inside an edge, or just past it.
       const all = lines.flatMap(line => [inset - line, end - inset - length - line, -length - 2 - line, end + 2 - line]).map(place => Math.max(least, Math.min(greatest, place)));
-      return [start[at], ...[...new Set(all)].sort((a, b) => Math.abs(a - start[at]) - Math.abs(b - start[at])).slice(0, 14)];
+      return [start[at], ...[...new Set(all)].sort((a, b) => Math.abs(a - start[at]) - Math.abs(b - start[at])).slice(0, 28)];
     });
     const width = layout.metrics.width * zoom, height = layout.metrics.height * zoom;
-    for (const x of places[0]!) for (const y of places[1]!) {
-      let cut = 0, whole = 0, near = 0;
-      for (const slot of slots) {
-        const left = slot.x * zoom + x, top = slot.y * zoom + y;
-        if (left + width <= 0 || top + height <= 0 || left >= room.width || top >= room.height) continue;
-        const seen = (Math.min(left + width, room.width) - Math.max(left, 0)) / width * (Math.min(top + height, room.height) - Math.max(top, 0)) / height;
-        // A sliver at an edge is little beside a card cut in half.
-        // A whole card whose border lies in the edge fade looks a little cut as well.
-        if (Math.min(left, top, room.width - left - width, room.height - top - height) < inset / 2 - .5) cut += .03;
-        if (seen < .999) { cut += Math.min(seen, 1 - seen); continue; }
-        whole++; if (wanted.has(slot)) near++;
+    for (const x of places[0]!) {
+      const across = slots.filter(slot => slot.x * zoom + x + width > 0 && slot.x * zoom + x < room.width);
+      for (const y of places[1]!) {
+        let cut = 0, whole = 0, near = 0;
+        for (const slot of across) {
+          const left = slot.x * zoom + x, top = slot.y * zoom + y;
+          if (top + height <= 0 || top >= room.height) continue;
+          const seen = (Math.min(left + width, room.width) - Math.max(left, 0)) / width * (Math.min(top + height, room.height) - Math.max(top, 0)) / height;
+          // A sliver at an edge is little beside a card cut in half.
+          // A whole card whose border lies in the edge fade looks a little cut as well.
+          if (Math.min(left, top, room.width - left - width, room.height - top - height) < inset / 2 - .5) cut += .03;
+          if (seen < .999) { cut += Math.min(seen, 1 - seen); continue; }
+          whole++; if (wanted.has(slot)) near++;
+        }
+        const score = [-Math.round(cut * 10), near, whole];
+        const at = best ? score.findIndex((n, i) => n !== best![i]) : 0;
+        if (at >= 0 && (!best || score[at]! > best[at]!)) { best = score; chosen = { zoom, x, y }; }
       }
-      const score = [-Math.round(cut * 10), near, whole];
-      const at = best ? score.findIndex((n, i) => n !== best![i]) : 0;
-      if (at >= 0 && (!best || score[at]! > best[at]!)) { best = score; chosen = { zoom, x, y }; }
     }
   }
   return chosen;

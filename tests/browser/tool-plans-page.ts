@@ -100,6 +100,7 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
       }
       throw Error(`${page.phase}: ${selector} did not respond`);
     },
+    wheel: (x: number, y: number, deltaY: number) => c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }),
     async pick(holder: string, part: string): Promise<void> {
       await page.click(`${holder} button`, `!!d.querySelector('.oc-sdk-popup [role="listbox"]')`);
       const index = await page.guest<number>(`return [...d.querySelectorAll('.oc-sdk-popup [role="option"]')].findIndex(o=>o.textContent.includes(${js(part)}))`);

@@ -100,6 +100,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'task-assignment-state', file: 'task-assignment-state-qa.ts', env: { ASSIGNMENT_SCREENSHOT: '{artifacts}/assignment.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'task-discovery-origin', file: 'task-discovery-origin-qa.ts', env: { DISCOVERY_SCREENSHOT: '{artifacts}/discovery.png' }, build: 'guests', seconds: 5, timeout: 90 },
   { id: 'task-report-history', file: 'task-report-history-qa.ts', env: { TASK_HISTORY_SCREENSHOT: '{artifacts}/task-history.png' }, build: 'guests', seconds: 5, timeout: 90 },
+  { id: 'tool-plans-details', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'details'], seconds: 60, timeout: 240 },
   { id: 'tool-plans-draft', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'draft'], seconds: 20, timeout: 240 },
   { id: 'tool-plans-fit', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'fit'], seconds: 75, timeout: 240 },
   { id: 'tool-plans-flow', file: 'tool-plans-qa.ts', args: [...SOURCE, '--only', 'flow'], seconds: 45, timeout: 240 },

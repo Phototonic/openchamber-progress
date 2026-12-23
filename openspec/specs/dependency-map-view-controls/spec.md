@@ -97,6 +97,11 @@ The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels o
 - **WHEN** a card is selected in a narrow frame
 - **THEN** its details stand in the strip's place, and closing them brings the strip back
 
+#### Scenario: Details of a supplied card
+- **WHEN** a card of a map with supplied states is selected
+- **THEN** its details take all the room beside the part of the strip that stays, and in a narrow frame without touch they end inside the frame
+- **AND** text that goes on below their edge fades there, and can be scrolled to its end clear of the fade
+
 #### Scenario: The first timeline
 - **WHEN** a plan has had one report, its map is open and untouched, and the next report brings a timeline in place of the low row
 - **THEN** the cards keep their arrangement, size and place while the canvas gives up the height

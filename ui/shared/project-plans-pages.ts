@@ -39,18 +39,23 @@ export function pageButton(page: PlanPage, how: { id: string; current: boolean; 
 
 /** Pages shown in the strip; the Document view has them all. */
 const STRIP_PAGES = 8;
+/** A page's width in the strip and the gap to the next, in CSS px. */
+const PAGE_WIDTH = 104, PAGE_GAP = 14;
 /** What stands under the map: the plan's pages when it has several, and what comes next. Null when there is neither. */
 export function planStrip(o: { pages: readonly PlanPage[]; openPage(id: string): void; next: readonly NextCard[] }, locale: InterfaceLanguage): HTMLElement | null {
   const several = o.pages.length > 1, next = several ? o.next.slice(0, 1) : o.next.slice(0, 3);
   if (!several && !next.length) return null;
   const strip = testid(el('div', 'ap-tp-strip'), 'tool-plan-strip'), inner = el('div', 'ap-tp-strip-in');
   strip.dataset.pages = String(several);
+  // Beside a selected card's details stay the pages, or the first of up to three cards.
+  strip.dataset.lead = 'calc((100% - 24px)/3)';
   if (several) {
     const box = el('section', 'ap-tp-pages'), row = el('div', 'ap-tp-page-row'), title = psay('documents', locale);
     box.setAttribute('aria-label', title);
     // The last page is the one with the tasks: it stays among those shown.
     const shown = o.pages.length > STRIP_PAGES ? [...o.pages.slice(0, STRIP_PAGES - 1), o.pages.at(-1)!] : o.pages;
     row.append(...shown.map(page => pageButton(page, { id: 'tool-strip-page', current: false, open: () => o.openPage(page.id) }, locale)));
+    strip.dataset.lead = `${shown.length * (PAGE_WIDTH + PAGE_GAP) - PAGE_GAP}px`;
     if (o.pages.length > STRIP_PAGES) {
       const all = testid(el('button', 'ap-link', psay('moreDocuments', locale, { n: o.pages.length })), 'tool-strip-all');
       all.type = 'button';
@@ -173,13 +178,22 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans .ap-map[data-kind="change"][data-compact] .ap-map-card-number{display:none}
 /* Stacked cards are as high as they are: the limit of a narrow frame is a timeline's. */
 .ap-tool-plans .ap-tp-map .ap-map .ap-map-under:not([data-details])>.ap-map-strip{max-height:none}
+/* Details with room to spare set their parts in two columns, so that less of them is below the edge. */
+.ap-tool-plans .ap-tp-map .ap-map-inspector{container:ap-details/inline-size}
+@container ap-details (min-width:480px){
+.ap-tool-plans .ap-map-inspector-head+*{display:block;columns:2;column-gap:24px}
+.ap-tool-plans .ap-map-inspector-head+* :is(.ap-tp-details,.ap-tp-links){display:block}
+.ap-tool-plans .ap-map-inspector-head+*>:not(.ap-tp-details),.ap-tool-plans .ap-map-inspector-head+* .ap-tp-details>*{margin-block:0 10px}
+/* A list of a few lines stays whole, under its heading; a longer one goes on in the next column. */
+.ap-tool-plans .ap-map-inspector-head+* :is(li,p,dl,ul:not([data-long])){break-inside:avoid}
+.ap-tool-plans .ap-map-inspector-head+* h4{break-after:avoid}
+}
 /* In a wide map (its own 760 px step) the row is as high as what the strip holds, up to 226 px, and the same with a card selected: the
    details take the place of what comes next, or of the cards after the first, and scroll inside it. */
 @container ap-map (min-width:760px){
-.ap-tool-plans .ap-tp-map .ap-map-under:has(>.ap-map-strip){grid-template-columns:repeat(3,minmax(0,1fr));height:auto}
-.ap-tool-plans .ap-tp-map .ap-map-under:has(.ap-tp-strip[data-pages="true"]){grid-template-columns:minmax(0,1fr) minmax(0,340px)}
+.ap-tool-plans .ap-tp-map .ap-map .ap-map-under:has(>.ap-map-strip){grid-template-columns:minmax(0,1fr);height:auto}
 .ap-tool-plans .ap-map-under>.ap-map-strip{grid-area:1/1/2/-1;height:auto;overflow:visible}
-.ap-tool-plans .ap-map-under>.ap-map-strip~.ap-map-inspector{grid-area:1/2/2/-1;height:auto;contain:size}
+.ap-tool-plans .ap-map-under>.ap-map-strip~.ap-map-inspector{grid-area:1/1/2/-1;justify-self:end;width:calc(100% - var(--ap-map-lead,0px) - 12px);min-width:340px;height:auto;contain:size}
 .ap-map-under .ap-tp-strip-in{min-height:140px}
 .ap-map-under .ap-tp-next{max-height:226px}
 .ap-map-under[data-details] .ap-tp-next:nth-of-type(n+2){visibility:hidden}

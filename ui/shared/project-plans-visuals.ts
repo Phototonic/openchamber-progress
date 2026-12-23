@@ -41,6 +41,8 @@ export function blockWall(counts: Blocks): HTMLElement {
   return wall;
 }
 
+/** Lines of a list that stay together where details are set in columns; a longer one (`data-long`) may go on in the next. */
+export const SHORT_LIST = 5;
 /** A box as the file has it: ticked, empty, or a dot where the file has no box. */
 export function tick(done: boolean | null): HTMLElement {
   const box = hidden(el('span', 'ap-tick'));
@@ -61,6 +63,7 @@ export function tickLine(line: TickLine, locale: InterfaceLanguage): HTMLElement
 export function tickList(lines: readonly TickLine[], more: number, locale: InterfaceLanguage): HTMLElement {
   const list = el('ul', 'ap-ticks');
   list.append(...lines.map(line => tickLine(line, locale)));
+  if (lines.length > SHORT_LIST) list.dataset.long = '';
   if (more > 0) list.append(el('li', 'ap-tick-more', psay('andMore', locale, { n: more })));
   return list;
 }

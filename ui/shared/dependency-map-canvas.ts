@@ -33,6 +33,8 @@ const MAP_UNDER_NARROW = 190, STRIP_BAR = 96;
 /** The height of the row of a timeline that is still to come (as the stylesheet has it), and the least it leaves to the map. */
 const timelineRow = (wide: boolean, frame: number) => Math.round(wide ? Math.max(150, Math.min(226, frame * .28)) : Math.max(150, Math.min(320, frame * .19)));
 const LEAST_ROOM = 180, ROW_GAP = 12;
+/** So much is kept under a supplied map in a narrow frame, also where its strip is lower: a selected card's details stand there. */
+const LEAST_DETAILS = 150;
 /** At most this much of what follows the map on the page is shown with it; the rest is a scroll away. */
 const MAP_TRAILING = 72;
 /**
@@ -107,12 +109,13 @@ export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false)
 
 /**
  * The row under the canvas: the owner's strip and the selected card's details. Null when there is neither. A quiet strip is a low
- * row that gives its place to the details; the canvas gets back what they do not need.
+ * row that gives its place to the details; the canvas gets back what they do not need. A strip may say how wide the part of it is
+ * that stays beside the details (`data-lead`): they take the rest.
  */
 export function underCanvas(strip: HTMLElement | null | undefined, details: HTMLElement | null): HTMLElement | null {
   if (!strip && !details) return null;
   const under = testid(el('div', 'ap-map-under'), 'map-under');
-  if (strip) { const box = el('div', 'ap-map-strip'); box.append(strip); under.append(box); if ('quiet' in strip.dataset) under.dataset.quiet = ''; }
+  if (strip) { const box = el('div', 'ap-map-strip'); box.append(strip); under.append(box); if ('quiet' in strip.dataset) under.dataset.quiet = ''; if (strip.dataset.lead) under.style.setProperty('--ap-map-lead', strip.dataset.lead); }
   if (details) { under.append(details); if (!details.hidden) under.dataset.details = ''; }
   under.hidden = !strip && !!details?.hidden;
   return under;
@@ -169,9 +172,10 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
     const answering = !wide && details && !!under!.querySelector('.ap-map-ask') && region.dataset.pointer !== 'coarse';
     let kept = 0, asked = 0;
     if (strip) {
-      if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(row, timelineRow(false, innerHeight)) : row; }
+      if (!details) { if (wide) underStrip = row; else underNarrow = low ? Math.min(Math.max(row, LEAST_DETAILS), timelineRow(false, innerHeight)) : row; }
       // An owner's strip may be lower than the row's own height; what it leaves goes to the map.
       kept = wide ? underStrip || row : underNarrow || Math.round(innerHeight * .19);
+      if (low && !wide) region.style.setProperty('--ap-map-kept', `${kept}px`);
       // In a narrow frame a request with its answer box needs more than the strip had: the canvas lends the rest, and the cards stay.
       if (answering) { asked = Math.max(0, row - kept); kept += asked; }
     } else if (under) kept = wide || !details ? row : Math.max(Math.min(MAP_UNDER_NARROW, Math.round(innerHeight * .28)), Math.round(innerHeight * .22), answering ? row : 0);

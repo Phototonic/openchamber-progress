@@ -56,6 +56,8 @@ export const MAP_CSS = `
   /* The lanes scroll inside, so the whole strip stands above the footer bar. On touch the page scrolls to them. */
   .ap-map:not([data-pointer="coarse"]) .ap-map-under:not([data-details])>.ap-map-strip{display:flex;flex-direction:column;max-height:${MAP_UNDER_NARROW}}
   .ap-map:not([data-pointer="coarse"]) .ap-map-strip>.ap-strip{flex:0 1 auto;height:auto;min-height:0}
+  /* A supplied card's details have the height that the canvas leaves to the strip, so they end inside the frame and scroll there. */
+  .ap-map[data-kind]:not([data-pointer="coarse"]) .ap-map-under>.ap-map-inspector{max-height:var(--ap-map-kept,${MAP_UNDER_NARROW})}
   /* A request with its answer box has one height, so that the box stands above the footer bar and typing moves nothing. */
   .ap-map:not([data-pointer="coarse"]) .ap-map-under:has(.ap-map-ask)>.ap-map-inspector{height:${MAP_ASK};max-height:none}
 }
@@ -72,6 +74,8 @@ export const MAP_CSS = `
 @container ap-map (min-width:960px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) 560px}}
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+/* Text that goes on below the edge of a supplied card's details fades there; at its end the fade lies on the empty edge. */
+.ap-map[data-kind] .ap-map-inspector::after{content:'';position:sticky;bottom:-12px;z-index:1;flex:none;height:30px;margin:-9px 0 -12px;background:linear-gradient(transparent,var(--oc-bg) 85%);pointer-events:none}
 .ap-map-inspector-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
 .ap-map-inspector-head>.ap-map-inspector-title{flex:1 1 8rem;margin:0}
 /* So narrow that the title would break inside words beside the button: it takes a line of its own. */

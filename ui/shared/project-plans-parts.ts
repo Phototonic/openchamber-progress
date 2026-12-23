@@ -8,7 +8,7 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark, type MarkStatus } from './primitives.ts';
 import { ageText, colon, listOf, psay, sentences } from './project-plans-copy.ts';
 import type { Placement } from './project-plans-scope.ts';
-import { blockBar, glyph, type Blocks } from './project-plans-visuals.ts';
+import { blockBar, glyph, SHORT_LIST, type Blocks } from './project-plans-visuals.ts';
 import { info } from './reading-ui.ts';
 
 /** What the shell gives the detail of an open plan. */
@@ -183,6 +183,7 @@ export function linkSection(id: string, title: string, lines: readonly LinkLine[
     if (notes.length) words.append(el('span', 'ap-sr', listOf(['', ''], locale)), el('span', 'ap-tp-link-note', listOf(notes, locale)));
     row.append(words); item.append(row); list.append(item);
   }
+  if (lines.length > SHORT_LIST) list.dataset.long = '';
   if (more > 0) list.append(el('li', 'ap-tp-link-note', psay('andMore', locale, { n: more })));
   part.append(list);
   return part;
