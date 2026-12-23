@@ -12,7 +12,7 @@ import type { ItemStatus, PlanView } from './model.ts';
 import type { RunsPanel } from './runs.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
-import { sessionFallback } from './live.ts';
+import { sessionFallback, type SessionSource } from './live.ts';
 
 const russianCountWord = (count: number, partial: boolean, one: string, few: string, many: string) => {
   const form = partial ? 'many' : new Intl.PluralRules('ru').select(count);
@@ -122,6 +122,8 @@ export interface SubagentEntry {
    * latest run), so its link to the plan is not known from this row. */
   tasksElsewhere?: boolean;
   openable: boolean;
+  /** Set only while this card shows its child running and the host says so now: whose latest tool call it may show. */
+  running?: SessionSource | null;
 }
 export interface SummaryPart { kind: 'waiting' | 'running' | 'finished' | 'failed' | 'interrupted' | 'unknown'; count: number; partial: boolean; text: string }
 export type RosterNote =
@@ -341,6 +343,8 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     const parentTitleSuffix = shortId(id);
     return { parentTitle: sessionFallback(parentTitleSuffix, language), parentTitleSuffix };
   };
+  const runningNow = (h: ObservedRow | null, shown: string | undefined): SessionSource | null =>
+    census && h?.activity === 'running' && !h.archived && shown === 'active' ? { project: census.project.id, session: h.id } : null;
   const entries: SubagentEntry[] = runRows.map((r) => {
     const sessionId = r.childSessionId;
     const isLatest = !!sessionId && latest.get(sessionId) === r;
@@ -357,7 +361,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
       key: r.id, runId: r.id, sessionId, title: name || (titleSuffix ? sessionFallback(titleSuffix, language) : c.subagent), titleSuffix,
       agent: r.agent, depth: (sessionId ? listed.get(sessionId)?.depth : undefined) ?? (nested ? 2 : 1), ...parentLabel(nested ? r.parentSessionId : null),
       ran, now, claimed: r.claimed, accepted: isLatest || !sessionId ? acceptedOf(r, sessionId, plan, v.facts) : null, tasksElsewhere: !(isLatest || !sessionId), duringPlan: r.planContext?.plan === plan.id,
-      historical: r.kind === 'historical-session', openable: v.verified && openable(sessionId),
+      historical: r.kind === 'historical-session', openable: v.verified && openable(sessionId), running: runningNow(h, now?.kind ?? ran.kind),
     };
   });
   // Children the host lists now without a run record: only when they are active, waiting, or hold
@@ -372,7 +376,7 @@ export function rosterFor(v: RosterInput, language: InterfaceLanguage = 'en'): R
     const name = h.title.trim();
     const titleSuffix = name ? undefined : shortId(h.id);
     hostOnly.push({ key: `host-${h.id}`, runId: null, sessionId: h.id, title: titleSuffix ? sessionFallback(titleSuffix, language) : name, titleSuffix, agent: null, depth: h.depth,
-      ...parentLabel(h.depth > 1 ? h.parentId : null), ran, now: null, claimed: null, accepted, duringPlan: false, historical: false, openable: v.verified && openable(h.id) });
+      ...parentLabel(h.depth > 1 ? h.parentId : null), ran, now: null, claimed: null, accepted, duringPlan: false, historical: false, openable: v.verified && openable(h.id), running: current ? runningNow(h, ran.kind) : null });
   }
   // Featured: from the first useful page or the host now; later pages stay in the earlier list.
   const candidates = [...entries.filter((e) => e.runId && featuredIds.has(e.runId)), ...hostOnly];

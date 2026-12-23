@@ -11,6 +11,14 @@ button{font:inherit}
 .ap-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ap{display:flex;flex-direction:column;gap:16px;padding:14px 14px 16px;min-width:0}
 .ap-muted{color:var(--oc-muted)}
+/* A session's latest tool call (latest-call.ts): one line of fixed height, because its text changes often. The path runs
+   right to left only so that it is cut on its left; the path itself is isolated and reads left to right. */
+.ap-latest-line{min-width:0;font-size:11.5px;line-height:1.4;color:var(--oc-muted)}
+.ap-latest{display:flex;min-width:0;min-height:1lh;white-space:pre}
+.ap-latest-call{flex:none;max-width:65%;overflow:hidden;text-overflow:ellipsis}
+.ap-latest-target{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+[data-latest-session][hidden]{display:none!important}
+[data-latest-session][data-blank]{visibility:hidden}
 .ap-small{font-size:11px}
 .ap-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
 .ap-between{justify-content:space-between}
@@ -317,6 +325,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-sub-card-meta{grid-column:2/4;grid-row:2;min-width:0;font-size:11.5px;color:var(--oc-muted)}
 /* Each item wraps whole and keeps its trailing separator, so no line starts with one. */
 .ap-sub-meta-item{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+.ap-sub-card-line>.ap-latest-line{grid-column:2/4;grid-row:3}
 .ap-sub-card-body{display:flex;flex-direction:column;gap:8px;min-width:0;margin:0 10px 0 32px;padding:7px 0 9px;border-top:1px solid color-mix(in srgb,var(--oc-border) 70%,transparent)}
 .ap-sub-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;margin:0;font-size:12px;min-width:0}
 .ap-sub-facts>div{display:contents}
@@ -346,7 +355,7 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 .ap-footer-sheet .ap-sub-card-body{gap:6px;margin:0 8px 0 28px;padding:6px 0 7px}
 /* Too narrow for title and chip side by side: the chip moves under the title, still on one line, and
    may use the chevron's column too (a 200% zoom of a narrow rail leaves about 120 px). */
-@container (max-width:240px){.ap-sub-card-line,.ap-footer-sheet .ap-sub-card-line{grid-template-columns:14px minmax(0,1fr);column-gap:6px;padding-left:6px;padding-right:6px}.ap-sub-chip{grid-column:1/-1;grid-row:2;justify-self:start;margin:2px 0;padding:0 6px 0 5px}.ap-sub-card-meta{grid-column:1/-1;grid-row:3}.ap-sub-card-body,.ap-footer-sheet .ap-sub-card-body{margin-left:6px;margin-right:6px}.ap-sub-facts{grid-template-columns:minmax(0,1fr);row-gap:0}.ap-sub-facts>div+div>dt{margin-top:4px}}
+@container (max-width:240px){.ap-sub-card-line,.ap-footer-sheet .ap-sub-card-line{grid-template-columns:14px minmax(0,1fr);column-gap:6px;padding-left:6px;padding-right:6px}.ap-sub-chip{grid-column:1/-1;grid-row:2;justify-self:start;margin:2px 0;padding:0 6px 0 5px}.ap-sub-card-meta{grid-column:1/-1;grid-row:3}.ap-sub-card-line>.ap-latest-line{grid-column:1/-1;grid-row:4}.ap-sub-card-body,.ap-footer-sheet .ap-sub-card-body{margin-left:6px;margin-right:6px}.ap-sub-facts{grid-template-columns:minmax(0,1fr);row-gap:0}.ap-sub-facts>div+div>dt{margin-top:4px}}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}html:not([data-device-pointer="fine"]) .ap-sub-card-line{align-content:center}}
 html[data-device-pointer="coarse"] :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}
 html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
@@ -738,6 +747,9 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-trow-line>.ap-mark{margin-top:0}
 .ap-trow-title{flex:1 1 10rem;min-width:0;line-height:1.4;overflow-wrap:anywhere}
 .ap-trow-assignment{flex:1 0 100%;min-width:0;padding-inline-start:25px;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere;box-sizing:border-box}
+.ap-trow-line>.ap-latest-line{flex:1 0 100%;padding-inline-start:25px;box-sizing:border-box}
+/* The opened facts say it, with a name for assistive technology. */
+:is(.ap-trow,.ap-sub-card-x)[open]>summary>.ap-latest-line{display:none}
 .ap-trow-line>.ap-context{flex:none}
 .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
 .ap-trow-li[data-status="done"]>.ap-trow>summary .ap-trow-title{color:var(--oc-muted)}

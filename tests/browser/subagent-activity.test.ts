@@ -632,6 +632,7 @@ test('P2: a terminal run with the SDK still holding that execution\'s Running sn
   const done = run('succeeded', { childSessionId: 'K1' });
   let { r, e } = entry([done]);
   assert.deepEqual([e.ran.label, e.now], ['Finished', null], 'no "again" without post-terminal evidence');
+  assert.equal(e.running, null, 'and no latest tool call of a session that may not be running');
   assert.deepEqual(r.summary.map((s) => s.text), ['1 finished'], 'and not counted as running');
   emit('running'); ({ r, e } = entry([done]));
   assert.equal(e.now, null, 'an unchanged running callback is not a resume');
@@ -639,6 +640,7 @@ test('P2: a terminal run with the SDK still holding that execution\'s Running sn
   emit('idle', 'completed'); ({ r, e } = entry([done])); assert.equal(e.now, null);
   emit('running'); ({ r, e } = entry([done]));
   assert.deepEqual([e.ran.label, e.now], ['Finished', { kind: 'active', label: 'Running' }]);
+  assert.deepEqual(e.running, { project: alpha.id, session: 'K1' });
   assert.deepEqual(r.summary.map((s) => s.text), ['1 running', '1 finished']);
   emit('waiting-question'); ({ r } = entry([done])); assert.equal(r.summary[0].text, '1 waiting for you');
   emit('idle'); ({ r, e } = entry([done]));
@@ -657,6 +659,7 @@ test('coverage gate: retained host rows during a reload or incomplete coverage g
   // Full coverage: the host words are current.
   const full = roster([{ directory: alpha.directory, state: 'ready' }]);
   assert.deepEqual(full.summary.map((s) => s.text), ['2 waiting for you', '1 running']);
+  assert.deepEqual([...full.featured, ...full.earlier].filter((e) => e.running).map((e) => e.sessionId), ['H1'], 'only the running child, not one waiting for an answer');
   assert.ok(!full.notes.some((n) => n.kind === 'host-activity-unavailable'), 'no note in the normal state');
   for (const coverage of [[{ directory: alpha.directory, state: 'loading' as const }], [{ directory: alpha.directory, state: 'error' as const }], null]) {
     const r = roster(coverage);
@@ -665,6 +668,7 @@ test('coverage gate: retained host rows during a reload or incomplete coverage g
     assert.deepEqual(r.summary.map((s) => s.text), ['1+ running'], 'only the recorded Running fact is counted, with incomplete current activity qualified');
     const k1 = all.find((e) => e.runId === live.id)!;
     assert.deepEqual([k1.ran.kind, k1.ran.label], ['active', 'Running'], 'the recorded Running fact does not expire');
+    assert.ok(all.every((e) => !e.running), 'without current coverage no card shows a latest tool call');
     assert.equal(all.find((e) => e.sessionId === 'W1'), undefined, 'a host-only waiting child is not shown as current');
     assert.equal(all.find((e) => e.sessionId === 'H1'), undefined, 'a host-only running child is not shown as current');
     assert.ok(r.notes.some((n) => n.kind === 'host-activity-unavailable'), 'withheld activity is disclosed');

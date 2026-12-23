@@ -9,7 +9,7 @@ extension stays off until it is approved again; see
 
 | Grant | What it is used for |
 | --- | --- |
-| `sessions` | Names, places and activity of projects, worktrees and sessions |
+| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call |
 | `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
 | `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
 | `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |

@@ -4,6 +4,7 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { prerequisiteKey } from './dependency-derivation.ts';
 import { absoluteTime } from './format.ts';
 import { coverageFor, liveLabel } from './live.ts';
+import { latestFact, latestRowLine } from './latest-call.ts';
 import { assignment, blockedWait, reportsFor, type Prerequisite } from './readiness.ts';
 import { ALL_PARTICIPANTS, elapsedAt, relationsOf, statusLabel, type BlockerCategory, type ItemNode, type ItemView, type PlanDetail, type PlanView, type ProgressState, type Relation, type TaskProjection, type IntentRefusal } from './model.ts';
 import { icon, statusMark, warningLine } from './primitives.ts';
@@ -324,6 +325,9 @@ function rowFacts(p: Paint, row: ProgressRow) {
     holder.append(el('b', '', who.kind === 'selected' ? say('The selected session', locale) : name), who.kind === 'other' ? ` · ${state(who.sessionId)}` : '');
     const dd = add(say('Assignee', locale), holder, holder.textContent ?? '', `task-assignee-${item.id}`);
     dd.dataset.assignment = who.kind;
+    // Not part of the copied facts: it is a passing reading, not something reported.
+    const running = p.assignmentLines.get(item.id)?.running;
+    if (running) dl.append(latestFact(running, p.env));
   }
   // Provenance: blocker-detail authorship and each distinct task report, joined only when the
   // recorded tuples (mode, reporter, attributed session) are the same, never by name alone.
@@ -407,7 +411,10 @@ export function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null
   const meta = rowMeta(p, row);
   if (meta) { const end = el('span', 'ap-trow-end'); end.append(meta); summary.append(end); }
   const assigned = p.assignmentLines.get(item.id);
-  if (assigned) summary.append(el('span', 'ap-trow-assignment ap-muted', assigned));
+  if (assigned) {
+    summary.append(el('span', 'ap-trow-assignment ap-muted', assigned.text));
+    if (assigned.running) summary.append(latestRowLine(assigned.running, p.env));
+  }
   const note = intentNote(p, item.id);
   if (note) summary.append(note);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)

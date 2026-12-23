@@ -1,11 +1,17 @@
 import { censusFor } from './census.ts';
-import { liveLabel } from './live.ts';
+import { liveLabel, type SessionSource } from './live.ts';
 import type { Env } from './components.ts';
 import type { PlanDetail, PlanView } from './model.ts';
 
+export interface AssignmentLine {
+  text: string;
+  /** Set only while the named session is running: whose latest tool call may stand below the line. */
+  running: SessionSource | null;
+}
+
 /** Only a verified descendant with a current task-specific assignment may supply a live label. */
 export function assignmentStates(plan: PlanView, detail: PlanDetail, env: Env) {
-  const lines = new Map<string, string>();
+  const lines = new Map<string, AssignmentLine>();
   if (!env.view.fresh || env.boundSource !== plan.sourceId || env.unverifiedSources.has(plan.sourceId) ||
       detail.revision !== plan.revision || detail.key !== plan.key || plan.lifecycle !== 'active') return lines;
   const census = censusFor(plan.ownerSessionId, plan.directory, env.live);
@@ -24,7 +30,7 @@ export function assignmentStates(plan: PlanView, detail: PlanDetail, env: Env) {
     const session = live.get(child);
     if ((!bound && !linked.get(child)?.has(item.id)) || !session?.agent) continue;
     const state = liveLabel({ kind: 'live', session, project: census.project }, env.locale).label;
-    lines.set(item.id, `${prefix} ${session.agent} · ${state}`);
+    lines.set(item.id, { text: `${prefix} ${session.agent} · ${state}`, running: session.activity === 'running' ? { project: census.project.id, session: child } : null });
   }
   return lines;
 }

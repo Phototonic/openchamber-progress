@@ -1,5 +1,6 @@
 // State of the plan reading a frame shows, kept in this frame only: open explanations and the open plan
 // panel. Every repaint reads it back; retiring the reading clears it.
+import type { AssignmentLine } from './assignment-state.ts';
 import type { ReadingView } from './view-context.ts';
 import type { DerivedTask } from './dependency-derivation.ts';
 import type { SessionLabel } from './live.ts';
@@ -27,7 +28,7 @@ export interface Paint {
   entries: Map<string, ReadinessEntry>;
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
-  assignmentLines: ReadonlyMap<string, string>;
+  assignmentLines: ReadonlyMap<string, AssignmentLine>;
   discoveries: ReadonlyMap<string, string[]>;
   who: Attribution | null;
   label: SessionLabel;

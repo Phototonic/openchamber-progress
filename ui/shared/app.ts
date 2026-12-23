@@ -23,6 +23,7 @@ import { applyHostReady } from '@openchamber/sdk/ui';
 import { el, refreshLabels, type Env } from './components.ts';
 import { beginInfoPaint, commitInfoPaint } from './reading-ui.ts';
 import { LiveWorkspace, projectFor, sessionLabel } from './live.ts';
+import { latestCall, refreshLatestCalls } from './latest-call.ts';
 import { PANEL_SURFACE_ID } from './config.ts';
 import { locateCardPlan, type CardItem, type CardTarget } from './plan-card.ts';
 import { progressItem, progressTargetState, progressTargetRead, type MentionItem, type ProgressItem } from './session-context.ts';
@@ -366,6 +367,8 @@ export function startView<U>(spec: ViewSpec<U>) {
     versions.data++;
   }
 
+  /** A tool call is no reason to paint: the signature below leaves it out, and the lines that show one are written in place. */
+  const latestCalls = () => { if (document.visibilityState !== 'hidden' && refreshLatestCalls(mount, live.snapshot)) { versions.live++; schedule(); } };
   const live = new LiveWorkspace(host, spec.maxSessionSubscriptions, () => {
     const sig = JSON.stringify([live.snapshot.projectsState, live.snapshot.projects, [...live.snapshot.worktrees], [...live.snapshot.sessions], live.snapshot.capped]);
     if (sig !== liveSig) {
@@ -375,6 +378,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       }
       schedule();
     }
+    latestCalls();
   });
 
   /** OpenChamber's own plans and to-dos: one more subscription, for the project on screen only. */
@@ -841,6 +845,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       // A device that supports hiding must supply its choices before we reflect
       // requests. A missing/read-failed preference must not resurrect one here.
       childNeedsYou: !failure && (!ctx?.features?.deviceStorage || deviceView?.canHide) ? childAttention(inboxPanel) : undefined,
+      latestCall: source => latestCall(source, live.snapshot),
       // Components offer this only for sessions the host currently lists and the verified bound source.
       openSession: (id) => { void host.openSession(id).catch(() => host.toast({ kind: 'error', message: APP_COPY[language.snapshot().language].sessionFailed }).catch(() => {})); },
       openDocumentUrl: openWebUrl,
@@ -1284,6 +1289,7 @@ export function startView<U>(spec: ViewSpec<U>) {
       language.visible();
       planningTools?.visible();
       if (ctx) refreshLabels(mount, paintedLanguage ?? language.snapshot().language);
+      latestCalls();
       planLabels();
       digests?.visible();
       if (ctx) setup.visible();

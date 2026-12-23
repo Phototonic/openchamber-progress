@@ -2,7 +2,7 @@
 import { mountButton } from '@openchamber/sdk/ui';
 import type { InterfaceLanguage } from './i18n.ts';
 import { absoluteTime, elapsedText, relativeAge } from './format.ts';
-import { EMPTY_LIVE, sessionLabel, type LiveSnapshot, type SessionLabel } from './live.ts';
+import { EMPTY_LIVE, sessionLabel, type LiveSnapshot, type SessionLabel, type SessionSource, type SessionTool } from './live.ts';
 import { elapsedAt, type ItemView, type PlanDetail, type PlanView } from './model.ts';
 import { statusMark } from './primitives.ts';
 import type { DeviceView } from './model.ts';
@@ -39,6 +39,8 @@ export interface Env {
   /** The last read succeeded and capture is on; together with an active plan this gates motion. */
   view: { fresh: boolean; captureEnabled: boolean };
   childNeedsYou?: ChildNeedsYou;
+  /** What a proven running session's latest tool call is right now, not as of this paint (latest-call.ts). Absent: no line. */
+  latestCall?: (source: SessionSource) => SessionTool | null;
   openSession?: (sessionId: string) => void;
   openDocumentUrl?: (url: string) => void;
   /** For explicit activation of an admitted live session link. */

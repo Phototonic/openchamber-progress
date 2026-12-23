@@ -15,6 +15,8 @@ import { itemNeedsYou, statusMatch, type ItemView, type StatusFilter } from './m
 export interface DependencyMapViewInput extends MapSnapshot {
   reading?: ReadingView;
   assignmentLine?: (id: string) => string | null;
+  /** The selected task's proven running session: its latest tool call, or null. Only the details show it, never a card. */
+  latest?: (id: string) => HTMLElement | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */
