@@ -23,15 +23,10 @@ for (const surface of ['page', 'panel', 'status']) {
 let fx: Awaited<ReturnType<typeof startSearchShell>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 /**
- * docs/ui/map.md, Opening view and canvas. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
- * 32 px margin above and below, from a 320 px floor up to 60% of the rail viewport, and the floor wins on a short
- * rail. A coarse pointer caps it at 300 px. The plans here have no dependencies, so their 100 px cards stack one
- * per row, 25 px apart. The 100-task plan may pack several per row on a wide rail, but is past the ceiling anyway.
+ * docs/ui/map.md, Height. With a mouse the canvas and the row under it fill the rail, so nothing is left empty under a small
+ * plan and nothing of the row is cut off; a short rail keeps 280 px of canvas and scrolls. A touch canvas takes at most
+ * 56% of the frame or 480 px.
  */
-const railMapHeight = (rows: number, viewport: number, coarse: boolean) => {
-  const content = rows * 100 + (rows - 1) * 25;
-  return coarse ? Math.min(content, 300) : Math.max(320, Math.min(Math.ceil(content * .8) + 2 * 32, viewport * .6));
-};
 const checks: { id: string; pass: boolean; facts?: unknown }[] = [];
 const check = (id: string, pass: boolean, facts?: unknown) => { checks.push({ id, pass, facts }); if (!pass && !before) throw Error(`${id}: ${JSON.stringify(facts)}`); };
 try {
@@ -81,9 +76,10 @@ try {
       await settle();
       const name = `${width}-${height}-${coarse?'coarse':'fine'}-${rows}-${locale}`;
       const frame = await guest(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]');
-        return {height:v.height,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
-      const expected = railMapHeight(rows, height, coarse);
-      check(`${name}:frame`, frame.height === expected && frame.coarse === coarse && (height !== 500 || !frame.footer), { ...frame, expected });
+        const under=d.querySelector('[data-testid="map-under"]').getBoundingClientRect(),y=w.scrollY;
+        return {height:v.height,below:w.innerHeight-under.bottom-y,overflow:d.scrollingElement.scrollHeight-w.innerHeight,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
+      check(`${name}:frame`, frame.coarse === coarse && !(height === 500 && frame.footer) &&
+        (coarse ? frame.height <= Math.min(480, height * .56) : height === 500 ? frame.height >= 240 && frame.height <= 280 : frame.height > 280 && frame.overflow <= 1 && frame.below >= 0), frame);
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
       const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);
@@ -186,7 +182,8 @@ try {
     }
   };
   await captureSelection('long');
-  check('selected-tall:all-details-visible', stacked(tall) && tall.indicator.bottom <= tall.footer.top &&
+  // The canvas fills the rail and keeps its size; long details grow with their content and the page scrolls to the rest.
+  check('selected-tall:whole-details-without-a-second-scroll', stacked(tall) && tall.inspector.top < tall.footer.top - 150 &&
     tall.inspector.scroll <= tall.inspector.client && !!tall.dependents && tall.dependents.bottom <= tall.inspector.bottom, tall);
   await select('draft');
   const short = await measure();
@@ -197,14 +194,8 @@ try {
   await select('review');
   await resize(390, 1250);
   const compact = await measure();
-  check('selected-resize:uses-room-above-footer', stacked(compact) && compact.selected === 'review' &&
-    compact.inspector.height > 340 && compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
-    compact.footer.top - compact.indicator.bottom <= compact.indicator.top - compact.inspector.bottom + 1, compact);
-  await activate('incomplete-counts-toggle');
-  const expanded = await measure();
-  check('selected-coverage:expanded-note-keeps-room', stacked(expanded) && expanded.indicator.bottom <= expanded.footer.top &&
-    expanded.indicator.height > compact.indicator.height && expanded.inspector.height < compact.inspector.height, expanded);
-  await activate('incomplete-counts-toggle');
+  check('selected-resize:canvas-gives-way-first', stacked(compact) && compact.selected === 'review' &&
+    compact.viewport.height < tall.viewport.height && compact.inspector.top < compact.footer.top - 150 && compact.inspector.scroll <= compact.inspector.client, compact);
   await resize(390, 560);
   const shrunk = await measure();
   const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-dependents');
@@ -266,7 +257,7 @@ try {
     await wait(`d.documentElement.dataset.deviceFormFactor==='phone'&&d.querySelector('[data-testid="map-region"]')?.dataset.pointer==='coarse'`);
     const phone = await measure();
     check(`selected-phone-${width}x${height}:unchanged-stack`, phone.selected === 'review' && phone.coarse &&
-      stacked(phone) && phone.viewport.height <= 300 && phone.inspector.height === 340 && phone.inspector.scroll > phone.inspector.client, phone);
+      stacked(phone) && phone.viewport.height <= Math.min(480, height * .56) && phone.inspector.height === (width < 760 ? 340 : 226) && phone.inspector.scroll > phone.inspector.client, phone);
   }
   seedArrowPlan(fx.reportMap, 'P-selected-large', 'Editorial checklist — 100 tasks', [
     ...editorial, ...Array.from({ length: 100 - editorial.length }, (_, n) => ({ id: `sample-${n}`, kind: 'task' as const, title: `Check sample ${n + 1}` })),
@@ -275,8 +266,8 @@ try {
   await openMap('P-selected-large', 'Editorial checklist — 100 tasks', 100);
   await select('review');
   const large = await measure();
-  check('selected-large-plan:retains-default-room', stacked(large) && large.viewport.height > tall.viewport.height &&
-    large.inspector.scroll > 340 && large.inspector.height >= Math.min(large.inspector.scroll, 340), large);
+  check('selected-large-plan:retains-default-room', stacked(large) && large.viewport.height >= 280 &&
+    large.inspector.height >= Math.min(large.inspector.scroll, 340), large);
   await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
   await settle();
   await captureSelection('large-plan');

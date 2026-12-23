@@ -942,7 +942,8 @@ try {
       const id=String(n.dataset.testid||n.className||n.tagName).slice(0,48);
       if(${inside}&&(r.right>vw+1||r.left<-1))out.push(id+' outside '+Math.round(r.left)+'..'+Math.round(r.right)+' of '+vw);
       if(/(hidden|clip)/.test(cs.overflowX)&&n.clientWidth>0&&n.scrollWidth>n.clientWidth+1&&cs.textOverflow!=='ellipsis')out.push(id+' cut '+n.scrollWidth+'>'+n.clientWidth);
-      if(n.clientHeight>0&&n.scrollHeight>n.clientHeight+1&&/(hidden|clip)/.test(cs.overflowY))out.push(id+' cut-y '+n.scrollHeight+'>'+n.clientHeight)}
+      const ends=cs.webkitLineClamp!=='none'&&n.title===n.textContent; // cut with an ellipsis, whole in its tooltip
+      if(n.clientHeight>0&&n.scrollHeight>n.clientHeight+1&&/(hidden|clip)/.test(cs.overflowY)&&!ends)out.push(id+' cut-y '+n.scrollHeight+'>'+n.clientHeight)}
     return {page:d.documentElement.scrollWidth<=vw+1&&d.body.scrollWidth<=vw+1,clipped:out}`);
   const linesOf = (selector: string) => guest<number[]>(`return [...d.querySelectorAll(${js(selector)})].filter(n=>n.getClientRects().length).map(n=>{const tops=new Set(),walk=d.createTreeWalker(n,4);for(let t=walk.nextNode();t;t=walk.nextNode()){const r=d.createRange();r.selectNodeContents(t);for(const q of r.getClientRects())if(q.width>0)tops.add(Math.round(q.top))}return tops.size})`);
   const viewButtons = '[data-testid="plan-view"] button';
@@ -1150,21 +1151,21 @@ try {
       await exists(hook('map-card-apply'));
       await viewLabelsFit('Map');
       if (cs.placement === 'board' && loc === 'en') {
-        const size = await guest<{ width: number; height: number; preferred: number }>(`
+        const size = await guest<{ width: number; height: number; content: number; page: number; frame: number }>(`
           const region = ${by(hook('map-region'))}, viewport = ${by(hook('map-viewport'))};
-          const cards = [...region.querySelectorAll('.ap-map-card')];
-          const height = Math.max(...cards.map(card => Number(card.dataset.y) + card.offsetHeight));
-          const preferred = height === cards[0].offsetHeight ? height + 96 : Math.ceil(height * 0.8 + 32);
-          return { width: region.clientWidth, height: viewport.getBoundingClientRect().height, preferred: Math.min(preferred, w.innerHeight * 0.64) };
+          const cards = [...region.querySelectorAll('.ap-map-card')].map(card => card.getBoundingClientRect()), box = viewport.getBoundingClientRect();
+          return { width: region.clientWidth, height: box.height, content: Math.max(...cards.map(r => r.bottom)) - Math.min(...cards.map(r => r.top)), page: d.scrollingElement.scrollHeight, frame: w.innerHeight };
         `);
-        assert.ok(size.width >= 760 && Math.abs(size.height - size.preferred) <= 1, `${phase}: wide change map stays content-sized ${JSON.stringify(size)}`);
+        console.log('wide change map', JSON.stringify(size));
+        assert.ok(size.width >= 760 && size.height >= Math.max(278, Math.min(size.content, 400)), `${phase}: wide change map takes the height that is left ${JSON.stringify(size)}`);
       }
       const mapHeader = await fitOf(HEADER_SELECTORS);
       assert.deepEqual(mapHeader, { page: true, clipped: [] }, `${phase}: header over a long-named change fits`);
       const cards = await fitOf('.ap-map-card, .ap-map-card *', false);
       assert.deepEqual(cards, { page: true, clipped: [] }, `${phase}: Map cards keep their text`);
-      const titleLines = await linesOf('.ap-map-card-title');
-      assert.ok(titleLines.length === 5 && titleLines.every((n) => n >= 1 && n <= 3), `${phase}: card titles on at most three lines ${JSON.stringify(titleLines)}`);
+      // Lines the reader sees: the title is shortened after the second, with the whole of it on hover and in the card's name.
+      const titleLines = await guest<number[]>(`return [...d.querySelectorAll('.ap-map-card-title')].map(n => { const s = w.getComputedStyle(n); return Math.round((n.clientHeight - parseFloat(s.paddingTop)) / parseFloat(s.lineHeight)); })`);
+      assert.ok(titleLines.length === 5 && titleLines.every((n) => n >= 1 && n <= 2), `${phase}: card titles on at most two lines ${JSON.stringify(titleLines)}`);
       assert.deepEqual(await fitOf('[data-testid="map-toolbar"], [data-testid="map-toolbar"] *, [data-testid="openspec-map-unlock"], [data-testid="openspec-map-unlock"] *'), { page: true, clipped: [] }, `${phase}: Map toolbar and unlock line fit`);
       await copyScan('Map');
       if (cs.coarse) {

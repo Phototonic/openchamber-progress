@@ -77,7 +77,7 @@ await checkReadingSurfaces(fx => {
   await guest(card('C') + '.focus()');
   await key('Escape');
   await wait('!' + node(hook('map-preview')) + ' && ' + node(start));
-  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Dash: skipped')");
+  await wait(node(hook('map-arrow-key')) + "?.textContent.includes('Grey dashes: skipped')");
   // Chosen from the dependency map: More switches to List with the preview open.
   await previewFromMore();
   await wait(node(toggle) + "?.getAttribute('aria-expanded') === 'true'");

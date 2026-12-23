@@ -186,9 +186,9 @@ async function flow() {
 
 /** Gives the frame another width and waits until the map has measured it. */
 async function resize(by: number): Promise<void> {
-  const width = await page.guest<number>(`return d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth`);
+  const width = await page.guest<number>(`return d.querySelector('.ap-map-stage .ap-map-viewport').clientWidth`);
   await page.evaluate(`frame(${js(page.surface)}).style.width='${page.width + by}px'`);
-  await page.wait(`d.querySelector('.ap-map-stage .ap-map-canvas').clientWidth!==${width}`, 'the map has another width');
+  await page.wait(`d.querySelector('.ap-map-stage .ap-map-viewport').clientWidth!==${width}`, 'the map has another width');
   await sleep(150);
 }
 
@@ -230,10 +230,10 @@ async function map() {
     await page.wait(`d.querySelector('[data-testid="map-inspector"]')?.dataset.selected===${js(drawn.cards[STORE]!.key)}`, 'and Map follows List');
     await page.guest(`d.querySelector('.ap-map-card[data-task=${js(drawn.cards[STORE]!.key)}]').focus();return 1`);
     // A Refresh keeps the selected card, focus and the place of the map.
-    const stood = await page.guest<string>(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`);
+    const stood = await page.guest<string>(`return d.querySelector('.ap-map-stage .ap-map-viewport')?.querySelector('[style*="transform"]')?.style.transform??''`);
     await page.guest(`d.querySelector(${js(again())}).click();return 1`); await idle();
     assert.equal((await page.focused()).key, drawn.cards[STORE]!.key, `${page.phase}: focus stays on the card`);
-    assert.equal(await page.guest(`return d.querySelector('.ap-map-stage .ap-map-canvas')?.querySelector('[style*="transform"]')?.style.transform??''`), stood, `${page.phase}: the map does not move`);
+    assert.equal(await page.guest(`return d.querySelector('.ap-map-stage .ap-map-viewport')?.querySelector('[style*="transform"]')?.style.transform??''`), stood, `${page.phase}: the map does not move`);
     await page.press('Escape');
     await page.gone(hook('map-inspector'));
     assert.ok(await page.present(hook('beads-map')), `${page.phase}: Escape closes the details, not the panel`);
@@ -273,7 +273,7 @@ const PARTS = '.ap-beads, .ap-beads *';
 /** The names in a card's own lines end inside it. */
 const cardsFit = () => page.guest<string[]>(`const z=n=>n.getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].flatMap(n=>[...n.querySelectorAll('*')].filter(p=>z(p).width>1&&(z(p).right>z(n).right+1||z(p).bottom>z(n).bottom+1)).map(p=>p.className+' in '+n.getAttribute('aria-label').slice(0,40)))`);
 /** Titles that show part of a line: squeezed by the words below them. */
-const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const lines=n.clientHeight/parseFloat(getComputedStyle(n).lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
+const squeezed = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card-title')].filter(n=>{const s=getComputedStyle(n),lines=(n.clientHeight-parseFloat(s.paddingTop))/parseFloat(s.lineHeight);return Math.abs(lines-Math.round(lines))>.1}).map(n=>n.textContent.slice(0,40))`);
 /** Items that start a wrapped line and still draw their "·" outside it. */
 const strayDots = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads .ap-meta')].flatMap(m=>{let bottom=-Infinity;return [...m.children].filter(n=>{const r=n.getBoundingClientRect(),start=r.top>=bottom-1;bottom=start?r.bottom:Math.max(bottom,r.bottom);return start&&!n.hasAttribute('data-line-start')&&n!==m.firstElementChild}).map(n=>n.textContent)})`);
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-beads :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
@@ -447,7 +447,7 @@ async function fit() {
     assert.deepEqual(await cardsFit(), [], `${page.phase}: the words of a card stay in it`);
     assert.deepEqual(await squeezed(), [], `${page.phase}: a title shows whole lines`);
     const cut = await page.guest<string[]>(`return [...d.querySelectorAll('.ap-map-card[data-mark="waiting"]')].filter(n=>{const word=n.querySelector('.ap-map-card-word');
-      const free=!n.querySelector('.ap-map-card-prerequisite')||n.querySelector('.ap-map-card-title').clientHeight<30;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
+      const free=!n.querySelector('.ap-map-card-prerequisite')&&!n.closest('.ap-map[data-compact]')||n.querySelector('.ap-map-card-title').clientHeight<24;return free&&word.clientHeight<20&&word.scrollWidth>word.clientWidth+1}).map(n=>n.getAttribute('aria-label').slice(0,60))`);
     assert.deepEqual(cut, [], `${page.phase}: a reason uses its second line before it is cut`);
     const key = (await page.keyOf(LONG.slice(0, 20)))!;
     await page.guest(`d.querySelector('.ap-map-card[data-task="${key}"]').click();return 1`);
