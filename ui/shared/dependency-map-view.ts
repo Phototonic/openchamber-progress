@@ -97,7 +97,7 @@ export function createDependencyMapView(): DependencyMapView {
       canvas.revokeMotion();
     },
     showMoment(moment) {
-      if (!input || !plan.showMoment(moment)) return false;
+      if (!input || !plan.showMoment(moment, input.motion === true)) return false;
       input = { ...input, moment };
       return true;
     },

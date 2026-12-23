@@ -195,7 +195,8 @@ The map SHALL be able to show the statuses of an earlier time on the painted pic
 - **WHEN** a replay changes the moment many times a second
 - **THEN** cards and arrows change their marks, words, tints and styles in place while arrangement, selection, focus and zoom stay
 - **AND** the view moves only while the replay plays by itself, only to bring a changed card that is out of view into it, and returns when the plan is back at now; any pan, zoom, scroll or selection by the reader ends that for this replay, and moving the slider never moves the map
-- **AND** nothing is announced for each change
+- **AND** nothing is announced for each change, while a deliberate step to the next update or back to now is announced once
+- **AND** card names carry the time shown, and no name or description keeps a count or unlock guidance of now
 
 #### Scenario: Task added later
 - **WHEN** a task was not in the plan at the moment shown

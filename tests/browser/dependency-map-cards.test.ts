@@ -8,13 +8,14 @@ import { CARD_METRICS, whoBadge } from '../../ui/shared/dependency-map-drawing.t
 import { DependencyMapInteraction, type MapInteractionEvent } from '../../ui/shared/dependency-map-interaction.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import type { DependencyMapViewInput, MapMoment } from '../../ui/shared/dependency-map-reading.ts';
+import { missingMapPreviewFocus, preserveMapFocus } from '../../ui/shared/dependency-map-speech.ts';
 import { createSuppliedMapFrame } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import type { SuppliedMapCard, SuppliedMapModel } from '../../ui/shared/dependency-map-supplied.ts';
 import { createDependencyMapView } from '../../ui/shared/dependency-map-view.ts';
 import { mapMini } from '../../ui/shared/map-mini.ts';
 import { deriveDependencies } from '../../shared/dependency-derivation.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
-import { createPage } from './fake-page.ts';
+import { createPage, type FakeElement } from './fake-page.ts';
 
 type Page = ReturnType<typeof createPage>;
 const GLOBALS = ['document', 'window', 'HTMLElement', 'HTMLButtonElement', 'HTMLDetailsElement', 'HTMLSelectElement', 'HTMLInputElement', 'HTMLStyleElement', 'Node', 'Element', 'CSS', 'getComputedStyle', 'matchMedia', 'innerHeight', 'innerWidth', 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'addEventListener', 'removeEventListener'];
@@ -45,14 +46,16 @@ function planMap(t: Parameters<Page['install']>[0], items = ITEMS, more: Partial
   const controller = new DependencyMapInteraction(command => { view.command(command); if (command.type === 'selection') selected = command.id; });
   controller.identify('reading'); controller.enter(true);
   const paint = (extra: Partial<DependencyMapViewInput> = {}) => {
-    const host = page.el('div');
-    root.replaceChildren(host);
+    const host = page.el('div'), before = root.firstElementChild as FakeElement | null;
+    root.append(host);
     controller.reconcile({ identity: 'reading', items, layout, working: ['b'], ready: ['d'], status: 'all', viewport: { width: 1000, height: 700 } });
     view.render(host as unknown as HTMLElement, {
       state: 'ready', current: true, picture, facts: picture.facts, layout, frame: 'board', status: 'all', group: null, selected, motion: false, coarse: false,
       interaction: { state: () => controller.value, dispatch: (event: MapInteractionEvent) => controller.dispatch(event), focusOwner: (owns: boolean) => controller.focusOwner(owns) },
       onSelect() {}, onStatus() {}, onGroup() {}, onRetry() {}, onList() {}, ...more, ...extra,
     } as unknown as DependencyMapViewInput);
+    // As the owner of the root does: a card with focus moves into the new paint.
+    if (before) { preserveMapFocus(before as unknown as HTMLElement, host as unknown as HTMLElement); before.remove(); }
   };
   const get = (id: string) => root.querySelector(`[data-testid="${id}"]`)!;
   paint();
@@ -159,6 +162,65 @@ test('an earlier moment shows who and how long as its report proves it, and poin
   m.view.showMoment(null);
   assert.deepEqual(drawn(region), before);
   await settled();
+});
+
+test('an earlier moment takes what is only true now out of every name and description', async t => {
+  const m = planMap(t, [item('a', 'Collect notes', 'done'), item('b', 'Draft text', 'pending', ['a']), item('c', 'Publish', 'pending', ['b'])]);
+  m.select('b');
+  const region = m.get('map-region'), before = drawn(region), name = (id: string) => m.card(id).getAttribute('aria-label')!;
+  assert.match(m.card('b').getAttribute('aria-description')!, /Unlocks 1 task/i);
+  assert.match(region.getAttribute('aria-label')!, /3 tasks.*1 done/);
+  const at = (label: string, statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label });
+  m.view.showMoment(at('10:00', { a: 'working', b: 'pending' }));
+  assert.equal(m.card('b').hasAttribute('aria-description'), false);
+  assert.match(region.getAttribute('aria-label')!, /2 tasks.*1 not started, 1 in progress.*0 done.*10:00/, 'the counts of that report, without a task it did not hold');
+  assert.equal(name('a'), 'Collect notes. In progress. 10:00. Upstream of the selected task');
+  assert.match(name('c'), /Downstream of the selected task$/);
+  // The same state at another time: the name says that time.
+  m.view.showMoment(at('15:20', { a: 'working', b: 'pending' }));
+  assert.match(name('a'), /In progress\. 15:20/);
+  m.view.showMoment(null);
+  assert.deepEqual(drawn(region), before);
+  await settled();
+});
+
+test('a card that kept its focus through a refresh goes back in time with the others', async t => {
+  const m = planMap(t), card = m.card('b');
+  card.focus(); m.paint();
+  assert.equal(m.card('b'), card, 'the same node');
+  const before = drawn(m.get('map-region'));
+  m.view.showMoment({ statusOf: () => 'pending', label: 'Earlier' });
+  assert.match(card.getAttribute('aria-label')!, /Draft text\. .*Earlier$/);
+  assert.equal(card.dataset.mark, 'waiting');
+  card.blur();
+  assert.match(card.getAttribute('aria-label')!, /Earlier$/);
+  m.view.showMoment(null);
+  assert.deepEqual(drawn(m.get('map-region')), before);
+  await settled();
+});
+
+test('back at now the work moves again, unless the map was left meanwhile', async t => {
+  const m = planMap(t, ITEMS, { motion: true }), motion = () => m.get('map-region').dataset.motion ?? null;
+  const earlier: MapMoment = { statusOf: () => 'pending', label: 'Earlier' };
+  assert.equal(motion(), 'on');
+  m.view.showMoment(earlier); assert.equal(motion(), null);
+  m.view.showMoment(null); assert.equal(motion(), 'on');
+  m.paint({ moment: earlier }); assert.equal(motion(), null);
+  m.view.showMoment(null); assert.equal(motion(), 'on', 'also when it was painted at that moment');
+  m.view.showMoment(earlier); m.view.revokeMotion(); m.view.showMoment(null);
+  assert.equal(motion(), null);
+  await settled();
+});
+
+test('an update without a task hands its focus to the strip, and only on the map', () => {
+  const page = createPage(), root = page.body, add = (parent: FakeElement, tag: string, id: string) => { const node = page.el(tag); node.dataset.testid = id; parent.append(node); return node; };
+  const land = (id = 'update-3') => missingMapPreviewFocus(root as unknown as HTMLElement, id);
+  const button = page.el('button'); add(root, 'div', 'plan-view-map').append(button);
+  assert.equal(land(), null, 'still in History');
+  add(root, 'div', 'map-host');
+  assert.equal(land(), button);
+  const range = add(root, 'input', 'replay-range');
+  assert.equal(land(), range); assert.equal(land('updates-more'), null);
 });
 
 test('an outline is the canvas without its cards and arrows, and the next paint draws them all', async t => {
