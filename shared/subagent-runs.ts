@@ -5,5 +5,5 @@ export { safeErrorType } from './run-rows.ts';
 export { activeIntent, declareIntent, delegationAssignmentRecovery, delegationRefusals, labelledFenceReason, labelledIntentCount, PendingDelegationError, reservationObservation, reservedIntent, retireCleanupIntent, settleIntent, type DelegationRefusals, type DurableIntent } from './run-intents.ts';
 export { handoff, knownHandoff } from './run-claims.ts';
 export { afterRun, beforeRun, observeExecution } from './run-observation.ts';
-export { dismissLoss, readRuns } from './run-read.ts';
+export { dismissLoss, readRuns, timelineRuns } from './run-read.ts';
 export { claimRecovery, finishRecovery, pendingRecovery, pendingRecoveryAt, publishHistory, recoveryAlive, recoveryMaintenance, recoveryMaintenanceDue, recoveryWork, requestReconciliation, saveRecoveryWork, type HistoricalSession, type RecoveryWork } from './run-recovery.ts';
