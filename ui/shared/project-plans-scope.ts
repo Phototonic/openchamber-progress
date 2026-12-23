@@ -14,8 +14,8 @@ export interface WorkspaceEntry {
   /** The key of the project root whose worktree this is. */
   project?: string;
 }
-/** Why nothing is read for a folder. */
-export type ScopeProblem = 'not-known' | 'removed' | null;
+/** Why nothing is read for a folder. `waiting`: the host still lists its folders, so nothing is known about this one yet. */
+export type ScopeProblem = 'waiting' | 'not-known' | 'removed' | null;
 
 /** The listed folder that is `directory`, compared as the frame compares folders. Nothing else is ever read: no containing folder, no recorded plan path. */
 export function listedFolder(workspace: readonly WorkspaceEntry[], directory: string): WorkspaceEntry | undefined {
@@ -98,7 +98,7 @@ export class ReadingScope {
   /** Only a folder the host lists is read, in the host's own spelling. */
   settle(): void {
     const entry = this.entry();
-    this.problem = entry ? null : 'not-known';
+    this.problem = entry ? null : this.context().workspace ? 'not-known' : 'waiting';
     if (entry) { this.directory = entry.directory; this.name = entry.name; }
     // Held under that spelling, so the next observation is not mistaken for a move.
     this.gate.observe(this.now());
@@ -112,7 +112,8 @@ export class ReadingScope {
    * listed again, until the reader chooses again.
    */
   observe(): RetireReason | null {
-    const reason = this.gate.observe(this.now());
+    const waited = this.problem === 'waiting' && this.context().workspace !== null;
+    const reason = this.gate.observe(this.now()) ?? (waited ? 'workspace' : null);
     if (reason === 'account' || reason === 'session') { this.retired.push(reason); return reason; }
     const { directory } = this.context();
     const moved = this.surface === 'panel' && directory !== this.frameDirectory;

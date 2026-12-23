@@ -78,6 +78,8 @@ export class ToolPlans {
   private readonly stores = new Map<string, readonly string[]>();
   /** The fold of finished plans is open. */
   private folded = false;
+  /** The frame's folder when the list was opened. */
+  private from: string | null = null;
   /** Project plans was just opened: with one unfinished plan that plan is shown at once. Any move of the reader's ends it. */
   private arriving = false;
   /** The cards of the last paint, and whether all of the list had been read then. */
@@ -159,9 +161,12 @@ export class ToolPlans {
     this.openspec?.observe();
     if (!this.open) return null;
     if (!this.readers.some(reader => reader.available)) { this.close(); return null; }
+    const waited = this.scope.problem === 'waiting';
     const why = this.scope.observe();
+    // A board opened before the host had listed any folder starts as soon as it has.
+    if (why === 'workspace' && this.scope.directory === null) this.scope.begin(this.startingFolder(this.from));
     if (why === 'account' || why === 'session') { this.close(); return why; }
-    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving = false; if (why === 'worktree') { this.store = null; this.folded = false; } }
+    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving &&= waited; if (why === 'worktree') { this.store = null; this.folded = false; } }
     for (const reader of this.readers) reader.observe();
     this.ensure();
     this.settleRefresh();
@@ -181,6 +186,8 @@ export class ToolPlans {
   private ensure(): void {
     // A change opened from a plan is read first; the other tools follow when their list can be seen.
     if (this.scope.problem !== null || (this.placement !== 'board' && this.planOpen)) return;
+    // While the host lists its folders again a reader that starts now could not tell that this one is listed.
+    if (this.hooks.context().workspace === null) return;
     for (const tool of this.listed()) {
       const reader = this.readerOf(tool)!;
       if (!reader.checked) reader.show(this.scope.directory);
@@ -191,6 +198,7 @@ export class ToolPlans {
   /** Once every list was read whole: exactly one unfinished plan is opened as if the reader had chosen it. */
   private arrive(): void {
     if (!this.arriving) return;
+    if (this.scope.problem === 'waiting') return;
     if (this.planOpen || this.scope.problem !== null) { this.arriving = false; return; }
     if (this.busy()) return;
     const { shown, pending, notes, unread } = this.sections(this.hooks.language());
@@ -207,19 +215,21 @@ export class ToolPlans {
 
   // -- opening and closing ----------------------------------------------------------------------
 
-  /** The folder a board starts on: the frame's own, unless it uses no tool while another listed one does. */
-  defaultDirectory(directory: string | null): string | null {
+  /** The folder to start on: the session's on the rail. On the board the frame's own, unless it uses no tool while another listed one does. */
+  private startingFolder(directory: string | null): string | null {
+    if (this.hooks.surface === 'panel') return directory;
     return this.hooks.tools.startingFolder(TOOLS_BY_NAME.filter(tool => this.readerOf(tool)?.available), this.scope.startOn(directory));
   }
 
-  /** Show the list of `directory`; with a plan open this returns to the list. */
+  /** Show the list, starting on the frame's `directory`; with a plan open this returns to the list. */
   show(directory: string | null): void {
     if (this.disposed || !this.readers.some(reader => reader.available)) return;
     // The reader chose for themselves: a plan's change still being looked for must not replace it.
     this.openspec?.stopSeeking();
     if (this.open) { this.showList(); return; }
     this.batch(() => {
-      this.scope.begin(directory);
+      this.from = directory;
+      this.scope.begin(this.startingFolder(directory));
       this.open = true;
       this.arriving = true;
       this.ensure();
@@ -330,6 +340,7 @@ export class ToolPlans {
     });
   }
   private busy(): boolean {
+    if (this.scope.problem === 'waiting') return true;
     const readers = new Set(this.listed().map(tool => this.readerOf(tool)!));
     return [...readers].some(reader => reader.listBusy) || (this.placement === 'board' && this.opened !== null && this.opened.reader !== this.openspec && this.opened.reader.planBusy);
   }

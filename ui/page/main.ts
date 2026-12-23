@@ -867,7 +867,7 @@ function plansMenuMount(vc: ViewContext<Ui>, parent: HTMLElement) {
   const { toolPlans } = vc;
   if (toolPlans && toolRow.offered(vc, !!plansMenu?.isOpen())) {
     const text = toolPlans.entryText(resolveLanguage('auto', vc.env.locale));
-    add('tool-plans', text.entry, () => { if (toolPlans.checked) toolPlans.close(); else { closeReadings(vc); toolPlans.show(toolPlans.defaultDirectory(vc.directory)); } }, { testId: 'board-tool-plans', checked: toolPlans.checked, description: text.hint });
+    add('tool-plans', text.entry, () => { if (toolPlans.checked) toolPlans.close(); else { closeReadings(vc); toolPlans.show(vc.directory); } }, { testId: 'board-tool-plans', checked: toolPlans.checked, description: text.hint });
   }
   if (!items.length) { plansMenu?.dispose(); plansMenu = null; return false; }
   const options = { label: tidy.plansMenu, identity: 'plans', onClose: () => toolRow.closed(vc), items, onSelect: (id: string) => runs.get(id)?.() };

@@ -20,7 +20,7 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
   const state = {
     account: 'a' as string | null, session: 's1' as string | null, directory: DIR as string | null, folders: [DIR, OTHER], wide: true, hold: options.hold ?? false,
     health: options.health ?? { openspecChanges: 1, beadsIssues: 1, projectPlans: 1 } as Record<string, number>, choices: { ...options.choices } as Record<string, string>, uses: { ...options.uses } as Record<string, boolean | null>,
-    changed: 0, announced: [] as string[], asked: [] as { path: string; body: any }[], held: [] as Held[], composed: [] as string[], rechecked: 0, now: 1_000_000,
+    listing: false, changed: 0, announced: [] as string[], asked: [] as { path: string; body: any }[], held: [] as Held[], composed: [] as string[], rechecked: 0, now: 1_000_000,
     openspec: openspecWorld({ stores: options.stores ?? [], single: options.single ?? false }) as { answer(path: string, body: string): { status: number; body: string } }, beads: beads() as { answer(path: string, body: string): { status: number; body: string } | null }, files: sampleWorld() as { answer(path: string, body: string): { status: number; body: string } },
     listeners: new Set<() => void>(),
   };
@@ -39,7 +39,7 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
       return new Promise(resolve => state.held.push({ path: q.path, body, live: current, release: reply => resolve(reply ?? answer(q.path, q.body)) }));
     } }),
     health: () => state.health, evidenceSource: () => null, sessionLabel: (id: string) => id, notify: (text: string) => { state.announced.push(text); },
-    context: () => ({ account: state.account, session: state.session, directory: state.directory, workspace: state.folders.map(directory => ({ directory, name: directory.split('/').pop()!, kind: 'project' })) }),
+    context: () => ({ account: state.account, session: state.session, directory: state.directory, workspace: state.listing ? null : state.folders.map(directory => ({ directory, name: directory.split('/').pop()!, kind: 'project' })) }),
     compose: async (text: string) => { state.composed.push(text); }, openUrl: () => {}, changed: () => { state.changed++; }, announce: (text: string) => { state.announced.push(text); }, language: () => 'en', now: () => state.now,
     ...(surface === 'page' ? { wide: { matches: () => state.wide, subscribe: (listener: () => void) => { state.listeners.add(listener); return () => state.listeners.delete(listener); } } } : {}),
   });
@@ -78,6 +78,30 @@ test('one entry stands for every tool the service can read and the settings offe
   assert.equal(offered({ uses: Object.fromEntries(ALL.map(tool => [tool, false])) }), false, 'none used here');
   assert.equal(offered({ uses: Object.fromEntries(ALL.map(tool => [tool, false])), choices: { gsd: 'show' } }), true, 'one is always shown');
   assert.equal(offered({ health: { beadsIssues: 1 }, uses: { beads: false }, choices: { gsd: 'show' } }), false, 'a tool the service cannot read offers nothing');
+});
+
+test('opened before the host has listed its folders, it waits for them and then reads: it does not say that a folder is unknown', async () => {
+  for (const surface of ['panel', 'page'] as const) {
+    const f = fixture({ surface });
+    f.state.listing = true;
+    if (surface === 'page') f.state.directory = null;
+    await f.open();
+    assert.equal(f.state.asked.length, 0, 'nothing is read of a folder the host did not list');
+    assert.equal(f.root.hook('tool-plans-unavailable'), null, `${surface}: nothing is known about the folder yet`);
+    assert.equal(f.titles().length, 0);
+    f.state.listing = false;
+    f.paint(); await f.settle(); await f.drawn();
+    assert.equal(f.titles().length, 10, `${surface}: read once the host has listed them`);
+    // The host lists them again: nothing is read again and nothing is taken away.
+    const before = f.state.asked.length;
+    f.state.listing = true; await f.drawn(); f.state.listing = false; await f.drawn();
+    assert.deepEqual([f.titles().length, f.state.asked.length], [10, before]);
+  }
+  const f = fixture();
+  f.state.listing = true;
+  await f.open('/fixture/unlisted');
+  f.state.directory = '/fixture/unlisted'; f.state.listing = false; f.paint();
+  assert.match(text(f.root.hook('tool-plans-unavailable')), /does not list this folder/, 'an answer without it is an answer');
 });
 
 test('every plan is the same card in one grid, in the order of what is open, and with several tools each names its own quietly', async () => {

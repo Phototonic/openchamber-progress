@@ -219,6 +219,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   }
   // One folder is nothing to choose. A folder that is gone is left by choosing another, or by the only one there is.
   if (scope.options && (scope.options.length > 1 || (scope.options.length === 1 && scope.options[0]!.id !== scope.value))) box.append(scopeChoice(scope, calls, locale));
+  if (scope.problem === 'waiting') { box.append(loadingBlock(locale)); return box; }
   if (scope.problem) { box.append(note('tool-plans-unavailable', psay(scope.problem === 'removed' ? 'folderGone' : 'notKnownFolder', locale))); return box; }
 
   // The oldest of the readings: nothing here is older than the ⓘ says.

@@ -1049,7 +1049,7 @@ function plansMenuFixture(options: { cleanup?: boolean; insights?: boolean; tool
 const reading = (state: { checked?: boolean } = {}) => {
   const calls: string[] = [];
   return { offered: true, changeOf: () => null, get checked() { return !!state.checked; }, entryText: () => ({ entry: 'Project plans', hint: 'Hint' }),
-    defaultDirectory: (directory: string | null) => directory, show(directory: string | null) { calls.push(`show:${directory}`); state.checked = true; }, close() { calls.push('close'); state.checked = false; }, calls };
+    show(directory: string | null) { calls.push(`show:${directory}`); state.checked = true; }, close() { calls.push('close'); state.checked = false; }, calls };
 };
 
 test('Plans menu: the entry is last and a checkbox; the order is Select plans, Tidy, Insights, Project plans', () => {

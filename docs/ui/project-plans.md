@@ -40,7 +40,7 @@ Each tool's reader (`openspec-shell.ts`, `beads-shell.ts`, `project-plans-files.
 ### Folder
 
 - Only a folder the host lists exactly (a project root or a ready worktree) is read, under the host's own spelling. The rail reads the session's folder, or the folder of the change a plan follows.
-- The board starts on its own folder, else the first listed. If that one is known to use none of the tools, it starts on the first that does. **Show plans of** changes it and is there only when there is more than one to choose from. It also has the registered repositories that OpenSpec listed; those hold OpenSpec changes only. The folder's name is behind the list's ⓘ.
+- The board starts on its own folder, else the first listed. If that one is known to use none of the tools, it starts on the first that does. Opened before the host has listed its folders for the first time, it waits for that list and then starts; a folder is called unknown only when a finished list does not have it. **Show plans of** changes it and is there only when there is more than one to choose from. It also has the registered repositories that OpenSpec listed; those hold OpenSpec changes only. The folder's name is behind the list's ⓘ.
 - A folder that leaves a *settled* host list says **This folder is no longer listed by OpenChamber.** and nothing is read until the person chooses again. A loading list, or a failed project list, is not settled, so the last settled one stands.
 
 ### Retiring a reading
