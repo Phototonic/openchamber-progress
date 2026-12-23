@@ -35,6 +35,10 @@ test('a card says the state the issue came with, in the words of List', () => {
   assert.equal(says('Check the wording with support')[1], 'review', 'a state of the project’s own keeps its name');
   assert.deepEqual([by('Approve the release').outside, by('Send saved changes').outside, by('Offline mode')], [true, false, undefined], 'the opened epic is the map, not a card on it');
   assert.match(by('Move the test servers').name, /Outside this epic/);
+  // The key: a state's own word, true of every card with it, and never that a person's step is blocked.
+  const key = (title: string) => by(title).keyWord;
+  assert.deepEqual(['Store changes made without a connection', 'Send saved changes', 'Approve the release'].map(key), ['Ready', 'Waiting', 'Needs a person']);
+  assert.ok(model.cards.every((card: any) => !['Blocked', 'Not started'].includes(card.keyWord)));
 });
 
 test('arrows run from what comes first, once for each pair, and only blocking links are arrows', () => {

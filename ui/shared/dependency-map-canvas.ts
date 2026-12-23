@@ -37,21 +37,21 @@ const MAP_TRAILING = 72;
  * see under it (`--ap-map-below`), the rail's footer bar and the keyboard. The first two are measured after each paint, so
  * the canvas fills the page without a page scroll. A short frame keeps a usable canvas and scrolls instead, but one that ends
  * above the footer bar, and never one that leaves no page around it to scroll by. A coarse pointer keeps about half the
- * frame: the page's scroll handles.
+ * frame: the page's scroll handles. `bar`: a footer bar may stand on this rail; without one, no place is kept for it.
  */
-export function mapRoomHeight(frame: 'board' | 'rail', coarse: boolean): string {
+export function mapRoomHeight(frame: 'board' | 'rail', coarse: boolean, bar = true): string {
   const taken = frame === 'rail' ? ' - var(--ap-rail-footer-height, 0px) - var(--ap-keyboard-height, 0px)' : '';
   const clear = frame === 'rail' ? `100dvh - var(--ap-map-top, 30dvh)${taken}` : '100dvh - 88px';
   return coarse ? `max(96px, min(56dvh, 480px, ${clear}))`
     // The bar's place is kept while there is none: a task that starts or blocks brings it, and that must not move the plan.
-    : `max(96px, min(280px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 49px)')})`;
+    : `max(96px, min(280px, ${clear}), 100dvh - var(--ap-map-top, 30dvh) - var(--ap-map-below, 0px)${bar ? taken.replace('var(--ap-rail-footer-height, 0px)', 'max(var(--ap-rail-footer-height, 0px), 49px)') : taken})`;
 }
 /**
  * The canvas's own height. With a mouse it is all the room, whatever the plan's size, so the row under it never moves. A
  * touch canvas is no taller than its plan (with space to start a pan above and below), and an empty one is low everywhere.
  */
-export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, layout: Pick<MapLayout, 'order' | 'height'>): string {
-  const room = mapRoomHeight(frame, coarse);
+export function mapViewportHeight(frame: 'board' | 'rail', coarse: boolean, layout: Pick<MapLayout, 'order' | 'height'>, bar = true): string {
+  const room = mapRoomHeight(frame, coarse, bar);
   return !layout.order.length ? `min(180px, ${room})` : coarse ? `min(${Math.max(200, Math.ceil(layout.height) + 2 * 48)}px, ${room})` : room;
 }
 /** What a frame lays a map out for. `room` is the height there is for the canvas, which a small plan on a touch screen does not use up. */
@@ -81,6 +81,8 @@ export function mapFraming(layout: MapLayout, width: number, coarse: boolean) {
     readable: coarse || layout.compact ? 1 : .85, overview: coarse ? layout.compact ? .85 : 1 : .8,
   };
 }
+/** With more cards than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
+export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
 export function mapRoom(measured: MapMeasure, coarse: boolean): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
@@ -124,6 +126,8 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   let painted = { key: '', viewport: null as HTMLElement | null };
   // What stands above and below the canvas, kept across root replacement so a repaint starts at the right height.
   let around: { top: number; below: number } | null = null, underNarrow = 0, underStrip = 0;
+  /** A footer bar stands, or may come to stand, under this canvas on the rail. */
+  let footerBar = true;
   const useAround = (node: HTMLElement) => {
     if (!around) return;
     node.style.setProperty('--ap-map-top', `${around.top}px`); node.style.setProperty('--ap-map-below', `${around.below}px`);
@@ -149,7 +153,7 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
       }
       const css = getComputedStyle(at.parentElement);
       // Above the rail's bar, or the place kept for it, is the row gap; elsewhere the box's own end.
-      pad += at.parentElement === surface && surface.dataset.surface === 'panel' ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
+      pad += at.parentElement === surface && surface.dataset.surface === 'panel' && footerBar ? parseFloat(css.rowGap) || 0 : (parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0);
     }
     const gap = under ? under.getBoundingClientRect().top - box.bottom : 0;
     const after = Math.max(0, end - box.bottom - row - gap) + pad;
@@ -446,11 +450,12 @@ export function createMapCanvas(source: Omit<MapSpeechSource, 'card'>) {
   /** What this paint may move (null: nothing), once its arrows are drawn. */
   function setMotion(counts: { arrows: number; flows: number } | null) { motionCounts = counts; applyMotion(binding()?.state().transform.zoom ?? 0); }
   /** Canvas height for the full layout, from what was last measured around it so the first frame already has the right height. */
-  function sizeCanvas(viewport: HTMLElement, layout: MapLayout, frame: 'board' | 'rail', coarse: boolean) {
-    viewport.style.height = mapViewportHeight(frame, coarse, layout);
+  function sizeCanvas(viewport: HTMLElement, layout: MapLayout, frame: 'board' | 'rail', coarse: boolean, bar = true) {
+    footerBar = bar;
+    viewport.style.height = mapViewportHeight(frame, coarse, layout, bar);
     const room = el('span', 'ap-map-room');
     room.setAttribute('aria-hidden', 'true');
-    room.style.height = mapRoomHeight(frame, coarse);
+    room.style.height = mapRoomHeight(frame, coarse, bar);
     viewport.prepend(room);
     useAround(viewport);
   }

@@ -103,6 +103,7 @@ test('the map has an arrow for each named prerequisite and for nothing else', ()
   assert.deepEqual(share.cards.map(arrows), [[], [], ['T002'], ['T010'], ['T010', 'T011'], ['T011']], 'not from parallel marks, stories, order, unresolved names or text');
   assert.deepEqual([named.T001.mark, named.T010.mark, named.T011.mark], ['done', 'pending', 'waiting']);
   assert.deepEqual([named.T010.word, named.T011.word], ['Not done', 'Waits for T010']);
+  assert.deepEqual([named.T001.keyWord, named.T010.keyWord, named.T011.keyWord], ['Done', 'Not done', 'After another task'], 'the key says no more than the file');
   assert.match(named.T012.name, /^T012 Show who can open the album\. Not done\. Waits for T010, T011\./);
   assert.deepEqual(plain(share.current), [named.T010.id], 'it opens on what is not done and waits for nothing');
   const sync = draw(planOf('Sync'));

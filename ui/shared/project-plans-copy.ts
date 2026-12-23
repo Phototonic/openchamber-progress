@@ -133,6 +133,7 @@ export const projectPlansStrings = {
   fit: t('Show all tasks', 'Показать все задачи', '显示全部任务'),
   helpTitle: t('Map help', 'Справка по карте', '依赖图帮助'),
   helpArrows: t('Arrows go from a prerequisite to the task that names it.', 'Стрелки ведут от того, что нужно сначала, к задаче, где это указано.', '箭头从前置任务指向提到它的任务。'),
+  keyAfter: t('After another task', 'После другой задачи', '在其他任务之后'),
   helpOrder: t('The numbers follow the order in the file. It names no prerequisites, so there are no arrows.', 'Номера идут по порядку в файле. Что от чего зависит, в нём не указано, поэтому стрелок нет.', '编号按文件中的顺序排列。文件未指明前置任务，因此没有箭头。'),
   mapDescription: t('Use the arrow keys to move between tasks, Enter to open one and Escape to close it.', 'Клавиши со стрелками перемещают между задачами, Enter открывает задачу, Escape закрывает её.', '使用方向键在任务间移动，按 Enter 打开，按 Escape 关闭。'),
   focused: t('Moved to the tasks that are not done.', 'Показаны невыполненные задачи.', '已移至未完成的任务。'),

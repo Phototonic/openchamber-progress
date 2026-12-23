@@ -4,7 +4,7 @@ import type { PlanGraphItem } from '../../shared/progress.ts';
 import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement } from './dependency-map-arrange.ts';
-import { mapCoarsePointer, mapFraming, mapRoom, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
+import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { CARD_METRICS } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
@@ -62,14 +62,16 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
     if (command.type === 'announce') { view.command({ ...command, text: spoken(command) }); return; }
     view.command(command);
     if (command.type === 'selection' && model?.selection) { wanted = command.id; model.selection.changed(command.id); }
-    if (command.type === 'selection' && !painting && host?.isConnected && painted) repaint(host, painted);
+    if (command.type === 'selection' && !painting && host?.isConnected && painted) repaint(host, painted, true);
   });
-  // A repaint in place replaces the focused card (or tool): focus its replacement, as the app does after its own repaints.
-  const repaint = (node: HTMLElement, input: SuppliedMapInput) => {
+  // A repaint in place replaces what has focus: focus its replacement, as the app does after its own repaints. A selection keeps the cards.
+  const repaint = (node: HTMLElement, input: SuppliedMapInput, selection = false) => {
     const active = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
     // A kit button has its test id on the element around it.
     const task = active?.dataset.task, named = active?.closest<HTMLElement>('[data-testid]'), id = named?.dataset.testid;
-    view.renderSupplied(node, input);
+    if (selection) measured = null; // the row under the canvas is a new one
+    if (!selection || !view.reselect()) view.renderSupplied(node, input);
+    if (active?.isConnected) return;
     const again = task ? node.querySelector<HTMLElement>(`.ap-map-card[data-task="${CSS.escape(task)}"]`) : id && (named === active || active?.localName === 'button') ? node.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]${named === active ? '' : ' button'}`) : null;
     again?.focus({ preventScroll: true });
   };
@@ -110,10 +112,13 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   const measure = () => {
     const now = measured?.isConnected ? view.measure() : null;
     if (!now || now.width === canvas.width && now.height === canvas.height && now.room === canvas.room) return;
+    const taller = now.width === canvas.width, was = layout;
     canvas = now;
     if (model) layoutFor(model);
+    // A canvas that only grew or shrank below keeps its cards, as a plan's map does.
+    if (taller && was && layout === was && interaction.resize(now)) { view.command({ type: 'viewport', transform: interaction.value.transform }); return; }
     reconcile();
-    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout! });
+    if (host?.isConnected && painted && model) repaint(host, painted = { ...painted, layout: layout!, outline: false });
   };
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
@@ -151,7 +156,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
       if (!layoutFor(next)) return null;
       reconcile();
       const node = host = testid(el('div', 'ap-map-host'), hostId);
-      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), onCanvas };
+      painted = { model: next, layout: layout!, interaction: binding, language: next.language, frame: next.frame, coarse: coarse(), outline: !!observer && !(canvas.width > 0) && next.cards.length > OUTLINE_FIRST, onCanvas };
       view.renderSupplied(node, painted);
       if (refocus) {
         const id = refocus; refocus = null;

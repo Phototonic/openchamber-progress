@@ -20,6 +20,11 @@ export function registerBeadsMap(next: SuppliedMapRenderer): void { renderer = n
 
 const styleOf = (arrow: BeadsArrow): SuppliedArrow | null => arrow.role === 'conditional' ? 'conditional' : arrow.role === 'waits-for' ? 'children' : null;
 
+/** The state's name in the key: the name of its group in List, where one mark does not have a truer one. */
+function keyWord(node: BeadsNode, locale: InterfaceLanguage): string {
+  if (!node.readiness) return bsay('groupUnknown', locale);
+  return bsay(markOfNode(node) === 'blocked' && !needsPerson(node) ? 'heldBlocked' : GROUP_KEY[groupOf({ ...node, outside: false })], locale);
+}
 function card(node: BeadsNode, tree: BeadsTree, requires: string[], locale: InterfaceLanguage): SuppliedMapCard {
   const word = stateWord(node, tree, locale, true), state = node.readiness?.state, path = pathText(node, tree);
   const count = state === 'closed' ? 0 : tree.releases(node.id).length;
@@ -27,7 +32,7 @@ function card(node: BeadsNode, tree: BeadsTree, requires: string[], locale: Inte
   const outside = node.outside && !node.missing ? bsay('outside', locale) : null;
   const more = waitRest(node, locale), line = more ?? (count ? bsay('releasesCount', locale, { n: count }) : outside ?? (path ? bsay('inParent', locale, { name: path }) : null));
   return {
-    id: node.key, kind: node.missing ? 'missing' : 'issue', title: nodeName(node), mark: markOfNode(node), word,
+    id: node.key, kind: node.missing ? 'missing' : 'issue', title: nodeName(node), mark: markOfNode(node), word, keyWord: keyWord(node, locale),
     after: line === null ? null : { named: null, counted: line, ...(more === null ? { spare: true } : {}) }, wraps: state === 'waiting',
     name: sentences([nodeName(node), stateSentence(node, tree, locale), outside ?? '', count ? releasesText(node, tree, locale)! : '', path ? bsay('inParent', locale, { name: path }) : ''], locale),
     requires, settled: state === 'closed', skipped: false, outside: node.outside,

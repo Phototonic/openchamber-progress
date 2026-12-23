@@ -98,7 +98,7 @@ test('every word the Map shows is plain: no internal terms, in any language', ()
   for (const r of [proposalOnly(), customSchema(), skippedSpecs(), oneMissing()]) for (const language of LANGUAGES) {
     const map = changeMap(r, complete, language, 'rail');
     assert.ok(map.known);
-    texts.push(unlockLine(map.projection, language) ?? '', ...Object.values(map.model.copy), ...map.model.cards.flatMap(c => [c.title, c.word, c.name, c.after?.named ?? '', c.after?.counted ?? '']));
+    texts.push(unlockLine(map.projection, language) ?? '', ...Object.values(map.model.copy), ...map.model.cards.flatMap(c => [c.title, c.word, c.keyWord, c.name, c.after?.named ?? '', c.after?.counted ?? '']));
   }
   for (const text of texts) {
     assert.deepEqual(internalCopy(text), [], text);

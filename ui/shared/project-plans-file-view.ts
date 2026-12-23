@@ -202,7 +202,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
     const own = item.label === String(i + 1), wait = waitsLine(item, plan, locale), bar = stepsBar(item), marks = marksLine(item, locale), group = item.group === null ? null : cleanName(r.groups[item.group] ?? '') || null, line = marksLine(item, locale, true) ?? group;
     return {
       id: idOf(item.key), kind: 'plan-item', title: !plan.linked && own ? cleanName(item.title) : fullName(item), mark: item.state === 'stopped' ? 'blocked' : item.state === 'done' ? 'done' : item.state === 'unknown' ? 'unknown' : wait ? 'waiting' : 'pending',
-      word: item.state === 'open' ? wait ?? stateText(item, locale) : stateText(item, locale), wraps: item.state === 'open' && wait !== null,
+      word: item.state === 'open' ? wait ?? stateText(item, locale) : stateText(item, locale), keyWord: item.state === 'open' && wait !== null ? psay('keyAfter', locale) : stateText(item, locale), wraps: item.state === 'open' && wait !== null,
       after: line === null ? null : { named: null, counted: line },
       name: sentences([fullName(item), stateText(item, locale), waitsLine(item, plan, locale, Infinity) ?? '', marks ?? '', group ?? ''], locale),
       requires: [...new Set(item.waits)].filter(key => plan.byKey.has(key)).map(idOf), settled: item.state === 'done', skipped: false,

@@ -169,30 +169,30 @@ export function changeMapCards(projection: KnownProjection, parts: readonly Chan
   const cards = projection.cards.map((card: ArtifactCard): ChangeMapCard => {
     const missing = card.state === 'waiting' ? stillMissing(card.waitingOn, card.requires) : [], word = say(CARD_WORD[card.state], language), name = artifactName(card.id, language);
     return {
-      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word,
+      id: keys.get(artifactKey(card.id))!, kind: 'artifact', title: shorten(name).replace(/^Спецификации$/, 'Специфи\u00adкации'), mark: card.state, word, keyWord: word,
       after: prerequisiteLine(missing, language), name: sentences([name, ...named(word, missing)], language),
       requires: ids(card.requires), settled: settled.has(card.id), skipped: card.state === 'skipped', wraps: card.state === 'ready', ...(settled.has(card.id) ? {} : { outside: true }),
     };
   });
   const waits = apply.state === 'waiting', missing = waits ? stillMissing(apply.waitingOn, apply.requires) : [], open: string[] = [];
-  const add = (key: string, title: string, o: Pick<ChangeMapCard, 'mark' | 'word'> & { said: string; ticks?: { done: number; total: number } }) => {
+  const add = (key: string, title: string, o: Pick<ChangeMapCard, 'mark' | 'word' | 'keyWord'> & { said: string; ticks?: { done: number; total: number } }) => {
     const id = keys.get(key)!, done = o.mark === 'done', left = waits && !done;
     if (!done && !waits) open.push(id);
     // The heading's own number stands apart: a small card leaves it out, so the words do not break after it.
     const [, digits, words] = /^([1-9]\d{0,3})\.\s+(\S.*)$/s.exec(title) ?? [];
     cards.push({
-      id, kind: 'part', title: shorten(words ?? title), ...(digits ? { number: Number(digits) } : {}), mark: left ? 'waiting' : o.mark, word: left ? say('cardWaiting', language) : o.word, after: left ? prerequisiteLine(missing, language) : null,
+      id, kind: 'part', title: shorten(words ?? title), ...(digits ? { number: Number(digits) } : {}), mark: left ? 'waiting' : o.mark, word: left ? say('cardWaiting', language) : o.word, keyWord: left ? say('cardWaiting', language) : o.keyWord, after: left ? prerequisiteLine(missing, language) : null,
       name: sentences([title, o.said, ...(left ? named(say('cardWaiting', language), missing) : [])], language),
       requires: ids(apply.requires), settled: done, skipped: false, ...(o.ticks ? { ticks: o.ticks } : {}),
     });
   };
   for (const part of parts ?? []) {
     const total = part.tasks.length, done = isPartDone(part);
-    add(partKey(part.id), partTitle(part, language), { mark: done ? 'done' : 'pending', word: done ? say('partDone', language) : say('partLeft', language, { n: total - part.done }), said: psay('counted', language, { d: part.done, t: total }), ticks: { done: part.done, total } });
+    add(partKey(part.id), partTitle(part, language), { mark: done ? 'done' : 'pending', word: done ? say('partDone', language) : say('partLeft', language, { n: total - part.done }), keyWord: done ? say('partDone', language) : psay('stateOpen', language), said: psay('counted', language, { d: part.done, t: total }), ticks: { done: part.done, total } });
   }
   if (loose) {
     const word = apply.tasks.kind === 'lower-bound' ? say('applyCountLower', language, { d: apply.tasks.checked }) : say('tasksNotKnown', language);
-    add(partKey(LOOSE), say('applyTitle', language), { mark: 'unknown', word, said: word });
+    add(partKey(LOOSE), say('applyTitle', language), { mark: 'unknown', word, keyWord: word, said: word });
   }
   return { cards, current: [...projection.writableNow.map(id => keys.get(artifactKey(id))!), ...open], keys };
 }

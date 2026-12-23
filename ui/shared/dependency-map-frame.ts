@@ -8,7 +8,7 @@ import { el, elapsedLabel, recordedLabel, testid } from './components.ts';
 import { revealCurrentTask } from './task-rows.ts';
 import { mapAttribution, type MapTaskAttribution } from './dependency-map-attribution.ts';
 import { BASE_WIDTH, MapArrangement } from './dependency-map-arrange.ts';
-import { mapCoarsePointer, mapFraming, mapRoom, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
+import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, pointerHint, type MapInteractionBinding, type MapMeasure } from './dependency-map-canvas.ts';
 import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction } from './dependency-map-interaction.ts';
@@ -83,9 +83,6 @@ function lazyMap(hostId: string): SuppliedMapRenderer {
   return { draw: model => (frame ??= createSuppliedMapFrame(hostId)).draw(model), hide: () => frame?.hide(), forget: () => frame?.forget(), refreshed: () => frame?.refreshed() };
 }
 const changeMap = lazyMap('openspec-map-canvas'), beadsMap = lazyMap('beads-map-canvas'), filePlanMap = lazyMap('file-plan-map-canvas');
-
-/** With more tasks than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
-const OUTLINE_FIRST = 200;
 
 export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewContext<U>) => void): MapFrame<U> {
   // A surface that carries a plan's map (the rail, the board) draws the maps of the other planning tools' plans too.

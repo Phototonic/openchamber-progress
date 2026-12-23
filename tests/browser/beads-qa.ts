@@ -255,10 +255,15 @@ async function map() {
 
   say('map 500 issues');
   state.world = beadsWorld(manyRows(500));
-  await open(BOARD, 'big-0');
+  await page.fresh(BOARD);
+  await page.guest(`const seen={cards:new Set(),maps:new Set()};w.__drawn=()=>[seen.cards.size,seen.maps.size];new w.MutationObserver(all=>{for(const one of all)for(const n of one.addedNodes)if(n.nodeType===1)for(const k of [n,...n.querySelectorAll('.ap-map-card,.ap-map-host')]){if(k.matches('.ap-map-card'))seen.cards.add(k);if(k.matches('.ap-map-host'))seen.maps.add(k)}}).observe(d.body,{childList:true,subtree:true});return 1`);
+  await page.openEntry(); await page.openEpic('big-0'); await page.drawn();
   await page.wait(`d.querySelectorAll('.ap-map-card').length===499`, 'every card is drawn');
+  const [drawn, maps] = await page.guest<[number, number]>(`return w.__drawn()`);
+  assert.equal(drawn, 499 * maps, 'and drawn once each time the panel is painted, though the canvas is measured first');
   const timing = await page.guest<Record<string, number>>(`const time=f=>{const t=w.performance.now();f();d.body.offsetHeight;return Math.round(w.performance.now()-t)};
     const cards=[...d.querySelectorAll('.ap-map-card')];return {select:time(()=>cards[200].click()),another:time(()=>d.querySelectorAll('.ap-map-card')[260].click())}`);
+  assert.deepEqual(await page.guest(`return w.__drawn()`), [drawn, maps], 'selecting draws no card again');
   const listed = await page.evaluate<number>(`(async()=>{const w=frame('page').contentWindow,d=w.document,t=w.performance.now();d.querySelector('[data-testid="plan-view-list"] button').click();while(!d.querySelector('[data-testid="beads-list"]'))await new Promise(r=>w.requestAnimationFrame(r));d.body.offsetHeight;return Math.round(w.performance.now()-t)})()`);
   const opened = await page.evaluate<number>(`(async()=>{const w=frame('page').contentWindow,d=w.document,t=w.performance.now();const n=d.querySelector('[data-testid="beads-row"][aria-expanded="false"]'),key=n.dataset.focusKey;n.click();while(d.querySelector('[data-testid="beads-row"][aria-expanded="true"]')?.dataset.focusKey!==key)await new Promise(r=>w.requestAnimationFrame(r));d.body.offsetHeight;return Math.round(w.performance.now()-t)})()`);
   measurements.push({ issues: 500, ...timing, listed, opened });

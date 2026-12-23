@@ -27,6 +27,12 @@ test('with a mouse the canvas, the row under it and the footer bar fill the fram
   assert.equal(size('rail', false, 1290, rail, 120), 1290 - 150 - 282 - 49, 'a small plan gets the same canvas, so the row under it never moves');
 });
 
+test('a rail whose reading never has a footer bar keeps no place for one', () => {
+  const vars = { '--ap-map-top': 150, '--ap-map-below': 282 }, height = (more: Record<string, number>) => cssLength(mapViewportHeight('rail', false, plan(900), false), 1290, { ...vars, ...more });
+  assert.equal(height({}), 1290 - 150 - 282);
+  assert.equal(height({ '--ap-rail-footer-height': 61 }), 1290 - 150 - 282 - 61, 'a bar that stands is still kept clear');
+});
+
 test('at scroll 0 a rail canvas ends at or above the footer bar on a short frame', () => {
   for (const f of [
     { name: '390x560', coarse: false, h: 560, top: 184, bar: 49 },
