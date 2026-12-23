@@ -206,6 +206,40 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
     y: place(room.height, content.top, content.bottom, room.height / 2 - ((card.top + card.bottom) / 2) * zoom),
   };
 }
+/**
+ * The current-work frame with room round the cards: where a card would end just inside an edge or lose only a sliver to it, the
+ * view moves by the little that frees it, or else is drawn up to 15% smaller (never under `least`). The target stays whole.
+ */
+export function openingFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, least = zoom, inset = 16): Transform {
+  const slots = shown.flatMap(id => layout.positions.get(id) ?? []), aim = target.flatMap(id => layout.positions.get(id) ?? []);
+  const axes = [['x', 'width', 'y', 'height'], ['y', 'height', 'x', 'width']] as const;
+  /** Moves `t` along one axis; returns how many cards still stand too near an edge. */
+  const settle = (t: Transform, [at, size, across, breadth]: (typeof axes)[number]) => {
+    const length = layout.metrics[size] * t.zoom, wide = layout.metrics[breadth] * t.zoom, end = room[size];
+    const starts = [...new Set(slots.filter(slot => { const start = t[across] + slot[across] * t.zoom; return start + wide > 0 && start < room[breadth]; }).map(slot => t[at] + slot[at] * t.zoom))];
+    const close = (edge: number) => edge > -inset && edge < inset * .75;
+    const near = (by: number) => starts.filter(start => close(start + by) || close(end - start - length - by)).length;
+    const held = aim.map(slot => t[at] + slot[at] * t.zoom).filter(start => start >= inset - .5 && start + length <= end - inset + .5);
+    const edges = slots.map(slot => t[at] + slot[at] * t.zoom), first = Math.min(...edges), last = Math.max(...edges) + length;
+    // Never past the plan's own edge, and never at the cost of the cards this view is for.
+    const allowed = (by: number) => (by <= 0 || first + by <= inset + .5) && (by >= 0 || last + by >= end - inset - .5) && held.every(start => start + by >= inset - .5 && start + length + by <= end - inset + .5);
+    let best = 0, left = near(0);
+    if (left) for (const by of starts.flatMap(start => [...close(start) ? [inset - start] : [], ...close(end - start - length) ? [end - inset - length - start] : []]).sort((a, b) => Math.abs(a) - Math.abs(b))) {
+      const count = allowed(by) ? near(by) : Infinity;
+      if (count < left) { best = by; left = count; }
+    }
+    t[at] += best;
+    return left;
+  };
+  let chosen: Transform | null = null, fewest = Infinity;
+  for (const part of [1, .95, .9, .85]) {
+    if (part < 1 && zoom * part < least - .001) break;
+    const t = { ...clampedFrame(layout, shown, target, room, zoom * part, inset) }, left = settle(t, axes[0]) + settle(t, axes[1]);
+    if (left < fewest) { chosen = t; fewest = left; }
+    if (!left) break;
+  }
+  return chosen!;
+}
 /** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
 export const MAP_REACH = 48;
 /**
@@ -504,7 +538,7 @@ export class DependencyMapInteraction {
     // viewport may lower so that the whole card still fits.
     const grouped = group.zoom >= readable;
     const zoom = grouped ? group.zoom : Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
-    this.viewport(clampedFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom));
+    this.viewport(openingFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom, Math.min(zoom, i.overview ?? zoom)));
     this.framed = { by: 'current', whole: false };
     return true;
   }

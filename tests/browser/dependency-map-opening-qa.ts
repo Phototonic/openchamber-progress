@@ -174,8 +174,10 @@ try {
       measurements.push(await guest(surface, `const v=d.querySelector('.ap-map-viewport'),world=d.querySelector('.ap-map-world'),title=d.querySelector('.ap-map-card-title'),m=new w.DOMMatrix(w.getComputedStyle(world).transform),font=parseFloat(w.getComputedStyle(title).fontSize);return {surface:${js(surface)},width:${width},plan:${js(id)},canvas:{width:v.clientWidth,height:v.clientHeight},fitAllScale:m.a,titleCssPx:font,renderedTitlePx:font*m.a,thresholdTitlePx:font*.8,branch:m.a>=.8?'all':'current'}`));
       if (!measureOnly) {
         const fit = (measurements.at(-1) as { fitAllScale: number }).fitAllScale;
-        // The whole plan from 80%; otherwise current work at a size to read: 85% for full cards, 100% for compact ones.
-        check(`${surface}-${width}-${id}:opening-branch`, Math.abs(opening.zoom - (fit >= .8 ? fit : opening.compact ? 1 : .85)) < .00001, { opening: opening.zoom, fit, compact: opening.compact });
+        // The whole plan from 80%; otherwise current work at a size to read: 85% for full cards, 100% for compact ones,
+        // or a step or two smaller (never under 80%) where that keeps cards off the edges.
+        const size = opening.compact ? 1 : .85, sizes = fit >= .8 ? [fit] : [1, .95, .9, .85].map(part => size * part).filter(zoom => zoom >= .8);
+        check(`${surface}-${width}-${id}:opening-branch`, sizes.some(zoom => Math.abs(opening.zoom - zoom) < .00001), { opening: opening.zoom, fit, compact: opening.compact });
         check(`${surface}-${width}-${id}:fit-all-visible`, await guest(surface, `const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].every(n=>{const r=n.getBoundingClientRect();return r.left>=v.left&&r.top>=v.top&&r.right<=v.right&&r.bottom<=v.bottom})`));
       }
       const shot = await c.send('Page.captureScreenshot', { format: 'png' });
