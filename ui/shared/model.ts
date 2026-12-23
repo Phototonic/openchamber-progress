@@ -232,7 +232,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { planInsights?: 1; taskHistory?: 1; historyCounts?: 1; ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1; storageCare?: 1 }
+export interface HealthView { planInsights?: 1; taskHistory?: 1; historyCounts?: 1; ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1; storageCare?: 1; planTimeline?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 
@@ -419,6 +419,8 @@ export interface ReadingState {
   historyMap?: HistoryMapVisit | null;
   taskHistory?: { cursor?: string; scope: string; item: string; result: TaskReportWindow | 'loading' | 'unavailable' } | null;
   preview?: { revision: number; token: string; selected: string[] } | null;
+  /** History shows its Timeline, and the Timeline read so far (timeline-reading.ts). */
+  timeline?: import('./timeline-model.ts').TimelineVisit;
   revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */
