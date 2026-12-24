@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { createGuestAssets, type GuestSurface } from './source-guests.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
+import { openPage } from './phone-cdp.ts';
 import { mapItems } from '../fixtures/dependency-map.ts';
 import { PHONE_LAYOUT_HOOKS } from '../../ui/shared/components.ts';
 
@@ -196,7 +197,7 @@ try {
     await guest(f, `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle(f);
   };
 
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', `d.querySelector('[data-testid="plan-view"]')`, 'board loaded');
   // Host-fixture chrome only: do not let the legacy 980px mobile viewport shrink a 390px guest.
   await evaluate(`(()=>{const n=document.createElement('meta');n.name='viewport';n.content='width=device-width,initial-scale=1';document.head.append(n);document.querySelectorAll('section').forEach(n=>n.style.margin='0');return true})()`);

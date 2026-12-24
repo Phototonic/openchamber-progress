@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startSearchShell } from './plan-task-search-shell.ts';
-import { launchChromium } from './phone-cdp.ts';
+import { launchChromium, openPage } from './phone-cdp.ts';
 import { boardInput } from './board-qa.ts';
 import { summarizeWindow } from './refresh-attribution.ts';
 import { searchStatusText } from '../../ui/shared/search.ts';
@@ -97,7 +97,7 @@ async function window(s: string, label: string, run: () => Promise<unknown>) {
 }
 async function searchJourney() {
   measure.surface = 'page';
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', `!!d.querySelector('#ap-search-q')`);
   await evaluate(`qa.show(['page'],1100);for(const f of ['page','panel','status'])qa.visibility(f,f==='page');true`);
   await guest('page', `w.focus();d.querySelector('#ap-search-q').focus();return true`);
@@ -137,7 +137,7 @@ try {
   if (!args.includes('--search-only')) {
   for (const s of ['page', 'panel']) {
     measure.surface = s;
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+    await openPage(c, `http://127.0.0.1:${fx.port}/`);
     await wait(s, `!!d.querySelector('[data-testid="plan-view-map"] button')`);
     await evaluate(`qa.show(['${s}'],${s === 'page' ? 1280 : 600});for(const f of ['page','panel','status']){qa.visibility(f,f==='${s}');frame(f).style.height='1000px'};qa.context('M');qa.setProjects(Array.from({length:6},(_,i)=>({id:'project-'+i,name:'Project '+i,directory:'/fixture/project-'+i})));qa.setSessions('project-0',[{id:'M',title:'Synthetic root',directory:'/fixture/main',parentId:null},...Array.from({length:600},(_,i)=>({id:'run-child-'+i,title:'Synthetic child '+i,directory:'/fixture/main',parentId:'M',busy:i%20===0}))]);true`);
     await select(s, 'Synthetic selected plan', 'A000-target');
@@ -186,7 +186,7 @@ try {
   }
   // Outside the timed windows: responsive board and count/accessibility observations.
   measure.surface = 'page';
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', `!!d.querySelector('.ap-plan-list [role="listbox"]')`);
   await evaluate(`qa.show(['page'],1100);for(const f of ['page','panel','status'])qa.visibility(f,f==='page');true`);
   await guest('page', `d.querySelector('.ap-plan-list [role="listbox"]').focus();return true`);
