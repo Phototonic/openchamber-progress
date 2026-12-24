@@ -117,7 +117,7 @@ export class ToolPlans {
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
   private wasWide: boolean | null = null;
-  /** What the frame painted last while the list is open, and the look at its cards that a scroll or a resize has asked for. */
+  /** What the frame painted last while the list is open, and the look at its cards that a scroll, a resize or being seen again has asked for. */
   private shown: HTMLElement | null = null;
   private look: number | null = null;
 
@@ -392,11 +392,12 @@ export class ToolPlans {
 
   // -- painting ---------------------------------------------------------------------------------
 
-  /** A scroll or another size of the frame brings other cards into view: one look for each animation frame. */
+  /** A scroll or another size of the frame brings other cards into view, and a frame seen again goes on where it stopped: one look for each animation frame. */
   private readonly moved = (): void => { this.look ??= requestAnimationFrame(() => { this.look = null; if (this.open && this.shown) this.drawCards(this.shown); }); };
   private watch(): void {
     document.addEventListener('scroll', this.moved, { capture: true, passive: true });
     window.addEventListener('resize', this.moved, { passive: true });
+    document.addEventListener('visibilitychange', this.moved);
     const wide = this.hooks.wide;
     if (this.unsubscribe || !wide) return;
     this.wasWide = wide.matches();
@@ -406,6 +407,7 @@ export class ToolPlans {
     this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null;
     document.removeEventListener('scroll', this.moved, { capture: true });
     window.removeEventListener('resize', this.moved);
+    document.removeEventListener('visibilitychange', this.moved);
     if (this.look !== null) cancelAnimationFrame(this.look);
     this.look = this.shown = null;
   }

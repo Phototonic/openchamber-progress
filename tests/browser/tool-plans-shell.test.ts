@@ -273,12 +273,20 @@ test('cards past the sixth are read as they come into view, once each and in tur
 test('no card is read while the frame is hidden, where its picture is, beside a read of the reader\'s, or past the bound', async () => {
   const f = manyCards(24);
   await f.open();
-  f.page.document.visibilityState = 'hidden';
+  f.page.show(false);
   await f.scroll(700); await f.drawn();
   assert.equal(f.read().length, 16, 'hidden');
-  f.page.document.visibilityState = 'visible';
+  f.page.show(true); f.page.flushFrames(); await f.settle();
+  assert.equal(f.read().length, 17, 'seen again, without a paint or a scroll');
   await f.drawn();
-  assert.equal(f.read().length, 24, 'and goes on when it is seen again');
+  assert.equal(f.read().length, 24, 'and the rest in turn');
+  // The first cards wait for a frame that is seen, and need no paint then either.
+  const unseen = manyCards(4);
+  unseen.page.show(false);
+  await unseen.open(); await unseen.drawn();
+  assert.deepEqual(unseen.read(), []);
+  unseen.page.show(true); unseen.page.flushFrames(); await unseen.settle();
+  assert.deepEqual(unseen.read(), [1]);
   const hidden = manyCards(24);
   hidden.state.layout = pictures => pictures.forEach(picture => { picture.hidden = picture.dataset.further === ''; });
   await hidden.open(); await hidden.drawn();
@@ -307,8 +315,8 @@ test('no card is read while the frame is hidden, where its picture is, beside a 
   assert.equal(many.read()[54], 65, 'and with it cards that the bound had left out');
 });
 
-test('the list listens for scrolling and another size of the frame only while it is open', async () => {
-  const f = manyCards(24), waiting = () => f.page.document.listenerCount('scroll') + f.page.window.listenerCount('resize');
+test('the list listens for scrolling, another size of the frame and being seen again only while it is open', async () => {
+  const f = manyCards(24), waiting = () => f.page.document.listenerCount('scroll') + f.page.window.listenerCount('resize') + f.page.document.listenerCount('visibilitychange');
   await f.open();
   // The host kit has listeners of its own on the page.
   const open = waiting(); f.paint(); await f.drawn();
@@ -316,11 +324,11 @@ test('the list listens for scrolling and another size of the frame only while it
   f.page.document.dispatchEvent(new FakeEvent('scroll')); f.page.window.dispatchEvent(new FakeEvent('resize'));
   assert.equal(f.page.pendingFrames, 1);
   f.plans.close(); f.paint();
-  assert.deepEqual([waiting(), f.page.pendingFrames], [open - 2, 0]);
+  assert.deepEqual([waiting(), f.page.pendingFrames], [open - 3, 0]);
   await f.open();
   assert.equal(waiting(), open);
   f.plans.dispose();
-  assert.equal(waiting(), open - 2);
+  assert.equal(waiting(), open - 3);
 });
 
 test('a chip stands on the edge of any picture, so a map that arrives moves no word of the card', async () => {
