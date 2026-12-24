@@ -1869,7 +1869,7 @@ reads the document once more from its start.
 | Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
 | OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
-| GSD | numbered folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
+| GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
 
 - **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
   Oh My OpenAgent: "Blocked by" of a task, else its row in the dependency table.
@@ -1878,10 +1878,22 @@ reads the document once more from its start.
   missing or given twice is `unresolved`. Wording that is more than ids comes along
   as `waitText`, beside the ids it names.
 - **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
-  status column, or for GSD a summary: `done` (`halted` is `stopped`). `[~]` is
+  status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
-  as done", never that work began. A GSD summary says that a plan was carried out;
+  as done", never that work began. Any other GSD summary says that a plan was carried out;
   whether the result holds is `verification`.
+- **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),
+  which may have the project's code in capitals before it: `CK-03-post-feed`. The same
+  code may stand before the names of its files. The number finds the phase's title in
+  `ROADMAP.md` and the current phase in `STATE.md`. With the code and two numbers
+  (`GSD-03-04-zeta`) the first is a milestone: the plan has the folder's name, is never
+  matched with either file, and a plan's id is all the numbers its file starts with. Any
+  other folder there that holds a `*PLAN.md` file is a `file-unreadable` gap; one without
+  is passed over. `depends_on` may have the plan's name after the id.
+- **A superseded GSD plan** (`status: superseded` at its start) is in neither count of its
+  phase, as in GSD itself. It stays a document, and a plan that depends on it has it as
+  `unresolved`. Past the 60 plan files that are read, plans are counted by name only, so a
+  superseded one there still counts.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
 - **What a read does.** It opens regular text files of at most 256 KiB through the
@@ -1891,7 +1903,7 @@ reads the document once more from its start.
 - **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
   the rest; entries that may not be plans, as in `docs/plans`, make a gap instead,
   and so does a file there that cannot be read;
-  1,000 items of a plan and 60 plan files of a GSD phase, whose counts are still of all; 1,500 files and 48 MiB for one
+  1,000 items of a plan and 60 plan files of a GSD phase, whose counts still include the rest; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
   then steps, then items. Whatever was left out makes `complete` false or stands in
   `gaps`.

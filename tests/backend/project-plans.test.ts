@@ -298,6 +298,45 @@ test('a GSD phase with more plans than are read still counts all of them, so it 
   assert.equal(phase.items.length, most);
 });
 
+test('GSD: a phase is found by its number whatever stands around it, and its files with it', async () => {
+  const done = '---\nstatus: complete\n---\n', dir = folder({
+    '.planning/ROADMAP.md': '### Phase 1: Clock\n### Phase 3: Post feed\n### Phase 12: Later\n### Phase 12A: Hotfix\n', '.planning/STATE.md': '---\ncurrent_phase: 12A\n---\n',
+    '.planning/phases/CK-03-post-feed/03-01-PLAN.md': '# Feed', '.planning/phases/CK-03-post-feed/CK-03-02-paging-PLAN.md': '---\ndepends_on: [03-01-feed]\n---\n# Paging', '.planning/phases/CK-03-post-feed/CK-03-02-SUMMARY.md': done, '.planning/phases/CK-03-post-feed/CK-03-VERIFICATION.md': '---\nstatus: passed\n---\n',
+    '.planning/phases/12A-hotfix/12A-01-PLAN.md': '# Patch', '.planning/phases/12A-hotfix/12A-01-SUMMARY.md': done, '.planning/phases/12A-hotfix/12a-VERIFICATION.md': '---\nstatus: gaps_found\n---\n',
+    '.planning/phases/01-24-hour-clock/01-01-plan.md': '# Hands', '.planning/phases/notes-2-x/02-CONTEXT.md': '# Not a phase',
+    // Its two plans have an id each, so the summary of one does not finish the other.
+    '.planning/phases/GSD-03-04-zeta/03-04-01-PLAN.md': '# One', '.planning/phases/GSD-03-04-zeta/03-04-01-SUMMARY.md': done, '.planning/phases/GSD-03-04-zeta/03-04-02-two-PLAN.md': '---\ndepends_on: ["01"]\n---\n# Two',
+    '.planning/phases/GSD-03-04-zeta/03-04-01-VERIFICATION.md': done, '.planning/phases/GSD-03-04-zeta/03-04-VERIFICATION.md': '---\nstatus: human_needed\n---\n',
+  }), reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.path.slice('.planning/phases/'.length), plan.title, `${plan.counts.done}/${plan.counts.total}`, plan.current, plan.verification]).toSorted(), [
+    ['01-24-hour-clock', 'Phase 1: Clock', '0/1', false, 'none'],
+    ['12A-hotfix', 'Phase 12A: Hotfix', '1/1', true, 'gaps'],
+    ['CK-03-post-feed', 'Phase 3: Post feed', '1/2', false, 'passed'],
+    ['GSD-03-04-zeta', 'GSD-03-04-zeta', '1/2', false, 'person'],
+  ]);
+  assert.deepEqual([reply.hidden, reply.gaps], [0, []]);
+  const shape = (plan: ProjectPlanReading | null) => plan!.items.map(item => [item.label, item.title, item.state, item.waits.map(key => plan!.items.find(at => at.key === key)!.label).join()]);
+  assert.deepEqual(shape(await read(dir, { tool: 'gsd', path: '.planning/phases/CK-03-post-feed' })), [['03-01', 'Feed', 'open', ''], ['03-02', 'Paging', 'done', '03-01']]);
+  assert.deepEqual(shape(await read(dir, { tool: 'gsd', path: '.planning/phases/GSD-03-04-zeta' })), [['03-04-01', 'One', 'done', ''], ['03-04-02', 'Two', 'open', '03-04-01']]);
+});
+
+test('GSD: a superseded plan is left out of the count of its phase and stays one of its documents', async () => {
+  const at = '.planning/phases/01-a', dir = folder({ [`${at}/01-01-PLAN.md`]: '# One', [`${at}/01-01-SUMMARY.md`]: 'done', [`${at}/01-02-PLAN.md`]: '---\nstatus: superseded\n---\n# Two', [`${at}/01-03-PLAN.md`]: '---\ndepends_on: [01-02]\n---\n# Three', [`${at}/01-03-SUMMARY.md`]: '---\nstatus: blocked\n---\n' });
+  const listed = (await list(dir)).plans[0]!, phase = (await read(dir, listed.id))!;
+  for (const plan of [listed, phase]) assert.deepEqual([plan.counts, plan.complete], [{ total: 2, done: 1, stopped: 1, unknown: 0 }, true]);
+  assert.deepEqual(phase.items.map(item => [item.label, item.state, item.unresolved]), [['01-01', 'done', []], ['01-03', 'stopped', ['01-02']]]);
+  assert.ok(phase.documents.some(doc => doc.path === `${at}/01-02-PLAN.md`));
+});
+
+test('GSD: a folder of phases that is not recognised is said only when it has a plan', { skip: skipWindows }, async () => {
+  const dir = folder({
+    '.planning/phases/01-a/01-01-PLAN.md': '# One', '.planning/phases/GSD.01-03-b/03-01-PLAN.md': '# Two', '.planning/phases/billing/PLAN.md': '# Three',
+    '.planning/phases/notes-2-x/notes.md': '# Notes', '.planning/phases/archive/01-old/01-01-PLAN.md': '# Old', '.planning/phases/.cache/PLAN.md': '# Hidden', '.planning/phases/odd.PLAN.md': '# A file',
+  }), reply = await list(dir);
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.hidden], [['.planning/phases/01-a'], 0]);
+  assert.deepEqual(reply.gaps, [{ reason: 'file-unreadable', file: '.planning/phases/GSD.01-03-b' }, { reason: 'file-unreadable', file: '.planning/phases/billing' }]);
+});
+
 test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {
   const outside = folder({ 'tasks.md': '- [x] T001 secret\n', 'done.md': '---\nstatus: complete\n---\n', 'progress.md': '# secret\n' });
   const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/spec.md': '# Spec', '.planning/phases/01-a/01-01-PLAN.md': '<objective>\nBuild\n</objective>', '.slim/deepwork/tidy/notes.md': '# Notes' });

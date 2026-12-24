@@ -12,7 +12,7 @@ import {
 import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent,
 } from './project-plans-formats.ts';
 
@@ -81,6 +81,12 @@ class Reading {
     const found = await locate(this.d, this.base, path.split('/'), null).catch(() => null);
     return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1]!.modifiedMs)) : 0;
   }
+  /** The Markdown files of a folder. Nothing is reported when it cannot be looked at. */
+  async markdownIn(path: string): Promise<string[]> {
+    const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
+    const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
+    return listed?.ok ? listed.entries.filter(isMarkdown).map(entry => entry.name) : [];
+  }
   /**
    * When the files of a plan that is a folder last changed; the folder's own time stays as it was when one is edited.
    * Null when it has none of the tool's files. What cannot be looked at is not reported here: reading the plan does that.
@@ -88,9 +94,8 @@ class Reading {
   async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number | null> {
     let names = tool === 'speckit' ? ['spec.md', 'plan.md', 'tasks.md'] : ['progress.md'];
     if (tool === 'gsd') {
-      const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
-      const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
-      names = listed?.ok ? listed.entries.filter(isMarkdown).map(entry => entry.name).filter(name => [GSD_PLAN_FILE, GSD_SUMMARY_FILE, GSD_VERIFICATION_FILE].some(form => form.test(name))).slice(0, L.filesPerPlan) : [];
+      const { plan, summary, verification } = gsdFiles(nameOf(path)), forms = [plan, summary, verification];
+      names = (await this.markdownIn(path)).filter(name => forms.some(form => form.test(name))).slice(0, L.filesPerPlan);
     }
     let at = 0;
     for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
@@ -202,19 +207,21 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
 
   const folder = nameOf(path);
   if (gsdPhase(folder) === null) return null;
-  const plans = files.filter(name => GSD_PLAN_FILE.test(name)), summaries = new Map(files.flatMap(name => { const found = GSD_SUMMARY_FILE.exec(name); return found ? [[found[1]!.toLowerCase(), name] as const] : []; }));
+  const forms = gsdFiles(folder), plans = files.filter(name => forms.plan.test(name)), summaries = new Map(files.flatMap(name => { const found = forms.summary.exec(name); return found ? [[found[1]!.toLowerCase(), name] as const] : []; }));
   const taken = plans.slice(0, Math.floor(L.filesPerPlan / 2));
   if (taken.length < plans.length) r.gap('bound-reached', path);
   const phase = gsdRoadmapPhase(await around.gsdRoadmap(), folder), read = [];
   const before = r.gaps.length;
   for (const name of taken) {
-    const id = GSD_PLAN_FILE.exec(name)![1]!, summary = summaries.get(id.toLowerCase());
+    const id = forms.plan.exec(name)![1]!, summary = summaries.get(id.toLowerCase());
     read.push({ id, text: await r.text(`${path}/${name}`), summary: summary === undefined ? null : { text: await r.text(`${path}/${summary}`) } });
   }
-  const report = files.find(name => GSD_VERIFICATION_FILE.test(name)), said = report === undefined ? null : await r.text(`${path}/${report}`);
+  // The report of the phase has the fewest numbers; one of a single plan has the plan's too.
+  const report = files.filter(name => forms.verification.test(name)).sort((a, b) => a.length - b.length)[0], said = report === undefined ? null : await r.text(`${path}/${report}`);
   const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
   // Plans past the limit still count: one without a summary was not carried out, and what the summary of another says is not known.
-  const left = plans.slice(taken.length), unknown = left.filter(name => summaries.has(GSD_PLAN_FILE.exec(name)![1]!.toLowerCase())).length;
+  // They are counted by their names alone, so one of them that is superseded still counts.
+  const left = plans.slice(taken.length), unknown = left.filter(name => summaries.has(forms.plan.exec(name)![1]!.toLowerCase())).length;
   const counts = { ...content.counts, total: content.counts.total + left.length, unknown: content.counts.unknown + unknown };
   return {
     content: { ...content, counts, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
@@ -276,6 +283,8 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     // Finding the order may take a part of the time only; after it a folder's own time has to do.
     const rankUntil = Date.now() + deadlineMs / 4;
     const tools = new Set<ProjectPlanTool>(), plans: ProjectPlanSummary[] = [];
+    /** Folders among the phases of GSD that have none of the forms of one. */
+    const others: string[] = [];
     let hidden = 0;
     // `specs` is a common name: only a project set up for Spec Kit has the folder beside it.
     const specKit = (!wanted || wanted.includes('speckit')) && (await locate(d, r.base, ['.specify'], 'directory')).ok;
@@ -291,7 +300,8 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
           if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
             const files = place.kind === 'file' || Date.now() > rankUntil ? null : await r.modifiedFolder(tool, id.path);
             candidates.push({ id, place, at: files ?? await r.modified(id.path), files });
-          } else if (entry.kind === 'link' && (place.kind === 'folder' || isMarkdown(entry))) r.gap('file-linked', id.path);
+          } else if (tool === 'gsd' && entry.kind === 'directory' && planPlaceOf(tool, id.path) === place) others.push(id.path);
+          else if (entry.kind === 'link' && (place.kind === 'folder' || isMarkdown(entry))) r.gap('file-linked', id.path);
         }
       }
       candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
@@ -311,6 +321,8 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
         plans.push({ ...summary, sessions: summary.sessions.slice(-5) });
       }
     }
+    // With a plan in it, such a folder is most likely a phase named in a way that is not read. Every other one is none of GSD's.
+    for (const path of others) { if (r.over) break; if ((await r.markdownIn(path)).some(name => name.endsWith('PLAN.md'))) r.gap('file-unreadable', path); }
     const order = (plan: ProjectPlanSummary) => PLAN_PLACES.findIndex(place => place.tool === plan.id.tool);
     plans.sort((a, b) => order(a) - order(b) || (b.changedAt ?? 0) - (a.changedAt ?? 0) || (projectPlanKey(a.id) < projectPlanKey(b.id) ? -1 : 1));
     return { tools: [...tools], plans, hidden, gaps: r.gaps };

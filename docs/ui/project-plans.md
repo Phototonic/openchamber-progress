@@ -72,6 +72,7 @@ GSD, Oh My OpenAgent, OmO-Slim, Spec Kit and Superpowers.
 - A task is **Done**, **Not done**, **Stopped** or **Not tracked**. It is never called ready, started or in progress: an empty checkbox cannot tell whether work began. The details name what the state was read from.
 - **Waits for T010, T011** appears only while a prerequisite that the file names by id is not done. When all are done, nothing is said. Where the file tracks no progress it reads **Comes after …**, because nobody can say whether it still waits.
 - Order, groups, waves, stories and a parallel mark are shown as words and never become an arrow.
+- The graph of an Oh My OpenAgent `mass-ulw` workflow run is not read. It belongs to that project's own `omo` program and not to its OpenCode plugin, is normally kept outside the project folder, and names neither a plan file nor a plan's tasks, so an arrow taken from it would be a guess. The arrows of its plans come from "Blocked by" and the dependency table alone.
 - Ids that are not clearly in the plan, and a prerequisite in the file's own words, are shown as written.
 - What a tool recorded about work or sessions is behind the plan's ⓘ with the tool's name. It never says that a session is running.
 - A file without checkboxes or states has no count, only **Progress not tracked**. Counts are of all tasks, also of those a large reply left out, which are counted in a line of their own.

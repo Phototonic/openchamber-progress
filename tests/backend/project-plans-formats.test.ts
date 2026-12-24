@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  frontmatter, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
@@ -153,6 +153,19 @@ test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker 
   assert.deepEqual(brief(readOmoPlan('## TODOs\n- [ ] no number\n')), ['- open no number']);
 });
 
+test('Oh My OpenAgent: a field whose name the template explains in brackets is a field of its own', () => {
+  const [task] = readOmoPlan(`## TODOs
+- [ ] 1. Invoice model
+  Acceptance criteria (agent-executable): npm test
+  QA scenarios (name the exact tool + invocation; time and failures driven through a fake clock or an injected fault, never a real wait or outage): happy and failure,
+  evidence in a file
+  Commit: Y | feat(billing): add the model
+`).items;
+  assert.deepEqual(task!.details, [{ name: 'Acceptance criteria', text: 'npm test' }, { name: 'QA scenarios', text: 'happy and failure, evidence in a file' }, { name: 'Commit', text: 'Y | feat(billing): add the model' }]);
+  // A sentence that is as long, without the brackets, is still no name.
+  assert.deepEqual(readOmoPlan(`## TODOs\n- [ ] 1. a\n  Do: b\n  ${'Many words '.repeat(12)}: c\n`).items[0]!.details.map(at => at.name), ['Do']);
+});
+
 test('Oh My OpenAgent: recorded works, in the newest and the older form', () => {
   const works = readOmoWorks(JSON.stringify({ schema_version: 2, active_work_id: 'b', active_plan: '/p/.omo/plans/b.md', session_ids: [], plan_name: 'b', works: {
     a: { active_plan: '/p/.omo/plans/a.md', status: 'completed', session_ids: ['opencode:ses_abc', 'ses_def', 'codex:1', '../x'], worktree_path: '/other' },
@@ -243,6 +256,64 @@ test('GSD: a plan is done once its summary is there, and its result is a separat
   assert.equal(frontmatter('---\nstatus: passed\nno end').size, 0);
 });
 
+test('GSD: a plan that could not be finished is stopped, and one that another took over is not counted', () => {
+  const plan = (id: string, more = '', status: string | null = null) => ({ id, text: `---\n${more}---\n`, summary: status === null ? null : { text: `---\nstatus: ${status}\n---\n` } });
+  const phase = readGsdPhase([
+    plan('01-01', '', 'complete'), plan('01-02', '', 'blocked  # no access'), plan('01-03', '', '"Halted"'),
+    plan('01-04', 'status: superseded\n'), plan('01-05', 'status: Superseded # by 01-06\n', 'complete'), plan('01-06', 'depends_on: [01-04, "05", 01-01]\n'),
+  ], null);
+  assert.deepEqual(brief(phase), ['01-01 done 01-01', '01-02 stopped 01-02', '01-03 stopped 01-03', '01-06 open 01-06']);
+  assert.deepEqual([phase.counts, phase.items[1]!.evidence], [{ total: 4, done: 1, stopped: 2, unknown: 0 }, 'summary']);
+  assert.deepEqual(waits(phase), { '01-06': ['01-01', '?01-04', '?01-05'] });
+});
+
+test('GSD: a phase is a number, with a letter or the project’s code where it has them', () => {
+  assert.deepEqual(['03-post-feed', 'CK-03-post-feed', '12A-hotfix', '12a', 'MY_APP2-02.1-x', '01-24-hour-clock'].map(gsdPhase), ['03', '03', '12A', '12a', '02.1', '01']);
+  assert.deepEqual(['notes-2-x', 'Notes-2-x', 'archive', 'CK-notes', '12AB-x', 'CK.01-03-x', '_A-1'].map(gsdPhase), Array(7).fill(null));
+  const roadmap = readGsdRoadmap(`# Roadmap
+### Phase 1: Clock
+- [ ] 01-01: Hands
+### Phase 3: Post feed
+### Phase 12: Later
+### Phase 12A: Hotfix
+- [ ] 12A-01-PLAN.md — Patch the login
+### Phase 26 (Cluster B): Export
+**Goal**: A file
+### Phase CK-27: Import
+### Phase 28 – Share
+### Phase 29—Print
+### Phase 2-01: Foundation
+**Goal**: Not of phase 2
+### Phase 30-31: Both
+### Phase pre-32: Not a code
+`);
+  assert.deepEqual([...roadmap].map(([key, phase]) => [key, phase.title]), [['1', 'Phase 1: Clock'], ['3', 'Phase 3: Post feed'], ['12', 'Phase 12: Later'], ['12A', 'Phase 12A: Hotfix'], ['26', 'Phase 26: Export'], ['27', 'Phase 27: Import'], ['28', 'Phase 28: Share'], ['29', 'Phase 29: Print']]);
+  assert.equal(roadmap.get('26')!.goal, 'A file');
+  const title = (folder: string) => gsdRoadmapPhase(roadmap, folder)?.title ?? null;
+  assert.deepEqual(['CK-03-post-feed', '12a-hotfix', '012A-hotfix', '01-24-hour-clock', '02-more'].map(title), ['Phase 3: Post feed', 'Phase 12A: Hotfix', 'Phase 12A: Hotfix', 'Phase 1: Clock', null]);
+  assert.deepEqual(brief(readGsdPhase([{ id: '12a-01', text: '', summary: null }], gsdRoadmapPhase(roadmap, '12a-hotfix'))), ['12a-01 open Patch the login']);
+  const current = (text: string, folder: string) => isGsdCurrent(readGsdCurrent(text), folder);
+  assert.deepEqual([current('---\ncurrent_phase: "12A"\n---\n', '12a-hotfix'), current('Phase: 12A of 14 (Hotfix)\n', '12-later'), current('**Current Phase:** CK-03\n', 'CK-03-post-feed'), current('Phase: 3 of 14\n', '03-post-feed')], [true, false, true, true]);
+  // The first number of these is a milestone. Which one is the phase is not said, so none is taken for it.
+  for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
+});
+
+test('GSD: a prerequisite may have the name of the plan after its id', () => {
+  const plan = (id: string, needs = '') => ({ id, text: `---\ndepends_on: [${needs}]\n---\n`, summary: null });
+  assert.deepEqual(waits(readGsdPhase([plan('01-01'), plan('01-02', '01-01-auth-hardening, 00-03-setup'), plan('01-03', '01-02-24-hour-clock-PLAN.md, 1'), plan('01-04', 'CK-01-03, 01-foundation')], null)),
+    { '01-02': ['01-01', '?00-03'], '01-03': ['01-02', '01-01'], '01-04': ['01-03', '?01-foundation'] });
+  assert.deepEqual(waits(readGsdPhase([plan('12A-01'), plan('12A-02', '12a-01-login')], null)), { '12A-02': ['12A-01'] });
+  // With a milestone in front the id has three numbers, and one that is not there is not cut to look like another.
+  assert.deepEqual(waits(readGsdPhase([plan('02-04-01'), plan('02-04-02', '02-04-01-auth, 02-04-07-gone')], null)), { '02-04-02': ['02-04-01', '?02-04-07-gone'] });
+});
+
+test('GSD: a comment in the block at the start is no title', () => {
+  const title = (text: string) => readGsdPhase([{ id: '01-01', text, summary: null }], null).items[0]!.title;
+  assert.equal(title('---\n# Written by the planner\nwave: 1\n---\n\n# Plan 01-01: Accounts\n'), 'Accounts');
+  assert.equal(title('---\r\n# Written by the planner\r\nwave: 1\r\n---\r\nText\r\n'), '01-01');
+  assert.equal(title('# Accounts\n\n---\n# Later\n---\n'), 'Accounts');
+});
+
 test('an id given twice is no prerequisite, a task never waits for itself, and every item has a key of its own', () => {
   const plan = readSpecKitTasks('- [ ] T001 a\n- [ ] T001 a\n- [ ] T002 b (depends on T001, T002)\n- [x] T003 c (depends on none)\n');
   assert.deepEqual(waits(plan), { T002: ['?T001', '?T002'] });
@@ -277,9 +348,15 @@ test('the work on a hostile text grows with its length alone', () => {
     'comments in comments': run('<!', 0.3) + run('---->', 0.6), 'spaces after depends on': `- [ ] T001 a (depends on${run(' ')}x`, 'lines of blanks after depends on': `- [ ] T001 a (depends on\n${run(' \t')}b`,
     'ranges without end': `- [ ] T001 a (depends on ${rows(18_000, n => `T${100 + n * 51}-T${150 + n * 51},`).replaceAll('\n', '')})`, 'a table beside many tasks': `## TODOs\n${rows(9000, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(14_000, () => '|99999|1|')}`,
     'a wide table': `|id|needs|${'a|'.repeat(40_000)}\n|-|-|${'-|'.repeat(40_000)}\n${rows(11_000, n => `|${n}|`)}`, 'names of several words': `|unit|needs|\n|-|-|\n${rows(13_000, n => `|z ${String(n).padStart(5, '0')}|z z z z|`)}`,
+    'a phase with a long code': `### Phase ${run('A_')}-1: x\nPhase: ${run('A_', 0.4)}-1`, 'a phase of many parts': `### Phase 1${run('.1')}-`, 'a phase of many digits': `### Phase ${run('1')}-1: x`, 'a phase of noughts': `### Phase ${run('0')}: x`, 'a phase of nought parts': `### Phase 0${run('.0')}: x`,
+    'marks before a phase': `### ${run('*-')}Phas`, 'spaces before a tag': `### Phase 1${run(' ', 0.4)}(${run(' ', 0.4)}): x`, 'tags without end': `### Phase 1${run(' (')}`, 'spaces after a dash': `### Phase 1 -${run(' ')}1`,
+    'a plan row without end': `### Phase 1: x\n- [ ] 01${run('.1')}-`, 'the current phase in noughts': `---\ncurrent_phase: ${run('0')}\n---\n`, 'the current phase in parts': `---\ncurrent_phase: CK-1${run('.1')}x\n---\n`, 'many current phases': run('Phase: A-\n'),
+    'a prerequisite of many numbers': `---\ndepends_on: [01${run('-01')}x]\n---\n`, 'a prerequisite of many parts': `---\ndepends_on: [01${run('.1')}]\n---\n`, 'a prerequisite with a long code': `---\ndepends_on: [${run('A')}]\n---\n`, 'prerequisites with names': `---\ndepends_on: [${run('01-01-a,')}]\n---\n`,
+    'comments in the first block': `---\n${run('# a\n')}---\n# `, 'a first block without end': `---\n${run('# \n')}`, 'marks after the first block': `---\n---\n${run('# \t')}`, 'plans without end': `# ${run('Plan ')}`,
+    'a field name in brackets': `## TODOs\n- [ ] 1. a\n  A (${run('a')}): b`, 'brackets in a field name': `## TODOs\n- [ ] 1. a\n  A${run('(')}: b`, 'many field names in brackets': `## TODOs\n- [ ] 1. a\n${run(`  A${'a'.repeat(79)}(${'b'.repeat(300)}\n`)}`, 'spaces in a field name': `## TODOs\n- [ ] 1. a\n  A${run(' ')}()`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
-  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification,
+  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,
     (at: string) => readGsdPhase([{ id: '01-01', text: at, summary: { text: at } }, ...Array.from({ length: 59 }, (_, n) => ({ id: `01-${n + 2}`, text: '', summary: null }))], null)]) {
     const started = performance.now();
     read(text);
