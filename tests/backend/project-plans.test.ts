@@ -402,6 +402,12 @@ test('Deepwork: a finished run is known without its head; with one, the head dec
   assert.deepEqual(await work('status: active\nNext: more\n'), [null, false], 'an open one may be old');
   assert.deepEqual(await work('status: completed\n', 'active'), ['active', true]);
   assert.deepEqual(await work('status: active\n', 'completed'), ['completed', false]);
+  // A head that cannot be read may be the one that says the run goes on.
+  const dir = folder({ '.slim/deepwork/albums/progress.md': 'status: completed\n', '.slim/deepwork/notes.md': 'no head\n' }), id: ProjectPlanId = { tool: 'slim', path: '.slim/deepwork/albums' };
+  assert.equal((await read(dir, id))!.work, 'completed');
+  symlinkSync(path.join(dir, 'elsewhere.md'), path.join(dir, '.slim/deepwork/ses_one.md'));
+  const unsure = (await read(dir, id))!;
+  assert.deepEqual([unsure.work, unsure.complete, (await list(dir)).plans[0]!.work], [null, false, null]);
 });
 
 test('a reply may have no pass, as from an older service; one that has it is checked', { skip: skipWindows }, async () => {

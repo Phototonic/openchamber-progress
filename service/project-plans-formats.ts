@@ -523,6 +523,10 @@ function beforeState(text: string, inside: boolean): string {
     let first = 0, end = words.length;
     while (first < end && SLIM_LINKS.has(plain[first]!)) first++;
     if ((n > 0 || inside) && (/^\d/.test(piece) || stateAt(first))) break;
+    // `running now` is the same state as `running`; without a state before it, such a word belongs to the name.
+    let last = end;
+    while (last > 0 && SLIM_LINKS.has(plain[last - 1]!)) last--;
+    if (SLIM_STATE_PAIRS.has(`${plain[last - 2]} ${plain[last - 1]}`) || SLIM_STATES.has(plain[last - 1] ?? '')) end = last;
     if (SLIM_STATE_PAIRS.has(`${plain[end - 2]} ${plain[end - 1]}`)) end -= 2; else if (SLIM_STATES.has(plain[end - 1]!)) end--;
     if (end < words.length) while (end > 0 && SLIM_LINKS.has(plain[end - 1]!)) end--;
     kept += (n > 0 && end > 0 ? ', ' : '') + words.slice(0, end).join(' ');
