@@ -12,9 +12,9 @@ import {
 import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan,
-  type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap,
+  readGsdVerification, readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger,
+  readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
 } from './project-plans-formats.ts';
 
 export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
@@ -164,14 +164,17 @@ class Around {
       return file === null ? [] : [{ ...work, file }];
     });
   }));
+  /** The heads of OmO-Slim's runs. `whole` is false when one that is there may be missing from them. */
   slimRouters = () => this.once('slim', () => this.aside(async () => {
-    const heads = [];
-    for (const entry of (await this.r.folder('.slim/deepwork') ?? []).filter(isMarkdown)) {
-      if (this.r.over) break;
-      const head = readSlimRouter(await this.r.text(`.slim/deepwork/${entry.name}`) ?? ''), session = entry.name.replace(/\.md$/i, '');
+    const home = '.slim/deepwork', heads = [], entries = await this.r.folder(home);
+    let whole = entries !== null && this.r.gaps.length < L.gaps && !this.r.gaps.some(gap => gap.file === home);
+    for (const entry of (entries ?? []).filter(isMarkdown)) {
+      const text = this.r.over ? null : await this.r.text(`${home}/${entry.name}`);
+      if (text === null) { whole = false; if (this.r.over) break; continue; }
+      const head = readSlimRouter(text), session = entry.name.replace(/\.md$/i, '');
       if (head) heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
     }
-    return heads;
+    return { heads, whole };
   }));
   gsdRoadmap = (): Promise<Map<string, GsdPhase> | null> => this.once('roadmap', () => this.aside(async () => { const text = await this.r.text('.planning/ROADMAP.md'); return text === null ? null : readGsdRoadmap(text); }));
   gsdCurrent = (): Promise<string | null> => this.once('state', () => this.aside(async () => { const text = await this.r.text('.planning/STATE.md'); return text === null ? null : readGsdCurrent(text); }));
@@ -224,8 +227,10 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   if (place.tool === 'slim') {
     const before = r.gaps.length, text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
     if (text === null && r.gaps.length === before) return null;
-    const heads = (await around.slimRouters()).filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
-    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work: active?.state ?? null, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: listed };
+    const routers = await around.slimRouters(), heads = routers.heads.filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
+    // The head decides; a finished run may have none left, and then its progress file says so itself. One that was not read may say otherwise.
+    const work = active?.state ?? (routers.whole && text !== null && isSlimFinished(text) ? 'completed' : null), first = `${path}/progress.md`;
+    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: [first, ...listed.filter(name => name !== first)] };
   }
 
   const folder = nameOf(path);
@@ -366,7 +371,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
       const read = r.changedAt, changedAt = place.kind === 'file' ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
       const { content } = found, documents = documentsOf(found);
       if (documents.length < new Set(found.documents).size) r.gap('bound-reached', null);
-      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
+      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, pass: content.pass ?? null, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
     }),
     document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
       // The documents are found again for every page; an id is never turned into a path.

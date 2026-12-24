@@ -1,6 +1,6 @@
 // The detail of a plan kept in files: the same header as the other tools' plans, then Map, List and Document. The words say what
 // the file says and nothing about work that may be running (project-plans-model.ts).
-import type { ProjectPlanItem } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_TEXT, type ProjectPlanItem, type ProjectPlanReading } from '../../shared/project-plans.ts';
 import { button, el, testid } from './components.ts';
 import { DraftRow } from './compose-draft.ts';
 import type { SuppliedMapCard, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
@@ -14,8 +14,8 @@ import { icon, statusMark } from './primitives.ts';
 import { colon, listOf, nameList, psay, readFailureText, sentences } from './project-plans-copy.ts';
 import { itemDraft, planDraft, type PlanDraft } from './project-plans-draft.ts';
 import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
-import { cleanName, documentName, evidenceText, fullName, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
-import type { NextCard } from './next-cards.ts';
+import { cleanName, documentName, evidenceText, fullName, goneText, isFinished, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
+import { nextCard, type NextCard } from './next-cards.ts';
 import { documentPages, planStrip, taskSheet, type PlanPage } from './project-plans-pages.ts';
 import { busyLine, documentText, escapeCloses, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
 import { groupMark, taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
@@ -89,7 +89,7 @@ function header(slot: FilePlanSlot): HTMLElement {
       id: 'tool-plan-corner', info: { key: `tool-plan-about|${state.key}`, label: psay('about', locale) }, at: state.planAt, busy: read.busy,
       unread: r && (!r.complete || r.gaps.length) ? [psay('incomplete', locale), ...unreadFiles(files, locale)] : [],
       body: plan && about(slot, plan),
-      lines: [...(r && isUntracked(r) ? [psay('untracked', locale)] : r && r.counts.unknown > 0 ? [psay('untrackedSome', locale, { n: r.counts.unknown })] : []), colon(TOOL_NAMES[state.id.tool], psay('byFiles', locale), locale)],
+      lines: [...(r && isUntracked(r) ? [psay('untracked', locale)] : r && r.counts.unknown > 0 ? [psay('untrackedSome', locale, { n: r.counts.unknown })] : []), ...(r?.pass ? [psay('writtenOver', locale)] : []), colon(TOOL_NAMES[state.id.tool], psay('byFiles', locale), locale)],
       // Beside the list one Refresh reads both.
       refresh: frame.placement === 'board' ? null : { id: 'tool-plan-refresh', run: calls.refresh },
     }, locale),
@@ -97,7 +97,7 @@ function header(slot: FilePlanSlot): HTMLElement {
   }, locale);
   if (read.failed) head.append(note('tool-plan-problem', readFailureText(read.failed, 'plan', locale)));
   if (state.gone) head.append(note('tool-plan-gone', psay('planGone', locale)));
-  if (state.lost) head.append(note('tool-plan-selection-gone', psay('selectedGone', locale)));
+  if (state.lost && r) head.append(note('tool-plan-selection-gone', goneText(r, locale)));
   if (!plan && read.busy && !state.gone) head.append(loadingBlock(locale));
   return head;
 }
@@ -148,6 +148,31 @@ const linesOf = (item: ProjectPlanItem, plan: FilePlan, locale: InterfaceLanguag
 ].filter((line): line is string => line !== null);
 
 // ---------------------------------------------------------------------------------------------
+// The pass of a Deepwork run
+// ---------------------------------------------------------------------------------------------
+
+const noItems = (plan: ProjectPlanReading, locale: InterfaceLanguage): string => psay(plan.pass ? 'noLanes' : 'noItems', locale);
+/** What the progress file says of the current pass and of the next step. Both lead to that file; nothing is offered to be done. */
+function passCards(slot: FilePlanSlot): NextCard[] {
+  const { locale, state, calls } = slot, r = state.plan!.reading, { pass } = r, file = r.documents.find(at => at.path === `${r.id.path}/progress.md`);
+  if (!pass || !file || isFinished(r)) return [];
+  const card = (key: string, heading: string, mark: HTMLElement, text: string | null, more: string | null): NextCard[] => {
+    const title = text === null ? '' : cleanName(text, PROJECT_PLAN_TEXT.goal);
+    return title === '' ? [] : [{ key, heading, mark, title, full: title, lines: [], more: 0, note: more && cleanName(more, PROJECT_PLAN_TEXT.goal), open: () => calls.chooseDocument(file.id) }];
+  };
+  return [...card('pass', psay('thisPass', locale), icon('record'), pass.name ?? pass.goal, pass.name === null ? null : pass.goal), ...card('step', psay('nextStep', locale), icon('step'), pass.next, null)];
+}
+/** The same cards where there is no map to stand under. */
+function passRow(slot: FilePlanSlot): HTMLElement | null {
+  const cards = passCards(slot);
+  if (!cards.length) return null;
+  const row = testid(el('div', 'ap-next-row'), 'tool-plan-pass'), inner = el('div', 'ap-next-row-in');
+  inner.append(...cards.map(card => nextCard(card, slot.locale)));
+  row.append(inner);
+  return row;
+}
+
+// ---------------------------------------------------------------------------------------------
 // List
 // ---------------------------------------------------------------------------------------------
 
@@ -178,7 +203,7 @@ function groupBlock(group: ItemGroup, only: boolean, slot: FilePlanSlot): HTMLEl
 function listBlock(slot: FilePlanSlot): HTMLElement {
   const { locale, state } = slot, plan = state.plan!, r = plan.reading, box = testid(el('section', 'ap-tp-list'), 'tool-plan-list');
   const say = (id: string, text: string) => box.append(testid(el('p', 'ap-note', text), id));
-  if (!r.items.length) { say('tool-plan-no-items', psay('noItems', locale)); return box; }
+  if (!r.items.length) { say('tool-plan-no-items', noItems(r, locale)); return box; }
   const groups = itemGroups(r), blocks = groups.map(group => groupBlock(group, groups.length === 1, slot)).filter((block): block is HTMLElement => block !== null);
   box.append(...blocks);
   if (!blocks.length) say('tool-plan-all-done', psay('allDone', locale));
@@ -193,7 +218,8 @@ function listBlock(slot: FilePlanSlot): HTMLElement {
 
 /**
  * Everything the map of one reading shows, without drawing it: an arrow only from a prerequisite the plan names by its id. A plan
- * that names none is its tasks in the order of the file, numbered, and says that the numbers are no prerequisites.
+ * that names none is its tasks in the order of the file, numbered, and says that the numbers are no prerequisites. Lanes stand
+ * beside each other: they have no numbers either.
  */
 export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
   const { locale, state, calls, frame } = slot, plan = state.plan!, r = plan.reading, idOf = (key: string) => state.cards.get(key)!;
@@ -208,7 +234,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
       requires: [...new Set(item.waits)].filter(key => plan.byKey.has(key)).map(idOf), settled: item.state === 'done', skipped: false,
       ...(bar ? { ticks: bar } : {}),
       // An id of its own already says which one it is.
-      ...(plan.linked || (item.label !== null && !own) ? {} : { number: i + 1 }),
+      ...(plan.linked || r.pass !== null || (item.label !== null && !own) ? {} : { number: i + 1 }),
     };
   };
   // Where the map opens: what is not done yet, or what the file does not track.
@@ -218,7 +244,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
     cards: r.items.map(card), current: (first.length ? first : left).map(item => idOf(item.key)),
     copy: {
       map: psay('map', locale), region: sentences([state.title, isUntracked(r) ? psay('wordUntracked', locale) : psay('counted', locale, { d: r.counts.done, t: r.counts.total })], locale), fit: psay('fit', locale),
-      helpTitle: psay('helpTitle', locale), arrows: psay(plan.linked ? 'helpArrows' : 'helpOrder', locale), description: psay('mapDescription', locale), focused: psay('focused', locale), moved: psay('moved', locale),
+      helpTitle: psay('helpTitle', locale), arrows: psay(plan.linked ? 'helpArrows' : r.pass ? 'helpLanes' : 'helpOrder', locale), description: psay('mapDescription', locale), focused: psay('focused', locale), moved: psay('moved', locale),
     },
     packUnlinked: true, strip: strip(slot),
     selection: {
@@ -234,10 +260,15 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
     },
   };
 }
-/** Under the map: the plan's pages when it has several, and what is not done yet, by the order of the file. */
+/** Under the map: the plan's pages when it has several, and what is not done yet, by the order of the file; of a Deepwork run its pass and next step. */
 function strip(slot: FilePlanSlot): HTMLElement | null {
   const { locale, state, calls } = slot, plan = state.plan!, r = plan.reading, pages = planPages(plan, locale), items = nextItems(plan, pages.length > 1 ? 1 : 3);
   for (const row of nextRows.slice(items.length)) row.forget();
+  if (r.pass) {
+    // Beside the pages there is room for one: what comes next, where the file says it.
+    const cards = passCards(slot);
+    return planStrip({ pages, openPage: calls.chooseDocument, next: pages.length > 1 ? cards.slice(-1) : cards }, locale);
+  }
   return planStrip({
     pages, openPage: calls.chooseDocument,
     next: items.map((item, i): NextCard => {
@@ -253,7 +284,11 @@ function strip(slot: FilePlanSlot): HTMLElement | null {
 }
 function mapBlock(slot: FilePlanSlot, views: HTMLElement): HTMLElement {
   const { locale, state, calls } = slot, plan = state.plan!, box = testid(el('section', 'ap-tp-map'), 'tool-plan-map');
-  if (!plan.reading.items.length) { box.append(testid(el('p', 'ap-note', psay('noItems', locale)), 'tool-plan-no-items')); return box; }
+  if (!plan.reading.items.length) {
+    const pass = passRow(slot);
+    box.append(testid(el('p', 'ap-note', noItems(plan.reading, locale)), 'tool-plan-no-items'), ...(pass ? [pass] : []));
+    return box;
+  }
   const drawn = renderer?.draw({ ...filePlanMap(slot), viewSwitch: views });
   if (drawn) box.append(drawn);
   else {
@@ -307,7 +342,8 @@ function documentBlock(slot: FilePlanSlot): HTMLElement {
   const sections = chosen === tasks && r.items.length > 0, shown = sections ? state.mode : 'text';
   // Its text is read when it is shown, not when the plan is; the sections are part of the plan as read.
   if (shown === 'text' && !state.documents.has(chosen.id)) queueMicrotask(() => { if (!state.documents.has(chosen.id)) calls.readDocument(chosen.id); });
-  const counted = r.counts.total > 0 && !isUntracked(r) ? { done: r.counts.done, total: r.counts.total } : null;
+  const counted = r.counts.total > 0 && !isUntracked(r) ? { done: r.counts.done, total: r.counts.total } : null, pass = r.items.length ? null : passRow(slot);
+  if (pass) box.append(pass);
   documentPages(box, {
     pages: planPages(plan, locale), current: chosen.id, choose: calls.chooseDocument, back: () => calls.setView(r.items.length ? 'map' : 'list'),
     title: shown === 'sections' ? state.title : documentName(chosen.path, r.id.path), full: documentName(chosen.path, r.id.path),

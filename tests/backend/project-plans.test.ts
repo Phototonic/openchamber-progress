@@ -296,6 +296,40 @@ test('a file system that hangs is not waited for, and does not let requests pile
   assert.deepEqual(await reader.list({ directory: path.join(scratch, 'missing') }), { ok: false, code: 'not-found' });
 });
 
+test('Deepwork: the progress file is read as pass, next step and lanes and comes first; every other plan has no pass', { skip: skipWindows }, async () => {
+  const at = '.slim/deepwork/albums', dir = folder({ ...EVERYTHING, [`${at}/a-note.md`]: '# Note\n', [`${at}/progress.md`]: 'status: active, pass 2\nPass 2: Structure\nNext step: run the gate\nLanes:\n- [x] Import: done, accepted\n- Export: running\n' });
+  const plan = (await read(dir, { tool: 'slim', path: at }))!;
+  assert.deepEqual([plan.pass, plan.items.map(item => item.title), plan.counts], [{ name: 'Pass 2: Structure', goal: null, next: 'run the gate' }, ['Import', 'Export'], { total: 2, done: 0, stopped: 0, unknown: 2 }]);
+  assert.deepEqual(plan.documents.map(doc => doc.path), [`${at}/progress.md`, `${at}/a-note.md`]);
+  assert.deepEqual((await read(dir, { tool: 'slim', path: '.slim/deepwork/tidy' }))!.pass, { name: null, goal: null, next: null }, 'the goal of the whole plan is not that of a pass');
+  for (const { id } of (await list(dir)).plans) if (!id.path.startsWith('.slim/deepwork/')) assert.equal((await read(dir, id))!.pass, null, id.path);
+  assert.ok((await list(dir)).plans.every(listed => !('pass' in listed)), 'the list has none');
+});
+
+test('Deepwork: a finished run is known without its head; with one, the head decides', { skip: skipWindows }, async () => {
+  const work = async (progress: string, head?: string) => { const plan = (await read(folder({ '.slim/deepwork/albums/progress.md': progress, ...(head ? { '.slim/deepwork/ses_one.md': `status: ${head}\nslug: albums\n` } : {}) }), { tool: 'slim', path: '.slim/deepwork/albums' }))!; return [plan.work, plan.current]; };
+  assert.deepEqual(await work('status: completed\nOutcome: shipped.\n'), ['completed', false]);
+  assert.deepEqual(await work('status: active\nNext: more\n'), [null, false], 'an open one may be old');
+  assert.deepEqual(await work('status: completed\n', 'active'), ['active', true]);
+  assert.deepEqual(await work('status: active\n', 'completed'), ['completed', false]);
+  // A head that cannot be read may be the one that says the run goes on.
+  const dir = folder({ '.slim/deepwork/albums/progress.md': 'status: completed\n', '.slim/deepwork/notes.md': 'no head\n' }), id: ProjectPlanId = { tool: 'slim', path: '.slim/deepwork/albums' };
+  assert.equal((await read(dir, id))!.work, 'completed');
+  symlinkSync(path.join(dir, 'elsewhere.md'), path.join(dir, '.slim/deepwork/ses_one.md'));
+  const unsure = (await read(dir, id))!;
+  assert.deepEqual([unsure.work, unsure.complete, (await list(dir)).plans[0]!.work], [null, false, null]);
+});
+
+test('a reply may have no pass, as from an older service; one that has it is checked', { skip: skipWindows }, async () => {
+  const id: ProjectPlanId = { tool: 'slim', path: '.slim/deepwork/tidy' }, directory = folder(EVERYTHING), plan = (await read(directory, id))!;
+  const parsed = (over: object) => parseProjectPlanReply({ plan: { ...plan, ...over } }, { directory, id });
+  const { pass: _pass, ...older } = plan;
+  assert.deepEqual(parseProjectPlanReply({ plan: older }, { directory, id })!.plan, { ...plan, pass: null });
+  const pass = { name: 'Pass 2', goal: null, next: 'x'.repeat(1024) };
+  assert.deepEqual([parsed({ pass })!.plan!.pass, parsed({ pass: null })!.plan!.pass], [pass, null]);
+  for (const wrong of [{ ...pass, next: 'x'.repeat(1025) }, { ...pass, name: 2 }, { name: null, goal: null }, 'Pass 2', []]) assert.equal(parsed({ pass: wrong }), null, JSON.stringify(wrong).slice(0, 60));
+});
+
 test('requests are strict', () => {
   const id = { tool: 'omo', path: '.omo/plans/a.md' }, directory = '/p';
   assert.deepEqual(parseProjectPlanListRequest({ directory }), { directory });

@@ -445,7 +445,7 @@ which release wrote them, and those of any other release are read all the same.
 | Spec Kit ([github/spec-kit](https://github.com/github/spec-kit)) | v1.5.1, `76b80b5f439b7413978c2b28c752a09f92918b3e` | 2026-12-24 | the tasks template, `feature.json` | nothing known |
 | Superpowers ([obra/superpowers](https://github.com/obra/superpowers)) | v7.1.0, `522986dabe61efd8bee711a6ffe30df679cf6195` | 2026-12-24 | the skills that write and carry out a plan, the record of a run in `.superpowers/sdd` | the briefs, reports and rulings beside that record, plans in other folders |
 | Oh My OpenAgent ([code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent)) | v5.1.188, `c51872786ef640cf78891a02993d959c366bd72d` | 2026-12-24 | the plan template, `boulder.json` | the graph of a `mass-ulw` workflow run ([why](ui/project-plans.md#plans-kept-in-files)) |
-| OmO-Slim ([alvinunreal/oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)) | v3.0.10, `623eb319b13be2dd62f36cf89874f24b17b178f1` | 2026-12-24 | the deepwork skill | the pass and the lanes in `progress.md` |
+| OmO-Slim ([alvinunreal/oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)) | v3.0.10, `623eb319b13be2dd62f36cf89874f24b17b178f1` | 2026-12-24 | the deepwork skill: pass, next step and lanes in `progress.md` | lanes in a table, or several on one line with commas between them |
 | GSD Core ([open-gsd/gsd-core](https://github.com/open-gsd/gsd-core)) | v1.25.0, `5365a9354b15c454167748b730aa17e7079d4d76` | 2026-12-24 | the plan format, names of folders and files, its own scan of a phase | see below |
 
 - **GSD.** Not read: ids in brackets (`[GSD.02] 05`, folder `GSD.02-05-name`), custom phase names, the phases of a
@@ -455,7 +455,9 @@ which release wrote them, and those of any other release are read all the same.
   (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
   for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`. A summary still finishes
   only the plan it is named after. The report `02-05-VERIFICATION.md` stays a document, as it does not name phase 2.
-- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder.
+- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. The
+  skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
+  be read in the document itself.
 
 **The next check**, for one tool at a time:
 

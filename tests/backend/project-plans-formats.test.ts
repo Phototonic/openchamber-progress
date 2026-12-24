@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan, type PlanContent,
+  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan,
+  type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
 
@@ -264,6 +265,343 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
   assert.deepEqual(readSlimRouter('status: active\nslug: sync-engine\n'), { slug: 'sync-engine', state: 'active' });
   assert.equal(readSlimRouter('status: active\n'), null);
+  for (const [status, state] of [['completed', 'completed'], ['`completed`', 'completed'], ['completed 2027-01-01, all lanes accepted', 'completed'], ['completed pass 1', 'other'], ['completed except the export', 'other']]) assert.equal(readSlimRouter(`status: ${status}\nslug: albums\n`)!.state, state, status);
+});
+
+/** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */
+const deepwork = (text: string) => {
+  const plan = readSlimProgress(text);
+  assert.deepEqual([plan.counts.done, plan.counts.stopped, plan.counts.unknown], [0, 0, plan.counts.total]);
+  for (const item of plan.items) assert.deepEqual([item.kind, item.state, item.evidence, item.waits, item.steps, item.parallel, item.group], ['task', 'unknown', 'none', [], [], false, null]);
+  return { pass: plan.pass!, items: plan.items.map(item => item.label === null ? item.title : `${item.label} | ${item.title}`), details: plan.items.map(item => item.details), goal: plan.goal, keys: plan.items.map(item => item.key) };
+};
+
+test('Deepwork: a page of prose names its passes and the next step; which of two passes is current is not guessed', () => {
+  const read = deepwork('status: active\nPass 1: Sketch — a thin path from end to end.\nPass 2: Structure — every flow keeps real data.\nNext: run the gate of the pass.\nKnown issues: the import is slow.\n');
+  assert.deepEqual(read.pass, { name: null, goal: null, next: 'run the gate of the pass.' });
+  assert.deepEqual(read.items, ['Pass 1 | Sketch', 'Pass 2 | Structure'], 'without lanes the passes are the items');
+  assert.deepEqual(read.details[0], [{ name: 'Pass', text: 'Pass 1: Sketch — a thin path from end to end.' }]);
+  // One pass alone is no picture, but it is the one the file is about.
+  const one = deepwork('status: active\nPass 2: Structure\nPass goal: every flow keeps real data\nNext step: look at the import\n  and at the export\n');
+  assert.deepEqual([one.pass, one.items], [{ name: 'Pass 2: Structure', goal: 'every flow keeps real data', next: 'look at the import and at the export' }, []]);
+  assert.deepEqual(deepwork('Just some notes.\n').pass, { name: null, goal: null, next: null });
+});
+
+test('Deepwork: the pass that is stated comes first, then the one the status names', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\nPass 1 goal: a thin path\nPass 2 goal: real data\n';
+  assert.deepEqual(deepwork(`status: active, pass 2 of 3\n${two}`).pass, { name: 'Pass 2: Structure', goal: 'real data', next: null });
+  assert.deepEqual(deepwork(`status: pass 1 accepted, pass 2 running\n${two}`).pass, { name: null, goal: null, next: null }, 'a status that names two says nothing');
+  assert.deepEqual(deepwork(`status: active, pass 2\nCurrent pass: 1\n${two}`).pass, { name: 'Pass 1: Sketch', goal: 'a thin path', next: null });
+  assert.equal(deepwork('Current pass: Structure and names\nCurrent pass: Another\n').pass.name, 'Structure and names', 'the first value counts');
+  assert.equal(deepwork('This text ends with the word\npass: — and goes on\n').pass.name, null, 'a wrapped sentence is no field');
+  assert.equal(deepwork('status: active, pass 3\n').pass.name, 'Pass 3');
+  // What constraints, decisions and known issues say of a pass is not where it is named.
+  assert.deepEqual(deepwork('Pass 2: Structure\n\n## Known issues\n1. Pass 1 left the import slow\n2. Lane A: the old one\n\nDecisions:\n- Pass 3 waits for a person\n').pass.name, 'Pass 2: Structure');
+});
+
+test('Deepwork: headings hold values, a goal belongs to the pass it stands under, and a box or a word of success changes nothing', () => {
+  const read = deepwork(`# Photo albums
+
+## Goal
+Albums for everyone
+
+## Pass 1 — Sketch
+Goal: a thin path
+### Lanes
+- [x] Old lane: accepted
+
+## Pass 2 — Structure
+Goal: real data in every flow
+
+### Lanes
+- [x] Lane A (@fixer): API — done, accepted, 42 tests pass
+- [ ] Lane B (@designer): Settings
+  scope: src/ui
+  status: running
+
+## Current pass
+Pass 2
+
+## Next step
+Look at both lanes.
+
+## References
+- docs/architecture.md
+`);
+  assert.deepEqual([read.goal, read.pass], ['Albums for everyone', { name: 'Pass 2 — Structure', goal: 'real data in every flow', next: 'Look at both lanes.' }]);
+  assert.deepEqual(read.items, ['Lane A (@fixer): API', 'Lane B (@designer): Settings'], 'a lane of a pass that is not the current one is left out');
+  assert.deepEqual(read.details[1], [{ name: 'Lanes', text: 'Lane B (@designer): Settings; scope: src/ui; status: running' }]);
+});
+
+test('Deepwork: lanes stand below their label, on lines of their own, or on one line', () => {
+  const below = deepwork('Running lanes (one line each):\n- **@fixer API wiring**: src/api (running)\n- @designer: Settings screen, running\n\nnot a lane\nReferences:\n- docs/a.md\n');
+  assert.deepEqual([below.items, below.details[0]], [['@fixer API wiring', '@designer: Settings screen'], [{ name: 'Running lanes', text: '@fixer API wiring: src/api (running)' }]]);
+  assert.deepEqual(deepwork('Lanes:\nImport of old albums\nExport, 3 of 5 files\nNext: a gate\n').items, ['Import of old albums', 'Export']);
+  assert.deepEqual(deepwork('Lanes:\nThree are open:\n- Import\n- Export\nThey meet at the gate.\n').items, ['Import', 'Export'], 'the sentences around the list are none');
+  assert.deepEqual(deepwork('status: active\nLane A: Import, done\n- Lane 1 (@fixer): Export (3/5)\nLane changes: none\n').items, ['Lane A: Import', 'Lane 1 (@fixer): Export']);
+  assert.deepEqual(deepwork('Lanes: import of old albums, with names (@fixer); settings (@designer, running)\n').items, ['import of old albums, with names (@fixer)', 'settings (@designer)'], 'only a semicolon separates');
+  assert.deepEqual(deepwork('Lanes:\n- Import\n\nLane A: Export\n').items, ['Import'], 'the first form that is there counts');
+  assert.deepEqual(deepwork('Lanes:\n| Lane | Scope |\n|--|--|\n| A | src |\n').items, [], 'no tables');
+  for (const none of ['Running lanes: none', 'Lanes: n/a', 'Active lanes:\n- none, waiting for the gate', '## Lanes\n\nNo running lanes.', 'Lanes: none\nLane A: the last one, accepted', 'Lanes: 2']) assert.deepEqual(deepwork(`Pass 1: Sketch\n${none}\n`).items, [], none);
+});
+
+test('Deepwork: a lane keeps its key while only its state is written anew', () => {
+  const keys = (states: string[]) => states.map(state => deepwork(state).keys.join());
+  for (const forms of [
+    ['running', 'running now', 'in review now', 'done, accepted', 'in review', '(running)', '(done, 42 tests pass)', '— accepted', ''].map(state => `Lanes:\n- [${state === 'done, accepted' ? 'x' : ' '}] Lane A (@fixer): Import of albums ${state}\n  scope: ${state || 'src'}\n`),
+    ['running', 'done: 3 files', 'not started yet', 'is still running'].map(state => `Lanes:\n- @fixer Import — ${state}\n`),
+    ['Pass 1: Sketch\nPass 2: Structure', 'Pass 1: Sketch — accepted\nPass 2: Structure (running)'],
+  ]) assert.equal(new Set(keys(forms)).size, 1, JSON.stringify(forms.map(form => deepwork(form).items)));
+  assert.notEqual(...keys(['Lanes:\n- Import: running', 'Lanes:\n- Export: running']) as [string, string]);
+  assert.deepEqual(deepwork('Lanes:\n- Import running now\n- Import it all\n').items, ['Import', 'Import it all'], 'without a state before it, such a word is the name\u2019s');
+});
+
+test('Deepwork: a status between two passes, or of one that is over, does not say which is current', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\n### Pass 2 lanes\n- Import\n';
+  for (const status of ['between pass 1 and 2', 'pass 1-2', 'pass 1 → 2', 'active — pass 1 accepted', 'pass 1 is complete, committed', 'active after pass 1']) {
+    const read = deepwork(`status: ${status}\n${two}`);
+    assert.deepEqual([read.pass.name, read.items], [null, ['Import']], status);
+  }
+  for (const status of ['pass 2/3', 'pass 2 (running)', 'pass 2 — 3 lanes running', 'pass 2, 1 of 2 lanes accepted']) assert.equal(deepwork(`status: ${status}\n${two}`).pass.name, 'Pass 2: Structure', status);
+  assert.equal(deepwork('status: pass 1 done\nPass 1: Sketch\n').pass.name, 'Pass 1: Sketch', 'the only one there is');
+  assert.equal(deepwork('Current pass: none\nPass 1: Sketch\n').pass.name, null, 'the file says that there is none');
+});
+
+test('Deepwork: the points of notes are neither fields nor passes nor lanes of the plan', () => {
+  const noted = deepwork('## Known issues\n- Current pass: 9\n- Next step: repair the old export\n- Goal: none of ours\n\n## Pass 1\n## Pass 2\n');
+  assert.deepEqual([noted.goal, noted.pass], [null, { name: null, goal: null, next: null }]);
+  const label = deepwork('Pass 2: Structure\nDecisions:\n- Next step: ask first\n  Lane A: old\nNext step: run the gate\n');
+  assert.deepEqual([label.pass, label.items], [{ name: 'Pass 2: Structure', goal: null, next: 'run the gate' }, []]);
+  // Where every field is a point of one list, the next point is not the note's own.
+  assert.deepEqual(deepwork('- Constraints: offline only\n  - Next step: not this\n- Current pass: 2\n- Next step: run the gate\n').pass, { name: 'Pass 2', goal: null, next: 'run the gate' });
+  assert.deepEqual(deepwork('## Decisions\n- one\nLanes:\n- Import\n').items, ['Import'], 'a label of the plan ends them');
+  for (const notes of ['Decisions:\n\n- Next step: ask first\n', '- Decisions: none\n\n  - Next step: ask first\n', 'Decisions:\n- one\n\n- Next step: ask first\n']) assert.equal(deepwork(`${notes}\nPass 2: Structure\n`).pass.next, null, notes);
+  assert.equal(deepwork('Decisions: none\n\n- Next step: run the gate\n').pass.next, 'run the gate', 'a list after a note that is complete is another one');
+});
+
+test('Deepwork: a long line of lanes loses none of them', () => {
+  assert.deepEqual(deepwork(`Lanes: Import: ${'word '.repeat(1000)}; Export\n`).items, ['Import', 'Export']);
+  const many = readSlimProgress(`Lanes: ${Array.from({ length: 3000 }, (_, n) => `Import ${n}`).join('; ')}\n`);
+  assert.deepEqual([many.items.length, many.counts.total, many.complete], [1000, 3000, false]);
+  // However they are spread, no more than four times the limit are kept, and the reading says that it is not whole.
+  for (const spread of [`Lanes: ${Array.from({ length: 900 }, (_, n) => `a${n}x`).join(';')}\n`.repeat(20), `Lanes:\n${Array.from({ length: 18_000 }, (_, n) => `- a${n}x`).join('\n')}\n`]) {
+    const kept = readSlimProgress(spread);
+    assert.deepEqual([kept.items.length, kept.counts.total, kept.complete], [1000, 4000, false]);
+  }
+});
+
+test('Deepwork: a status that a pass is over makes it no current one, however it is put', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\n';
+  for (const over of ['is now completed', 'has now been completed', 'is already done', 'was accepted', 'is all done']) assert.equal(deepwork(`status: pass 1 ${over}\n${two}`).pass.name, null, over);
+  for (const on of ['is now running', 'is not yet completed', 'has now started']) assert.equal(deepwork(`status: pass 1 ${on}\n${two}`).pass.name, 'Pass 1: Sketch', on);
+});
+
+test('Deepwork: a number beside the label says which pass is the current one', () => {
+  const two = '\n## Pass 1: Sketch\nGoal: a path\nLanes:\n- Import\n\n## Pass 2: Structure\nGoal: real data\nLanes:\n- Export\n';
+  for (const label of ['Current pass (2 of 3): Structure', 'Current pass (pass 2): Structure', 'Current pass (2/3) - Structure', '**Current pass (2)**: Structure']) {
+    const { pass, items } = deepwork(`${label}\n${two}`);
+    assert.deepEqual([pass.name, pass.goal, items], ['Structure', 'real data', ['Export']], label);
+  }
+  // Words beside the label that are no such number, and a second pass, leave it open.
+  for (const label of ['Current pass (2 lanes): Structure', 'Current pass (2 of 3): Pass 1']) assert.deepEqual(deepwork(`${label}\n${two}`).items, ['Import', 'Export'], label);
+});
+
+test('Deepwork: a ticked step is skipped, whatever it begins with', () => {
+  for (const ticked of ['- [x] Next step: check the albums', '- [x] Goal: check the albums', '- ~~Next: check the albums~~']) assert.deepEqual(deepwork(`## Next steps\n${ticked}\n- [ ] Run the gate\n`).pass, { name: null, goal: null, next: 'Run the gate' }, ticked);
+});
+
+test('Deepwork: while the current pass is unknown, each pass tells of its own lanes', () => {
+  assert.deepEqual(deepwork('## Pass 1: Sketch\nLanes: none\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Lane A: Export']);
+  assert.deepEqual(deepwork('## Pass 1: Sketch\nLanes:\n- Import\n\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Import', 'Lane A: Export'], 'each in its own form');
+  assert.deepEqual(deepwork('Lanes: none\n\n## Pass 1: Sketch\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Pass 1 | Sketch', 'Pass 2 | Structure'], 'what is said of the plan holds for all');
+});
+
+test('Deepwork: a state of several words is no part of a name', () => {
+  for (const state of ['done and accepted', 'done, reviewed and accepted', 'in review and on hold', 'done & merged', 'done/accepted', 'blocked/in review', 'now running and not yet accepted']) assert.deepEqual(deepwork(`Lanes:\n- Lane A: Import ${state}\n- Export ${state}\n`).items, ['Lane A: Import', 'Export'], state);
+  assert.deepEqual(deepwork('Lanes:\n- Search and import running\n- Import/export running\n').items, ['Search and import', 'Import/export']);
+});
+
+test('Deepwork: words that there are no lanes are no lane', () => {
+  for (const none of ['None right now.', 'none at the moment', 'None in flight', '(none)', '_none_', 'No lanes are running', 'nothing running right now', 'None — waiting for the gate', 'All three lanes accepted.', 'all accepted'])
+    for (const text of [`Running lanes: ${none}`, `Running lanes:\n- ${none}`, `## Running lanes\n\n${none}`]) assert.deepEqual(deepwork(`${text}\n`).items, [], text);
+  assert.deepEqual(deepwork('Lanes:\n- Non-blocking import: running\n- Nothing jumps while saving\n').items, ['Non-blocking import', 'Nothing jumps while saving']);
+});
+
+test('Deepwork: a list with blank lines between its items is read whole, and what stands below a lane is the lane\u2019s own', () => {
+  assert.deepEqual(deepwork('Lanes:\n- Import\n- Export\n\n- Names\nNext: gate\n').items, ['Import', 'Export', 'Names'], 'wherever the first blank line is');
+  const point = deepwork('- Lane A: Import\n\n  Next step: add import tests\n\n- Lane B: Export\n\nNext step: run the pass gate\n');
+  assert.deepEqual([point.items, point.details[0]![0]!.text, point.pass.next], [['Lane A: Import', 'Lane B: Export'], 'Lane A: Import; Next step: add import tests', 'run the pass gate']);
+  assert.deepEqual(deepwork('- Goal: Albums\n\n  for everyone\n- Next step: a\n\n  b\n\nc\n').pass.next, 'a b', 'the same holds for a field');
+  assert.deepEqual(deepwork('Lane A: Import\n\n  Next step: run the gate\n').pass.next, 'run the gate', 'but not for a line that is no point');
+  const loose = deepwork('## Running lanes\n\n- Import: running\n\n  scope: src/import\n  next: more tests\n\n- Export\n\n- Names\n\nNext: the gate\n- not a lane\n');
+  assert.deepEqual([loose.items, loose.pass.next, loose.details[0]![0]!.text], [['Import', 'Export', 'Names'], 'the gate', 'Import: running; scope: src/import; next: more tests']);
+  const heads = deepwork('status: active, pass 2\n## Lanes\n### Lane A: Import\nGoal: old albums\nNext: more tests\n\nCurrent pass: 9\n### Lane B: Export\nStatus: done\n## Next step\nRun the gate\n## Goal\nAlbums for everyone\n');
+  assert.deepEqual([heads.items, heads.goal, heads.pass], [['Lane A: Import', 'Lane B: Export'], 'Albums for everyone', { name: 'Pass 2', goal: null, next: 'Run the gate' }]);
+  assert.equal(heads.details[0]![0]!.text, 'Lane A: Import; Goal: old albums; Next: more tests; Current pass: 9');
+  // The label may name the pass: that is no name of the pass, and the lanes of another one are left out.
+  const named = deepwork('Current pass: 2\nPass 1 lanes:\n- Old\nPass 2 running lanes:\n- Import\n');
+  assert.deepEqual([named.pass.name, named.items], ['Pass 2', ['Import']]);
+});
+
+test('Deepwork: what stands below a point ends with it', () => {
+  // The lanes of one pass end where the next pass begins, however deep their list stood.
+  for (const lanes of [['Lanes:', '  - '], ['Lanes:', '- '], ['- Lanes:', '  - ']]) for (const blank of ['', '\n']) {
+    const own = (name: string) => `  ${lanes[0]}\n${blank}  ${lanes[1]}${name}\n${blank}`, read = deepwork(`Current pass: 2\n- Pass 1: Sketch\n${own('Import')}- Pass 2: Structure\n${own('Export')}`);
+    assert.deepEqual([read.pass.name, read.items], ['Pass 2: Structure', ['Export']], JSON.stringify([lanes, blank]));
+  }
+  assert.deepEqual(deepwork('- Lanes:\n  - Import\n  - Export\n- Outcome: open\n').items, ['Import', 'Export'], 'a point beside the label is no lane');
+  assert.deepEqual(deepwork('Lanes:\n- Import\n- Export\n\n1. Run the gate\n2. Merge\n').items, ['Import', 'Export'], 'a numbered list is another list');
+  assert.deepEqual(deepwork('Lanes:\n- Import\nFinished work:\n- Names\n').items, ['Import'], 'so is one below another label');
+  // What a point says of itself is not said of the plan.
+  assert.equal(deepwork('- Album import\n  - Next step: write tests\n- Next step: run the gate\n').pass.next, 'run the gate');
+  assert.deepEqual(deepwork('- Current pass: Pass 2: Structure\n  - Goal: real data\n- Goal: Albums for everyone\n').goal, 'Albums for everyone');
+  assert.equal(deepwork('- Progress\n  - Current pass: 2\n\n## Pass 1: Sketch\n').pass.name, null, 'but it tells that the only pass is not known to be the current one');
+});
+
+test('Deepwork: the value of the current pass is no pass of its own, wherever it stands', () => {
+  const heads = '## Pass 1: Sketch\n## Pass 2: Structure\n', right = deepwork(`Current pass: 2\n\n${heads}`);
+  assert.deepEqual([right.pass.name, right.items], ['Pass 2: Structure', ['Pass 1 | Sketch', 'Pass 2 | Structure']]);
+  for (const label of ['## Current pass', 'Current pass:', '**Current pass**']) for (const value of ['Pass 2', '2', '**Pass 2**', '- Pass 2', 'Pass 2: Structure']) {
+    const read = deepwork(`${label}\n${value}\n\n${heads}`);
+    assert.deepEqual([read.pass.name, read.items, read.keys], ['Pass 2: Structure', right.items, right.keys], `${label} ${value}`);
+  }
+  assert.deepEqual(deepwork(`## Current pass\n### Pass 2\n\n${heads}`).keys, right.keys);
+  // Where nothing else names it, what stands below the value is still read.
+  const alone = deepwork('## Current pass\nPass 2: Structure\nGoal: real data\n- Lane A: Import\n\n## Goal\nAlbums for everyone\n');
+  assert.deepEqual([alone.pass, alone.items, alone.goal], [{ name: 'Pass 2: Structure', goal: 'real data', next: null }, ['Lane A: Import'], 'Albums for everyone']);
+});
+
+test('Deepwork: the next step is the first that is still to be done, and its list names no lanes or passes', () => {
+  assert.equal(deepwork('## Next steps\n- [x] Run the gate\n- [ ] Merge the lanes\n').pass.next, 'Merge the lanes');
+  assert.equal(deepwork('## Next steps\n- [x] Run the gate\n').pass.next, null);
+  for (const steps of ['Next steps:\n- Run the gate\n- Lane C: start the names\n- Pass 3: Polish\n', '- Next step: Run the gate\n  - Lane A: review it\n  - Pass 3: Polish\n', '## Next step\nRun the gate\n\nLane A: read its tests\n']) {
+    const read = deepwork(`Pass 2: Structure\n\n${steps}`);
+    assert.deepEqual([read.pass.name, read.pass.next, read.items], ['Pass 2: Structure', 'Run the gate', []], steps);
+  }
+  assert.equal(deepwork('Next step:\n\nVerification:\n- unit tests\n').pass.next, null, 'another label is no value');
+  assert.deepEqual(deepwork('Next steps:\n- Run the gate\n\nLane A: Import\n').items, ['Lane A: Import'], 'a line after the list is not in it');
+});
+
+test('Deepwork: notes stay notes under every name and in every form', () => {
+  const below = '- Next step: ask first\n- Lane A: the old one\n- Current pass: 7\n';
+  for (const name of ['Constraints/decisions', 'Known issues / blockers', 'Decisions and constraints', 'Key decisions', 'Open questions', 'Risks', 'Pass 2 decisions', 'Notes'])
+    for (const label of [`${name}:`, `**${name}:**`, `__${name}__:`, `## ${name}`, `**${name}**`]) {
+      const read = deepwork(`Pass 2: Structure\n\n${label}\n${below}`);
+      assert.deepEqual([read.pass, read.items], [{ name: 'Pass 2: Structure', goal: null, next: null }, []], label);
+    }
+  // A paragraph or a heading below them is theirs too; a label of the plan beside them is not.
+  for (const notes of ['## Known issues\n\nLane A: the import is slow\n', 'Known issues:\nLane A: the import is slow\n', '## Decisions\n### Lane Z: the old import\nIt was dropped.\n### Pass 1: Sketch\n- Next step: ask\n']) {
+    const read = deepwork(`Current pass: 2\n\n${notes}\nNext step: run the gate\n`);
+    assert.deepEqual([read.pass, read.items], [{ name: 'Pass 2', goal: null, next: 'run the gate' }, []], notes);
+  }
+  assert.equal(deepwork('Decisions: keep the names\n\n  - Next step: ask first\n').pass.next, null);
+  const other = deepwork('Current pass: 1\n\n## Next pass\nGoal: real data\nLanes: Names; Dates\nNext step: draw\n\n## History\nNext step: sketch\n');
+  assert.deepEqual([other.pass, other.items], [{ name: 'Pass 1', goal: null, next: null }, []], 'another time is not now');
+  assert.deepEqual(deepwork('# Release notes\n\nLanes: Import; Export\n').items, ['Import', 'Export'], 'the title is no label');
+});
+
+test('Deepwork: a sentence or a count beside the lanes is no lane, and a lane after it is not lost', () => {
+  for (const text of ['## Lanes\n\nTwo run since this morning.\n\n- Import\n- Export\n', '## Lanes\nBoth run now\n- Import\n- Export\n', 'Lanes: both running\n- Import\n- Export\n', '- Lanes: 2 running\n  - Import\n  - Export\n', 'Lanes:\n- Import\nand its names\n- Export\n', 'Lanes: Import; Export\n', 'Lanes: Import;\n  Export\n', 'Lanes:\n\n- Running:\n\n  - Import\n\n- Waiting:\n\n  - Export\n'])
+    assert.deepEqual(deepwork(text).items, ['Import', 'Export'], text);
+  for (const none of ['3 of 5 done', '2/3 accepted', 'two running', '2 lanes running', 'waiting for the gate', 'TBD']) assert.deepEqual(deepwork(`Lanes: ${none}\n`).items, [], none);
+  assert.deepEqual(deepwork('## Lanes\n\nThey all wait for the gate.\n').items, []);
+  assert.deepEqual(deepwork('Lanes:\nImport\nExport\n**Next step**\nRun the gate\n').items, ['Import', 'Export']);
+  assert.deepEqual(deepwork('Lanes: Import; Export of\n  albums; Names\n').items, ['Import', 'Export of albums', 'Names']);
+  // A list after a paragraph may go on with the lanes or not: it is left out, and the reading does not count as whole.
+  const unsure = readSlimProgress('## Lanes\n\n- Import\n\nBoth wait.\n\n- Export\n');
+  assert.deepEqual([unsure.items.map(item => item.title), unsure.complete], [['Import'], false]);
+});
+
+test('Deepwork: lanes with a letter are each read once', () => {
+  for (const label of ['Lanes:\n', '## Lanes\n\n', '']) assert.deepEqual(deepwork(`${label}Lane A: Import\n\nLane B: Export\n\nNext step: run\n`).items, ['Lane A: Import', 'Lane B: Export'], label);
+  assert.deepEqual(deepwork('\u2705 Lane A: Import\nLane B: Export\n').items, ['Lane A: Import', 'Lane B: Export'], 'a sign before it');
+  assert.deepEqual(deepwork('Lane A: Import\nLane B: Export\n\n## Log\n- Lane A: started at noon\n- Lane A: 12 tests pass\n').items, ['Lane A: Import', 'Lane B: Export'], 'told of again');
+  const heads = deepwork('### Lane A\nNext step: write tests\n### Lane B (@fixer)\nGoal: its own\n');
+  assert.deepEqual([heads.items, heads.pass.next, heads.goal], [['Lane A', 'Lane B (@fixer)'], null, null], 'a heading may be the name alone');
+});
+
+test('Deepwork: a field that each pass or lane repeats is its own', () => {
+  const passes = 'Pass 1: Sketch\nGoal: a thin path\nNext step: none left\nLanes: Old\n\nPass 2: Structure\nGoal: real data\nNext step: run the gate\nLanes: New\n';
+  const read = deepwork(`Status: pass 2\n${passes}`);
+  assert.deepEqual([read.pass, read.items], [{ name: 'Pass 2: Structure', goal: 'real data', next: 'run the gate' }, ['New']]);
+  assert.deepEqual(deepwork(passes).pass, { name: null, goal: null, next: null }, 'and which pass is current is not guessed');
+  assert.equal(deepwork('Lane A: Import\nNext step: write tests\n\nLane B: Export\nNext step: draw\n').pass.next, null);
+  assert.equal(deepwork('## Import\nNext step: write tests\n\n## Export\nNext step: draw\n').pass.next, null);
+  assert.equal(deepwork('Pass 1: Sketch\nLane A: Import\nNext step: run the gate\n').pass.next, 'run the gate', 'one alone is the plan\u2019s');
+  assert.deepEqual(deepwork('Current pass: 2\nLanes (pass 1):\n- Old\n\nLanes (pass 2):\n- New\n').items, ['New']);
+});
+
+test('Deepwork: a pass that is over, only spoken of, or said in another way is not taken for the current one', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\n';
+  for (const status of ['completed pass 1', 'done with pass 1', 'waiting before pass 1', 'pass 1 (Sketch) accepted', 'pass 1 \u2705', 'passes 1 and 2 accepted']) assert.equal(deepwork(`status: ${status}\n${two}`).pass.name, null, status);
+  assert.equal(deepwork(`status: pass 2 (Structure) running\n${two}`).pass.name, 'Pass 2: Structure');
+  assert.equal(deepwork('The gate of\npass 2 waits for a person.\n').pass.name, null, 'a wrapped sentence names no pass');
+  assert.equal(deepwork('## Pass 1: Sketch\n\nPass 2 has begun.\n').pass.name, null);
+  assert.deepEqual(deepwork('- Pass 1: Sketch\n- \u{1f504} Pass 2: Structure\n').items, ['Pass 1 | Sketch', 'Pass 2 | Structure']);
+  for (const [said, name] of [['Current pass (2 of 3): Structure', 'Structure'], ['## Current pass \u2014 Pass 2: Structure', 'Pass 2: Structure'], ['current_pass: 2', 'Pass 2']]) assert.equal(deepwork(`${said}\n\n## Pass 1: Sketch\n`).pass.name, name, said);
+  const both = deepwork(`Current pass: pass 1 accepted, pass 2 starting\n${two}Pass 1 goal: a thin path\n`);
+  assert.deepEqual(both.pass, { name: 'pass 1 accepted, pass 2 starting', goal: null, next: null }, 'the words are the file\u2019s; whose goal it is stays open');
+});
+
+test('Deepwork: a lane that is a line of text keeps the list and the text below it', () => {
+  const own = (n: number) => `- Scope: src/${n}\n- Next step: write test ${n}\n`;
+  for (const name of [(n: string) => `**${n}** (@fixer)`, (n: string) => `**${n}** \u2014 running`, (n: string) => `${n} (@fixer): running`, (n: string) => `Lane ${n[0]}: ${n}`, (n: string) => `**Lane ${n[0]}: ${n}**`]) for (const label of ['## Lanes\n\n', 'Lanes:\n', '**Lanes:**\n\n']) for (const blank of ['', '\n']) {
+    const text = `Current pass: 2\n\n${label}${name('Import')}\n${blank}${own(1)}\n${name('Export')}\n${blank}${own(2)}`, read = deepwork(`${text}\n## Next step\nRun the gate\n`);
+    assert.deepEqual([read.items.map(item => /Import|Export/.exec(item)?.[0]), read.pass.next], [['Import', 'Export'], 'Run the gate'], text);
+    assert.equal(deepwork(text).pass.next, null, 'the step of a lane is not the plan\u2019s');
+  }
+  assert.deepEqual(deepwork('Lane A: Import\n- Next step: write tests\n\nNext step: run the gate\n').pass.next, 'run the gate', 'without a label too');
+  const told = deepwork('## Lanes\n\n**Import** (@fixer)\n\nIt reads the old format.\nNext step: write tests\n\n**Export** (@fixer)\n\nNext step: draw\n');
+  assert.deepEqual([told.items, told.pass.next], [['Import (@fixer)', 'Export (@fixer)'], null]);
+  assert.deepEqual(deepwork('Lanes:\nLane A: Import\nLane B: Export\nBoth wait for the gate.\n').items, ['Lane A: Import', 'Lane B: Export'], 'a sentence after them is none');
+  assert.deepEqual(deepwork('## Lanes\nLane A: Import\n- Lane B: Export\n').items, ['Lane A: Import', 'Lane B: Export'], 'nor is a lane lost before a point');
+  // The same holds for the list directly below the line of a pass.
+  assert.deepEqual(deepwork('Current pass: 3\n\nPass 2: Structure\n- Goal: real data\n- Next step: draw\nPass 3: Polish\n').pass, { name: 'Pass 3: Polish', goal: null, next: null });
+});
+
+test('Deepwork: lanes divided by their state are all read, and what may be more lanes is not passed over in silence', () => {
+  for (const [running, done] of [['Running:', 'Done:'], ['**Running**', '**Done**'], ['**In progress (1):**', '**Done:**'], ['### Running', '### Done, accepted']])
+    for (const list of ['- ', '']) assert.deepEqual(deepwork(`## Lanes\n\n${running}\n${list}Import (@fixer)\n\n${done}\n${list}Export (@fixer)\n`).items, ['Import (@fixer)', 'Export (@fixer)'], running);
+  const whole = (text: string) => { const plan = readSlimProgress(text); return [plan.items.map(item => item.title), plan.pass!.next, plan.complete]; };
+  for (const other of ['Done:', 'Gate:', '### Finished']) assert.deepEqual(whole(`## Lanes\n- Import\n\n${other}\n- Export\n`), [['Import'], null, false], other);
+  assert.deepEqual(whole('## Lanes\n\n### Import\nNext step: write tests\n\n### Export\n- Next step: draw\n'), [[], null, false], 'headings that are not understood');
+  assert.deepEqual(whole('## Lanes\n### First\n- Lane A: Import\n### Second\n- Lane B: Export\n'), [['Lane A: Import', 'Lane B: Export'], null, true]);
+  assert.deepEqual(whole('Lanes:\n- Lane A: Import\n\nLane B: Export\n'), [['Lane A: Import'], null, false], 'another letter is another lane');
+  assert.deepEqual(whole('Lanes:\n- Import\n* * *\nNext step: draw\n'), [['Import'], 'draw', true], 'a line across the page is no lane');
+});
+
+test('Deepwork: one line of lanes keeps its names beside what is told of them', () => {
+  assert.deepEqual(deepwork('Lanes: A - Import; B - Export\n\nGate:\n- Lane A: 12 tests pass\n').items, ['A - Import', 'B - Export']);
+  assert.deepEqual(deepwork('Lanes: see below; two agents\nLane A: Import\nLane B: Export\n').items, ['Lane A: Import', 'Lane B: Export'], 'unless it only leads to them');
+  assert.deepEqual(deepwork('Lanes: Import (names; dates); Export\n').items, ['Import (names, dates)', 'Export'], 'a semicolon in brackets separates none');
+});
+
+test('Deepwork: the form of a page does not change what it says', () => {
+  const page = '# Albums\n\n**Status:** active\n\n**Current pass:**\n\n- Pass 2\n\n**Known issues:**\n\n- Lane Z: slow\n    - Next step: ask\n\n**Lanes:**\n\n- **Lane A:** Import\n\n    - next step: write tests\n\n- **Lane B:** Export\n\n**Pass 1:** Sketch\n**Pass 2:** Structure\n\n**Next step:** run the gate\n';
+  const right = readSlimProgress(page);
+  assert.deepEqual([right.pass, right.items.map(item => item.title)], [{ name: 'Pass 2: Structure', goal: null, next: 'run the gate' }, ['Lane A: Import', 'Lane B: Export']]);
+  for (const [form, text] of Object.entries({ plain: page.replaceAll('**', ''), underscores: page.replaceAll('**', '__'), returns: page.replaceAll('\n', '\r\n'), tabs: page.replaceAll('    ', '\t'), stars: page.replaceAll('- ', '* '), dense: page.replace(/:\*\*\n\n/g, ':**\n').replace(/\n\n(?= *- )/g, '\n'), 'more blank lines': page.replaceAll('\n\n', '\n\n\n') }))
+    assert.deepEqual(readSlimProgress(text), right, form);
+});
+
+test('Deepwork: what is kept of a file does not grow with its lines', () => {
+  const size = PROJECT_PLAN_LIMITS.documentBytes, lines = (row: (n: number) => string) => { let text = ''; for (let n = 0; text.length < size; n++) text += row(n); return text; };
+  const { push } = Array.prototype, { set } = Map.prototype;
+  for (const [shape, text] of Object.entries({ 'next steps': lines(() => 'Next:a\n'), goals: lines(() => 'Goal:a\n'), statuses: lines(() => 'Status:\n'), 'goals of passes': lines(n => `Pass ${n % 1000} goal:a\n`), passes: lines(n => `Pass ${n % 1000}\n`), 'passes in passes': lines(n => n % 20 ? `${n % 2 ? `Pass ${(n * 7) % 1000}` : 'Goal:a'}\n` : `## Pass ${(n / 20) % 1000}\n`), points: lines(() => '- a\n'), 'deeper lines': `Next: a\n${lines(() => ' b\n')}`, lanes: lines(n => `Lanes: a${n}x;b\n`) })) {
+    let most = 0;
+    // Besides the lines themselves, which every reader has, nothing is gathered past the limit.
+    Array.prototype.push = function (...added: unknown[]) { if (!(added[0] instanceof Object && 'heading' in added[0])) most = Math.max(most, this.length + added.length); return push.apply(this, added); };
+    Map.prototype.set = function (key, value) { set.call(this, key, value); most = Math.max(most, this.size); return this; };
+    let plan: PlanContent;
+    try { plan = readSlimProgress(text); } finally { Array.prototype.push = push; Map.prototype.set = set; }
+    assert.ok(most <= 4 * PROJECT_PLAN_LIMITS.itemsPerPlan, `${shape}: ${most} kept`);
+    assert.ok([plan.pass!.name, plan.pass!.goal, plan.pass!.next, plan.goal].every(said => said === null || said.length <= 1024), shape);
+  }
+});
+
+test('Deepwork: a finished run is known by the first line of its file alone', () => {
+  for (const text of ['status: completed\nOutcome: shipped\n', '\n- **Status:** `completed`\n', 'Status: Completed, 2027-01-01\n', 'status: completed (all lanes accepted)\n']) assert.equal(isSlimFinished(text), true, text);
+  for (const text of ['status: active\n', 'status: complete\n', 'status: completed pass 1, pass 2 is next\n', 'status: completed 3 of 5 lanes\n', 'status: completed except the export\n', 'status: completed, waiting for review\n', 'status: completed-with-issues\n', 'Outcome: shipped\nstatus: completed\n', `${' '.repeat(200)}status: completed\n`]) assert.equal(isSlimFinished(text), false, text);
 });
 
 test('OmO-Slim: a first cell that is a whole text is not looked for in the other rows', () => {
@@ -393,11 +731,13 @@ test('long and hostile text stays bounded and quick', () => {
   const many = readSpecKitTasks(Array.from({ length: 1200 }, (_, n) => `- [x] T${n + 1} x`).join('\n'));
   assert.deepEqual([many.items.length, many.counts.total, many.counts.done, many.complete], [1000, 1200, 1200, false]);
   assert.equal(readSpecKitTasks('- [ ] T001 a\u202e\u0007 **b**\u2028c').items[0]!.title, 'a b c');
+  const lanes = readSlimProgress(`Next: ${'word '.repeat(1000)}\nLanes:\n${Array.from({ length: 1200 }, (_, n) => `- Import ${n}\u202e: ${'x'.repeat(n === 0 ? 5000 : 1)}`).join('\n')}`);
+  assert.deepEqual([lanes.items.length, lanes.counts.unknown, lanes.complete, lanes.items[0]!.title, lanes.items[0]!.details[0]!.text.length, lanes.pass!.next!.length], [1000, 1200, false, 'Import 0', 1024, 1024]);
   const started = performance.now();
   for (const text of ['- [ ] T1 ' + 'depends on '.repeat(20_000), '<!--'.repeat(60_000), '| '.repeat(120_000) + '\n' + '|-'.repeat(120_000), '**'.repeat(120_000) + ':', '# ' + '#'.repeat(200_000) + ' x', ' '.repeat(250_000) + 'x',
     '- [ ] 1. a\n  ' + 'A '.repeat(100_000), '- [ ] 1. a\n  Blocked by: ' + '1-'.repeat(100_000), '- [ ] T1 a (depends on ' + 'T1 to '.repeat(40_000) + ')', '<task '.repeat(40_000), '[P] '.repeat(60_000), '---\n' + 'a: "'.repeat(60_000), '### Phase 1' + ' '.repeat(200_000) + 'x',
     '\n'.repeat(250_000) + 'x', '| ID | Needs |\n|--|--|\n' + Array.from({ length: 4000 }, (_, n) => `| U${n} | U${n + 1} |`).join('\n')]) {
-    for (const read of [readSpecKitTasks, readSuperpowersPlan, readSuperpowersLedger, readOmoPlan, readSlimPlan, readSlimRouter, readGsdRoadmap, readGsdVerification]) read(text);
+    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdVerification, readSuperpowersLedger]) read(text);
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
@@ -419,11 +759,13 @@ test('the work on a hostile text grows with its length alone', () => {
     'a prerequisite of many numbers': `---\ndepends_on: [01${run('-01')}x]\n---\n`, 'a prerequisite of many parts': `---\ndepends_on: [01${run('.1')}]\n---\n`, 'a prerequisite with a long code': `---\ndepends_on: [${run('A')}]\n---\n`, 'prerequisites with names': `---\ndepends_on: [${run('01-01-a,')}]\n---\n`,
     'comments in the first block': `---\n${run('# a\n')}---\n# `, 'a first block without end': `---\n${run('# \n')}`, 'marks after the first block': `---\n---\n${run('# \t')}`, 'plans without end': `# ${run('Plan ')}`,
     'a field name in brackets': `## TODOs\n- [ ] 1. a\n  A (${run('a')}): b`, 'brackets in a field name': `## TODOs\n- [ ] 1. a\n  A${run('(')}: b`, 'many field names in brackets': `## TODOs\n- [ ] 1. a\n${run(`  A${'a'.repeat(79)}(${'b'.repeat(300)}\n`)}`, 'spaces in a field name': `## TODOs\n- [ ] 1. a\n  A${run(' ')}()`,
+    'a lane of many states': `Lanes:\n- a${run(' done')}`, 'a lane of many links': `Lanes:\n- a${run(' is')} done`, 'a lane of many pieces': `Lanes: ${run('a, ')}`, 'a lane of many names': `Lanes:\n- ${run('@a: ')}`, 'a lane of open brackets': `Lane A (${run('(')}: x`, 'many lanes on one line': `Lanes: ${run('a;')}`, 'many lanes': `Lanes:\n${run('- a\n')}`,
+    'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'many lanes with blank lines': `Lanes:\n${run('- a\n\n')}`, 'many lines below a heading': `# Lane A: x\n${run('b\n')}`, 'a status of many joined passes': `status: ${run('pass 1 and ')}`, 'no lanes at length': `Lanes: no ${run('a')}`, 'no lanes in many words': `Lanes: ${run('no a a ')}`, 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
     'a run record of one long id': `# SDD ledger — plan: a\nTask ${run('1.')}: complete`, 'a run record of spaces': `# SDD ledger — plan:${run(' ')}\u2028x`, 'a run record of many tasks': `# SDD ledger — plan: a\n${rows(12_000, n => `Task ${n}: complete`)}`,
     'many tasks of one id': run('## Task 1\n- [x] a\n'), 'spaces after a group': `## Phase${run(' ')}-`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
-  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readSuperpowersLedger, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,
+  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase, readSuperpowersLedger,
     (at: string) => readGsdPhase([{ id: '01-01', text: at, summary: { text: at } }, ...Array.from({ length: 59 }, (_, n) => ({ id: `01-${n + 2}`, text: '', summary: null }))], null)]) {
     const started = performance.now();
     read(text);
