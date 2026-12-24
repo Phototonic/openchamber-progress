@@ -158,6 +158,12 @@ test('one tool alone is not named anywhere, and nothing is asked of a tool that 
   none.state.files = filePlansWorld([]);
   await none.open();
   assert.equal(text(none.root.hook('tool-plans-none')), 'No project plans in this folder.');
+  // Beads that could not be read may hold plans: the reason stands alone.
+  const refused = fixture({ choices: Object.fromEntries(ALL.map(tool => [tool, tool === 'beads' ? 'show' : 'hide'])) });
+  refused.state.beads = beadsWorld(releaseRows(), { store: { state: 'refused', reason: 'command-not-found', version: null } });
+  await refused.open();
+  assert.match(text(refused.root.hook('beads-problem')), /^The bd command was not found\./);
+  assert.equal(refused.root.hook('tool-plans-none'), null);
 });
 
 test('of the tools that keep files only the wanted ones are asked for, and one that is wanted later is read then', async () => {

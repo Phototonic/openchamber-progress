@@ -173,6 +173,7 @@ async function flow() {
     await page.fresh(RAIL); await page.openEntry();
     assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);
     assert.equal(await page.present(hook('tool-plans-row')), false);
+    assert.equal(await page.present(hook('tool-plans-none')), store.state === 'none', `${page.phase}: what could not be read is not called empty`);
     // The wide board has no empty place beside the words.
     await page.fresh(BOARD); await page.openEntry();
     assert.match(await page.text(`${hook('tool-plans-none')},${hook('beads-problem')}`) ?? '', words);

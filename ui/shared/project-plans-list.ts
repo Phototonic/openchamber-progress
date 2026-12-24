@@ -243,7 +243,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   box.append(...model.notes, ...sections.flatMap(section => section.notes));
   if (!cards.length && !model.pending) {
     // Without a card there is nothing for the ⓘ to speak about: what was not read is said here.
-    const failed = sections.some(section => section.state === 'failed') || model.notes.length > 0;
+    const failed = sections.some(section => section.state === 'failed' || section.notes.length > 0) || model.notes.length > 0;
     const lines = [...new Set(unread.length ? unread : finished.length ? [psay('noOpen', locale)] : sections.flatMap(section => section.empty ?? []))];
     if (lines.length) box.append(...lines.map(line => testid(el('p', 'ap-note', line), 'tool-plans-empty')));
     else if (!failed && !sections.some(section => section.state === 'reading' || section.more)) box.append(note('tool-plans-none', psay('none', locale)));
