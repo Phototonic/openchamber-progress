@@ -642,6 +642,9 @@ async function pictures() {
     const run = await seen();
     assert.ok(run.words.filter(text => / Done\./.test(text)).length === 2 && run.words.every(text => !/\d\/\d/.test(text)) && run.next > 0, `${name}: tasks are done as the run recorded them, never beside steps that say otherwise ${JSON.stringify(run)}`);
     await take('recorded');
+    await page.click('.ap-map-card', `!!d.querySelector('.ap-map-inspector:not([hidden])')`);
+    assert.match(await page.guest<string>(`return d.querySelector('.ap-map-inspector').textContent`), /State read from\s*the record of the run/, `${name}: a state from the record is not said to be in the plan's file`);
+    await take('recorded-details');
     await page.view('list', 'tool-plan'); await sleep(150); await take('recorded-list');
     await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await take('recorded-document');
     assert.deepEqual(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-document-section"]')].map(n=>'done' in n.dataset)`), [true, true, false, false], `${name}: its sections say the same`);

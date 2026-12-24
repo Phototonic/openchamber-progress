@@ -1887,7 +1887,8 @@ reads the document once more from its start.
   deletes it after a clean final review.
   - With a record of this plan, a task is `done` when all its boxes are ticked or the record
     has a line `Task N: complete`, also with parked findings. Every other task is `open`. The
-    evidence is `status` where the record decides. An id that two tasks share is left to
+    evidence is `status` where the record decides, and the interface then names the record as
+    its source. Two records of one plan count as one. An id that two tasks share is left to
     their boxes: without a ticked one the task is `unknown`.
   - Without a record, the boxes decide as soon as one step of any task is ticked. Until then
     every task is `unknown`, because empty boxes say nothing.

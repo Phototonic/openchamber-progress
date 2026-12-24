@@ -150,14 +150,14 @@ test('a plan that nothing records the progress of has no count of done tasks, no
   const view = (reading: ReturnType<typeof readSuperpowersPlan>) => {
     const plan = { ...filePlanOf('superpowers', at, 'Help pages', reading.items), counts: reading.counts }, file = model.filePlan(plan), cards = new Map(plan.items.map((item, n) => [item.key, `i${n + 1}`]));
     const map = filePlanMap({ locale: 'en', frame: { placement: 'rail' }, calls: {}, state: { key: 'k', id: plan.id, title: plan.title, plan: file, selected: null, cards } });
-    return plain({ word: model.planWord(plan, 'en'), shown: model.wordShown(plan), finished: model.isFinished(plan), region: map.copy.region, cards: map.cards.map((card: any) => [card.mark, card.word, card.ticks ?? null]), lines: plan.items.map(item => model.marksLine(item, 'en')), parts: model.taskParts(plan).map((part: any) => [part.done, part.total]), next: model.nextItems(file, 3).map((item: any) => item.label), drafts: [drafts.planDraft(plan, 'en')?.text, ...plan.items.map(item => drafts.itemDraft(plan, item, 'en')?.text)].map(text => text !== undefined) });
+    return plain({ word: model.planWord(plan, 'en'), shown: model.wordShown(plan), finished: model.isFinished(plan), region: map.copy.region, cards: map.cards.map((card: any) => [card.mark, card.word, card.ticks ?? null]), lines: plan.items.map(item => model.marksLine(item, 'en')), from: plan.items.map(item => model.evidenceText(item, 'superpowers', 'en')), parts: model.taskParts(plan).map((part: any) => [part.done, part.total]), next: model.nextItems(file, 3).map((item: any) => item.label), drafts: [drafts.planDraft(plan, 'en')?.text, ...plan.items.map(item => drafts.itemDraft(plan, item, 'en')?.text)].map(text => text !== undefined) });
   };
   const untracked = view(readSuperpowersPlan(text));
   assert.match(untracked.region, /Progress not tracked/); assert.doesNotMatch(untracked.region, /0/);
-  assert.deepEqual({ ...untracked, region: '' }, { word: 'Progress not tracked', shown: true, finished: false, region: '', cards: [['unknown', 'Not tracked', null], ['unknown', 'Not tracked', null]], lines: ['steps: 2', 'steps: 1'], parts: [[0, null], [0, null]], next: [], drafts: [true, true, true] });
+  assert.deepEqual({ ...untracked, region: '' }, { word: 'Progress not tracked', shown: true, finished: false, region: '', cards: [['unknown', 'Not tracked', null], ['unknown', 'Not tracked', null]], lines: ['steps: 2', 'steps: 1'], from: [null, null], parts: [[0, null], [0, null]], next: [], drafts: [true, true, true] });
   // Once a run is recorded, its tasks have a state and what is left comes next.
   const run = view(readSuperpowersPlan(text, readSuperpowersLedger(`# SDD ledger — plan: ${at}\nTask 1: complete\n`)));
-  assert.deepEqual({ ...run, region: '' }, { word: null, shown: false, finished: false, region: '', cards: [['done', 'Done', null], ['pending', 'Not done', null]], lines: [null, 'steps: 1'], parts: [[1, 1], [0, null]], next: ['2'], drafts: [true, false, true] });
+  assert.deepEqual({ ...run, region: '' }, { word: null, shown: false, finished: false, region: '', cards: [['done', 'Done', null], ['pending', 'Not done', null]], lines: [null, 'steps: 1'], from: ['the record of the run', 'the record of the run'], parts: [[1, 1], [0, null]], next: ['2'], drafts: [true, false, true] });
 });
 
 test('the samples hold a plan of each tool', () => {

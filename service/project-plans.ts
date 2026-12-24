@@ -145,7 +145,10 @@ class Around {
     for (const { name } of runs.slice(-LEDGERS)) {
       if (this.r.over) break;
       const ledger = readSuperpowersLedger(await this.r.text(`${home}/${name}/progress.md`) ?? ''), plan = ledger && this.r.below(ledger.plan);
-      if (ledger && plan) found.set(plan, { ...ledger, done: new Set([...found.get(plan)?.done ?? [], ...ledger.done]) });
+      if (!ledger || !plan) continue;
+      // Two records of one plan are one. The ids go into the set that is there: a new one for each record would copy all before it.
+      const held = found.get(plan);
+      if (held) for (const id of ledger.done) held.done.add(id); else found.set(plan, ledger);
     }
     return found;
   }));

@@ -78,6 +78,12 @@ export const fullName = (item: ProjectPlanItem): string => item.label !== null ?
 export const markOfItem = (item: ProjectPlanItem): MarkStatus => item.state === 'done' ? 'done' : item.state === 'stopped' ? 'blocked' : item.state === 'unknown' ? 'unknown' : 'pending';
 export const stateText = (item: ProjectPlanItem, locale: InterfaceLanguage): string => psay(item.state === 'done' ? 'stateDone' : item.state === 'open' ? 'stateOpen' : item.state === 'stopped' ? 'stateStopped' : 'stateUnknown', locale);
 
+/** Where its state was read, or null when it has none. Superpowers has no states in the plan itself: they are in the record of its run. */
+export function evidenceText(item: ProjectPlanItem, tool: ProjectPlanTool, locale: InterfaceLanguage): string | null {
+  const from = { checkbox: 'fromCheckbox', steps: 'fromSteps', summary: 'fromSummary', status: tool === 'superpowers' ? 'fromRecord' : 'fromStatus', none: null } as const, key = from[item.evidence];
+  return key && psay(key, locale);
+}
+
 /**
  * What an item still comes after: the named prerequisites that are not done, or, when the file does not track the ones that are
  * left, that it only comes after them. Null when it is done itself or nothing is left.

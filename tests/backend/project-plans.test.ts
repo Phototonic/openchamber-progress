@@ -236,6 +236,16 @@ test('Superpowers: a record that is a link is not followed, and too many are not
   assert.deepEqual([most.plans[0]!.counts.done, most.gaps, watched.opened.filter(file => file.endsWith('progress.md')).length], [1, [{ reason: 'bound-reached', file: home }], 100]);
 });
 
+test('Superpowers: the records of one plan are taken together, however many ids they name', { skip: skipWindows }, async () => {
+  const at = 'docs/superpowers/plans/a.md', home = '.superpowers/sdd', first = `# SDD ledger — plan: ${at}\n`, plan = '### Task 1: One\n- [ ] s\n### Task 2: Two\n- [ ] s\n### Task 3: Three\n- [ ] s\n';
+  const two = await list(folder({ [at]: plan, [`${home}/a/progress.md`]: `${first}Task 1: complete\n`, [`${home}/a-plans/progress.md`]: `${first}Task 2: complete\n` }));
+  assert.deepEqual([two.plans[0]!.counts, two.gaps], [{ total: 3, done: 2, stopped: 0, unknown: 0 }, []]);
+  // As many records as are read, each as large as a file may be and with ids of its own: the request must still end in its time.
+  const full = (n: number) => first + Array.from({ length: 12_000 }, (_, line) => `Task ${(n * 12_000 + line + 10).toString(36)}: complete`).join('\n');
+  const many = await list(folder({ [at]: plan, ...Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`${home}/r${n}/progress.md`, full(n)])) }));
+  assert.deepEqual([many.plans.length, many.gaps], [1, []]);
+});
+
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
   const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
   for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);
