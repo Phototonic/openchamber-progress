@@ -243,7 +243,10 @@ test('Superpowers: the records of one plan are taken together, however many ids 
   // As many records as are read, each as large as a file may be and with ids of its own: the request must still end in its time.
   const full = (n: number) => first + Array.from({ length: 12_000 }, (_, line) => `Task ${(n * 12_000 + line + 10).toString(36)}: complete`).join('\n');
   const many = await list(folder({ [at]: plan, ...Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`${home}/r${n}/progress.md`, full(n)])) }));
-  assert.deepEqual([many.plans.length, many.gaps], [1, []]);
+  assert.deepEqual([many.plans.length, many.gaps], [1, [{ reason: 'bound-reached', file: home }]], 'no more ids are kept than a plan may have tasks');
+  // What was left out may be about any task that the kept part does not name.
+  const cut = await list(folder({ [at]: plan, [`${home}/a/progress.md`]: `${first}Task 1: complete\n`, [`${home}/b/progress.md`]: full(1) }));
+  assert.deepEqual([cut.plans[0]!.counts, cut.gaps], [{ total: 3, done: 1, stopped: 0, unknown: 2 }, [{ reason: 'bound-reached', file: home }]]);
 });
 
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
