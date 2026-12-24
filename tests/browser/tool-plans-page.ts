@@ -122,7 +122,7 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
       await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse });
       await page.evaluate('window.__previous=true');
       await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
-      await page.evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(page.surface)}))await new Promise(r=>requestAnimationFrame(r));
+      await page.evaluate(`(async()=>{while(window.__previous||!window.qa)await new Promise(r=>requestAnimationFrame(r));
         document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
         qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[{id:'alpha',name:'Alpha',directory:${js(PROJECT)}}]}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[{directory:${js(TREE)},name:'offline-tree',branch:'offline',status:'ready'}]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[${js(PROJECT)},${js(TREE)}].map(directory=>({directory,state:'ready'})),sessions:[]};
         qa.context(${js(SESSION)});${at.dark ? 'qa.dark();' : ''}
