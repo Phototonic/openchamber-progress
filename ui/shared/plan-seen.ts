@@ -114,6 +114,9 @@ export function bounded(entries: SeenEntries): SeenEntries {
   return new Map(kept);
 }
 
+/** Whether the plan was opened, or listed, lately enough to be compared. */
+const inUse = ({ last }: SeenEntry, now: number): boolean => now - last.at <= L.unusedMs;
+
 const need = (ok: boolean): void => { if (!ok) throw Error('read'); };
 const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 function savedPoint(value: unknown): SeenPoint {
@@ -134,7 +137,7 @@ export function savedEntries(value: unknown, now: number): SeenEntries {
     need(entry.base.at <= entry.last.at);
     entries.set(id, entry);
   }
-  return new Map([...entries].filter(([, { last }]) => last.at <= now && now - last.at <= L.unusedMs));
+  return new Map([...entries].filter(([, entry]) => entry.last.at <= now && inUse(entry, now)));
 }
 /** Whether an entry says more than the saved one. */
 const worthSaving = (saved: SeenEntry | undefined, { last }: SeenEntry): boolean =>
@@ -169,16 +172,24 @@ export class PlanSeen {
     if (id === undefined) this.ids.set(name, id = planSeenId(account, directory, plan));
     return id;
   }
-  fresh(id: string, reading: SeenReading): FreshTasks | null { return freshTasks(this.entries.get(id), reading); }
+  /** What is held here grows old like the record: a frame may stay open for months. */
+  private held(id: string): SeenEntry | undefined { const entry = this.entries.get(id); return entry && inUse(entry, this.hooks.now()) ? entry : undefined; }
+  private forget(): void {
+    const now = this.hooks.now(), kept = [...this.entries].filter(([, entry]) => inUse(entry, now));
+    if (kept.length < this.entries.size) this.entries = new Map(kept);
+  }
+  fresh(id: string, reading: SeenReading): FreshTasks | null { return freshTasks(this.held(id), reading); }
   /** Read the record: with every reading of the list. */
   load(): void { void this.pass(); }
   listed(plans: readonly (readonly [string, SeenReading])[]): void {
+    this.forget();
     const entries = listed(this.entries, plans);
     if (entries === this.entries) return;
     this.entries = entries;
     void this.pass();
   }
   touch(id: string, reading: SeenReading): void {
+    this.forget();
     const entry = touched(this.entries.get(id), reading);
     if (!entry || !comparable(reading)) return;
     this.entries = bounded(new Map([...this.entries, [id, entry]]));
@@ -198,6 +209,7 @@ export class PlanSeen {
     try { saved = savedEntries(await storage.get(PLAN_SEEN_RECORD, DEVICE), this.hooks.now()); } catch { return; }
     this.saved = saved;
     const before = JSON.stringify(seenRecord(this.entries));
+    this.forget();
     this.entries = bounded(new Map([...new Set([...saved.keys(), ...this.entries.keys()])].map(id => [id, joined(saved.get(id), this.entries.get(id))!])));
     const { entries } = this, record = seenRecord(entries);
     if (!this.disposed && JSON.stringify(record) !== before) this.hooks.changed();

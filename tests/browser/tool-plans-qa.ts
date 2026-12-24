@@ -895,7 +895,7 @@ async function seen() {
       const plain = await cards(), high = await page.guest<number>(`return d.querySelector('.ap-tp-score').offsetHeight`);
       // A new page on the next day, with what the device kept.
       for (const [, base, last] of kept.plans) { base[0] -= 86_400_000; last[0] -= 86_400_000; }
-      await page.fresh(at); await page.evaluate(`(()=>{const map=qa.maps.get(qa.space)??new Map();qa.maps.set(qa.space,map);map.set(${js(PLAN_SEEN_RECORD)},${JSON.stringify(kept)});return 1})()`);
+      await page.fresh(at); await page.evaluate(`(()=>{const map=qa.maps.get(qa.space)??new Map();qa.maps.set(qa.space,map);map.set(${js(PLAN_SEEN_RECORD)},${js(kept)});return 1})()`);
       await page.openEntry(); await page.drawn();
       const more = await page.guest<{ count: string; label: string; title: string; others: number }>(`const n=d.querySelector(${js(share)}),m=n.querySelector('.ap-tp-more');return {count:m.innerText,label:n.getAttribute('aria-label'),title:m.title,others:d.querySelectorAll('[data-testid="tool-plans-cards"] .ap-tp-more').length}`);
       assert.deepEqual([more.count, more.others], ['+2', 1], `${name}: one card has news`);

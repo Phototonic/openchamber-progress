@@ -273,6 +273,25 @@ test('marks that are gone at the next visit do not come back with the record', a
   assert.equal(d.at.changed, 0);
 });
 
+test('a frame that stays open for more than 90 days forgets like the record does', async () => {
+  for (const withStorage of [true, false]) {
+    const d = device(), seen = d.frame(withStorage), key = seen.id('secret-account', FOLDER, PLAN), other = id(7);
+    seen.touch(key, read(NOON, 'xooo')); await settle();
+    d.at.now = NOON + L.unusedMs;
+    assert.deepEqual(of(seen, read(d.at.now, 'xxoo')), [1, NOON, 1], 'the last moment');
+    d.at.now++;
+    assert.equal(of(seen, read(d.at.now, 'xxoo')), null, 'nothing old is compared');
+    // Another plan is read: the old one is not written back.
+    seen.listed([[other, counts(d.at.now, 'xo')]]); await settle();
+    if (withStorage) assert.deepEqual([...savedEntries(d.at.value, NOON).keys(), ...(d.at.value as { plans: unknown[][] }).plans.map(row => row[0])], [other]);
+    // Opened again, it begins anew.
+    seen.touch(key, read(d.at.now, 'xxoo')); await settle();
+    assert.equal(of(seen, read(d.at.now, 'xxoo')), null);
+    d.at.now += MIN;
+    assert.deepEqual(of(seen, read(d.at.now, 'xxxo')), [1, d.at.now - MIN, 1]);
+  }
+});
+
 test('two frames that write over each other still say what is true', async () => {
   const d = device(), rail = d.frame(), board = d.frame(), key = rail.id(null, FOLDER, PLAN);
   rail.touch(key, read(NOON, 'xooo')); board.touch(key, read(NOON + 1, 'xooo')); d.at.now = NOON + 1; await settle();
