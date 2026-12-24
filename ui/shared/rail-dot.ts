@@ -1,5 +1,6 @@
 // The host's own mark on the closed panel's icon: how many Needs you items are new since the panel was last seen.
 // - decided from the reading the panel already makes; no request, timer or stored value of its own
+// - a reading with unreadable plans may add items; it never proves that an item it lacks is gone
 // - one number per extension and the last writer wins, so only the panel's frame writes it
 // - silent, and a number is all that leaves the frame
 import type { InboxModel, InboxPanel } from './inbox.ts';
@@ -7,6 +8,8 @@ import { hiddenItemKey } from './device-view-state.ts';
 
 /** The most the host takes. */
 const LIMIT = 999;
+/** How many items that a reading with unreadable plans no longer shows are remembered; the oldest go first. */
+const REMEMBERED = 1000;
 /** The part of the width that counts as whole; the rest is for rounding. */
 const WHOLE = .9;
 
@@ -15,30 +18,53 @@ const settled = (m: InboxModel) => m.availability === 'ready' && !m.canContinue 
 
 export class RailDot {
   private owner = '';
-  /** Every item there when the panel was last seen, those hidden on this device too; null until the next settled reading. */
-  private seen: Set<string> | null = null;
+  /** Every item there when the panel was last seen, those hidden on this device too. */
+  private seen = new Set<string>();
+  /** The next settled reading says what was seen, also when the panel is closed by then. */
+  private fresh = true;
+  /** The items that are new since then, those hidden on this device too, each with the number of unreadable plans when it was last read. */
+  private marked = new Map<string, number>();
+  /** The number of unreadable plans in the last settled reading. */
+  private skipped = 0;
   private shown = true;
   /** The number the host holds; null when it refused the last one. */
   private sent: number | null = 0;
   private readonly host: { setBadge(count: number | null): Promise<void> };
   constructor(host: { setBadge(count: number | null): Promise<void> }) { this.host = host; }
 
-  /** After a successful refresh. `owner`: account and store identity; another one forgets what was seen. */
+  /**
+   * After a successful refresh, after a continuation or recheck of the list, and with null at a change of context.
+   * `owner`: account and store identity; another one forgets everything at once, without waiting for a reading.
+   */
   update(owner: string, panel: InboxPanel | null) {
-    if (owner !== this.owner) { this.owner = owner; this.seen = null; this.send(0); }
+    if (owner !== this.owner) { this.owner = owner; this.seen.clear(); this.marked.clear(); this.fresh = true; this.send(0); }
     if (!panel || !settled(panel.model)) return;
-    const keys = panel.model.needsYou.map(row => hiddenItemKey(panel.storeId ?? '', row));
-    if (this.shown || !this.seen) { this.seen = new Set(keys); this.send(0); return; }
+    const { needsYou, gapped, skipped } = panel.model;
+    const keys = new Set(needsYou.map(row => hiddenItemKey(panel.storeId ?? '', row)));
+    if (this.shown || this.fresh) {
+      const unsure = gapped ? [...this.seen].filter(key => !keys.has(key)).slice(-REMEMBERED) : [];
+      this.seen = new Set([...unsure, ...keys]);
+      this.fresh = false; this.skipped = skipped; this.marked.clear(); this.send(0);
+      return;
+    }
     // Choices of this device that cannot be read must not bring a hidden item back as new.
     if (panel.device?.error === 'read') return;
-    this.send(keys.filter(key => !this.seen!.has(key) && !panel.device?.hidden(key)).length);
+    const marked = new Map<string, number>();
+    // More plans are unreadable than when this item was last read: its own may be among them, so it stays. Otherwise it is taken as answered.
+    for (const [key, before] of this.marked) if (!keys.has(key) && skipped > before && marked.size < REMEMBERED) marked.set(key, before);
+    for (const key of keys) if (!this.seen.has(key)) marked.set(key, skipped);
+    this.marked = marked; this.skipped = skipped;
+    this.send([...marked.keys()].filter(key => !panel.device?.hidden(key)).length);
   }
 
   /** Being shown again starts over: the next settled reading says what was seen. Closing keeps it. */
   setShown(shown: boolean) {
     if (shown === this.shown) return;
     this.shown = shown;
-    if (shown) { this.seen = null; this.send(0); }
+    if (!shown) return;
+    // The panel shows the last reading at once. A marked item whose plan that one could not read has not been seen.
+    for (const [key, at] of this.marked) if (at === this.skipped) this.seen.add(key);
+    this.marked.clear(); this.fresh = true; this.send(0);
   }
 
   private send(count: number) {

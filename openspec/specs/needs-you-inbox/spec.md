@@ -245,7 +245,7 @@ Continuation MAY run automatically within the existing per-window bounds, at mos
 
 ### Requirement: A closed panel's icon marks new items silently
 
-While the side panel is closed, its frame SHALL give the host, for the panel's icon, only the number of Needs you items new since the panel was last shown. This silent mark SHALL come from readings already made, without another request, timer, permission or stored value. The first settled reading is the baseline; an unsettled or failed one MUST NOT change the mark. Items hidden on this device MUST NOT count. The board and Work Status MUST NOT write it.
+While the side panel is closed, its frame SHALL give the host, for the panel's icon, only the number of Needs you items new since the panel was last shown. This silent mark SHALL follow each settled reading made anyway, without another request, timer, permission or stored value. The first settled reading is the baseline; an unsettled or failed one MUST NOT change the mark. Items hidden on this device MUST NOT count. The board and Work Status MUST NOT write it.
 
 #### Scenario: A plan newly asks
 - **WHEN** the panel was shown and is closed, and a later settled reading holds two items it did not hold then
@@ -259,6 +259,7 @@ While the side panel is closed, its frame SHALL give the host, for the panel's i
 #### Scenario: Panel shown again
 - **WHEN** the panel is shown again, or its account or verified source changes
 - **THEN** the mark is cleared and the next settled reading is the new baseline
+- **AND** a change of account clears it at once, even if every read for the new account fails
 
 #### Scenario: Nothing to compare with
 - **WHEN** the panel has not been opened, or its list is not settled
@@ -271,6 +272,23 @@ While the side panel is closed, its frame SHALL give the host, for the panel's i
 #### Scenario: Observed waits
 - **WHEN** only a wait that OpenChamber itself shows appears while the panel is closed
 - **THEN** the mark does not change
+
+### Requirement: Unreadable plans prove nothing gone for the icon's mark
+
+For the mark, a reading with unreadable plans MAY add items but MUST NOT count as proof that an item it lacks is gone. Items seen before SHALL stay seen, in bounded memory, until a complete reading replaces them.
+
+#### Scenario: Seen item of a plan that cannot be read for a while
+- **WHEN** a plan with a seen item is unreadable in a reading while the panel is shown, and readable again after the panel is closed
+- **THEN** its unchanged item makes no mark
+
+#### Scenario: Marked item missing from a reading with unreadable plans
+- **WHEN** more plans are unreadable than when the marked item was last read
+- **THEN** the mark keeps counting it, because its plan may be one of them
+- **AND** when no more plans are unreadable than then, it is taken as answered and no longer counts
+
+#### Scenario: Long list with an unreadable plan
+- **WHEN** the list is read in several windows, one plan is unreadable, and a continuation or recheck ends with a new item or without a marked one
+- **THEN** the mark changes then, with no further request or timer
 
 ### Requirement: Board attention is global and rail attention is session-first
 

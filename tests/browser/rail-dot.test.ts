@@ -1,5 +1,5 @@
 // The mark on the closed panel's icon: which items count as new, and when the host is told.
-// The rendered closed layouts and the wiring of the three frames: needs-you-inbox-qa.ts.
+// The panel's own frame tells it: rail-dot-panel.test.ts. The rendered closed layouts and the other frames: needs-you-inbox-qa.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RailDot, watchShown } from '../../ui/shared/rail-dot.ts';
@@ -16,7 +16,7 @@ const row = (task: string, details = 1, revision = details): InboxRowView => ({
 }) as unknown as InboxRowView;
 const panel = (rows: InboxRowView[], model: Partial<InboxModel> = {}, device?: DeviceViewState): InboxPanel => ({
   storeId: STORE, device,
-  model: { availability: 'ready', needsYou: rows, alsoBlocked: [], canContinue: false, loadingMore: false, rechecking: false, moreFailed: null, complete: true, ...model } as InboxModel,
+  model: { availability: 'ready', needsYou: rows, alsoBlocked: [], canContinue: false, loadingMore: false, rechecking: false, moreFailed: null, complete: true, gapped: false, skipped: 0, ...model } as InboxModel,
 }) as InboxPanel;
 function fixture() {
   const calls: (number | null)[] = [];
@@ -27,6 +27,8 @@ function fixture() {
     /** The panel shows `rows` and is then closed. */
     closedOn(rows: InboxRowView[]) { dot.update(OWNER, panel(rows)); dot.setShown(false); } };
 }
+/** A settled reading that lacks `n` unreadable plans. */
+const gaps = (n = 1): Partial<InboxModel> => ({ complete: false, gapped: true, skipped: n });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('what waits at the first reading is the baseline, whether the panel is open or was closed before it', () => {
@@ -99,8 +101,58 @@ test('a reading that is unavailable or not settled changes nothing', () => {
   for (const model of unsettled) for (const rows of [[], [row('a'), row('b'), row('c')]]) f.read(rows, model);
   f.dot.update(OWNER, null);
   assert.deepEqual(f.calls, [1]);
-  f.read([row('b')], { complete: false, gapped: true });
+  f.read([row('b')], gaps());
   assert.deepEqual(f.calls, [1], 'one unreadable plan does not stop the mark');
+});
+
+test('an item whose plan could not be read while the panel was open is not new later', () => {
+  const f = fixture();
+  f.read([row('a'), row('b')]); f.read([row('a')], gaps());
+  f.dot.setShown(false); f.read([row('a'), row('b')]);
+  assert.deepEqual(f.calls, []);
+  // The same for a look at the panel that only gets such a reading, or none before it closes.
+  for (const closeFirst of [false, true]) {
+    f.dot.setShown(true);
+    if (closeFirst) f.dot.setShown(false);
+    f.read([row('a')], gaps()); f.dot.setShown(false); f.read([row('a'), row('b')]);
+    assert.deepEqual(f.calls, [], `closed first ${closeFirst}`);
+  }
+  f.read([row('a'), row('b'), row('c')]);
+  assert.deepEqual(f.calls, [1]);
+  // The item the dot announced is seen on opening, though its plan is unreadable at the next reading.
+  f.dot.setShown(true); f.read([row('a')], gaps()); f.dot.setShown(false); f.read([row('a'), row('b'), row('c')]);
+  assert.deepEqual(f.calls, [1, null]);
+  // A complete reading does replace what was seen.
+  f.dot.setShown(true); f.read([row('a')]); f.dot.setShown(false); f.read([row('a'), row('b')]);
+  assert.deepEqual(f.calls, [1, null, 1]);
+});
+
+test('a reading with unreadable plans adds items, and lowers the number only when no more plans became unreadable', () => {
+  const f = fixture(); f.closedOn([]);
+  f.read([row('a'), row('b')], gaps());
+  f.read([row('a')], gaps());
+  assert.deepEqual(f.calls, [2, 1], 'b was answered: its plan could be read before, and the same number cannot be read now');
+  f.read([], gaps(2));
+  f.read([row('c')], gaps(2));
+  assert.deepEqual(f.calls, [2, 1, 2], 'the plan of a may be the second one: it stays, and c is added');
+  f.read([row('c')], gaps());
+  assert.deepEqual(f.calls, [2, 1, 2, 1]);
+  f.read([row('a'), row('c')]); f.read([]);
+  assert.deepEqual(f.calls, [2, 1, 2, 1, 2, null], 'never seen, so new again, and a complete reading clears');
+  // Opened while the plan of a marked item cannot be read: the person did not see it.
+  f.read([row('a')]); f.read([], gaps()); f.dot.setShown(true); f.read([], gaps()); f.dot.setShown(false);
+  f.read([row('a')]);
+  assert.deepEqual(f.calls.slice(6), [1, null, 1]);
+});
+
+test('what readings with unreadable plans could not confirm is remembered up to a limit, the newest first', () => {
+  const f = fixture(), items = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => row(`t${from + n}`));
+  for (let n = 0; n < 1500; n += 100) f.read(items(n, n + 100), gaps());
+  f.dot.setShown(false);
+  f.read(items(400, 1500), gaps());
+  assert.deepEqual(f.calls, [], 'the last reading and the 1000 items before it');
+  f.read(items(300, 1500), gaps());
+  assert.deepEqual(f.calls, [100]);
 });
 
 test('rows of later windows are not taken for new', () => {

@@ -87,6 +87,7 @@ let frame: ViewContext<Ui> | null = null;
 // The mark on the closed panel's icon. Only this frame writes it: the host keeps one number for the whole extension.
 const railDot = new RailDot({ setBadge: count => frame!.host.setBadge(count) });
 const unwatchShown = watchShown(railDot);
+const markIcon = (vc: ViewContext<Ui>, inbox = vc.inbox) => railDot.update(JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]), inbox);
 const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copyText: text => frame!.copyText(text) });
 /** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
 function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
@@ -345,8 +346,10 @@ startView<Ui>({
   // The mark on the closed panel's icon is decided from the same reading.
   get refreshed() {
     const map = railMap.refreshed;
-    return (vc: ViewContext<Ui>) => { map?.(vc); railDot.update(JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]), vc.inbox); };
+    return (vc: ViewContext<Ui>) => { map?.(vc); markIcon(vc); };
   },
+  // A list in several windows with an unreadable plan is settled only here: each refresh starts to check it again.
+  inboxMoved: (vc) => markIcon(vc),
   retire: (reason) => {
     // Cache invalidation also runs on a refresh within the same reading. The
     // footer's reading key and context guard, not that reset, own its actions.
@@ -364,6 +367,7 @@ startView<Ui>({
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
+    markIcon(vc, null); // the previous account's mark goes now: the next read may fail
     if (vc.mentionReading) { contextSession = undefined; return; }
     const id = vc.session?.id ?? null;
     if (contextAction !== !!vc.progressAction) { contextSession = undefined; contextAction = !!vc.progressAction; }
