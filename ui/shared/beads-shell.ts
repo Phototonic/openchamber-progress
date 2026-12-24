@@ -120,6 +120,7 @@ export class BeadsReading implements ToolReading {
   get listBusy(): boolean { return this.open && (this.roots.busy || this.finished?.busy === true); }
   get planBusy(): boolean { return this.epic?.read.busy === true; }
   get cardBusy(): boolean { return this.treeNow !== null; }
+  get cardsAsked(): number { return this.treeAsked.size; }
   get retired(): readonly RetireReason[] { return this.scope.retired; }
   get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
     const { epic } = this;

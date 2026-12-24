@@ -4,7 +4,7 @@
 // (project-plans-files.ts). Nearly every project uses one tool, so no tool has a place of its own: every plan is the same card.
 //
 // Nothing here writes or keeps anything beyond the frame. Reads happen when the reader opens the list or a plan, or refreshes; the
-// list then reads the first few plans it shows, once and one after another, for the small maps on their cards.
+// list then reads the first few plans, and those whose cards come into view, once and one after another, for their small maps.
 import type { Envelope } from '../../shared/progress.ts';
 import { BeadsReading } from './beads-shell.ts';
 import type { CopyResult } from './clipboard.ts';
@@ -65,8 +65,10 @@ export interface ToolPlansParts { column: HTMLElement | null; detail: HTMLElemen
 export const TOOL_PLANS_CSS = PLAN_VISUALS_CSS + PLAN_LIST_CSS + PLAN_PARTS_CSS + PLAN_PAGES_CSS + COMPOSE_DRAFT_CSS + OPENSPEC_CSS;
 const TITLE = '.ap-tp-head .ap-plan-title';
 const cardOf = (tool: PlanningTool, key: string) => `[data-testid="tool-plans-row"][data-focus-key="${CSS.escape(rowKey(tool, key))}"]`;
-/** So many of the first unfinished plans are read for the small maps on their cards. */
+/** So many of the first unfinished plans are read for the small maps on their cards, wherever the reader has scrolled to. */
 export const CARD_DRAWINGS = 6;
+/** For cards further down no plan is read once so many were, until the list is read again. */
+export const CARD_READS = 48;
 /** The room kept between the open plan's card and the edge of its column, in CSS px. */
 const CARD_EDGE = 12;
 
@@ -115,6 +117,9 @@ export class ToolPlans {
   private disposed = false;
   private unsubscribe: (() => void) | null = null;
   private wasWide: boolean | null = null;
+  /** What the frame painted last while the list is open, and the look at its cards that a scroll, a resize or being seen again has asked for. */
+  private shown: HTMLElement | null = null;
+  private look: number | null = null;
 
   constructor(hooks: ToolPlansHooks) {
     this.hooks = hooks;
@@ -387,13 +392,25 @@ export class ToolPlans {
 
   // -- painting ---------------------------------------------------------------------------------
 
+  /** A scroll or another size of the frame brings other cards into view, and a frame seen again goes on where it stopped: one look for each animation frame. */
+  private readonly moved = (): void => { this.look ??= requestAnimationFrame(() => { this.look = null; if (this.open && this.shown) this.drawCards(this.shown); }); };
   private watch(): void {
+    document.addEventListener('scroll', this.moved, { capture: true, passive: true });
+    window.addEventListener('resize', this.moved, { passive: true });
+    document.addEventListener('visibilitychange', this.moved);
     const wide = this.hooks.wide;
     if (this.unsubscribe || !wide) return;
     this.wasWide = wide.matches();
     this.unsubscribe = wide.subscribe(() => { const now = wide.matches(); if (now !== this.wasWide) { this.wasWide = now; if (this.open) this.hooks.changed(); } });
   }
-  private unwatch(): void { this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null; }
+  private unwatch(): void {
+    this.unsubscribe?.(); this.unsubscribe = null; this.wasWide = null;
+    document.removeEventListener('scroll', this.moved, { capture: true });
+    window.removeEventListener('resize', this.moved);
+    document.removeEventListener('visibilitychange', this.moved);
+    if (this.look !== null) cancelAnimationFrame(this.look);
+    this.look = this.shown = null;
+  }
 
   private scopeChoices(): (ScopeChoice & { directory: string; store: string | null })[] | null {
     if (this.hooks.surface === 'panel') return null;
@@ -470,13 +487,23 @@ export class ToolPlans {
   }
 
   /**
-   * With the list painted, read the next plan its first cards can draw: one at a time, and never beside another read of the reader's.
-   * What was read once is not asked for again until the list is, so a repaint reads nothing.
+   * With the list painted, read the next plan a card can draw: one of the first, else one whose picture is in the frame or up to
+   * half a frame below it. One at a time, never beside another read of the reader's, and not while no one sees the frame. What was
+   * read once is not asked for again until the list is, so a repaint reads nothing.
    */
-  private drawCards(): void {
-    if (this.scope.problem !== null || this.arriving || !this.painted.whole || (this.placement !== 'board' && this.planOpen)) return;
+  private drawCards(root: HTMLElement): void {
+    if (document.visibilityState === 'hidden' || this.scope.problem !== null || this.arriving || !this.painted.whole || (this.placement !== 'board' && this.planOpen)) return;
     if (this.busy() || this.readers.some(reader => reader.cardBusy || reader.planBusy)) return;
-    for (const { tool, row } of this.painted.cards.slice(0, CARD_DRAWINGS)) if (row.draws && row.drawing === undefined && this.readerOf(tool)?.readCard(tool, row.key)) return;
+    const { cards } = this.painted, lacks = ({ row }: PlanCard) => row.draws === true && row.drawing === undefined, read = ({ tool, row }: PlanCard) => this.readerOf(tool)?.readCard(tool, row.key) === true;
+    if (cards.slice(0, CARD_DRAWINGS).some(card => lacks(card) && read(card)) || this.readers.reduce((sum, reader) => sum + reader.cardsAsked, 0) >= CARD_READS) return;
+    const further = new Map(cards.slice(CARD_DRAWINGS).filter(lacks).map(card => [rowKey(card.tool, card.row.key), card]));
+    if (!further.size) return;
+    for (const picture of root.querySelectorAll<HTMLElement>('[data-testid="tool-plans-cards"] .ap-tp-thumb[data-counted]')) {
+      const card = further.get(picture.closest<HTMLElement>('[data-testid="tool-plans-row"]')?.dataset.focusKey ?? '');
+      // Where cards stand in one column those further down have no picture, so nothing is read for them.
+      const at = card && picture.getClientRects()[0];
+      if (at && at.bottom > 0 && at.top < innerHeight * 1.5 && read(card)) return;
+    }
   }
 
   /**
@@ -510,7 +537,8 @@ export class ToolPlans {
     this.focus = null; this.showHead = false;
     this.revealCard(root);
     if (!this.open) return;
-    this.drawCards();
+    this.shown = root;
+    this.drawCards(root);
     for (const reader of this.readers) if (reader.afterPaint(root)) return;
     for (const selector of wanted ?? []) {
       const found = root.querySelector<HTMLElement>(selector);

@@ -25,13 +25,13 @@ Inbox reads SHALL be read-only, bounded and continuable through every eligible t
 
 #### Scenario: Eligible task beyond the first read window
 - **WHEN** bounded traversal has found some items and has not reached an eligible task yet
-- **THEN** the count carries a plus mark, the incomplete-count indicator is available and continuation reaches that task automatically or through Load more
+- **THEN** the count carries a plus mark, the incomplete-count indicator is available once no first read of sub-agent runs is under way, and continuation reaches that task automatically or through Load more
 - **AND** the UI does not claim a complete zero, lose the task at a window boundary or display it twice
 
 #### Scenario: Nothing found yet
 - **WHEN** bounded traversal has found no item and has not covered every eligible plan
 - **THEN** the Needs you line shows no number and no plus mark, and does not state that nothing needs the user
-- **AND** the incomplete-count indicator is available and continuation proceeds as for a positive count
+- **AND** the incomplete-count indicator is available, and continuation proceeds, as for a positive count
 
 #### Scenario: Plan rows
 - **WHEN** the board lists plans while the traversal is incomplete
