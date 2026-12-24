@@ -48,7 +48,7 @@ A draft SHALL be built from one fixed template per workflow in the interface lan
 
 ### Requirement: Availability follows the reading
 
-Apply SHALL be offered only for an active change whose apply step is not known to be blocked and whose tasks are not all checked; otherwise the change SHALL say what is missing. Archive SHALL be offered for any active change, and its description SHALL state unchecked tasks or unknown coverage. Neither SHALL be offered for an archived change. Explore and Propose SHALL not depend on any change.
+Apply SHALL be offered only for an active change whose apply step is not known to be blocked and whose tasks are not all checked; otherwise the change SHALL say what is missing. Archive SHALL be offered for any active change, and its description SHALL state unchecked tasks, that no tasks are written yet, or unknown coverage. Neither SHALL be offered for an archived change. Explore and Propose SHALL not depend on any change.
 
 #### Scenario: Apply is blocked
 - **WHEN** the apply step still misses the tasks artifact
@@ -57,6 +57,10 @@ Apply SHALL be offered only for an active change whose apply step is not known t
 #### Scenario: Archive with unchecked tasks
 - **WHEN** an active change has three unchecked tasks
 - **THEN** Archive is offered and its description says that three tasks are unchecked, and the draft text is the same as for a finished change
+
+#### Scenario: Archive without tasks
+- **WHEN** an active change has no tasks yet
+- **THEN** Archive is offered but is not the main action, its description says that no tasks are written yet, and the draft text is the same as for a finished change
 
 #### Scenario: Archived change
 - **WHEN** an archived change is open

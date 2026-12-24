@@ -119,7 +119,7 @@ try {
     await c.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width === 390 });
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: width === 390 });
     await c.send('Page.navigate', { url: `http://127.0.0.1:${shell!.port}/` });
-    await evaluate(`(async()=>{while(!window.qa || !frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;
       document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(actor.sessionId)});

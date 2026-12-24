@@ -5,7 +5,7 @@
 // A draft names the upstream workflow skill and, for Apply and Archive, the change and its registered repository, and
 // only when both match the shared name pattern. Nothing else from a reading ever reaches a draft: no file content, task
 // text, path or count. The row and what came of a draft are `compose-draft.ts`'s. What keeps Apply back and what Archive would
-// leave unchecked are lines for the header's ⓘ; the second also describes the button.
+// leave unchecked or unwritten are lines for the header's ⓘ; the second also describes the button.
 import { isOpenSpecName, type ChangeIdentity, type StageOrUnknown, type TaskCounts } from '../../shared/openspec.ts';
 import { el, testid } from './components.ts';
 import { composeDraftStrings, draftElementId, DraftRow, type DraftButton } from './compose-draft.ts';
@@ -38,6 +38,8 @@ export const draftsStrings = {
   tplRepo: t(' It is in the registered OpenSpec repository {id}.', ' Оно находится в зарегистрированном репозитории OpenSpec {id}.', '该变更位于已注册的 OpenSpec 仓库 {id} 中。'),
   // Not in the approved table. Apply waiting on artifacts other than tasks (a custom schema), named literally.
   applyNeedsFirst: t('Write {names} first; then the change can be applied.', 'Сначала напишите {names}, затем изменение можно выполнять.', '请先编写 {names}，然后才能执行此变更。'),
+  // Not in the approved table. Archive on a change whose tasks were never written: OpenSpec itself archives it without asking.
+  archiveNoTasks: t('No tasks are written yet. Archive would put the change away as it is.', 'Задач ещё нет. Архивирование уберёт изменение в архив как есть.', '尚未编写任务。归档会将此变更按现状收起。'),
 } as const;
 type Key = keyof typeof draftsStrings;
 /** Fills `{name}`-style holes by plain splitting, so no value is ever read as a replacement pattern. */
@@ -82,7 +84,7 @@ export interface Availability {
   /** Why Apply is not offered, or null. */
   applyWhy: string | null;
   archive: boolean;
-  /** Archive's description: unchecked tasks, or tasks not all known; null for neither. */
+  /** Archive's description: unchecked tasks, no tasks written yet, or tasks not all known; null for none of these, as when the schema has no task list. */
   archiveWhy: string | null;
 }
 const listJoin = (locale: InterfaceLanguage) => locale === 'zh-CN' ? '、' : ', ';
@@ -99,7 +101,9 @@ export function availability(facts: DraftFacts, locale: InterfaceLanguage): Avai
     ? missing.length === 1 && missing[0] === 'tasks' ? say('applyNeedsTasks', locale) : say('applyNeedsFirst', locale, { names: missing.map(m => labelFor(m).text).join(listJoin(locale)) })
     : allChecked ? say('applyAllChecked', locale) : null;
   const notAllKnown = tasks.tracking === 'unknown' || (tasks.tracking === 'tracked' && unchecked === null);
-  const archiveWhy = unchecked !== null && unchecked > 0 ? say('archiveUnchecked', locale, { n: unchecked }) : notAllKnown ? say('archiveUnknown', locale) : null;
+  // No task file, or one that was read and holds no task.
+  const noTasks = tasks.tracking === 'not-written' || (unchecked === 0 && tasks.total === 0);
+  const archiveWhy = unchecked !== null && unchecked > 0 ? say('archiveUnchecked', locale, { n: unchecked }) : noTasks ? say('archiveNoTasks', locale) : notAllKnown ? say('archiveUnknown', locale) : null;
   return { apply: applyWhy === null, applyWhy, archive: true, archiveWhy };
 }
 

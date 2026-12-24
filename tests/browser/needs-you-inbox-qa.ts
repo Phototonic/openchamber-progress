@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { GUEST_PERMISSIONS } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { launchChromium } from './phone-cdp.ts';
+import { launchChromium, openPage } from './phone-cdp.ts';
 import { inboxIntegration } from '../fixtures/inbox-integration.ts';
 import { needsYouMembershipIntegration } from '../fixtures/needs-you-membership.ts';
 import { S, SRC } from './fixtures.ts';
@@ -842,8 +842,7 @@ const mapDone = Symbol('map');
 let failure: string | null = null;
 try {
   await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${(server.address() as any).port}` });
-  await evaluate(`new Promise(r=>{const end=()=>window.qa?r():requestAnimationFrame(end);end()})`);
+  await openPage(c, `http://127.0.0.1:${(server.address() as any).port}`);
   await evaluate(`qa.show('panel',600);true`);
   await wait('panel', count(2));
   if (process.argv.includes('--map')) { await verifyMapAnswers(); throw mapDone; }

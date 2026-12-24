@@ -121,7 +121,7 @@ try {
   const painted = () => guest<string[]>(`const t=d.createTreeWalker(d.body,4),out=[];while(t.nextNode()){const p=t.currentNode.parentElement;if(p.closest('script,style,[role="status"],[aria-live]')||!p.getClientRects().length||p.closest('time'))continue;const x=t.currentNode.data.trim();if(x&&!/^<?\\d+ (s|sec|min)/.test(x))out.push(x)}return out`);
 
   await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
-  await evaluate(`(async()=>{while(!window.qa||!frame('page'))await new Promise(r=>requestAnimationFrame(r));document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');${hostScript}})()`);
+  await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');${hostScript}})()`);
   const context = (session: string | null) => evaluate(`qa.context(${js(session)});true`);
   await context('M');
   // Restarted frames read the workspace this driver describes.

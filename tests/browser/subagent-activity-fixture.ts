@@ -82,6 +82,8 @@ let revision=1;qa.bump=()=>{revision++;return revision};
 // Opt-in Needs you read (inbox revision 1, list extension only): advertised in health and served as
 // one complete, empty window, so a rendered zero is a loaded zero rather than an unsupported inbox.
 qa.inbox=false;
+// Opt-in plan graph (revision 1), advertised in health: a plan with an arrow then opens on its map.
+qa.graph=false;
 const inboxWindow=()=>({protocolVersion:2,schemaVersion:2,needsYouInbox:1,storeId:base.storeId,sourceBinding:base.sourceBinding,readAt:new Date(Date.now()+qa.clock).toISOString(),captureEnabled:qa.capture,
   rows:[],counts:{needsYou:0,alsoBlocked:0},nextCursor:null,coverage:{kind:'observed-current',complete:true,exhausted:true,gapped:false,skippedRecords:0,reasons:[]}});
 // 51 recorded running children of M (one page holds 50), all host-listed; the last one has the
@@ -156,10 +158,11 @@ addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].
  else if(m.type==='service-request'){
   const q=m.payload;qa.requests.push({surface:s,context:qa.session,method:q.method||'GET',path:q.path,query:q.query});let body=null;const env={...base,captureEnabled:qa.capture,diagnostics:qa.capture?[]:['capture-disabled']};
   const local=plans.filter(p=>p.sourceId==='src-local');
-  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{}),...(qa.inbox?{needsYouInbox:1}:{})};
+  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{}),...(qa.inbox?{needsYouInbox:1}:{}),...(qa.graph?{planGraph:1}:{})};
   else if(q.path==='/v1/setup')body={...${JSON.stringify(setupRead())},captureEnabled:qa.capture};
   else if(q.path==='/v1/plans'){const sid=q.query?.session;body={...env,data:q.query?.archived==='only'?[]:sid?local.filter(p=>(participants[sid]||[]).includes(p.id)):plans,nextCursor:qa.partialPlans?'older':null,...(qa.inbox&&q.query?.needsYou==='1'?{needsYou:inboxWindow()}:{})};}
   else if(q.path==='/v1/plan'){const p=plans.find(p=>p.id===q.query?.plan&&p.sourceId===q.query?.source);if(p)body=p.sourceId!=='src-local'?{...env,plan:p,items:{data:[{id:'task-1',title:'Lookalike task',kind:'task',status:'working'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]}:p.id==='plan-alpha'?{...env,plan:p,items:{data:items,nextCursor:null},contributions:{data:contributions,nextCursor:null},links}:{...env,plan:p,items:{data:[{id:'m-1',title:'Migrate every table',kind:'task',status:'working',assigneeSessionId:'M'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]};}
+  else if(q.path==='/v1/plan-graph'&&qa.graph){const p=plans.find(p=>p.id===q.query.plan&&p.sourceId===q.query.source);if(p?.id==='plan-alpha')body={protocolVersion:2,schemaVersion:2,planGraph:1,storeId:q.query.storeId,sourceBinding:JSON.parse(q.query.binding),source:p.sourceId,plan:p.id,revision:p.revision,structuralRevision:p.structuralRevision,cleanup:{state:'visible',revision:Number(q.query.cleanupRev)},complete:true,itemCount:items.length,items:items.map(i=>({id:i.id,kind:i.kind,status:i.status,parentId:i.parentId??null,dependencies:i.dependencies??[]}))};}
   else if(q.path==='/v1/document')body={...env,document:${JSON.stringify(docRef())},text:'# Release preparation\\n\\nSynthetic example.',nextCursor:null};
   else if(q.path==='/v1/history')body={...env,data:[1,2,3,4].map(r=>({revision:r,structuralRevision:1,lifecycle:'active',reportedAt:plans[0].reportedAt})),nextCursor:null};
   else if(q.path==='/v1/subagent-runs')body=runRead(q.query);

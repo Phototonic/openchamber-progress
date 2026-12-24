@@ -125,7 +125,7 @@ export async function knowledgeWorld(name: string, studio?: BlockerItemInput[]) 
       await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
       await c.send('Emulation.setTouchEmulationEnabled', { enabled: phone });
       await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
-      await evaluate(`(async()=>{while(!window.qa||!frame('page'))await new Promise(r=>setTimeout(r,10));
+      await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>setTimeout(r,10));
         document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
         for(const f of document.querySelectorAll('iframe'))if(f.dataset.surface!==${js(surface)})f.src='about:blank';
         window.books=${js(JSON.stringify(options.books))};books=JSON.parse(books);window.projects=${JSON.stringify(options.projects ?? PROJECTS)};window.hostSessions=${JSON.stringify(HOST_SESSIONS)};

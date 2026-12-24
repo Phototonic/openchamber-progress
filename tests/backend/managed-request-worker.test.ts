@@ -45,6 +45,12 @@ function fixture(){
   for(const dir of Object.values(env))mkdirSync(dir,{mode:0o700});
   return {root,env};
 }
+const storeTargets=(f:ReturnType<typeof fixture>)=>setupWriterTargets(f.env,path.join(f.root,'store/progress.sqlite'));
+/** Unrelated folders may hash to one port, about once in a thousand pairs of fixtures: take a folder that does not. */
+function fixtureBeside(other:ReturnType<typeof fixture>){
+  const taken=new Set(storeTargets(other).map(writerTargetPort));
+  for(;;){const f=fixture();if(!storeTargets(f).some(target=>taken.has(writerTargetPort(target))))return f;rmSync(f.root,{recursive:true,force:true});}
+}
 
 test('bounded Setup and capture do not load migration payload; migration still requires it',async()=>{
   const {root,env}=fixture();let loads=0;
@@ -278,9 +284,9 @@ test('an unrelated listener is a refusal and is never taken over',{skip:process.
 });
 
 test('target-derived slots permit unrelated targets but fence same scopes and shared Stores',async()=>{
-  const a=fixture(),b=fixture();let releaseA:(()=>Promise<void>)|undefined,releaseB:(()=>Promise<void>)|undefined;
+  const a=fixture(),b=fixtureBeside(a);let releaseA:(()=>Promise<void>)|undefined,releaseB:(()=>Promise<void>)|undefined;
   try{
-    const first=setupWriterTargets(a.env,path.join(a.root,'store/progress.sqlite')),other=setupWriterTargets(b.env,path.join(b.root,'store/progress.sqlite'));
+    const first=storeTargets(a),other=storeTargets(b);
     assert.equal(writerTargetPort(first[0]!),writerTargetPort(setupWriterTargets(a.env)[0]!));
     assert.notEqual(writerTargetPort(first[0]!),writerTargetPort(other[0]!));
     releaseA=await acquireWriterSlots(first);releaseB=await acquireWriterSlots(other);

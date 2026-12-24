@@ -23,13 +23,18 @@ import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
 import { createProjectPlans } from '../../service/project-plans.ts';
 import { readSuperpowersLedger, readSuperpowersPlan } from '../../service/project-plans-formats.ts';
 import { createProgressServer } from '../../service/server.ts';
+import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
+import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
+import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
+import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import { SUPPLIED_CARDS, suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
 import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
 import { countedAssertions } from './counted-assert.ts';
 import { internalCopy } from './interface-copy.ts';
 import { chromiumPath } from './phone-cdp.ts';
-import { deepworkPlans, filePlanOf, filePlansWorld, item, openspecWorld, SAMPLE_TEXTS, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
+import { deepworkPlans, filePlanOf, filePlansWorld, independentPlan, item, openspecWorld, SAMPLE_TEXTS, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
 const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'service'] as const;
@@ -101,8 +106,79 @@ async function beside() {
   await page.wait(`!d.querySelector('[data-testid="tool-plan"]')`, `${page.phase}: Escape leaves the plan`);
   done('one row of tools, whole pages, details in view, Escape');
 }
+/** Eighteen plans, of which only some have their card in view. */
+async function many() {
+  const phase = (n: number) => filePlanOf('gsd', `.planning/phases/${n < 10 ? '0' : ''}${n}-step`, `Phase ${n}: Notes`, [item('01-01', 'Build it', { state: 'done' }), item('01-02', 'Try it', { waits: ['01-01'] })], { verification: 'person' });
+  const album = (n: number) => filePlanOf('speckit', `specs/${String(n).padStart(3, '0')}-album`, `Album ${n}`, Array.from({ length: 5 }, (_, at) => item(`T00${at + 1}`, 'Write a page', { state: at < 2 ? 'done' : 'open', waits: at ? [`T00${at}`] : [] })));
+  const world = () => {
+    state.world = beadsWorld(releaseRows(), { custom: RELEASE_CUSTOM }); state.openspec = null; state.answer = null; state.health = { beadsIssues: 1, projectPlans: 1, planningTools: 1 };
+    state.uses = { beads: [PROJECT], gsd: [PROJECT], speckit: [PROJECT] };
+    const files = filePlansWorld([...Array.from({ length: 8 }, (_, n) => phase(n + 1)), ...Array.from({ length: 8 }, (_, n) => album(n + 1))]);
+    // Slow enough to see one after another arrive.
+    state.files = { answer: async (path, body) => { if (path === PROJECT_PLAN_ROUTES.plan) await sleep(40); return files.answer(path, body); } };
+  };
+  const row = '[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]', CARD_ROUTES = ['/v1/beads/graph', PROJECT_PLAN_ROUTES.plan];
+  const heights = () => page.guest<number[]>(`return [...d.querySelectorAll('${row}')].map(n=>n.offsetHeight)`), asked = async () => (await Promise.all(CARD_ROUTES.map(path => page.requests(path)))).flat().map(q => q.body);
+  /** The numbers of the cards with a map, and of those whose picture is in the frame or half a frame below it without being one. */
+  const drawn = () => page.guest<{ maps: number[]; missing: number[] }>(`const all=[...d.querySelectorAll('${row}')].map((n,i)=>[i+1,n.querySelector('.ap-tp-thumb'),!!n.querySelector('.ap-tp-thumb svg')]);
+    return {maps:all.filter(x=>x[2]).map(x=>x[0]),missing:all.filter(([,n,svg])=>{const r=n?.getClientRects()[0];return r&&!svg&&r.bottom>0&&r.top<w.innerHeight*1.5}).map(x=>x[0])}`);
+  const upTo = (n: number) => Array.from({ length: n }, (_, at) => at + 1);
+  say('many cards board');
+  world();
+  await page.fresh({ placement: 'board', width: 1280, height: 600 });
+  await page.openEntry();
+  const tall = await heights(), focus = await page.guest<string>(`const n=d.querySelectorAll('${row}')[1];n.focus({preventScroll:true});return n.dataset.focusKey`);
+  assert.equal(tall.length, 18, page.phase);
+  assert.ok((await drawn()).maps.length < 9, `${page.phase}: the heights were taken before the maps arrived`);
+  await page.shot('many-board-before');
+  await page.drawn();
+  const first = await drawn();
+  assert.deepEqual([first.maps, first.missing], [upTo(12), []], `${page.phase}: three rows are in view or half a frame below`);
+  assert.deepEqual(await heights(), tall, `${page.phase}: neither a map nor a chip that comes with it changes a card`);
+  assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${row}')].map((n,i)=>[i+1,n.querySelector('.ap-tp-person')]).filter(x=>x[1]).map(x=>[x[0],Math.round(x[1].getBoundingClientRect().top-x[1].closest('button').getBoundingClientRect().top)])`), upTo(9).map(n => [n, 139]), `${page.phase}: every chip stands on the edge of its picture`);
+  assert.equal((await page.focused()).key, focus, `${page.phase}: focus stays`);
+  await page.wheel(600, 400, 400); await sleep(500);
+  const stood = await places();
+  assert.ok(stood[0]! > 200, `${page.phase}: the page scrolled ${stood}`);
+  await page.drawn();
+  assert.deepEqual(await drawn(), { maps: upTo(18), missing: [] }, `${page.phase}: the rest came into view`);
+  assert.deepEqual([await places(), await heights()], [stood, tall], `${page.phase}: nothing moves under the reader`);
+  await page.shot('many-board-scrolled');
+  const reads = await asked();
+  assert.deepEqual([reads.length, new Set(reads).size], [18, 18], `${page.phase}: each was read once`);
+  await page.evaluate(`qa.tick(${js(page.surface)})`); await page.guest(`w.scrollTo(0,0);return 1`); await sleep(300);
+  assert.equal((await asked()).length, 18, `${page.phase}: a repaint and the way back read nothing`);
+  await page.shot('many-board');
+  // Beside an open plan only the first six have a picture, whatever was read before.
+  await page.openPlan('speckit', 'Album 3'); await sleep(200);
+  const small = await page.guest<boolean[]>(`return [...d.querySelectorAll('${row} .ap-tp-thumb')].map(n=>n.getClientRects().length>0)`);
+  assert.deepEqual(small, upTo(18).map(n => n <= 6), page.phase);
+  assert.ok(await page.guest(`return [...d.querySelectorAll('${row}')].every(n=>{const c=n.querySelector('.ap-tp-person')?.getBoundingClientRect(),b=n.getBoundingClientRect(),t=n.querySelector('.ap-tp-card-title').getBoundingClientRect(),m=n.querySelector('.ap-blocks').getBoundingClientRect();return !c||c.top>=b.top&&c.bottom<=b.bottom&&(c.bottom<=t.top+1||c.top>=m.bottom)})`), `${page.phase}: a chip covers no word`);
+  await page.shot('many-beside');
+  for (const at of [RAIL, NARROW]) {
+    say(`many cards ${at.placement}`);
+    world();
+    await page.fresh(at); await page.openEntry();
+    const before = await heights();
+    await page.drawn(); await page.guest(`w.scrollTo(0,d.documentElement.scrollHeight);return 1`); await page.drawn();
+    assert.deepEqual([(await drawn()).maps, (await asked()).length], [upTo(6), 6], `${page.phase}: in one column the others are short`);
+    assert.deepEqual(await heights(), before, page.phase);
+    await page.shot(`many-${at.placement}`);
+    if (at !== RAIL) continue;
+    // Made wider, the rail has two columns: the cards in view get their maps without a scroll.
+    await page.guest(`w.scrollTo(0,0);return 1`);
+    await page.browser.page.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 844, deviceScaleFactor: 1, mobile: false });
+    await page.evaluate(`frame('panel').style.width='700px'`);
+    await page.wait(`w.innerWidth===700`, 'the rail is wider'); await page.drawn();
+    const wide = await drawn();
+    assert.ok(wide.maps.length > 6 && wide.maps.length < 18 && !wide.missing.length, `${page.phase}: ${JSON.stringify(wide)}`);
+    await page.shot('many-rail-wide');
+  }
+  done('maps as cards come into view, once each, and nothing moves');
+}
 async function flow() {
   await beside();
+  await many();
   for (const at of [RAIL, BOARD, NARROW]) {
     say(`flow ${at.placement}`);
     everything();
@@ -120,14 +196,15 @@ async function flow() {
     assert.deepEqual([column, last], [false, true], `${page.phase}: one grid, the new card last`);
     assert.ok(room > page.width - 100 && across >= Math.floor(room / 340), `${page.phase}: ${across} columns over ${room} px`);
     const rows = await page.texts(hook('tool-plans-row'));
-    for (const row of ['Offline mode 1/13 Beads Needs you', 'Phase 2: Accounts 0/3 GSD', 'Billing 1/4 Paused Oh My OpenAgent', 'add-export 4/9 OpenSpec', 'Share an album 2/6 Spec Kit', 'Search 1/3 Superpowers']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
+    for (const row of ['Offline mode 1/13 Needs you Beads', 'Phase 2: Accounts 0/3 GSD', 'Billing 1/4 Paused Oh My OpenAgent', 'add-export 4/9 OpenSpec', 'Share an album 2/6 Spec Kit', 'Search 1/3 Superpowers']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
     assert.ok(rows.some(row => /^Sync Progress not tracked /.test(row)), `${page.phase}: no count is made up for a plan without one ${JSON.stringify(rows)}`);
     assert.equal(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].filter(n=>n.querySelector(".ap-tp-count")&&!n.querySelector('.ap-blocks')).length`), 0, `${page.phase}: every counted plan has its bar`);
     assert.equal((await page.texts('[data-testid$="-refresh"]')).length, 1, `${page.phase}: one Refresh`);
-    // The first cards get their small maps after the list, one after another, and nothing moves when one arrives.
+    // The cards in view get their small maps after the list, one after another, and nothing moves when one arrives. In one column only the first six do.
     assert.deepEqual(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].map(n=>n.offsetHeight)`), tall, `${page.phase}: a drawing moves nothing`);
     const maps = await page.guest<number>(`return d.querySelectorAll('.ap-tp-thumb svg').length`);
-    assert.ok(maps >= 4 && maps <= 6, `${page.phase}: ${maps} small maps`);
+    assert.equal(maps, at === BOARD ? 8 : 6, `${page.phase}: ${maps} small maps`);
+    assert.equal(await page.guest(`return [...d.querySelectorAll('.ap-tp-thumb[data-counted]')].filter(n=>n.getClientRects().length).length`), 0, `${page.phase}: every picture in view is a map`);
     await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(120);
     assert.equal(await page.reads(), reads, `${page.phase}: a repaint reads nothing`);
 
@@ -556,6 +633,72 @@ async function opening() {
   }
   writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
   done('every kind of plan opens whole or on whole cards');
+  await independent();
+  await atRest();
+}
+
+/** A task without an arrow stands beside the others on a rail, where the plan would else be drawn small. */
+async function independent() {
+  for (const [at, side] of [[{ placement: 'rail', width: 626, height: 810 }, true], [{ placement: 'rail', width: 626, height: 810, dark: true }, true], [{ placement: 'rail', width: 380, height: 748 }, false], [{ placement: 'board', width: 1280, height: 900 }, false], [{ placement: 'rail', width: 390, height: 844, coarse: true }, false]] as [Case, boolean][]) {
+    const name = `${at.placement}-${at.width}${at.coarse ? '-touch' : ''}-${at.dark ? 'dark' : 'light'}`;
+    say(`independent ${name}`);
+    everything(); state.files = filePlansWorld([independentPlan()]);
+    await page.fresh(at); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+    await page.shot(`independent-${name}`);
+    const map = await page.guest<{ width: number; alone: number; linked: number; cut: string[]; over: number; canvas: string }>(`const v=d.querySelector('.ap-map-viewport').getBoundingClientRect(),cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n.getAttribute('aria-label').split(' ')[0],n.getBoundingClientRect()]),lone=cards.find(([id])=>id==='T1')[1],rest=cards.filter(([id])=>id!=='T1').map(([,r])=>r);
+      return {width:lone.width,alone:lone.left,linked:Math.max(...rest.map(r=>r.right)),cut:cards.filter(([,r])=>r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom).map(([id])=>id),over:cards.filter(([a,p],i)=>cards.slice(i+1).some(([b,q])=>p.left<q.right-1&&q.left<p.right-1&&p.top<q.bottom-1&&q.top<p.bottom-1)).length,canvas:Math.round(v.width)+'x'+Math.round(v.height)}`);
+    assert.equal(map.alone > map.linked, side, `${page.phase}: the task without an arrow stands ${side ? 'beside' : 'below'} the others ${JSON.stringify(map)}`);
+    assert.equal(map.over, 0, `${page.phase}: no card covers another`);
+    if (at.coarse) continue;
+    assert.deepEqual(map.cut, [], `${page.phase}: the plan opens whole ${JSON.stringify(map)}`);
+    if (at.width !== 626) continue;
+    assert.ok(map.width >= 140, `${page.phase}: a card has room for its title ${JSON.stringify(map)}`);
+    // The arrow keys go to it and back.
+    const of = (id: string) => `[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('${id} '))`, on = () => page.focused().then(at => at.name.split(' ')[0]);
+    await page.guest(`${of('T2')}.focus();return 1`);
+    await page.press('ArrowRight'); assert.equal(await on(), 'T1', `${page.phase}: to the task beside the others`);
+    await page.press('ArrowLeft'); assert.notEqual(await on(), 'T1', `${page.phase}: and back to them`);
+  }
+  done('a task without an arrow beside the others on a rail, below them on a board and by touch');
+}
+
+/** A plan opens arranged for the canvas the reader gets, never for a size it had on the way; then a resize moves its cards only for a clear gain. */
+async function atRest() {
+  const plan = independentPlan(), logical = new DependencyMapLayout().compute(plan.items.map(({ key, waits }) => ({ id: key, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: waits })), CARD_METRICS, BASE_WIDTH, suppliedGraphItems);
+  /** Where the cards are from the first one, in the map's own px, and the canvas they are in. */
+  const drawn = () => page.guest<{ width: number; height: number; room: number; at: Record<string, [number, number]> }>(`const v=d.querySelector('.ap-map-viewport'),z=new DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform).a,cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n.getAttribute('aria-label').split(' ')[0],n.getBoundingClientRect()]),from=cards.find(([id])=>id==='T1')[1];
+    return {width:v.clientWidth,height:v.clientHeight,room:v.querySelector('.ap-map-room').offsetHeight,at:Object.fromEntries(cards.map(([id,r])=>[id,[Math.round((r.left-from.left)/z),Math.round((r.top-from.top)/z)]]))}`);
+  const arranged = (map: Awaited<ReturnType<typeof drawn>>, kept = new MapArrangement()) => {
+    const { positions } = kept.arrange(logical, { ...mapRoom(map, false, true), cards: SUPPLIED_CARDS }), from = positions.get('T1')!;
+    return Object.fromEntries([...positions].map(([id, slot]) => [id, [slot.x - from.x, slot.y - from.y]]));
+  };
+  /** T1 has no arrow: on the row of the first step it is beside the plan. */
+  const place = (at: Record<string, [number, number]>) => at.T2![1] !== 0 ? 'other' : 'beside';
+  const seen = new Set<string>();
+  for (const height of [560, 640, 720, 790, 810, 900]) for (const late of [false, true]) {
+    say(`at rest ${height}${late ? ' after slow replies' : ''}`);
+    everything(); const files = filePlansWorld([plan]);
+    state.files = late ? { answer: async (path, body) => { await sleep(80); return files.answer(path, body); } } : files;
+    await page.fresh({ placement: 'rail', width: 626, height }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+    const map = await drawn();
+    assert.deepEqual(map.at, arranged(map), `${page.phase}: arranged for ${map.width}x${map.height} at once`);
+    seen.add(place(map.at));
+  }
+  assert.equal(seen.size, 2, `the heights lead to different arrangements: ${[...seen]}`);
+  // One map through these heights of its frame: opened in the last of them it would stand otherwise.
+  say('at rest, then resized');
+  everything(); state.files = filePlansWorld([plan]);
+  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+  const kept = new MapArrangement(), before = await drawn();
+  assert.deepEqual(before.at, arranged(before, kept), `${page.phase}: as it opens`);
+  await page.shot('resized-before');
+  await page.evaluate(`(()=>{frame('panel').style.height='790px';return true})()`); await sleep(400);
+  const after = await drawn();
+  assert.ok(after.height < before.height / 1.2, `${page.phase}: ${before.height} then ${after.height} px`);
+  assert.deepEqual(after.at, arranged(after, kept), page.phase);
+  assert.deepEqual([place(before.at), place(after.at), place(arranged(after) as typeof after.at)], ['other', 'other', 'beside'], `${page.phase}: the task without an arrow stays below the others for a small gain`);
+  await page.shot('resized-after');
+  done('arranged once, for the final canvas, and kept through a small resize');
 }
 
 /** A selected card's details take the room that is free beside what stays under the map, and the open plan's card is in view in its column. */

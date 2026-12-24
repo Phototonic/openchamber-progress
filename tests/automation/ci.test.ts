@@ -50,10 +50,10 @@ test('portable backend groups isolate coordination ports without omitting or rep
   assert.deepEqual(serial.slice(0,3),['--experimental-strip-types','--test','--test-concurrency=1']);
   assert.deepEqual([...parallel.slice(2),...serial.slice(3)].sort(),files.sort());
   assert.deepEqual(serial.slice(3).map(f=>f.split('/').at(-1)).sort(),[
-    'corrupt-store-startup.test.ts','managed-binding.test.ts','managed-health.test.ts',
+    'beads-routes.test.ts','corrupt-store-startup.test.ts','managed-binding.test.ts','managed-health.test.ts',
     'managed-migration.test.ts','managed-request-worker.test.ts','managed-step-http.test.ts','openspec-integration.test.ts',
     'plan-user-cancel-service.test.ts','production-service.test.ts','service-lifecycle.test.ts','setup-paths.test.ts',
-    'setup-suggestions.test.ts','windows-no-process.test.ts','windows-service.test.ts',
+    'setup-suggestions.test.ts','storage-care.test.ts','windows-no-process.test.ts','windows-service.test.ts',
   ]);
   const source=readFileSync('scripts/ci.ts','utf8');
   assert.match(source,/await runLanes\(portableLanes\(\{ fenced: true, env: freshCompileCache\(\) \}\)\)/);
@@ -93,6 +93,27 @@ test('portable lanes run every portable file once, keep the port-bound group ser
   }
   // Without a core count the host's is used.
   assert.deepEqual(portableLanes({fenced:true,environment:{}}),portableLanes({fenced:true,cpus:availableParallelism(),environment:{}}));
+});
+
+test('beside the serial group no test process can take a Setup port, so a file missing from that group fails every time',()=>{
+  const steps=(fenced:boolean)=>portableLanes({fenced,cpus:4,env:{KEPT:'1'},environment:{NODE_OPTIONS:'--no-warnings'}}).flatMap(l=>l.steps).filter(s=>s.command==='node');
+  const [serial]=steps(true).filter(s=>s.label.includes('serial')),beside=steps(true).filter(s=>s!==serial&&s.label!==serial!.label);
+  assert.deepEqual(serial!.env,{KEPT:'1'},'the serial group is free to take them');
+  assert.equal(beside.length,2);
+  const env=beside[0]!.env!;assert.equal(env.KEPT,'1');assert.match(env.NODE_OPTIONS!,/^--no-warnings --import=file:/,'options from outside stay');
+  for(const step of [...beside,...steps(false)])assert.deepEqual(step.env,env,step.label);
+  const run=(script:string)=>spawnSync(process.execPath,['-e',script],{encoding:'utf8',timeout:20_000,env:{...process.env,...env}});
+  const listen=(port:number)=>`const s=require('node:net').createServer();s.listen({host:'127.0.0.1',port:${port},exclusive:true},()=>s.close(()=>console.log('taken')))`;
+  // The service takes its ports on the main thread; fixtures also run it in workers and child processes.
+  const module=`import {createRequire} from 'node:module';const require=createRequire('file:///');${listen(25001)}`;
+  const inWorker=`new (require('node:worker_threads').Worker)(new URL(${JSON.stringify(`data:text/javascript,${encodeURIComponent(module)}`)}))`;
+  const inChild=`require('node:child_process').spawnSync(process.execPath,['-e',${JSON.stringify(listen(28999))}],{stdio:'inherit'})`;
+  for(const [script,port] of [[listen(25000),25000],[inWorker,25001],[inChild,28999]] as const){
+    const r=run(script);
+    assert.ok(!r.stdout.includes('taken'),r.stdout);
+    assert.match(r.stderr,new RegExp(`Setup port ${port} taken outside the serial group: add this test file to fenceTests`));
+  }
+  assert.match(run(listen(0)).stdout,/taken/,'every other port stays open to tests');
 });
 
 test('a file that takes Setup ports only when CP_BUILT_SERVICE=1 runs in the serial group in that configuration and only there',()=>{
