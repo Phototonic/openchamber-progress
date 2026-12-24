@@ -100,7 +100,7 @@ export function waitsLine(item: ProjectPlanItem, plan: FilePlan, locale: Interfa
   return waits && psay(waits.sure ? 'waitsFor' : 'comesAfter', locale, { list: namesOf(waits.items.map(shortName), locale, max) });
 }
 /** Steps without a checkbox are counted, never called done or not done. */
-export const stepsTracked = (item: ProjectPlanItem): boolean => item.stepsDone > 0 || !item.steps.length || item.steps.some(step => step.done !== null);
+export const stepsTracked = (item: ProjectPlanItem): boolean => item.stepsDone > 0 || (item.steps.length ? item.steps.some(step => step.done !== null) : item.stepsTotal === 0 || item.evidence === 'steps' || item.evidence === 'checkbox');
 export const stepsText = (item: ProjectPlanItem, locale: InterfaceLanguage): string =>
   stepsTracked(item) ? psay('stepsCount', locale, { d: item.stepsDone, t: item.stepsTotal }) : psay('stepsPlain', locale, { n: item.stepsTotal });
 /** An item's own ticked steps, or null when it has none or the file does not tick them. */
