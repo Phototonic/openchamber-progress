@@ -495,15 +495,27 @@ export function readSlimRouter(text: string): { slug: string; state: ProjectWork
 
 /** Longer than any text that is passed on, so that a shortened one still ends in the mark. */
 const SLIM_LINE = 4096;
-/** The most lanes that are kept of one file. */
-const SLIM_LANES = 4 * L.itemsPerPlan;
-/** A line as it is compared: without its list mark, checkbox, bold marks and backticks. */
-const slimWords = (text: string): string => tidy(text).replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, '').replace(/^\[[ xX~]\] /, '').replaceAll('`', '').trim();
-const SLIM_FIELD = /^(status|current pass|pass|(?:pass (?:\d{1,3} )?)?goal|next(?: steps?| actions?| up)?|(?:pass \d{1,3} )?(?:(?:running|active|current|open) )?lanes|constraints|decisions|constraints (?:and|&) decisions|references|known issues|blockers?)( ?\([^()]{0,80}\))?(?: ?: ?(.*))?$/i;
+/** The most lanes that are kept of one file, and the most fields: past it they are left out, and the reading is not complete. */
+const SLIM_KEPT = 4 * L.itemsPerPlan;
+/** A line as it is compared: without its list mark, checkbox, a sign such as ✅ before it, bold and slanted marks and backticks. */
+function slimWords(text: string): string {
+  const words = tidy(text);
+  // Most lines begin with a letter and have none of them.
+  return /^[a-z]/i.test(words) && !words.includes('`') ? words : words.replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, '').replace(/^\[[ xX~]\] /, '').replace(/^(?:[\p{So}\ufe0f] ?)+/u, '').replaceAll('`', '').replace(/^([*_]{1,3})(?! )([^*_]+)\1/, '$2').trim();
+}
+const SLIM_FIELD = /^(status|current pass|pass|(?:pass (?:\d{1,3} )?)?goal|next(?: steps?| actions?| up)?|(?:pass \d{1,3} )?(?:(?:running|active|current|open) )?lanes)( ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/i;
+/** What only speaks of the work: the labels that the tool itself names, and the others under which a pass or a lane is no more than mentioned. */
+const SLIM_NOTES = /^(?:(?:known|open) )?(?:constraints?|decisions?|references?|issues?|blockers?)(?:(?:, ?| ?[/&] ?| and )(?:(?:known|open) )?(?:constraints?|decisions?|references?|issues?|blockers?))*(?: ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/i;
+const SLIM_OTHER_NOTES = /^(?:pass \d{1,3} )?(?:[\p{L}'’-]{1,30} ){0,2}(?:constraints?|decisions?|references?|issues?|blockers?|risks?|questions?|notes?|history|log|(?:previous|last|earlier|finished|completed|next|later) (?:pass(?:es)?|lanes))(?:(?:,|[ /&]{1,3}) ?[\p{L}'’-]{1,30}){0,3}(?: ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/iu;
 const SLIM_PASS = /^pass (\d{1,3})(?![\w.]*\w| goal\b| (?:(?:running|active|current|open) )?lanes\b)/i;
 const SLIM_LANE = /^lane (?:[a-z]|[a-z]?\d{1,3}[a-z]?)(?: ?\([^()]{0,200}\))?(?: ?: ?| [-–—]{1,2} )\S/i;
+/** A heading may be the name alone. */
+const SLIM_LANE_HEAD = /^lane (?:[a-z]|[a-z]?\d{1,3}[a-z]?)(?: ?\([^()]{0,200}\))?(?:$| ?:| [-–—]{1,2} )/i;
+const SLIM_LANE_ID = /^lane ([a-z]?\d{0,3}[a-z]?)\b/i;
 /** What says that there are none, or speaks of all of them at once, names no lane. */
 const SLIM_NO_LANES = /^[(_*]*(?:(?:none|n\/a|(?:no|all)(?: [\p{L}\d]+){0,2} lanes?)(?![\p{L}\p{N}-])|nothing(?=$|[).,;:(_*]| [-–—]| (?:is )?(?:right|running|active|open|now|yet|left|at|in flight)\b)|[-–—]+$)/iu;
+/** So does what only counts them, says what they wait for, or that they are not known yet. */
+const SLIM_NO_NAME = /^(?:(?:\d*|both|two|three|four|five|six)(?: ?(?:\/|of) ?\d+)?(?: lanes?)?|tb[ad]|to be (?:decided|defined|planned)|(?:waiting|blocked|pending|paused|queued) (?:for|by|on|until|till|at|after|behind)\b.*)$/i;
 /** A name that needs the next part of its line beside it: `@fixer`, `A`, `2`, `Lane A (@fixer)`. */
 const SLIM_BARE = /^(?:lane )?#?(?:[a-z]|[a-z]?\d{1,3}[a-z]?)?(?: ?\(?@[\w.-]+\)?)?$/i;
 
@@ -511,8 +523,8 @@ const SLIM_STATES = new Set(('running active done complete completed finished ac
   'stopped paused cancelled canceled aborted reconciled reviewed verified landed shipped idle todo wip open closed').split(' '));
 const SLIM_STATE_PAIRS = new Set(['in progress', 'in review', 'under review', 'in flight', 'on hold', 'to do']);
 const SLIM_LINKS = new Set('is are was has been being now still currently not yet all'.split(' '));
-/** The passes a status names: one that it says is over is not the current one, and two joined by a word or a mark are both named. */
-const SLIM_STATUS_PASS = /(\bafter )?\bpass (\d{1,3})(?![\d.]*\w)(?: ?(?:and|&|to|or|→|->) ?(\d{1,3})\b|[-–](\d{1,3})\b)?( ?[:,(–—-]? ?(?:(?:is|was|are|were|has|have|been|now|already|all|fully) ){0,4}(?:done|completed?|finished|accepted|approved|committed|merged|shipped)\b)?/gi;
+/** The passes a status names: one that it says is over, or not reached, is not the current one, and two joined by a word or a mark are both named. */
+const SLIM_STATUS_PASS = /(\b(?:after|before|until|done with|completed|finished|accepted|approved|merged) )?\bpass(?:es)? (\d{1,3})(?![\d.]*\w)(?: ?(?:and|&|to|or|→|->) ?(\d{1,3})\b|[-–](\d{1,3})\b)?(?: ?\([^()]{0,80}\)(?= ?[:,–—-]? ?\w))?( ?(?:[✅✓✔☑]|[:,(–—-]? ?(?:(?:is|was|are|were|has|have|been|now|already|all|fully) ){0,4}(?:done|completed?|finished|accepted|approved|committed|merged|shipped)\b))?/gi;
 /** The part of a name before it says how far the work is: that changes from one writing to the next, and the name must not. */
 function beforeState(text: string, inside: boolean): string {
   let kept = '';
@@ -552,139 +564,287 @@ function slimName(line: string): string {
 }
 
 /** A number or a word about the state alone names no lane. */
-const namesLane = (line: string): boolean => !/^\d*$/.test(slimName(line));
+const namesLane = (line: string): boolean => !SLIM_NO_NAME.test(slimName(line));
 
 /** One statement of the file: its own line, and that with the deeper lines below it. */
 interface Said { line: string; text: string }
 const saying = (line: string): Said => ({ line, text: line });
 /** A line that goes on follows as it is; a point of its own is set apart. */
 const more = (said: Said, words: string, point: boolean): void => { if (said.text.length < SLIM_LINE) said.text += `${point || /^[\p{L}\p{N} ]{1,40}: /u.test(words) ? '; ' : ' '}${words}`; };
-export function readSlimProgress(text: string): PlanContent {
-  const lines = linesOf(text), passes = new Map<number, Said>();
-  /** `under`: the pass whose heading, or whose own line, it stands below. */
-  const fields: { kind: 'status' | 'pass' | 'goal' | 'pass goal' | 'next'; pass: number | null; under: number | null; said: Said }[] = [];
-  /** `form`: below a label, on a line of its own, or all of them on one line. `said` is null where the file says that there are none. */
-  /** `more`: how many lanes of the same line follow it that are only counted. */
-  const lanes: { form: 0 | 1 | 2; name: string; under: number | null; said: Said | null; more?: number }[] = [];
-  /** Those of every pass and form together. Past the limit they are dropped, and the reading is not complete. */
-  let dropped = false;
-  const add = (lane: (typeof lanes)[number]): void => { if (lanes.length < SLIM_LANES) lanes.push(lane); else dropped = true; };
-  let here = null as { pass: number; level: number; indent: number } | null;
-  let need: { kind: string; put(words: string): void } | null = null;
-  /** `gap`: the last line was blank. The next one tells whether the list goes on. */
-  interface Section { name: string; under: number | null; indent: number | null; list: boolean; gap: boolean; last: Said | null }
-  let section = null as Section | null;
-  /** A lane that is a heading holds all that stands below it: a goal or a next step there is the lane's own. */
-  let laneHead = null as { level: number; said: Said } | null;
-  /** Below constraints, decisions, references, known issues or blockers, a list may speak of any pass or lane. */
-  let aside: { heading: boolean; indent: number; list: boolean; /** Its value is on its own line, so a list after a blank line is another one. */ told: boolean } | null = null;
-  /** What deeper lines belong to. It answers whether it took the line. Those of a point (`list`) go on after a blank line. */
-  let owner: { indent: number; list: boolean; take(words: string, list: boolean): boolean } | null = null;
+
+type SlimKind = 'status' | 'current' | 'goal' | 'pass goal' | 'next';
+interface SlimLabel { kind: SlimKind | 'lanes' | 'notes'; name: string; value: string; /** The pass that the label itself names. */ of: number | null; /** A condition in brackets: the value is not said without it. */ mute: boolean; /** Not one of the tool's own words for notes. */ other: boolean }
+/** The label a line begins with. `title`: a heading, which needs no colon. */
+function slimLabel(line: string, title: boolean): SlimLabel | null {
+  // `current_pass: 2`, as in a block of settings.
+  const words = line.includes('_') ? line.replace(/^[a-z]+(?:_[a-z]+)+(?= ?:)/i, name => name.replaceAll('_', ' ')) : line;
+  const marked = title || /[:–—-]/.test(words), found = marked ? SLIM_FIELD.exec(words) : null;
+  if (found) {
+    const name = found[1]!, label = name.toLowerCase(), brackets = found[2] ?? '', written = found[3] ?? found[4], of = /\d+/.exec(label)?.[0] ?? /\bpass (\d{1,3})\b/i.exec(brackets)?.[1];
+    if ((written === undefined && !title) || (label === 'pass' && !(found[3] && /^[\p{L}\p{N}]/u.test(found[3])))) return null;
+    const kind = label.endsWith('lanes') ? 'lanes' : label === 'goal' && of === undefined ? 'goal' : label.endsWith('goal') ? 'pass goal' : label.startsWith('next') ? 'next' : label.endsWith('pass') ? 'current' : 'status';
+    return { kind, name, value: written || (kind === 'current' && /\d/.test(brackets) ? brackets.replace(/^ ?\(|\)$/g, '') : ''), of: of === undefined || kind === 'current' ? null : Number(of), mute: brackets !== '' && of === undefined && kind !== 'lanes' && kind !== 'current', other: false };
+  }
+  const own = SLIM_NOTES.exec(words), notes = own ?? (marked ? SLIM_OTHER_NOTES.exec(words) : null), value = notes?.[1] ?? notes?.[2];
+  return notes && (own || title || value !== undefined) ? { kind: 'notes', name: '', value: value ?? '', of: null, mute: false, other: !own } : null;
+}
+
+/** What stands below a lane, or below a point that is not understood, is not said of the plan; neither is it below notes. */
+const SLIM_ELSEWHERE = -2;
+/** Below the label of the current pass, whichever that is. */
+const SLIM_CURRENT = -1;
+/**
+ * A heading, a label or a point that later lines may stand below. Deeper lines always do, and all lines up to the next heading of
+ * its level stand below a heading. A label on a line of its own also holds what follows at its own indentation, while `flush`.
+ */
+interface Holder {
+  kind: SlimLabel['kind'] | 'pass' | 'lane' | 'line' | 'other'; level: number; indent: number; list: boolean; flush: boolean;
+  /** The pass that a field below it speaks of. */
+  under: number | null;
+  /** The blank lines before the last line that it took. */
+  blanks: number;
+  /** What a deeper line goes on with. */
+  said: Said | null;
+  /** A label whose value has not come yet. */
+  put: ((words: string) => Said | null) | null;
+  /** The words so far of notes or lanes: none, on the line of the label, lines of text, a list, or text after that list. */
+  body: 'none' | 'told' | 'text' | 'list' | 'after';
+  /** Lanes: the label, those read before it, and whether some were left out then. */
+  name: string; from: number; cut: boolean;
+  /** Of a list, whether it is numbered and where its points begin; of lines, whether they read as a sentence. */
+  numbered: boolean; first: number; sentence: boolean; plain: boolean;
+  /** One line of lanes: how many it has, and whether it ends with a semicolon. */
+  kept: number; open: boolean;
+}
+/** What the lines say, each with the pass it is said of. */
+function slimFacts(lines: readonly Line[]) {
+  /** `mentioned`: passes that are spoken of only, or that a point says to be the current one which is not understood. */
+  const passes = new Map<number, Said>(), mentioned = new Set<number>();
+  /** A pass or a lane on a line of its own: a field at the same indentation after it may be its own or the plan's. */
+  type Near = { under: number } | null;
+  /** Only the first of each kind, owner and place is kept, however often it is told; and for each kind and owner, where they stand. */
+  const fields = new Map<string, { kind: SlimKind; under: number | null; near: Near; said: Said }>(), places = new Map<string, { /** The first pass or lane one stands after. */ first: Near; /** The first of all stands after none. */ led: boolean; several: boolean; apart: boolean }>();
+  /** `form`: below a label, on a line of its own, or all of them on one line. `said` is null where the file says that there are none. `more`: how many of the same line follow it that are only counted. `loose`: a line of text. */
+  const lanes: { form: 0 | 1 | 2; name: string; under: number | null; near: number | null; said: Said | null; more?: number; loose: boolean }[] = [];
+  let dropped = false, blanks = 0, near: Near = null, nearPass: number | null = null;
+  const add = (form: 0 | 1 | 2, name: string, under: number | null, said: Said | null, loose = false): void => { if (lanes.length < SLIM_KEPT) lanes.push({ form, name, under, near: nearPass, said, loose }); else dropped = true; };
+
+  const held: Holder[] = [], titled = lines.reduce((sum, { level }) => sum + (level === 1 ? 1 : 0), 0) === 1;
+  const hold = (kind: Holder['kind'], at: { level: number; indent: number; list: boolean }, over: Partial<Holder> = {}): Holder => {
+    const holder: Holder = { kind, level: at.level, indent: at.indent, list: at.list, flush: false, under: held.at(-1)?.under ?? null, blanks, said: null, put: null, body: 'none', name: '', from: lanes.length, cut: dropped, numbered: false, first: 0, sentence: false, plain: true, kept: 0, open: false, ...over };
+    held.push(holder);
+    return holder;
+  };
+  /** What was taken for lanes only led to them. */
+  const takeBack = (at: Holder): void => { lanes.length = at.from; dropped = at.cut; at.body = 'none'; at.plain = true; };
+  const drop = (): void => { const at = held.pop()!; if (at.kind === 'lanes' && at.body === 'text' && at.sentence && at.plain) takeBack(at); };
+
+  /** One line of lanes is taken apart before any lane is cut, and one at a time: past the limit they are only counted. */
+  const split = (at: Holder, whole: string): void => {
+    for (let from = 0; from <= whole.length;) {
+      const mark = whole.indexOf(';', from), end = mark < 0 ? whole.length : mark;
+      const part = whole.slice(from, end).trim().slice(0, SLIM_LINE);
+      if (from === 0 && at.kept > 0 && !at.open) { if (at.said && at.said.line.length < SLIM_LINE) at.said.text = at.said.line += ` ${part}`; }
+      else if (at.kept === L.itemsPerPlan) { if (end > from) { const last = lanes.at(-1)!; last.more = (last.more ?? 0) + 1; } }
+      else {
+        at.said = null;
+        if (namesLane(part)) { add(2, at.name, at.under, at.said = saying(part)); at.kept++; if (lanes.length === SLIM_KEPT && dropped) break; }
+      }
+      from = end + 1;
+    }
+    at.open = whole.endsWith(';'); at.blanks = blanks;
+  };
 
   for (const line of lines) {
     const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
-    if (words === '' || /^[-*_=]{3,}$/.test(words)) {
-      if (words !== '' || !owner?.list) owner = null;
-      if (section !== null && section.indent !== null) { if (words === '' && section.list) section.gap = true; else section = null; }
-      if (aside && aside.told && !aside.list) aside = null;
+    if (words === '') { blanks++; continue; }
+    if (/^[-*_=]{3,}$/.test(words)) {
+      blanks++;
+      // It ends lists and paragraphs, but may also stand between a label and what belongs to it.
+      for (let top = held.at(-1); top && !(top.put || (top.level && top.kind !== 'lanes') || ((top.kind === 'notes' || top.level) && top.body === 'none')); top = held.at(-1)) drop();
       continue;
     }
-    const indent = line.level ? 0 : /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length, list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text);
-    if (owner && !line.level && indent > owner.indent) { if (owner.take(words, list)) continue; } else owner = null;
-    if (here && (line.level ? line.level <= here.level || here.level === 0 : here.level === 0 && indent <= here.indent)) here = null;
-    const under: number | null = here?.pass ?? null;
-    if (laneHead && line.level && line.level <= laneHead.level) laneHead = null;
-    if (laneHead) { more(laneHead.said, words, list || line.level > 0); continue; }
-    const open = section;
-    if (open?.gap) {
-      if (!line.level && indent > open.indent!) { if (open.last) more(open.last, words, list); continue; }
-      if (list && indent === open.indent) open.gap = false; else section = null;
-    }
-    if (aside) {
-      // Its points are its own, whatever they look like. A point beside one that is a label is not.
-      if (indent > aside.indent || (list && !aside.list)) continue;
-      if (line.level || !aside.heading) aside = null;
-    }
+    const list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text), pass = SLIM_PASS.exec(words), number = pass && Number(pass[1]), isLane = SLIM_LANE.test(words);
+    // A sentence that begins with a pass speaks of it, and does not name it.
+    const after = pass && words.slice(pass[0].length), next = after && /^ (\p{L}+)/u.exec(after)?.[1], namesPass = pass !== null && (!next || next === 'of' || /^\p{Lu}/u.test(next) || SLIM_STATES.has(next.toLowerCase()));
+    // A line that is bold as a whole and has no value is a heading below all others, unless a label waits for it.
+    const bold = !line.level && !list && !(held.at(-1)?.put && !slimLabel(words, true)) && /^\s*(\*\*|__)[^*_]+\1\s*$/.test(line.text) && (pass !== null || isLane || !words.includes(':')), level = bold ? 7 : line.level;
+    const at = { level, indent: line.level ? 0 : /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length, list };
+    if (level) { near = null; nearPass = null; }
+    for (let top = held.at(-1); top && !(level ? top.level > 0 && level > top.level : top.level || at.indent > top.indent || (at.indent === top.indent && (top.put ? !top.list || !list : top.flush && !top.list))); top = held.at(-1)) drop();
+    const label = slimLabel(words, level > 0);
 
-    const found = SLIM_FIELD.exec(words), label = found?.[1]!.toLowerCase() ?? '', value = found?.[3] ?? '', lanesLabel = label.endsWith('lanes');
-    const kind = label === '' ? null : label === 'status' ? 'status' : lanesLabel ? 'lanes' : label === 'goal' ? 'goal' : label.endsWith('goal') ? 'pass goal' : label.startsWith('next') ? 'next' : label.endsWith('pass') ? 'pass' : 'aside';
-    if (found && kind !== null && (found[3] !== undefined || line.level) && (!found[2] || kind === 'lanes' || kind === 'aside') && (label !== 'pass' || /^[\p{L}\p{N}]/u.test(value))) {
-      need = section = owner = null;
-      aside = kind === 'aside' ? { heading: line.level > 0, indent, list, told: value !== '' && !line.level } : null;
-      if (kind === 'aside') continue;
-      if (kind === 'lanes') {
-        const of = /\d+/.exec(label), whose: number | null = of ? Number(of[0]) : under;
-        // A number alone only counts them.
-        if (value === '' || /^\d+$/.test(value)) section = { name: found[1]!, under: whose, indent: null, list: false, gap: false, last: null };
-        else if (SLIM_NO_LANES.test(value)) add({ form: 2, name: found[1]!, under: whose, said: null });
-        // The line is taken apart before any lane is cut, and one at a time: past the limit they are only counted.
-        else for (let from = words.length - value.length, kept = 0; from <= whole.length;) {
-          const mark = whole.indexOf(';', from), end = mark < 0 ? whole.length : mark;
-          if (dropped) break;
-          if (kept === L.itemsPerPlan) { if (end > from) { const last = lanes.at(-1)!; last.more = (last.more ?? 0) + 1; } }
-          else { const part = whole.slice(from, end).trim().slice(0, SLIM_LINE); if (namesLane(part)) { add({ form: 2, name: found[1]!, under: whose, said: saying(part) }); kept++; } }
-          from = end + 1;
+    let taken = false;
+    for (let top = held.at(-1); top && !taken; top = held.at(-1)) {
+      const deeper = !level && at.indent > top.indent, gap = blanks > top.blanks, flushLabel = label !== null && !list && !deeper;
+      const goesOn = deeper && !list && top.said !== null && (top.list || !gap);
+      // Below a line that is no point only the points go on after a blank line.
+      if (top.kind === 'lane' && gap && !top.level && !top.list && !list) drop();
+      else if (top.kind === 'lane') { more(top.said!, words, list || level > 0); taken = true; }
+      else if (top.kind === 'other') { if (top.under !== SLIM_ELSEWHERE && (number !== null || label?.kind === 'current')) mentioned.add(number ?? SLIM_CURRENT); taken = true; }
+      else if (top.kind === 'notes') {
+        // Its points and paragraphs are its own, whatever they look like. A label of the plan beside it is not.
+        if (flushLabel && (!level || bold)) { drop(); continue; }
+        if (!top.level && !deeper && (list ? top.body === 'told' && gap : top.body === 'told' || top.body === 'list' || (top.body === 'text' && gap))) { drop(); continue; }
+        if (!deeper && top.body !== 'told') top.body = list ? 'list' : 'text';
+        if (!deeper) top.blanks = blanks;
+        taken = true;
+      } else if (top.kind === 'pass') {
+        if (!goesOn || label || isLane) break;
+        more(top.said!, words, false); taken = true;
+      } else if (top.kind === 'lanes') {
+        if (label && !(label.other && (list || label.value !== ''))) {
+          if (!list || top.level || !deeper || top.body !== 'list') { drop(); continue; }
+          hold('other', at); taken = true; continue;
         }
-        continue;
+        if (level || words.startsWith('|') || (list ? namesPass && !deeper : pass)) { if (top.body === 'text' && top.level) takeBack(top); drop(); continue; }
+        if (list) {
+          if (top.body === 'text') { if (top.level || !gap || (top.sentence && top.plain)) takeBack(top); else { drop(); continue; } }
+          const numbered = /^\s*\d/.test(line.text);
+          if (top.body === 'list' && top.numbered !== numbered && at.indent <= top.first) { drop(); continue; }
+          // After a paragraph it may go on with the lanes or speak of something else.
+          if (top.body === 'after') { dropped = true; hold('other', at); taken = true; continue; }
+          if (top.body === 'none') { top.numbered = numbered; top.first = at.indent; }
+          top.body = 'list';
+        } else if (top.body === 'list' || top.body === 'after') {
+          if (isLane || /^[^:]{1,60}:(?: |$)/.test(words) || (gap && !top.level)) { drop(); continue; }
+          if (gap) top.body = 'after'; else if (top.body === 'list' && top.said) more(top.said, words, false);
+          taken = true; continue;
+        } else {
+          if (words.endsWith(':')) { if (top.body === 'none') { taken = true; continue; } drop(); continue; }
+          if (top.body === 'text' && gap && !(isLane && !top.plain)) {
+            if (!(top.sentence && top.plain)) { if (top.level && !/[.!?]$/.test(words)) dropped = true; drop(); continue; }
+            takeBack(top);
+            if (!top.level) { drop(); continue; }
+          }
+          top.body = 'text'; top.sentence = /[.!?]$/.test(words); top.plain &&= !/: | [-–—]{1,2} |;/.test(words);
+        }
+        top.blanks = blanks; top.said = null; taken = true;
+        if (SLIM_NO_LANES.test(words)) { add(0, top.name, top.under, null); if (!list) { top.body = 'none'; top.from = lanes.length; } }
+        else if (namesLane(words)) { const said = top.said = saying(words); add(0, top.name, top.under, said, !list); hold('lane', at, { said }); }
+      } else if (top.kind === 'line') {
+        if (list && !label && !namesPass && top.kept < 2 && (deeper || top.level || !gap || top.kept === 0)) { takeBack(top); top.kind = 'lanes'; continue; }
+        const goes = !level && !list && !label && !gap;
+        if (goes && (top.open || (whole.includes(';') && !isLane && !pass && !/^[^:;]{1,60}: /.test(words)))) { split(top, whole); taken = true; }
+        else if (goes && deeper && top.said) { more(top.said, words, false); taken = true; }
+        else drop();
+      } else if (top.put) {
+        const { put } = top;
+        top.put = null; top.blanks = blanks;
+        if (label) { if ((top.kind === 'next' && !list) || (!top.level && !deeper)) { drop(); continue; } break; }
+        if (level) { if (top.kind === 'current' && pass) { put(words); hold('pass', at, { under: number }); taken = true; } else if (top.kind === 'next') taken = true; break; }
+        if (words.startsWith('|') || (!list && words.endsWith(':'))) break;
+        // A step that is ticked or struck out is not the next one.
+        if (top.kind === 'next' && list && /^\s*\S+[ \t]+(?:\[[xX]\]|~~)/.test(line.text)) { top.put = put; hold('other', at); }
+        else { top.said = put(words); top.flush = top.kind === 'next' && list; }
+        taken = true;
+      } else if (top.kind === 'next') {
+        // What its points name is what is to be done, no pass or lane of now.
+        if (!top.level && !deeper && !list) { drop(); continue; }
+        if (label && !(list && deeper && !top.level)) { if (!list) { drop(); continue; } break; }
+        if (list || level) hold('other', at); else if (goesOn) more(top.said!, words, false);
+        taken = true;
+      } else {
+        if (!goesOn || label || pass || isLane) break;
+        more(top.said!, words, false); taken = true;
       }
-      const number = /\d+/.exec(label), put = (words: string) => {
-        const said = saying(words);
-        fields.push({ kind, pass: number ? Number(number[0]) : null, under, said });
-        owner = { indent, list, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_PASS.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
+    }
+    if (taken) continue;
+
+    const under = held.at(-1)?.under ?? null;
+    // The only heading of the first level is the title, whatever its words.
+    if (label?.kind === 'notes' && level === 1 && titled) continue;
+    // Below a heading such as History or Next pass, a label too speaks of another time.
+    if (label?.kind === 'notes' && label.other && level) { hold('other', at, { under: SLIM_ELSEWHERE }); continue; }
+    if (label?.kind === 'notes') { hold('notes', at, { flush: true, body: label.value === '' || level ? 'none' : 'told' }); continue; }
+    if (label?.kind === 'lanes') {
+      const over = { flush: true, name: label.name, under: label.of ?? under };
+      // A number alone only counts them.
+      if (label.value === '' || /^\d+$/.test(label.value)) hold('lanes', at, over);
+      else if (SLIM_NO_LANES.test(label.value)) add(2, label.name, over.under, null);
+      else split(hold('line', at, over), whole.slice(words.length - label.value.length));
+      continue;
+    }
+    if (label) {
+      const { kind } = label, ticked = kind === 'next' && list && /^\s*\S+[ \t]+\[[xX]\]/.test(line.text), mine = label.of ?? under, beside = label.of === null && kind !== 'status' && kind !== 'current' ? near : null;
+      const put = (value: string): Said | null => {
+        if (label.mute || ticked) return null;
+        const said = saying(value), group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
+        if (!place) places.set(group, { first: beside, led: beside === null, several: false, apart: beside === null }); else if (beside === null) place.apart = true; else if (place.first === null) place.first = beside; else if (place.first !== beside) place.several = true;
+        if (fields.size >= SLIM_KEPT && !fields.has(key)) dropped = true; else if (!fields.has(key)) fields.set(key, { kind, under: mine, near: beside, said });
+        return said;
       };
-      if (value !== '') put(value); else need = { kind, put };
+      const holder = hold(kind, at, { under: kind === 'current' ? SLIM_CURRENT : under });
+      if (label.value === '') holder.put = put; else { holder.said = put(label.value); holder.flush = kind === 'next' && label.value.endsWith(':'); }
+      if (kind === 'current' && !level) { near = { under: SLIM_CURRENT }; nearPass = SLIM_CURRENT; }
       continue;
     }
-
-    const pass = SLIM_PASS.exec(words);
-    if (need && (!line.level || (pass && need.kind === 'pass'))) { const { put } = need; need = null; put(words); if (!pass) continue; }
-    if (pass && (line.level || (indent < 2 && !(section && list)))) {
-      const number = Number(pass[1]), said = saying(words);
-      if (!passes.has(number)) passes.set(number, said);
-      need = section = null;
-      here = { pass: number, level: line.level, indent };
-      if (!line.level) owner = { indent, list, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
-      continue;
-    }
-    if (line.level) need = section = null;
-    const lane = (form: 0 | 1, name: string, whose: number | null): Said => {
-      const said = saying(words);
-      add({ form, name, under: whose, said });
-      if (!line.level) owner = { indent, list, take: (added, listed) => { more(said, added, listed); return true; } };
-      return said;
-    };
-    if (section) {
-      const at = section;
-      if (words.startsWith('|') || (at.list && !list)) section = null;
-      // A sentence that leads to the list is no lane.
-      else if (!list && words.endsWith(':')) continue;
-      else {
-        if (SLIM_NO_LANES.test(words)) add({ form: 0, name: at.name, under: at.under, said: null }); else if (namesLane(words)) at.last = lane(0, at.name, at.under);
-        at.indent ??= indent; at.list ||= list;
+    if (number !== null) {
+      if (level || (at.indent < 2 && namesPass)) {
+        const said = saying(words), known = passes.get(number);
+        if (!known || (known.line.length === SLIM_PASS.exec(known.line)![0].length && after !== '')) passes.set(number, said);
+        hold('pass', at, { under: number, said: level ? null : said });
+        if (!level) { near = { under: number }; nearPass = number; }
         continue;
       }
+      mentioned.add(number);
     }
-    if (SLIM_LANE.test(words)) { const said = lane(1, words.slice(0, 4), under); if (line.level) laneHead = { level: line.level, said }; }
+    if (level ? SLIM_LANE_HEAD.test(words) : isLane) {
+      const said = saying(words);
+      add(1, words.slice(0, 4), under, said);
+      hold('lane', at, { said });
+      if (!level) near = { under: SLIM_ELSEWHERE };
+    } else if (list || (level && SLIM_LANE_ID.test(words))) hold('other', at);
+    else if (level > 1) near = { under: SLIM_ELSEWHERE };
   }
+  while (held.length) drop();
 
-  const numberOf = (words: string): number | null => { const at = /^(?:pass )?#?(\d{1,3})(?![\w.]*\w)/i.exec(words); return at && Number(at[1]); };
-  const field = (kind: string, mine: (at: (typeof fields)[number]) => boolean): string | null => { const at = fields.find(at => at.kind === kind && mine(at)); return at ? said(at.said.text, T.goal) : null; };
+  // Several fields of one kind, each after another pass or lane or below another heading, are what those say of themselves. One alone
+  // is the plan's, or that of the pass it stands below.
+  for (const [key, at] of fields) {
+    const { first, led, several, apart } = places.get(key.slice(0, key.lastIndexOf(' ')))!;
+    if (at.near ? several || apart : first && apart && !led && !several) at.under = at.near?.under ?? SLIM_ELSEWHERE;
+  }
+  if (new Set(lanes.flatMap(at => at.under === null && at.near !== null ? [at.near] : [])).size > 1) for (const at of lanes) at.under ??= at.near;
+  return { passes, mentioned, fields, lanes, dropped };
+}
+export function readSlimProgress(text: string): PlanContent {
+  const lines = linesOf(text), { passes, mentioned, fields, lanes, dropped } = slimFacts(lines);
+  const field = (kind: SlimKind, mine: (under: number | null) => boolean): string | null => { for (const at of fields.values()) if (at.kind === kind && mine(at.under)) return said(at.said.text, T.goal); return null; };
   const unlessNone = (words: string | null): string | null => words === null || NOTHING.test(words) ? null : words;
-  const written = field('pass', () => true), stated = unlessNone(written), states = new Map<number, boolean>();
-  for (const [, after, first, second, other, over] of (field('status', at => at.under === null) ?? '').matchAll(SLIM_STATUS_PASS)) for (const number of [first, second ?? other]) if (number !== undefined) states.set(Number(number), !after && !over);
-  const only = passes.size === 1 ? [...passes.keys()][0]! : null, [seen, running] = states.size === 1 ? [...states][0]! : [null, false];
+  /** The passes that words name, and whether each may still be the current one. */
+  const named = (words: string): Map<number, boolean> => {
+    const states = new Map<number, boolean>();
+    for (const [, before, first, second, other, over] of words.matchAll(SLIM_STATUS_PASS)) for (const number of [first, second ?? other]) if (number !== undefined) states.set(Number(number), !before && !over);
+    return states;
+  };
+  const written = field('current', () => true), stated = unlessNone(written), states = named(field('status', under => under === null) ?? '');
+  const only = passes.size === 1 && [...mentioned].every(number => passes.has(number)) ? [...passes.keys()][0]! : null, [seen, running] = states.size === 1 ? [...states][0]! : [null, false];
+  /** Two passes in the words about the current one leave open which it is, unless the second is over. */
+  const statedNumber = (words: string): number | null => {
+    const at = /^(?:pass )?#?(\d{1,3})(?![\w.]*\w)/i.exec(words), number = at && Number(at[1]), all = named(/^\d/.test(words) ? `pass ${words}` : words);
+    return all.size > 1 && [...all].some(([other, open]) => open !== (other === number)) ? null : number;
+  };
   // Never the first or the last of several: which one is current is only what the file says.
-  const current = written !== null ? stated === null ? null : numberOf(stated) : seen !== null && (running || seen === only) ? seen : states.size === 0 ? only : null;
-  const named = current === null ? null : said(passes.get(current)?.text ?? `Pass ${current}`, T.goal);
+  const current = written !== null ? stated === null ? null : statedNumber(stated) : seen !== null && (running || seen === only) ? seen : states.size === 0 ? only : null;
+  const here = (under: number | null): boolean => under === SLIM_CURRENT || (current !== null && under === current), title = current === null ? null : said(passes.get(current)?.text ?? `Pass ${current}`, T.goal);
   const pass: ProjectPlanPass = {
-    name: stated !== null && !/^(?:pass )?#?\d{1,3}$/i.test(stated) ? stated : named,
-    goal: unlessNone((current === null ? null : field('pass goal', at => at.pass === current)) ?? field('pass goal', at => at.pass === null && (at.under === null || at.under === current))
-      ?? (current === null ? null : field('goal', at => at.under === current)) ?? (current === null && passes.size === 0 ? field('pass goal', () => true) : null)),
-    next: unlessNone(field('next', at => at.under === null || at.under === current)),
+    name: stated !== null && !/^(?:pass )?#?\d{1,3}$/i.test(stated) ? stated : title,
+    goal: unlessNone(field('pass goal', here) ?? field('pass goal', under => under === null) ?? field('goal', here) ?? (current === null && passes.size === 0 ? field('pass goal', () => true) : null)),
+    next: unlessNone(field('next', under => under === null || here(under))),
   };
 
-  const mine = lanes.filter(at => at.under === null || current === null || at.under === current), none = mine.some(at => at.said === null);
-  const shown = ([0, 1, 2] as const).map(form => none && form === 1 ? [] : mine.filter(at => at.form === form && at.said !== null)).find(at => at.length) ?? [];
+  // Where the current pass has no number, the lanes below its label are still its own.
+  const own = lanes.some(at => at.under === SLIM_CURRENT), mine = lanes.filter(at => at.under === null || here(at.under) || (current === null && !own)), none = mine.some(at => at.said === null);
+  const forms = ([0, 1, 2] as const).map(form => none && form === 1 ? [] : mine.filter(at => at.form === form && at.said !== null)), idOf = (at: (typeof lanes)[number]): string | null => SLIM_LANE_ID.exec(at.said!.line)?.[1]!.toLowerCase() || null;
+  // Lines `Lane A: …` below a label go on after a paragraph. A lane that is told of again, as in a log, is the same one.
+  const ids = new Set<string>(), found = forms.find(at => at.length) ?? [], shown = (found === forms[0] && found.every(at => at.loose && idOf(at)) ? [...found, ...forms[1]!] : found).filter(at => {
+    const id = idOf(at), key = `${current === null ? at.under : null} ${id}`;
+    if (id === null) return true;
+    if (ids.has(key) || ids.has(`null ${id}`) || (at.under === null && ids.has(id))) return false;
+    ids.add(key).add(id);
+    return true;
+  });
   let items = shown.map(({ name, said }, at): RawItem => {
     // A lane past the limit is only counted.
     if (at >= L.itemsPerPlan) return raw(null, '', 'unknown', 'none');
@@ -692,20 +852,27 @@ export function readSlimProgress(text: string): PlanContent {
     item.details = [{ name: clean(name, T.detailName), text: clean(said!.text, T.detail) }];
     return item;
   });
-  const counted = shown.reduce((sum, { more = 0 }) => sum + more, 0), goals = new Map<number, string>();
-  for (const { kind, pass: of, under, said: { text } } of fields) { const number = kind === 'pass goal' ? of ?? under : kind === 'goal' ? under : null, goal = said(text, T.goal); if (number !== null && goal !== null && !goals.has(number)) goals.set(number, goal); }
+  const counted = found.reduce((sum, { more = 0 }) => sum + more, 0);
+  const goals = new Map<number, string>();
+  for (const { kind, under, said: { text } } of fields.values()) { const goal = under !== null && under >= 0 && kind.endsWith('goal') && !goals.has(under) ? said(text, T.goal) : null; if (goal !== null) goals.set(under!, goal); }
   if (!items.length && passes.size > 1) items = [...passes].map(([number, said]) => {
     const label = said.line.slice(0, SLIM_PASS.exec(said.line)![0].length), title = slimName(said.line.slice(label.length).replace(/^ ?(?:of|\/) ?\d{1,3}\b/i, '').replace(/^[ :.–—-]+/, ''));
     const item = raw(title === '' ? null : label, title || label, 'unknown', 'none'), goal = goals.get(number);
     item.details = [{ name: 'Pass', text: clean(said.text, T.detail) }, ...(goal === undefined ? [] : [{ name: 'Goal', text: goal }])];
     return item;
   });
-  const content = finish(items, { title: firstTitle(lines), goal: field('goal', at => at.under === null) ?? field('pass goal', at => at.pass === null) ?? pass.goal, openspec: openspecOf(text) });
+  const content = finish(items, { title: firstTitle(lines), goal: field('goal', under => under === null) ?? field('pass goal', under => under === null) ?? pass.goal, openspec: openspecOf(text) });
   const { counts, complete } = content;
   return { ...content, counts: { ...counts, total: counts.total + counted, unknown: counts.unknown + counted }, complete: complete && counted === 0 && !dropped, pass };
 }
-/** The file of a finished run begins with this line, and the head that named the run may be gone. An open one says nothing: it may be old. */
-export const isSlimFinished = (text: string): boolean => /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed\b(?![^\r\n]*\b(?:pass|lane)\b)/i.test(text.slice(0, 200));
+/**
+ * The file of a finished run begins with this line, and the head that named the run may be gone. An open one says nothing: it may be
+ * old. Whatever else the line says than when, and that all of it was accepted, may be what is not finished.
+ */
+export const isSlimFinished = (text: string): boolean => {
+  const rest = /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed(?![\w-])([^\r\n]*)/i.exec(text.slice(0, 200))?.[1];
+  return rest !== undefined && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| UTC)?/g, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
+};
 
 // ---------------------------------------------------------------------------------------------
 // GSD Core: .planning/phases/<phase>/
