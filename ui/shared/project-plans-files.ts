@@ -276,6 +276,7 @@ export class FilePlansReading implements ToolReading {
       key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, parts: { stopped, unknown }, person: now.verification === 'person',
       ...(counted || isUntracked(now) ? {} : { noCount: psay('noTasksShort', locale) }),
       rank: asks ?? (plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched),
+      mine: plan.current && plan.sessions.some(id => id === this.hooks.context().session),
       draws: plan.counts.total > 0, ...(card ? { drawing: card.drawing } : {}),
     };
   }
