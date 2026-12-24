@@ -271,7 +271,7 @@ try {
   };
 
   await c.send('Page.navigate', { url: `http://127.0.0.1:${openspecShell.port}/` });
-  await evaluate(`(async()=>{while(!window.qa||!frame('panel')||!frame('page'))await new Promise(r=>requestAnimationFrame(r));
+  await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
     document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');document.body.style.background='#191b20';
     const W=${js(workspace)};
     qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:${js(studio.realRoot)},state:'ready'}],sessions:[]};

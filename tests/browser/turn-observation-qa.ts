@@ -22,7 +22,7 @@ import { Store } from '../../shared/store.ts';
 import type { Actor, ItemInput, Source } from '../../shared/progress.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { launchChromium } from './phone-cdp.ts';
+import { launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (key: string) => (process.argv.includes(key) ? process.argv[process.argv.indexOf(key) + 1] : undefined);
 const artifacts = arg('--artifacts'), chromium = arg('--chromium'), before = arg('--before'), oldGuest = before ?? arg('--old-guest');
@@ -191,8 +191,7 @@ try {
 
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setDeviceMetricsOverride', { width: 1540, height: 960, deviceScaleFactor: 1, mobile: false });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
-  await evaluate(`new Promise(r=>{const end=()=>window.qa?r():requestAnimationFrame(end);end()})`);
+  await openPage(c, `http://127.0.0.1:${(server.address() as { port: number }).port}`);
   await evaluate(`qa.show({panel:360,page:1100,status:0});true`);
 
   // 3. Open the rail after the restart: the matching count, no extra line in Work Status.
