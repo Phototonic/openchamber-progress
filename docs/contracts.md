@@ -1963,7 +1963,8 @@ reads the document once more from its start.
   - **Readings are never kept or compared.** A lane that is no longer in the file is not taken for done.
   - `work` comes from the head file. Only when no head names the folder does a `progress.md` that begins with
     `status: completed` make it `completed`; an open status says nothing then, because it may be old. Neither does a
-    line that goes on with more than a date or that all was accepted, such as `completed 3 of 5 lanes`. A head file that
+    line that goes on with more than a date or that all was accepted, such as `completed 3 of 5 lanes`, and a head
+    file with such a line is not finished either. A head file that
     could not be read may name the folder, so then `work` stays null.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.

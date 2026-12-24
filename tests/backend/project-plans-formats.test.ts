@@ -265,6 +265,7 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(readSlimPlan('# Notes\n\nProse only.\n').counts, { total: 0, done: 0, stopped: 0, unknown: 0 });
   assert.deepEqual(readSlimRouter('status: active\nslug: sync-engine\n'), { slug: 'sync-engine', state: 'active' });
   assert.equal(readSlimRouter('status: active\n'), null);
+  for (const [status, state] of [['completed', 'completed'], ['`completed`', 'completed'], ['completed 2027-01-01, all lanes accepted', 'completed'], ['completed pass 1', 'other'], ['completed except the export', 'other']]) assert.equal(readSlimRouter(`status: ${status}\nslug: albums\n`)!.state, state, status);
 });
 
 /** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */
