@@ -193,3 +193,36 @@ test('a plan that nothing records the progress of has no count of done tasks, no
 test('the samples hold a plan of each tool', () => {
   assert.deepEqual(new Set(samplePlans().map(plan => plan.id.tool)), new Set(PROJECT_PLAN_TOOLS));
 });
+
+test('what was done since names the earlier reading’s time in every language: the clock on the same day, else the day too', () => {
+  const { freshWords } = internalsOf('ui/shared/project-plans-copy.ts'), { sinceTime } = internalsOf('ui/shared/format.ts');
+  const then = new Date(2027, 4, 1, 14, 5).getTime(), late = new Date(2027, 4, 1, 23, 59).getTime(), next = new Date(2027, 4, 2, 0, 1).getTime();
+  const words = (now: number) => Object.fromEntries(LANGUAGES.map(l => { const { more, short, count, task } = freshWords({ n: 2, at: then }, now, l); return [l, [more, short, count, task].map(said => said.replace(/\s/g, ' '))]; }));
+  assert.deepEqual(plain(words(late)), {
+    en: ['2 more done since 2:05 PM', '+2 since 2:05 PM', '+2', 'Done since 2:05 PM'],
+    ru: ['С 14:05 выполнено ещё: 2', '+2 с 14:05', '+2', 'Выполнено с 14:05'],
+    'zh-CN': ['自 14:05 以来又完成 2 项', '自 14:05 +2', '+2', '14:05 之后完成'],
+  });
+  for (const l of LANGUAGES) {
+    const said = sinceTime(then, next, l).replace(/\s/g, ' ');
+    assert.match(said, /5/); assert.match(said, l === 'en' ? /^May 1, 2:05 PM$/ : l === 'ru' ? /^1 мая.*14:05$/ : /^5月1日 14:05$/);
+    assert.notEqual(psay('freshHow', l), l === 'en' ? '' : psay('freshHow', 'en'));
+  }
+});
+
+test('a card of the map has the words of its dot only where the task is known to be newly done, and says so in its name', () => {
+  const plan = filePlanOf('speckit', FOLDER, 'P', [A({ state: 'done' }), B({ state: 'done' }), item('T3', 'Third')]), read = model.filePlan(plan), cards = new Map(plan.items.map((at, n) => [at.key, `i${n + 1}`]));
+  const draw = (fresh: unknown) => filePlanMap({ locale: 'en', frame: { placement: 'rail' }, calls: {}, fresh, state: { key: 'k', id: plan.id, title: plan.title, plan: read, selected: null, cards } }).cards;
+  const marked = draw({ keys: new Set(['T2']), words: { task: 'Done since 2:05 PM' } });
+  assert.deepEqual(marked.map((card: any) => card.fresh ?? null), [null, 'Done since 2:05 PM', null]);
+  assert.deepEqual(marked.map((card: any) => card.name), ['T1 First. Done.', 'T2 Second. Done since 2:05 PM.', 'T3 Third. Not done.']);
+  assert.deepEqual(marked.map((card: any) => [card.word, card.keyWord]), draw(null).map((card: any) => [card.word, card.keyWord]), 'what is seen on the card stays');
+  assert.ok(draw(null).every((card: any) => !('fresh' in card)));
+});
+
+test('the map’s key explains the dot only while a card has one', () => {
+  const { mapKey } = loadUi('ui/shared/dependency-map-drawing.ts').exports;
+  const key = (fresh?: string) => mapKey([['done', 'Done']], fresh).children.map((row: any) => [row.textContent, !!row.querySelector('.ap-map-fresh')]);
+  assert.deepEqual(plain(key()), [['Done', false]]);
+  assert.deepEqual(plain(key('Done since 2:05 PM')), [['Done', false], ['Done since 2:05 PM', true]]);
+});

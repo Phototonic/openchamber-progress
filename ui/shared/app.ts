@@ -505,10 +505,11 @@ export function startView<U>(spec: ViewSpec<U>) {
     changed: () => bump(),
   }) : null;
   if (document.visibilityState === 'hidden') planningTools?.hidden();
-  /** Project plans: the plans of the project's planning tools, on the rail and the board. It holds no storage handle, and it is retired with the frame's caches. */
+  /** Project plans: the plans of the project's planning tools, on the rail and the board, retired with the frame's caches. What it keeps on the device is one record of counts, times and scrambled ids (plan-seen.ts). */
   const toolPlans: ToolPlans | null = planningTools ? new ToolPlans({
     ...readingHooks,
     tools: planningTools,
+    device: { storage: host.storage, supported: () => ctx?.features?.deviceStorage === true },
     health: () => health as { readonly openspecChanges?: unknown } | null,
     evidenceSource: () => read && identity ? { storeId: read.storeId, binding: read.binding } : null,
     openUrl: openWebUrl,

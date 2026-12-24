@@ -15,7 +15,7 @@ const DIR = '/fixture/alpha', OTHER = '/fixture/beta', ALL = ['beads', 'gsd', 'o
 type Held = { path: string; body: any; release: (reply?: { status: number; body: string }) => void; live: () => boolean };
 const beads = () => beadsWorld(releaseRows(), { custom: RELEASE_CUSTOM });
 
-function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string, string>; uses?: Record<string, boolean | null>; health?: Record<string, number>; hold?: boolean; stores?: string[]; single?: boolean } = {}) {
+function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string, string>; uses?: Record<string, boolean | null>; health?: Record<string, number>; hold?: boolean; stores?: string[]; single?: boolean; /** What the device holds, shared by the frames that are given it. */ device?: Map<string, unknown> } = {}) {
   const surface = options.surface ?? 'panel', page = surfacePage();
   const state = {
     account: 'a' as string | null, session: 's1' as string | null, directory: DIR as string | null, folders: [DIR, OTHER], wide: true, hold: options.hold ?? false,
@@ -43,6 +43,7 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
     health: () => state.health, evidenceSource: () => null, sessionLabel: (id: string) => id, notify: (text: string) => { state.announced.push(text); },
     context: () => ({ account: state.account, session: state.session, directory: state.directory, workspace: state.listing ? null : state.folders.map(directory => ({ directory, name: directory.split('/').pop()!, kind: 'project' })) }),
     compose: async (text: string) => { state.composed.push(text); }, openUrl: () => {}, changed: () => { state.changed++; }, announce: (text: string) => { state.announced.push(text); }, language: () => 'en', now: () => state.now,
+    ...(options.device ? { device: { supported: () => true, storage: { get: async (key: string) => structuredClone(options.device!.get(key)), set: async (key: string, value: unknown) => { options.device!.set(key, structuredClone(value)); } } } } : {}),
     ...(surface === 'page' ? { wide: { matches: () => state.wide, subscribe: (listener: () => void) => { state.listeners.add(listener); return () => state.listeners.delete(listener); } } } : {}),
   });
   const settle = async () => { for (let i = 0; i < 40; i++) await new Promise<void>(resolve => setImmediate(resolve)); };
@@ -886,4 +887,155 @@ test('nothing is read by a paint, nor for a frame that only observes', async () 
   assert.equal(f.state.asked.length, asked);
   f.plans.dispose();
   assert.equal(f.plans.offered, false);
+});
+
+// ---------------------------------------------------------------------------------------------
+// What was done since a plan was last read here
+// ---------------------------------------------------------------------------------------------
+
+const DAY = 86_400_000, MINUTE = 60_000, ONLY_FILES = { projectPlans: 1 };
+/** Two plans of four tasks and a run whose lanes nobody tracks; the first has `one` tasks done and the second `two`. */
+const counted = (one: number, two: number, over = {}) => filePlansWorld([
+  ...[['specs/001-letters', 'Letters', one], ['specs/002-notes', 'Notes', two]].map(([path, title, done]) => filePlanOf('speckit', path as string, title as string, Array.from({ length: 4 }, (_, n) => item(`T00${n + 1}`, `Write part ${n + 1}`, { state: n < (done as number) ? 'done' : 'open', group: n < 2 ? 0 : 1 })), { groups: ['First', 'Second'], ...over })),
+  deepworkPlans()[0]!,
+]);
+type Shell = ReturnType<typeof fixture>;
+/** What a card says is newly done: the number, and its words in the card's name. */
+const news = (f: Shell, title: string) => { const card = f.row(title)!; return [text(card.querySelector('.ap-tp-more')), /(\d+ more done since [^,.]+)/.exec(card.getAttribute('aria-label')!)?.[1]?.replace(/ since .*/, '') ?? null]; };
+const head = (f: Shell) => text(f.root.hook('tool-plan-counts-fresh')?.querySelector('.ap-tp-more-brief'));
+/** The tasks with a dot in the List view, and how the row is named. */
+const dotted = (f: Shell) => f.root.hooks('tool-item').filter(row => row.querySelector('.ap-fresh')).map(row => row.getAttribute('aria-label')!.replace(/ since .*/, ''));
+const list = (f: Shell) => { f.root.hook('plan-view-list')!.querySelector('button')!.click(); f.paint(); };
+
+test('a card and the open plan say how much was done since the plan was last read here, and the List marks which tasks', async () => {
+  const f = fixture({ health: ONLY_FILES });
+  f.state.files = counted(1, 0);
+  await f.open();
+  assert.deepEqual([news(f, 'Letters'), news(f, 'Notes'), f.root.querySelector('.ap-fresh')], [['', null], ['', null], null], 'the first visit says nothing');
+  await f.pick('Letters');
+  assert.equal(head(f), '');
+  f.plans.close(); f.state.now += DAY; f.state.files = counted(3, 0);
+  await f.open(); f.plans.showList(); await f.drawn();
+  assert.deepEqual([news(f, 'Letters'), news(f, 'Notes'), news(f, 'Photo albums')], [['+2', '2 more done'], ['', null], ['', null]]);
+  assert.match(f.row('Letters')!.getAttribute('aria-label')!, /^Letters\. 3 of 4 done, 2 more done since .+\. Spec Kit\.$/);
+  assert.equal(f.row('Letters')!.querySelector('.ap-tp-more')!.title.replace(/ since .*/, ''), '2 more done');
+  await f.pick('Letters');
+  assert.equal(head(f), '+2');
+  assert.match(text(f.root.hook('tool-plan-corner-about')), /2 more done since .+\. Compared with what this device last read\./);
+  list(f);
+  assert.deepEqual(dotted(f), ['T002 Write part 2. Done', 'T003 Write part 3. Done']);
+  // The first group is done and folded: its fold has the dot, the open one needs none.
+  assert.ok(f.root.hook('tool-group-0-fold-toggle')!.querySelector('.ap-fresh'));
+  assert.equal(f.root.hooks('fold-news').length, 1);
+  f.plans.showList(); await f.drawn();
+  assert.deepEqual(news(f, 'Letters'), ['+2', '2 more done'], 'opening it does not take the number away');
+  // The next visit, with nothing new.
+  f.plans.close(); f.state.now += DAY;
+  await f.open(); f.plans.showList(); await f.drawn();
+  assert.deepEqual([news(f, 'Letters'), f.root.querySelector('.ap-fresh')], [['', null], null]);
+});
+
+test('only an open plan moves what is compared: the list and the small maps of its cards do not', async () => {
+  const f = fixture({ health: ONLY_FILES });
+  f.state.files = counted(1, 1);
+  await f.open();
+  for (const done of [2, 3]) {
+    f.state.now += DAY; f.state.files = counted(1, done);
+    await f.refresh();
+    assert.ok(f.state.asked.slice(-3).some(q => q.path === PROJECT_PLAN_ROUTES.plan && q.body.id.path === 'specs/002-notes'), 'its card was read for its map');
+    assert.deepEqual(news(f, 'Notes'), [`+${done - 1}`, `${done - 1} more done`], 'since the list was first read');
+  }
+  // The list counted, and did not say which tasks: the number stands without marks.
+  await f.pick('Notes'); list(f);
+  assert.deepEqual([head(f), dotted(f)], ['+2', []]);
+  f.plans.showList(); await f.drawn(); f.state.now += DAY;
+  await f.refresh();
+  assert.deepEqual(news(f, 'Notes'), ['', null], 'it was opened since');
+});
+
+test('a plan that was finished meanwhile puts a dot on the fold that hides it', async () => {
+  const f = fixture({ health: ONLY_FILES });
+  f.state.files = counted(3, 1);
+  await f.open();
+  f.state.now += DAY; f.state.files = counted(4, 1);
+  await f.refresh();
+  const toggle = () => f.root.hook('tool-plans-fold-toggle')!;
+  assert.match(text(toggle()), /^Finished · 1, Done since .+/);
+  assert.ok(toggle().querySelector('.ap-fresh'));
+  assert.deepEqual(news(f, 'Letters'), ['+1', '1 more done'], 'and the card inside says how many');
+  f.state.now += DAY; f.state.files = counted(1, 1); await f.refresh();
+  assert.equal(f.root.hook('fold-news'), null);
+});
+
+test('leaving and another folder keep what is compared; another account and another folder have their own', async () => {
+  const f = fixture({ health: ONLY_FILES });
+  f.state.files = counted(1, 1);
+  await f.open(); await f.pick('Letters');
+  f.state.now += DAY; f.state.files = counted(3, 3);
+  f.state.directory = OTHER; f.paint(); await f.settle(); await f.drawn();
+  assert.deepEqual([news(f, 'Letters'), news(f, 'Notes')], [['', null], ['', null]], 'the same path in another folder is another plan');
+  f.state.directory = DIR; f.paint(); await f.settle(); await f.drawn();
+  assert.deepEqual([news(f, 'Letters'), news(f, 'Notes')], [['+2', '2 more done'], ['+2', '2 more done']]);
+  f.state.account = 'b'; f.paint();
+  assert.equal(f.plans.checked, false);
+  await f.open();
+  assert.deepEqual(news(f, 'Letters'), ['', null], 'another account');
+  f.plans.close(); f.state.account = 'a';
+  await f.open(); f.plans.showList(); await f.drawn();
+  assert.deepEqual(news(f, 'Letters'), ['+2', '2 more done']);
+});
+
+test('nothing is compared with a reading that was cut, nor said of plans whose progress nobody tracks', async () => {
+  const f = fixture({ health: ONLY_FILES });
+  f.state.files = counted(1, 1);
+  await f.open(); await f.pick('Letters');
+  f.state.now += DAY; f.state.files = counted(3, 3, { complete: false });
+  f.root.hook('tool-plan-refresh')!.click(); await f.settle(); await f.drawn();
+  assert.equal(head(f), '', 'read again while it is open');
+  f.plans.showList(); await f.drawn(); await f.refresh();
+  assert.deepEqual([news(f, 'Letters'), news(f, 'Notes')], [['', null], ['', null]]);
+  await f.pick('Letters');
+  assert.equal(head(f), '');
+  f.plans.showList(); await f.drawn(); f.state.files = counted(3, 3); await f.refresh();
+  assert.deepEqual(news(f, 'Letters'), ['+2', '2 more done'], 'the whole reading is still compared with the one before');
+  await f.pick('Photo albums');
+  assert.equal(head(f), '');
+});
+
+test('Refresh in an open plan says once what it brought, also when the one Refresh of the wide board reads both', async () => {
+  for (const surface of ['panel', 'page'] as const) {
+    const f = fixture({ surface, health: ONLY_FILES }), press = async () => { f.state.announced.length = 0; f.root.hook(surface === 'panel' ? 'tool-plan-refresh' : 'tool-plans-refresh')!.click(); await f.settle(); await f.drawn(); f.paint(); return f.state.announced.map(said => said.replace(/ since .*/, ' since')); };
+    const plain = surface === 'panel' ? 'Plan read again' : 'Project plans read again';
+    f.state.files = counted(1, 1);
+    await f.open(); await f.pick('Letters');
+    assert.deepEqual(await press(), [plain]);
+    f.state.now += MINUTE; f.state.files = counted(2, 1);
+    assert.deepEqual(await press(), [`${plain}. 1 more done since`], surface);
+    assert.deepEqual(await press(), [plain], 'not again while nothing more was done');
+    f.state.now += MINUTE; f.state.files = counted(4, 1);
+    assert.deepEqual(await press(), [`${plain}. 3 more done since`], 'one sitting has one starting point');
+    assert.equal(head(f), '+3');
+  }
+});
+
+test('the device record outlives the page and is shared by the rail and the board; it holds nothing that can be read', async () => {
+  const device = new Map<string, unknown>(), rail = fixture({ health: ONLY_FILES, device });
+  rail.state.files = counted(1, 1);
+  await rail.open(); await rail.pick('Letters');
+  assert.deepEqual([...device.keys()], ['plan-seen.v1']);
+  assert.doesNotMatch(JSON.stringify([...device.values()]), /Letters|letters|Notes|specs|speckit|fixture|alpha|T00|Write/);
+  const board = fixture({ surface: 'page', health: ONLY_FILES, device });
+  board.state.now += DAY; board.state.files = counted(3, 2);
+  await board.open();
+  assert.deepEqual([news(board, 'Letters'), news(board, 'Notes')], [['+2', '2 more done'], ['+1', '1 more done']]);
+  await board.pick('Letters'); list(board);
+  assert.deepEqual([head(board), dotted(board).length], ['+2', 2], 'the same tasks are marked in another frame');
+  const other = fixture({ health: ONLY_FILES, device });
+  other.state.account = 'b'; other.state.now += DAY; other.state.files = counted(3, 2);
+  await other.open();
+  assert.deepEqual(news(other, 'Letters'), ['', null]);
+  // A record of a version this one does not know stays as it is.
+  const later = new Map<string, unknown>([['plan-seen.v1', { v: 2 }]]), f = fixture({ health: ONLY_FILES, device: later });
+  f.state.files = counted(1, 1); await f.open(); await f.pick('Letters');
+  assert.deepEqual(later.get('plan-seen.v1'), { v: 2 });
 });

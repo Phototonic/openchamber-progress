@@ -3,7 +3,7 @@
 import { el, testid } from './components.ts';
 import { underCanvas, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY, type Mark } from './dependency-map-copy.ts';
-import { arrowLayer, arrowPaths, icon, KEY_ORDER, mapKey, mark, PAD, SVG } from './dependency-map-drawing.ts';
+import { arrowLayer, arrowPaths, freshDot, icon, KEY_ORDER, mapKey, mark, PAD, SVG } from './dependency-map-drawing.ts';
 import type { MapLayout } from './dependency-map-layout.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 
@@ -31,6 +31,8 @@ export interface SuppliedMapCard {
   outside?: boolean;
   /** Steps ticked inside this card: small squares, or a short bar when there are many, and the count. */
   ticks?: { done: number; total: number };
+  /** Settled since the owner's earlier reading: a dot, with these words, which the key has too and `name` holds. They are the same on every such card. */
+  fresh?: string;
   /** Its place in a file that has an order but no prerequisites. */
   number?: number;
 }
@@ -155,7 +157,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   // The states shown, in the owner's words. One mark can stand for two of them.
   const words = new Map<Mark | 'unknown', Set<string>>();
   for (const card of model.cards) { const said = words.get(card.mark); if (said) said.add(card.keyWord); else words.set(card.mark, new Set([card.keyWord])); }
-  toolbar.querySelector('.ap-map-key')!.replaceWith(mapKey(KEY_ORDER.flatMap(kind => [...words.get(kind) ?? []].map(word => [kind, word] as const))));
+  toolbar.querySelector('.ap-map-key')!.replaceWith(mapKey(KEY_ORDER.flatMap(kind => [...words.get(kind) ?? []].map(word => [kind, word] as const)), model.cards.find(card => card.fresh)?.fresh));
   stage.append(toolbar);
   bindCanvas(viewport, null);
 
@@ -198,6 +200,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
     if (worded) foot.append(el('span', 'ap-map-card-word', card.word));
     if (ticked) foot.append(ticks(ticked, worded));
     node.append(cardMark(card), title, foot);
+    if (card.fresh) node.append(freshDot(card.fresh));
     // The name carries the full title, the state and every prerequisite still missing; the card only counts them.
     node.setAttribute('aria-label', card.name);
     bindCard(node, id, card.name, () => { b.dispatch({ type: 'select', id }); });

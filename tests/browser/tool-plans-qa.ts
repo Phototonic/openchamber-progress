@@ -5,6 +5,7 @@
 //   setting  Planning tools in Settings: when the entry is offered, what each choice does, and that it is kept.
 //   fit      280 px to a wide page, touch, three languages, plain wording, forced colours, reduced motion.
 //   pictures the list and a plan of each tool at each width, light and dark.
+//   seen     what was done since a plan was last read on this device: card, header, map, List, folds, and nothing moves for it.
 //   service  the five file-based tools read from a synthetic folder by the real service, over loopback.
 //
 // Synthetic SDK host and fresh Chromium only: no planning tool, live profile, model or network. Only `service` starts a server.
@@ -29,6 +30,7 @@ import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { SUPPLIED_CARDS, suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
+import { PLAN_SEEN_RECORD } from '../../ui/shared/plan-seen.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
 import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
 import { countedAssertions } from './counted-assert.ts';
@@ -37,7 +39,7 @@ import { chromiumPath } from './phone-cdp.ts';
 import { deepworkPlans, filePlanOf, filePlansWorld, independentPlan, item, openspecWorld, SAMPLE_TEXTS, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
-const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'service'] as const;
+const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'seen', 'service'] as const;
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
@@ -823,6 +825,92 @@ async function pictures() {
   done('taken, with a plan whose progress nothing records');
 }
 
+/** A plan that was opened yesterday, one that only the list showed and that was finished since, and the others as they were. */
+async function seen() {
+  const earlier = samplePlans(), later = samplePlans(), put = (plans: typeof earlier, title: string, labels: string[], state: 'open' | 'done') => {
+    const plan = plans.find(at => at.title === title)!;
+    for (const at of plan.items) if (labels.includes(at.label!)) at.state = state;
+    plan.counts.done = plan.items.filter(at => at.state === 'done').length;
+  };
+  put(earlier, 'Share an album', ['T002'], 'open'); put(earlier, 'Albums', ['T002'], 'open'); put(later, 'Share an album', ['T002', 'T010'], 'done');
+  const record = () => page.evaluate<{ v: number; plans: [string, [number, ...unknown[]], [number, ...unknown[]]][] } | null>(`qa.maps.get(qa.space)?.get(${js(PLAN_SEEN_RECORD)})??null`);
+  const heights = () => page.guest<(string | number)[][]>(`return [...d.querySelectorAll('[data-testid="tool-plans-row"]')].map(n=>[n.dataset.focusKey,n.offsetHeight])`);
+  /** The cards of the map, and whether each is marked where nothing is covered. */
+  const cards = () => page.guest<{ size: string; dot: boolean; name: string; clear: boolean }[]>(`return [...d.querySelectorAll('.ap-map-card')].map(n=>{const dot=n.querySelector('.ap-map-fresh'),b=dot?.getBoundingClientRect(),r=d.createRange(),box=n.getBoundingClientRect();r.selectNodeContents(n.querySelector('.ap-map-card-title'));
+    return {size:n.style.cssText,dot:!!dot,name:n.getAttribute('aria-label'),clear:!b||(b.width>1&&b.left>=box.left&&b.right<=box.right&&b.top>=box.top&&![...r.getClientRects()].some(t=>t.right>b.left+.5&&t.left<b.right-.5&&t.top<b.bottom-.5&&t.bottom>b.top+.5))}})`);
+  const share = page.planRow('speckit', 'Share an album'), dots = '[data-testid="tool-plans-plan"] :is(.ap-map-fresh,.ap-fresh)';
+  const cases: (Case & { forced?: boolean })[] = [
+    { placement: 'rail', width: 360 }, { placement: 'rail', width: 592, locale: 'ru', dark: true }, { placement: 'board', width: 1360, dark: true }, { placement: 'board', width: 1280, locale: 'zh-CN' }, { placement: 'board-narrow', width: 360, coarse: true, locale: 'ru' }, { placement: 'board', width: 1280, forced: true },
+  ];
+  for (const at of cases) {
+    const locale = at.locale ?? 'en', name = `seen-${at.placement}-${at.width}-${at.forced ? 'forced' : at.dark ? 'dark' : 'light'}-${locale}`;
+    say(name);
+    everything(); state.health = { projectPlans: 1, planningTools: 1 }; state.files = filePlansWorld(earlier, { texts: SAMPLE_TEXTS });
+    if (at.forced) await page.media({ 'forced-colors': 'active' });
+    try {
+      await page.fresh(at); await page.openEntry(); await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card');
+      assert.deepEqual([await page.present(dots), await page.present('.ap-tp-more')], [false, false], `${name}: the first visit says nothing`);
+      await page.wait(`w.parent.qa.maps.get(w.parent.qa.space)?.has(${js(PLAN_SEEN_RECORD)})`, 'the device has the record');
+      await sleep(200);
+      const kept = (await record())!, text = JSON.stringify(kept);
+      assert.ok(kept.v === 1 && kept.plans.length > 1 && /^[\[\]{}":,\da-fnulvps]+$/.test(text) && !/specs|speckit|album|Alpha|T0/i.test(text), `${name}: nothing readable is kept: ${text.slice(0, 200)}`);
+      // How the same plans look where nothing was read before.
+      state.files = filePlansWorld(later, { texts: SAMPLE_TEXTS });
+      await page.fresh(at); await page.openEntry(); await page.drawn(); await page.guest(`const n=d.querySelector('[data-testid="tool-plans-fold"]');n.open=true;return 1`); await sleep(120);
+      const tall = await heights();
+      await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card'); await sleep(250);
+      const plain = await cards(), high = await page.guest<number>(`return d.querySelector('.ap-tp-score').offsetHeight`);
+      // A new page on the next day, with what the device kept.
+      for (const [, base, last] of kept.plans) { base[0] -= 86_400_000; last[0] -= 86_400_000; }
+      await page.fresh(at); await page.evaluate(`(()=>{const map=qa.maps.get(qa.space)??new Map();qa.maps.set(qa.space,map);map.set(${js(PLAN_SEEN_RECORD)},${JSON.stringify(kept)});return 1})()`);
+      await page.openEntry(); await page.drawn();
+      const more = await page.guest<{ count: string; label: string; title: string; others: number }>(`const n=d.querySelector(${js(share)}),m=n.querySelector('.ap-tp-more');return {count:m.innerText,label:n.getAttribute('aria-label'),title:m.title,others:d.querySelectorAll('[data-testid="tool-plans-cards"] .ap-tp-more').length}`);
+      assert.deepEqual([more.count, more.others], ['+2', 1], `${name}: one card has news`);
+      assert.ok(more.label.includes(more.title) && more.title.includes('2'), `${name}: its name has the sentence: ${JSON.stringify(more)}`);
+      const fold = await page.guest<{ text: string; dot: number }>(`const n=d.querySelector('[data-testid="tool-plans-fold-toggle"]');return {text:n.textContent,dot:n.querySelector('.ap-fresh').getClientRects().length}`);
+      assert.ok(fold.dot === 1, `${name}: a plan finished since is behind the marked fold: ${fold.text}`);
+      await page.guest(`w.scrollTo(0,0);return 1`); await sleep(120); await page.shot(`${name}-list`);
+      await page.guest(`d.querySelector('[data-testid="tool-plans-fold"]').open=true;return 1`); await sleep(120);
+      assert.deepEqual(await heights(), tall, `${name}: no card is higher for it`);
+      assert.deepEqual(await page.guest(`return [d.querySelector('[data-testid="tool-plans-fold-toggle"] .ap-fresh').getClientRects().length,d.querySelector('[data-testid="tool-plans-fold"] .ap-tp-more').innerText]`), [0, '+1'], `${name}: open, the card says it itself`);
+      // The open plan: header, map and key.
+      await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card'); await sleep(250);
+      const head = await page.guest<{ shown: string; high: number; over: number }>(`const n=d.querySelector('[data-testid="tool-plan-counts-fresh"]');return {shown:[...n.querySelectorAll('[aria-hidden] span')].filter(x=>x.getClientRects().length).map(x=>x.innerText).join('|'),high:d.querySelector('.ap-tp-score').offsetHeight,over:d.documentElement.scrollWidth-w.innerWidth}`);
+      assert.ok(at.width < 480 ? head.shown === '+2' : /2.*:\d\d/.test(head.shown), `${name}: ${JSON.stringify(head)}`);
+      assert.ok(head.high === high && head.over <= 0, `${name}: the line of the count keeps its height: ${JSON.stringify(head)} ${high}`);
+      const marked = await cards();
+      assert.deepEqual(marked.map(card => card.size), plain.map(card => card.size), `${name}: every card stands where it stood`);
+      assert.deepEqual(marked.map(card => card.dot), [false, true, true, false, false, false], `${name}: just the two tasks`);
+      assert.ok(marked.every(card => card.clear), `${name}: the dot covers no word: ${JSON.stringify(marked)}`);
+      const since = await page.guest<string>(`return d.querySelector('.ap-map-card .ap-map-fresh').title`);
+      assert.ok(marked.every(card => card.name.includes(since) === card.dot), `${name}: ${since}`);
+      const key = await page.guest<{ seen: boolean; row: string; cut: boolean }>(`const n=d.querySelector('.ap-map-key'),row=n.querySelector('[data-fresh]'),b=row.getBoundingClientRect(),k=n.getBoundingClientRect();return {seen:n.getClientRects().length>0,row:row.textContent,cut:b.bottom>k.bottom+1}`);
+      assert.ok(key.row === since && !(key.seen && key.cut), `${name}: the key explains the dot: ${JSON.stringify(key)}`);
+      const shade = await page.guest<string[]>(`const n=d.querySelector('.ap-map-card .ap-map-fresh');return [w.getComputedStyle(n).backgroundColor,w.getComputedStyle(n.parentElement).backgroundColor]`);
+      assert.notEqual(shade[0], shade[1], `${name}: the dot can be seen`);
+      await page.shot(`${name}-map`);
+      const corner = 'tool-plan-corner'; await page.about(corner);
+      assert.ok((await page.text(hook(`${corner}-about`)))!.includes(psay('freshHow', locale)), `${name}: how it is known is behind the information control`);
+      await sleep(120); await page.shot(`${name}-about`); await page.press('Escape');
+      await page.view('list', 'tool-plan');
+      const rows = await page.guest<{ dots: string[]; folds: number; names: string[] }>(`return {dots:[...d.querySelectorAll('[data-testid="tool-item"]')].filter(n=>n.querySelector('.ap-fresh')).map(n=>n.dataset.focusKey),folds:[...d.querySelectorAll('[data-testid="tool-plan-list"] summary .ap-fresh')].filter(n=>n.getClientRects().length).length,names:[...d.querySelectorAll('[data-testid="tool-item"]')].map(n=>n.getAttribute('aria-label'))}`);
+      assert.deepEqual([rows.dots, rows.folds, rows.names.filter(label => label.includes(since)).length], [['T002', 'T010'], 1, 2], `${name}: the List marks the same tasks, and the folded group that hides one`);
+      await sleep(120); await page.shot(`${name}-rows`);
+      const wide = await page.guest<number>(`return d.documentElement.scrollWidth-w.innerWidth`);
+      assert.ok(wide <= 0, `${name}: nothing is wider than the frame`);
+      done('card, fold, header, map, key and List; nothing moves for it');
+    } finally { if (at.forced) await page.media({ 'forced-colors': 'none' }); }
+  }
+  say('seen, read again');
+  everything(); state.health = { projectPlans: 1, planningTools: 1 }; state.files = filePlansWorld(earlier);
+  await page.fresh(RAIL); await page.openEntry(); await page.openPlan('speckit', 'Share an album'); await page.exists('.ap-map-card');
+  state.files = filePlansWorld(later);
+  await page.click(hook('tool-plan-refresh'), `!!d.querySelector('.ap-map-card .ap-map-fresh')`);
+  await page.wait(`[...d.querySelectorAll('[role="status"],[aria-live]')].some(n=>n.textContent.startsWith('Plan read again. 2 more done since '))`, 'what the Refresh brought is announced');
+  assert.equal((await page.focused()).id, 'tool-plan-refresh', `${page.phase}: focus stays on Refresh`);
+  done('announced');
+}
+
 /** The five tools' files as they are written, read by the service's own parsers through its own routes. */
 async function service() {
   say('service');
@@ -874,7 +962,7 @@ async function service() {
   } finally { state.tools = null; server.close(); store.close(); rmSync(scratch, { recursive: true, force: true }); }
 }
 
-const RUN = { flow, draft, setting, fit, opening, details, pictures, service };
+const RUN = { flow, draft, setting, fit, opening, details, pictures, seen, service };
 try {
   for (const part of PARTS) if (only === undefined || only === part) await RUN[part]();
   assert.deepEqual(page.errors, [], 'no browser errors');

@@ -296,6 +296,10 @@ export const MAP_CSS = `
 /* The plan at an earlier time: a task that was not in it yet is faint, with a plain ring. */
 .ap-map-card[data-absent]{opacity:.4;border-style:dashed}
 .ap-map-card-number{color:var(--oc-muted);font-weight:600}
+/* Over the card's corner, so no card changes its size. */
+.ap-map-fresh{flex:none;width:7px;height:7px;border-radius:50%;background:var(--oc-success)}
+.ap-map-card>.ap-map-fresh{position:absolute;top:4px;inset-inline-end:4px}
+.ap-map[data-compact] .ap-map-card>.ap-map-fresh{top:2.5px;inset-inline-end:2.5px;width:6px;height:6px}
 .ap-map-ticks{display:flex;flex:1 1 auto;align-items:center;gap:3px;min-width:0;color:color-mix(in srgb,var(--oc-muted) 80%,var(--oc-fg));font-variant-numeric:tabular-nums}
 .ap-map-ticks[data-plain]{flex:none;margin-left:auto}
 .ap-map-ticks>i{flex:none;box-sizing:border-box;width:10px;height:10px;border:1.5px solid color-mix(in srgb,var(--oc-muted) 60%,var(--oc-bg));border-radius:3px;transition:background-color .3s,border-color .3s}
@@ -363,6 +367,7 @@ button.ap-map-rel-item:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var
 .ap-map-ticks>i{border-color:CanvasText;forced-color-adjust:none}
 .ap-map-ticks>i.ap-on{border-color:CanvasText;background:CanvasText}
 .ap-map-ticks>.ap-map-ticks-bar{border:1px solid CanvasText;background:linear-gradient(to right,CanvasText calc(var(--ap-part) * 100%),Canvas 0)}
+.ap-map-fresh{forced-color-adjust:none;background:CanvasText}
 .ap-map-mark-part{stroke:CanvasText;stroke-width:3.4}
 .ap-map-card[data-mark][aria-current="true"]{border:3px solid Highlight;background:Canvas;box-shadow:none}
 .ap-map-viewport[data-interactive] .ap-map-card[data-mark][aria-current="true"]{border-width:calc(3 * var(--ap-map-px))}

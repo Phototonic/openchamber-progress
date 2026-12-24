@@ -6,8 +6,8 @@ import type { InterfaceLanguage } from './i18n.ts';
 import { loadingBlock } from './notices.ts';
 import { icon, statusMark } from './primitives.ts';
 import { TOOL_NAMES, type PlanningTool } from './planning-tools.ts';
-import { colon, listOf, psay, sentences } from './project-plans-copy.ts';
-import { nameTrigger, note, quietCorner } from './project-plans-parts.ts';
+import { colon, listOf, psay, sentences, type FreshWords } from './project-plans-copy.ts';
+import { foldNews, nameTrigger, note, quietCorner } from './project-plans-parts.ts';
 import type { Placement, ScopeProblem } from './project-plans-scope.ts';
 import { blockBar, blockWall, miniMap, type Blocks, type MiniTask } from './project-plans-visuals.ts';
 
@@ -28,6 +28,8 @@ export interface PlanRow {
   shown?: boolean;
   /** Done and all, or null when that is not known or there is nothing to count. */
   count: { done: number; total: number } | null;
+  /** More of them are done than when this plan was last read here. */
+  fresh?: FreshWords | null;
   /** What else is known of the counted tasks. */
   parts?: Omit<Blocks, 'done' | 'total'>;
   /** Said instead of a count. */
@@ -119,7 +121,7 @@ export const orderedCards = (sections: readonly ToolSection[]): PlanCard[] =>
 
 /** What a card says besides its title. */
 export function rowWords(row: PlanRow, locale: InterfaceLanguage): string[] {
-  return [row.count ? psay('counted', locale, { d: row.count.done, t: row.count.total }) : row.noCount ?? '', row.person ? psay('needsYou', locale) : '', row.word ?? ''].filter(Boolean);
+  return [row.count ? psay('counted', locale, { d: row.count.done, t: row.count.total }) : row.noCount ?? '', row.fresh?.more ?? '', row.person ? psay('needsYou', locale) : '', row.word ?? ''].filter(Boolean);
 }
 function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean; named: boolean }, model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement {
   const item = el('li', 'ap-tp-cell'), card = testid(el('button', 'ap-tp-card'), 'tool-plans-row');
@@ -145,6 +147,7 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
   const body = el('span', 'ap-tp-card-body'), top = el('span', 'ap-tp-card-top'), title = el('span', 'ap-tp-card-title', row.title);
   title.title = row.full ?? row.title;
   top.append(title);
+  if (row.count && row.fresh) { const more = testid(el('span', 'ap-tp-more', row.fresh.count), 'tool-plans-fresh'); more.title = row.fresh.more; top.append(more); }
   if (row.count) top.append(el('span', 'ap-tp-count', `${row.count.done}/${row.count.total}`));
   body.append(top);
   if (row.count) body.append(blockBar({ ...row.count, ...row.parts }));
@@ -183,7 +186,7 @@ function foldBlock(sections: readonly ToolSection[], named: boolean, model: Plan
   const cards = folds.flatMap(({ tool, fold }) => fold.rows.map(row => ({ tool, row }))), read = folds.every(({ fold }) => fold.read), busy = folds.some(({ fold }) => fold.busy);
   const box = testid(el('details', 'ap-fold ap-tp-fold'), 'tool-plans-fold'), summary = testid(el('summary', 'ap-pgroup-h'), 'tool-plans-fold-toggle'), label = psay('finished', locale);
   box.open = model.foldOpen;
-  summary.append(icon('chevron-down'), el('span', '', read ? `${label} · ${cards.length}${folds.some(({ fold }) => fold.openEnded) ? '+' : ''}` : label));
+  summary.append(icon('chevron-down'), el('span', '', read ? `${label} · ${cards.length}${folds.some(({ fold }) => fold.openEnded) ? '+' : ''}` : label), ...foldNews(cards.map(({ row }) => row.fresh), locale));
   box.append(summary, ...folds.flatMap(({ fold }) => fold.notes));
   if (cards.length) {
     const grid = el('ul', 'ap-tp-grid');
@@ -301,6 +304,7 @@ export const PLAN_LIST_CSS = `
 .ap-tp-card-top{display:flex;align-items:baseline;gap:10px;min-width:0}
 .ap-tp-card-title{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .ap-tp-count{flex:none;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums}
+.ap-tp-more{flex:none;margin-inline-end:-4px;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--oc-success-text,var(--oc-success))}
 .ap-tp-person{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--oc-warning-text,var(--oc-warning))}
 .ap-tp-person>.ap-mark{width:15px;height:15px}
 .ap-tp-person[data-edge]{position:absolute;top:138px;inset-inline-end:12px;max-width:calc(100% - 24px);box-sizing:border-box;height:22px;padding:0 9px 0 5px;border:1px solid var(--oc-warning);border-radius:11px;background:var(--oc-elevated,var(--oc-bg));white-space:nowrap}

@@ -29,6 +29,8 @@ export interface ToolReading {
   refreshList(): void;
   /** Read the open plan once more; `asked` says once what came of it. */
   refreshPlan(asked: boolean): void;
+  /** What the last unasked reading of the open plan found done since an earlier one, to be said once; null when that is nothing new. */
+  news?(locale: InterfaceLanguage): string | null;
   /** Open a listed plan; false when it is not listed. */
   openRow(tool: PlanningTool, key: string): boolean;
   sections(locale: InterfaceLanguage): ToolSection[];
