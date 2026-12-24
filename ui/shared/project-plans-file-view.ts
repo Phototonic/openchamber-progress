@@ -17,7 +17,7 @@ import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
 import { cleanName, documentName, evidenceText, fullName, goneText, isFinished, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
 import { nextCard, type NextCard } from './next-cards.ts';
 import { documentPages, planStrip, taskSheet, type PlanPage } from './project-plans-pages.ts';
-import { busyLine, documentText, escapeCloses, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
+import { busyLine, documentText, escapeCloses, factList, failedLine, foldNews, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
 import { groupMark, taskLines, tickList, type TickLine } from './project-plans-visuals.ts';
 
 let renderer: SuppliedMapRenderer | null = null;
@@ -43,10 +43,10 @@ function draftBox(row: DraftRow, id: string, key: string, draft: PlanDraft, labe
   row.render(box, key, slot.locale, slot.calls, [{ id: `${id}-prompt`, label, text: draft.text }]);
   return box;
 }
-function fold(id: string, key: string, open: boolean, title: string, body: HTMLElement): HTMLElement {
+function fold(id: string, key: string, open: boolean, title: string, news: HTMLElement[], body: HTMLElement): HTMLElement {
   const box = testid(el('details', 'ap-fold ap-tp-fold'), id), summary = testid(el('summary', 'ap-pgroup-h'), `${id}-toggle`);
   box.open = open;
-  summary.append(icon('chevron-down'), el('span', '', title));
+  summary.append(icon('chevron-down'), el('span', '', title), ...news);
   box.append(summary, body);
   box.addEventListener('toggle', () => { if (box.open) openParts.add(key); else openParts.delete(key); });
   return box;
@@ -75,7 +75,7 @@ function about(slot: FilePlanSlot, plan: FilePlan): HTMLElement {
 }
 
 function header(slot: FilePlanSlot): HTMLElement {
-  const { locale, state, frame, calls } = slot, { plan, read } = state, r = plan?.reading ?? null;
+  const { locale, state, frame, calls, fresh } = slot, { plan, read } = state, r = plan?.reading ?? null;
   const word = r && wordShown(r) ? planWord(r, locale) : null, counted = r && r.counts.total > 0 && !isUntracked(r) ? r.counts : null;
   const draft = r ? planDraft(r, locale) : null, action = testid(el('div', 'ap-drafts'), 'tool-plan-draft'), result = el('div', 'ap-tp-result');
   if (!draft) planRow.forget();
@@ -89,11 +89,11 @@ function header(slot: FilePlanSlot): HTMLElement {
       id: 'tool-plan-corner', info: { key: `tool-plan-about|${state.key}`, label: psay('about', locale) }, at: state.planAt, busy: read.busy,
       unread: r && (!r.complete || r.gaps.length) ? [psay('incomplete', locale), ...unreadFiles(files, locale)] : [],
       body: plan && about(slot, plan),
-      lines: [...(r && isUntracked(r) ? [psay('untracked', locale)] : r && r.counts.unknown > 0 ? [psay('untrackedSome', locale, { n: r.counts.unknown })] : []), ...(r?.pass ? [psay('writtenOver', locale)] : []), colon(TOOL_NAMES[state.id.tool], psay('byFiles', locale), locale)],
+      lines: [...(fresh ? [sentences([fresh.words.more, psay('freshHow', locale)], locale)] : []), ...(r && isUntracked(r) ? [psay('untracked', locale)] : r && r.counts.unknown > 0 ? [psay('untrackedSome', locale, { n: r.counts.unknown })] : []), ...(r?.pass ? [psay('writtenOver', locale)] : []), colon(TOOL_NAMES[state.id.tool], psay('byFiles', locale), locale)],
       // Beside the list one Refresh reads both.
       refresh: frame.placement === 'board' ? null : { id: 'tool-plan-refresh', run: calls.refresh },
     }, locale),
-    score: r && { id: 'tool-plan-counts', count: counted && { done: counted.done, total: counted.total, stopped: counted.stopped, unknown: counted.unknown }, word: word ? { id: 'tool-plan-word', text: word, tone: wordStatus(r) } : null },
+    score: r && { id: 'tool-plan-counts', count: counted && { done: counted.done, total: counted.total, stopped: counted.stopped, unknown: counted.unknown }, fresh: fresh?.words, word: word ? { id: 'tool-plan-word', text: word, tone: wordStatus(r) } : null },
   }, locale);
   if (read.failed) head.append(note('tool-plan-problem', readFailureText(read.failed, 'plan', locale)));
   if (state.gone) head.append(note('tool-plan-gone', psay('planGone', locale)));
@@ -101,6 +101,11 @@ function header(slot: FilePlanSlot): HTMLElement {
   if (!plan && read.busy && !state.gone) head.append(loadingBlock(locale));
   return head;
 }
+
+/** The words of a task that was done since an earlier reading, else null. */
+const freshOf = ({ fresh }: FilePlanSlot, item: ProjectPlanItem): string | null => fresh?.keys.has(item.key) ? fresh.words.task : null;
+/** A task's state in words. One that is newly done says since when. */
+const saidState = (slot: FilePlanSlot, item: ProjectPlanItem): string => freshOf(slot, item) ?? stateText(item, slot.locale);
 
 // ---------------------------------------------------------------------------------------------
 // One item
@@ -185,9 +190,9 @@ function groupBlock(group: ItemGroup, only: boolean, slot: FilePlanSlot): HTMLEl
   list.append(...items.map(item => {
     const open = state.selected === item.key, lines = linesOf(item, plan, locale), all = waitsLine(item, plan, locale, Infinity);
     return openingRow({
-      id: 'tool-item', key: item.key, group: item.state, open, mark: itemMark(item), bar: stepsBar(item), lead: item.label && cleanName(item.label), name: cleanName(item.title), lines,
+      id: 'tool-item', key: item.key, group: item.state, open, mark: itemMark(item), bar: stepsBar(item), lead: item.label && cleanName(item.label), name: cleanName(item.title), lines, fresh: freshOf(slot, item),
       // The name says every prerequisite; the line shortens them.
-      label: sentences([fullName(item), stateText(item, locale), ...(all ? [all] : []), ...lines.filter(line => line !== waitsLine(item, plan, locale) && line !== stateText(item, locale)), ...(stepsBar(item) ? [stepsText(item, locale)] : [])], locale),
+      label: sentences([fullName(item), saidState(slot, item), ...(all ? [all] : []), ...lines.filter(line => line !== waitsLine(item, plan, locale) && line !== stateText(item, locale)), ...(stepsBar(item) ? [stepsText(item, locale)] : [])], locale),
       toggle: () => calls.select(open ? null : item.key), body: () => itemDetails(item, slot, key => calls.select(key, { focus: true })),
     });
   }));
@@ -196,7 +201,7 @@ function groupBlock(group: ItemGroup, only: boolean, slot: FilePlanSlot): HTMLEl
   if (!only && group.done === group.items.length) {
     // A group that is done is folded; an item opened from a link is shown wherever it is.
     const key = `${state.key}|${id}`;
-    section.append(fold(`${id}-fold`, key, openParts.has(key) || group.items.some(item => item.key === state.selected), title, list));
+    section.append(fold(`${id}-fold`, key, openParts.has(key) || group.items.some(item => item.key === state.selected), title, foldNews(group.items.map(item => freshOf(slot, item) === null ? null : slot.fresh!.words), locale), list));
   } else section.append(el('h3', 'ap-pgroup-h', title), list);
   return section;
 }
@@ -230,9 +235,9 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
       id: idOf(item.key), kind: 'plan-item', title: !plan.linked && own ? cleanName(item.title) : fullName(item), mark: item.state === 'stopped' ? 'blocked' : item.state === 'done' ? 'done' : item.state === 'unknown' ? 'unknown' : wait ? 'waiting' : 'pending',
       // What it waits for is in its name and details; a card counts it.
       word: item.state === 'open' && wait ? psay(wait.sure ? 'cardWaits' : 'cardComesAfter', locale, { n: wait.items.length }) : stateText(item, locale), keyWord: item.state === 'open' && wait ? psay('keyAfter', locale) : stateText(item, locale),
-      name: sentences([fullName(item), stateText(item, locale), waitsLine(item, plan, locale, Infinity) ?? '', marks ?? '', group ?? ''], locale),
+      name: sentences([fullName(item), saidState(slot, item), waitsLine(item, plan, locale, Infinity) ?? '', marks ?? '', group ?? ''], locale),
       requires: [...new Set(item.waits)].filter(key => plan.byKey.has(key)).map(idOf), settled: item.state === 'done', skipped: false,
-      ...(bar ? { ticks: bar } : {}),
+      ...(bar ? { ticks: bar } : {}), ...(freshOf(slot, item) ? { fresh: freshOf(slot, item)! } : {}),
       // An id of its own already says which one it is.
       ...(plan.linked || r.pass !== null || (item.label !== null && !own) ? {} : { number: i + 1 }),
     };
@@ -253,7 +258,7 @@ export function filePlanMap(slot: FilePlanSlot): SuppliedMapModel {
       title: psay('details', locale), close: psay('closeDetails', locale),
       body: (id, jump) => {
         const item = byCard.get(id)!, box = el('div', 'ap-tp-selected'), line = el('p', 'ap-tp-state'), wait = waitsLine(item, plan, locale);
-        line.append(itemMark(item), el('span', '', listOf([stateText(item, locale), wait ?? ''].filter(Boolean), locale)));
+        line.append(itemMark(item), el('span', '', listOf([saidState(slot, item), wait ?? ''].filter(Boolean), locale)));
         box.append(el('p', 'ap-map-inspector-title', fullName(item)), line, itemDetails(item, slot, key => jump(idOf(key))));
         return box;
       },

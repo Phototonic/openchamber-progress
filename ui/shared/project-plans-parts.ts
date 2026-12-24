@@ -6,9 +6,9 @@ import { isMarkdownDocument, parseDocumentMarkdown, renderDocumentMarkdown, with
 import { absoluteTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { statusMark, type MarkStatus } from './primitives.ts';
-import { ageText, colon, listOf, psay, sentences } from './project-plans-copy.ts';
+import { ageText, colon, listOf, psay, sentences, type FreshWords } from './project-plans-copy.ts';
 import type { Placement } from './project-plans-scope.ts';
-import { blockBar, glyph, SHORT_LIST, type Blocks } from './project-plans-visuals.ts';
+import { blockBar, freshDot, glyph, SHORT_LIST, type Blocks } from './project-plans-visuals.ts';
 import { info } from './reading-ui.ts';
 
 /** What the shell gives the detail of an open plan. */
@@ -104,7 +104,7 @@ export function planHead(o: {
   /** The main action, and the place for what came of it. */
   main?: { button: HTMLElement; result: HTMLElement } | null;
   corner: HTMLElement | null;
-  score?: { id: string; count: Blocks | null; /** Said in the count's place, or beside it. */ word?: { id: string; text: string; tone: string } | null } | null;
+  score?: { id: string; count: Blocks | null; /** More of them are done than at an earlier reading. */ fresh?: FreshWords | null; /** Said in the count's place, or beside it. */ word?: { id: string; text: string; tone: string } | null } | null;
   end?: HTMLElement | null;
 }, locale: InterfaceLanguage): HTMLElement {
   const { frame, score } = o, head = testid(el('header', 'ap-tp-head'), o.id), top = el('div', 'ap-tp-top');
@@ -129,7 +129,16 @@ export function planHead(o: {
       seen.setAttribute('aria-hidden', 'true');
       seen.prepend(el('strong', '', String(done)));
       held.append(seen, el('span', 'ap-sr', psay('counted', locale, { d: done, t: total })));
-      line.append(held, blockBar(score.count, 'ap-blocks-big'));
+      line.append(held);
+      if (score.fresh) {
+        const { count, short, more } = score.fresh, said = testid(el('span', 'ap-tp-more'), `${score.id}-fresh`), seen = el('span'), brief = el('span', 'ap-tp-more-brief', count);
+        seen.setAttribute('aria-hidden', 'true');
+        seen.title = more;
+        seen.append(el('span', 'ap-tp-more-since', short), brief);
+        said.append(seen, el('span', 'ap-sr', more));
+        line.append(said);
+      }
+      line.append(blockBar(score.count, 'ap-blocks-big'));
     }
     if (score.word) { const word = testid(el('span', 'ap-plan-status', score.word.text), score.word.id); word.dataset.status = score.word.tone; line.append(word); }
     head.append(line);
@@ -142,8 +151,16 @@ export function planHead(o: {
 // A task that opens in place, its links and its facts
 // ---------------------------------------------------------------------------------------------
 
+/** On a closed fold: something in it was done since an earlier reading. Of several times the earliest is true of all. */
+export function foldNews(rows: readonly (FreshWords | null | undefined)[], locale: InterfaceLanguage): HTMLElement[] {
+  const first = rows.reduce<FreshWords | null>((found, at) => at && (!found || at.at < found.at) ? at : found, null);
+  if (!first) return [];
+  const news = testid(el('span', 'ap-tp-fold-news'), 'fold-news');
+  news.append(freshDot(first.task), el('span', 'ap-sr', listOf(['', first.task], locale)));
+  return [news];
+}
 /** The row of a task or group: its mark, its name, and at the end how many of its own steps are ticked. Opened, `body` stands below it. */
-export function openingRow(o: { id: string; key: string; group?: string; open: boolean; mark: HTMLElement; bar?: { done: number; total: number } | null; lead?: string | null; name: string; lines: readonly string[]; label: string; toggle(): void; body: () => HTMLElement }): HTMLElement {
+export function openingRow(o: { id: string; key: string; group?: string; open: boolean; mark: HTMLElement; bar?: { done: number; total: number } | null; lead?: string | null; name: string; lines: readonly string[]; label: string; /** It was done since an earlier reading: the words of its dot, which `label` has too. */ fresh?: string | null; toggle(): void; body: () => HTMLElement }): HTMLElement {
   const item = el('li', 'ap-trow-li'), row = testid(el('button', 'ap-tp-row ap-tp-item'), o.id);
   if (o.group !== undefined) item.dataset.group = o.group;
   if (o.open) item.dataset.open = '';
@@ -156,6 +173,7 @@ export function openingRow(o: { id: string; key: string; group?: string; open: b
   name.append(o.name);
   words.append(name);
   for (const line of o.lines) words.append(el('span', 'ap-tp-line', line));
+  if (o.fresh) row.append(freshDot(o.fresh));
   row.append(o.mark, words);
   if (o.bar && o.bar.total > 0) { const end = el('span', 'ap-tp-end'); end.append(blockBar(o.bar), el('span', 'ap-tp-count', `${o.bar.done}/${o.bar.total}`)); row.append(end); }
   row.addEventListener('click', o.toggle);
@@ -256,6 +274,9 @@ export const PLAN_PARTS_CSS = `
 .ap-tp-score>.ap-blocks{flex:1 1 8rem;width:auto}
 .ap-tp-fraction{flex:none;font-size:15px;font-weight:600;color:var(--oc-muted);font-variant-numeric:tabular-nums;line-height:1}
 .ap-tp-fraction strong{font-size:26px;font-weight:700;letter-spacing:-.02em;color:var(--oc-fg)}
+.ap-tp-score>.ap-tp-more{margin-inline-end:0;font-size:13px}
+.ap-tp-more-brief{display:none}
+@media(max-width:479.98px){.ap-tp-more-since{display:none}.ap-tp-more-brief{display:inline}}
 .ap-tool-plans h3.ap-pgroup-h{margin:0}
 .ap-tool-plans ul.ap-pgroup-rows{margin:0;padding:0;list-style:none}
 .ap-tool-plans .ap-pgroup+.ap-pgroup{margin-top:0}
@@ -264,6 +285,11 @@ export const PLAN_PARTS_CSS = `
 .ap-tool-plans .ap-tp-row>.ap-trow-title{flex-basis:6rem}
 .ap-tool-plans button.ap-tp-row:hover{background:var(--oc-hover)}
 .ap-tool-plans button.ap-tp-row:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
+.ap-tp-fold-news{display:inline-flex;align-items:center;margin-inline-start:7px}
+details[open]>summary>.ap-tp-fold-news{display:none}
+/* In the row's own margin, so neither the mark nor the words move. */
+.ap-tp-item{position:relative}
+.ap-tp-item>.ap-fresh{position:absolute;inset-inline-start:0;top:calc(50% - 3px);width:6px;height:6px}
 .ap-tool-plans button.ap-tp-item{flex-wrap:nowrap;min-height:38px;padding:6px 8px;column-gap:11px}
 .ap-tp-end{flex:0 1 11rem;display:flex;align-items:center;gap:10px;min-width:0}
 .ap-tp-end>.ap-tp-count{min-width:2.4em;text-align:end;font-weight:500;color:var(--oc-muted)}

@@ -3,19 +3,22 @@
 // reader of its tool: OpenSpec changes (openspec-shell.ts), Beads epics (beads-shell.ts) and plans kept in files
 // (project-plans-files.ts). Nearly every project uses one tool, so no tool has a place of its own: every plan is the same card.
 //
-// Nothing here writes or keeps anything beyond the frame. Reads happen when the reader opens the list or a plan, or refreshes; the
-// list then reads the first few plans, and those whose cards come into view, once and one after another, for their small maps.
+// Nothing here writes a file. One thing is kept beyond the frame: what was last read of each plan kept in files, as counts, times and
+// scrambled ids in one device record (plan-seen.ts). Reads happen when the reader opens the list or a plan, or refreshes; the list then
+// reads the first few plans, and those whose cards come into view, once and one after another, for their small maps.
 import type { Envelope } from '../../shared/progress.ts';
 import { BeadsReading } from './beads-shell.ts';
 import type { CopyResult } from './clipboard.ts';
+import type { DeviceStorage } from './device-choice.ts';
 import { COMPOSE_DRAFT_CSS } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
 import { OPENSPEC_CSS, OPENSPEC_ENTRY, OpenSpecReading, type OpenPlanOutcome, type PlanChange } from './openspec-shell.ts';
 import type { PlanRef } from '../../shared/openspec.ts';
 import { directoryKey } from './path.ts';
+import { PlanSeen } from './plan-seen.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool, type PlanningTools } from './planning-tools.ts';
-import { colon, nameList, psay } from './project-plans-copy.ts';
+import { colon, nameList, psay, sentences } from './project-plans-copy.ts';
 import { FilePlansReading } from './project-plans-files.ts';
 import { orderedCards, PLAN_LIST_CSS, PLAN_RANK, rowKey, toolPlanList, type PlanCard, type ScopeChoice, type ToolSection } from './project-plans-list.ts';
 import { PLAN_PAGES_CSS } from './project-plans-pages.ts';
@@ -53,6 +56,8 @@ export interface ToolPlansHooks {
   language(): InterfaceLanguage;
   /** Whether the board is at or above the browse breakpoint. Absent on the rail. */
   wide?: { matches(): boolean; subscribe(listener: () => void): () => void };
+  /** Where the device record is kept, while the host advertises device storage. Absent: this frame's memory only. */
+  device?: { readonly storage: DeviceStorage; supported(): boolean };
   now?(): number;
 }
 
@@ -79,6 +84,8 @@ export class ToolPlans {
   readonly beads: BeadsReading;
   readonly files: FilePlansReading;
   private readonly readers: readonly ToolReading[];
+  /** What was last read of each plan kept in files. It stays when Project plans is left. */
+  private readonly seen: PlanSeen;
   readonly scope: ReadingScope;
   /** A registered OpenSpec repository the board shows instead of the folder's own plans. */
   private store: string | null = null;
@@ -130,7 +137,8 @@ export class ToolPlans {
     };
     this.openspec = OPENSPEC_ENTRY ? new OpenSpecReading({ ...shared, evidenceSource: () => hooks.evidenceSource(), sessionLabel: id => hooks.sessionLabel(id), notify: text => hooks.notify(text) }) : null;
     this.beads = new BeadsReading(shared);
-    this.files = new FilePlansReading({ ...shared, openspec: name => this.openspecLink(name), wanted: () => this.listed() });
+    this.seen = new PlanSeen({ storage: hooks.device?.storage ?? null, supported: () => hooks.device?.supported() === true, changed: () => { if (this.open) this.changed(); }, now: () => (hooks.now ?? Date.now)() });
+    this.files = new FilePlansReading({ ...shared, seen: this.seen, openspec: name => this.openspecLink(name), wanted: () => this.listed() });
     this.readers = [...(this.openspec ? [this.openspec] : []), this.beads, this.files];
   }
 
@@ -305,7 +313,7 @@ export class ToolPlans {
   }
   /** The frame's caches were reset (another account, store or binding). */
   retire(): void { this.close(); this.left = null; this.stores.clear(); }
-  dispose(): void { this.disposed = true; this.open = false; this.lifetime++; for (const reader of this.readers) reader.dispose(); this.unwatch(); }
+  dispose(): void { this.disposed = true; this.open = false; this.lifetime++; this.seen.dispose(); for (const reader of this.readers) reader.dispose(); this.unwatch(); }
 
   /** Open a listed plan. Whatever else is open is left. */
   private pick(tool: PlanningTool, key: string): void {
@@ -387,7 +395,8 @@ export class ToolPlans {
     if (!this.asked || this.busy()) return;
     this.asked = false;
     const locale = this.hooks.language(), problem = this.readers.filter(reader => reader.checked).map(reader => reader.listProblem(locale)).find(text => text !== null);
-    this.hooks.announce(problem ?? psay('refreshed', locale));
+    const text = problem ?? psay('refreshed', locale), news = this.opened?.reader.news?.(locale) ?? null;
+    this.hooks.announce(news === null ? text : sentences([text, news], locale));
   }
 
   // -- painting ---------------------------------------------------------------------------------

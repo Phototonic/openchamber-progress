@@ -1,6 +1,6 @@
 // Words every planning tool's plans share, in English, Russian and Simplified Chinese: the entry, the one list, and the plans
 // read from files. Literal text (titles, ids, paths, a file's own words) is put in by value; tool names are never translated.
-import { formatCount } from './format.ts';
+import { formatCount, sinceTime } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { PlanReadFailure } from './source.ts';
 
@@ -55,6 +55,12 @@ export const projectPlansStrings = {
   wordPerson: t('Verification needs a person', 'Проверке нужен человек', '验证需要人工处理'),
   wordStopped: t('{n} stopped', 'остановлено: {n}', '{n} 项已停止'),
   wordUntracked: t('Progress not tracked', 'Прогресс не отмечается', '未跟踪进度'),
+  // What was done since an earlier reading. The time is that reading's, never when the work was done.
+  freshMore: t('{n} more done since {time}', 'С {time} выполнено ещё: {n}', '自 {time} 以来又完成 {n} 项'),
+  freshShort: t('+{n} since {time}', '+{n} с {time}', '自 {time} +{n}'),
+  freshCount: t('+{n}', '+{n}', '+{n}'),
+  freshTask: t('Done since {time}', 'Выполнено с {time}', '{time} 之后完成'),
+  freshHow: t('Compared with what this device last read.', 'Сравнение с тем, что это устройство прочитало в прошлый раз.', '与此设备上次读取的内容比较。'),
   // An open plan of files
   planView: t('Plan view', 'Вид плана', '计划视图'),
   planGone: t('This plan is no longer in the project.', 'Этого плана больше нет в проекте.', '此计划已不在项目中。'),
@@ -168,6 +174,13 @@ export const projectPlansStrings = {
 export type ProjectPlansKey = keyof typeof projectPlansStrings;
 export const psay = (key: ProjectPlansKey, locale: InterfaceLanguage, vars: Record<string, string | number> = {}): string =>
   projectPlansStrings[key][locale].replace(/\{(\w+)\}/g, (_, k: string) => { const value = vars[k]; return typeof value === 'number' ? formatCount(value, locale) : value ?? `{${k}}`; });
+
+/** What was done since the reading made at `at`, in the words of each place that says it. */
+export interface FreshWords { at: number; /** The whole sentence. */ more: string; short: string; count: string; /** Of one task. */ task: string }
+export function freshWords({ n, at }: { n: number; at: number }, now: number, locale: InterfaceLanguage): FreshWords {
+  const vars = { n, time: sinceTime(at, now, locale) };
+  return { at, more: psay('freshMore', locale, vars), short: psay('freshShort', locale, vars), count: psay('freshCount', locale, vars), task: psay('freshTask', locale, vars) };
+}
 
 /** Facts or clauses one after another. */
 export const listOf = (parts: readonly string[], locale: InterfaceLanguage) => parts.join(locale === 'zh-CN' ? '，' : ', ');

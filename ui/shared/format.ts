@@ -51,6 +51,13 @@ export function clockTime(ms: number, locale: string): string {
   try { return new Intl.DateTimeFormat(locale || undefined, { timeStyle: 'short' }).format(new Date(ms)); } catch { return new Date(ms).toISOString(); }
 }
 
+/** The time of an earlier reading: the clock on the same day, otherwise with the day and the short month. */
+export function sinceTime(ms: number, now: number, locale: string): string {
+  const then = new Date(ms);
+  if (then.toDateString() === new Date(now).toDateString()) return clockTime(ms, locale);
+  try { return new Intl.DateTimeFormat(locale || undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(then); } catch { return then.toISOString(); }
+}
+
 export function formatCount(n: number, locale: string) {
   try { return new Intl.NumberFormat(locale || undefined).format(n); } catch { return String(n); }
 }

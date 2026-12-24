@@ -1,16 +1,18 @@
 // The reader of the five planning tools that keep their plans in files. It reads their list, one plan and its documents through
-// the service, and hands the shell a section for each tool and the detail of the open plan. It writes nothing anywhere.
+// the service, and hands the shell a section for each tool and the detail of the open plan. It writes no file. Of what was read only
+// counts, times and scrambled ids are kept for the next visit (plan-seen.ts).
 //
 // Reads happen only when the reader opens the list, a plan or a document, or refreshes. What was read stays on screen while it is
 // read again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
-import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, superpowersElsewhereEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, superpowersElsewhereEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReading, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
 import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { RetireReason } from './openspec.ts';
 import { TOOL_NAMES, type PlanningTool } from './planning-tools.ts';
+import type { FreshTasks, PlanSeen, SeenReading } from './plan-seen.ts';
 import { filePlanView } from './project-plans-file-view.ts';
-import { psay, readFailureText } from './project-plans-copy.ts';
+import { freshWords, psay, readFailureText, sentences, type FreshWords } from './project-plans-copy.ts';
 import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
 import { cleanName, filePlan, goneText, isFinished, isUntracked, miniOfPlan, planWord, toolOfFile, unreadFiles, unreadGaps, wordShown, type FilePlan, type FilePlanView } from './project-plans-model.ts';
 import { note, type PlanFrame } from './project-plans-parts.ts';
@@ -62,7 +64,10 @@ export interface FilePlanCalls extends DraftCalls {
   /** Opens the OpenSpec change of this name, or null when the folder's list does not have it. */
   openspec(name: string): (() => void) | null;
 }
-export interface FilePlanSlot { readonly locale: InterfaceLanguage; readonly frame: PlanFrame; readonly state: FilePlanState; readonly calls: FilePlanCalls }
+export interface FilePlanSlot { readonly locale: InterfaceLanguage; readonly frame: PlanFrame; readonly state: FilePlanState; readonly calls: FilePlanCalls;
+  /** What was done since the earlier reading this one is compared with, and the tasks that are known to be. Null when nothing was, or nothing can be compared. */
+  readonly fresh: { readonly words: FreshWords; readonly keys: ReadonlySet<string> } | null;
+}
 
 export interface FilePlansHooks {
   /** A proxy whose requests are refused once `current` is false. */
@@ -79,6 +84,8 @@ export interface FilePlansHooks {
   language(): InterfaceLanguage;
   /** The tools whose plans the list holds now: no other is asked for. */
   wanted(): readonly PlanningTool[];
+  /** What was last read of each plan here. */
+  seen: PlanSeen;
   now?(): number;
   surface: 'panel' | 'page';
 }
@@ -97,9 +104,11 @@ export class FilePlansReading implements ToolReading {
   private plan: FilePlanState | null = null;
   private focus: string | null = null;
   /** What was read for the cards of this list: a plan's newer summary and its small map. Asked once each, whatever came of it. */
-  private readonly drawn = new Map<string, { summary: ProjectPlanSummary; drawing: readonly MiniTask[] | null }>();
+  private readonly drawn = new Map<string, { summary: ProjectPlanSummary; at: number; drawing: readonly MiniTask[] | null }>();
   private readonly drawingAsked = new Set<string>();
   private drawingNow: string | null = null;
+  /** The unasked reading of the open plan has more done than the one before. */
+  private unsaid = false;
   private disposed = false;
 
   constructor(hooks: FilePlansHooks) { this.hooks = hooks; this.scope = new ReadingScope(hooks.surface, () => hooks.context()); }
@@ -114,7 +123,7 @@ export class FilePlansReading implements ToolReading {
     const { plan } = this;
     if (!this.open || !plan) return null;
     const listed = plan.plan?.reading ?? this.list.reply?.plans.find(at => projectPlanKey(at.id) === plan.key);
-    return { tool: plan.id.tool, key: plan.key, row: listed ? this.row(listed, this.hooks.language()) : { key: plan.key, title: plan.title, word: null, count: null, rank: PLAN_RANK.untouched } };
+    return { tool: plan.id.tool, key: plan.key, row: listed ? this.row(listed, this.hooks.language(), plan.plan ? plan.planAt : this.list.at) : { key: plan.key, title: plan.title, word: null, count: null, rank: PLAN_RANK.untouched } };
   }
 
   observe(): RetireReason | null {
@@ -182,12 +191,15 @@ export class FilePlansReading implements ToolReading {
     if (!tools.length) { this.list = { ...this.list, busy: false }; return; }
     this.asked = tools;
     this.list = { ...this.list, busy: true };
+    this.hooks.seen.load();
     // A service that does not know the key refuses the request.
     const elsewhere = tools.includes('superpowers') && superpowersElsewhereEnabled(this.hooks.health()) ? { elsewhere: true as const } : {};
     this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory, tools, ...elsewhere }), result => {
       this.list = settled(this.list, result, this.now());
       // The small maps belong to the list they were read for.
-      if (result.ok) { this.held = tools; this.dropCards(); }
+      if (!result.ok) return;
+      this.held = tools; this.dropCards();
+      this.hooks.seen.listed(result.reply.plans.map(plan => [this.seenId(plan.id), seenReading(plan, this.list.at)] as const));
     });
   }
   private wanted(): ProjectPlanTool[] { const wanted = this.hooks.wanted(); return PROJECT_PLAN_TOOLS.filter(tool => wanted.includes(tool)); }
@@ -199,20 +211,35 @@ export class FilePlansReading implements ToolReading {
     this.drawingNow = key;
     this.read(CARD, host => readProjectPlan(host, this.hooks.health(), { directory, id: listed.id }), result => {
       this.drawingNow = null;
-      if (result.ok && result.reply.plan) this.drawn.set(key, { summary: result.reply.plan, drawing: miniOfPlan(filePlan(result.reply.plan)) });
+      if (result.ok && result.reply.plan) this.drawn.set(key, { summary: result.reply.plan, at: this.now(), drawing: miniOfPlan(filePlan(result.reply.plan)) });
     });
     return true;
   }
+  /** Of the folder that is read now. */
+  private seenId(id: ProjectPlanId): string { return this.hooks.seen.id(this.hooks.context().account, this.scope.directory!, id); }
+  /** What the open plan has done since the earlier reading. The card of a plan has its own reading, and so its own number. */
+  private freshOf(plan: FilePlanState): FreshTasks | null { return plan.plan && this.hooks.seen.fresh(this.seenId(plan.id), seenReading(plan.plan.reading, plan.planAt, true)); }
+  private wordsOf(fresh: FreshTasks | null, locale: InterfaceLanguage): FreshWords | null { return fresh && freshWords(fresh, this.now(), locale); }
+  news(locale: InterfaceLanguage): string | null {
+    const { plan, unsaid } = this;
+    this.unsaid = false;
+    return unsaid && plan ? this.wordsOf(this.freshOf(plan), locale)?.more ?? null : null;
+  }
   private readPlan(plan: FilePlanState, asked = false): void {
     const directory = this.scope.directory!;
+    this.unsaid = false;
     plan.read = { ...plan.read, busy: true };
     this.read(plan.key, host => readProjectPlan(host, this.hooks.health(), { directory, id: plan.id }), result => {
       if (this.plan !== plan) return;
       plan.read = settled(plan.read, result, this.now());
+      const before = plan.plan ? this.freshOf(plan) : undefined;
       if (result.ok) this.accept(plan, result.reply);
+      const now = this.freshOf(plan);
+      // Only what this reading brought: a number that stood there already was read with the plan.
+      this.unsaid = result.ok && before !== undefined && now !== null && (before === null || now.at !== before.at || now.n > before.n);
       if (!asked) return;
-      const locale = this.hooks.language();
-      this.hooks.announce(!result.ok ? readFailureText(result.reason, 'plan', locale) : plan.lost && plan.plan ? goneText(plan.plan.reading, locale) : psay(plan.gone ? 'planGone' : plan.plan?.reading.complete === false ? 'incomplete' : 'planRefreshed', locale));
+      const locale = this.hooks.language(), more = this.news(locale), say = (text: string) => this.hooks.announce(more ? sentences([text, more], locale) : text);
+      say(!result.ok ? readFailureText(result.reason, 'plan', locale) : plan.lost && plan.plan ? goneText(plan.plan.reading, locale) : psay(plan.gone ? 'planGone' : plan.plan?.reading.complete === false ? 'incomplete' : 'planRefreshed', locale));
     });
   }
   private accept(plan: FilePlanState, reply: ProjectPlanReply): void {
@@ -224,6 +251,7 @@ export class FilePlansReading implements ToolReading {
     }
     plan.plan = filePlan(reply.plan);
     plan.planAt = plan.read.at;
+    this.hooks.seen.touch(this.seenId(plan.id), seenReading(reply.plan, plan.planAt, true));
     plan.title = cleanName(reply.plan.title);
     plan.gone = false;
     plan.lost = plan.selected !== null && !plan.plan.byKey.has(plan.selected);
@@ -271,11 +299,11 @@ export class FilePlansReading implements ToolReading {
 
   // -- the list ---------------------------------------------------------------------------------
 
-  private row(plan: ProjectPlanSummary, locale: InterfaceLanguage): PlanRow {
+  private row(plan: ProjectPlanSummary, locale: InterfaceLanguage, at = this.list.at): PlanRow {
     const key = projectPlanKey(plan.id), card = this.drawn.get(key), now = card?.summary ?? plan;
     const title = cleanName(plan.title), { total, done, stopped, unknown } = now.counts, counted = total > 0 && !isUntracked(now), asks = plan.verification === 'person' ? PLAN_RANK.person : plan.verification === 'gaps' ? PLAN_RANK.problems : null;
     return {
-      key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, parts: { stopped, unknown }, person: now.verification === 'person',
+      key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, fresh: this.wordsOf(this.hooks.seen.fresh(this.seenId(plan.id), seenReading(now, card?.at ?? at)), locale), parts: { stopped, unknown }, person: now.verification === 'person',
       ...(counted || isUntracked(now) ? {} : { noCount: psay('noTasksShort', locale) }),
       rank: asks ?? (plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched),
       mine: plan.current && plan.sessions.some(id => id === this.hooks.context().session),
@@ -321,8 +349,9 @@ export class FilePlansReading implements ToolReading {
 
   renderPlan(locale: InterfaceLanguage, frame: PlanFrame): HTMLElement {
     const plan = this.plan!, when = (run: () => void) => { if (this.plan === plan) run(); };
+    const fresh = this.freshOf(plan), words = this.wordsOf(fresh, locale);
     return filePlanView.render({
-      locale, frame, state: plan,
+      locale, frame, state: plan, fresh: fresh && words && { words, keys: fresh.keys },
       calls: {
         announce: text => { if (!this.disposed) this.hooks.announce(text); }, composeDraft: text => composeDraft(this.hooks.compose, text), copyText: text => this.hooks.copyText(text),
         refresh: () => this.refreshPlan(true),
@@ -351,4 +380,6 @@ export class FilePlansReading implements ToolReading {
     return !!row;
   }
 }
+/** A plan's reading as it is compared with an earlier one. Its tasks are known only when the plan itself was read. */
+const seenReading = (plan: ProjectPlanSummary | ProjectPlanReading, at: number, whole = false): SeenReading => ({ at, complete: plan.complete, counts: plan.counts, items: whole && 'items' in plan ? plan.items : null });
 const documentKey = (plan: FilePlanState, id: string) => JSON.stringify([plan.key, id]);

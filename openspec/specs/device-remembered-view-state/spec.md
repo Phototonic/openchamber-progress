@@ -1,13 +1,13 @@
 # device-remembered-view-state Specification
 
 ## Purpose
-Remember a small, fixed set of view choices on the device, with honest failure when storage is unavailable, and never let a saved choice change reported data or another store or account.
+Remember a small, fixed set of view choices, and what was last read of a project's plan files, on the device, with honest failure when storage is unavailable, and never let a saved choice change reported data or another store or account.
 
 ## Requirements
 
 ### Requirement: Bounded view states include the quiet-plan filter
 
-The extension SHALL remember hidden Needs you items, board inbox expansion, incomplete-count dismissal and one shared quiet filter on the device. The rail's footer sheets SHALL NOT be restored from storage. Apart from language, History review, per-session rail choice and bounded return-summary points, other disclosures, filters, positions, selections and panels SHALL remain unstored. Moving controls MUST NOT rewrite records.
+The extension SHALL remember hidden Needs you items, board inbox expansion, incomplete-count dismissal and one shared quiet filter on the device. The rail's footer sheets SHALL NOT be restored from storage. Apart from language, planning-tool choices, History review, per-session rail choice, bounded return-summary points and the last readings of plans kept in files, other disclosures, filters, positions, selections and panels SHALL remain unstored. Moving controls MUST NOT rewrite records.
 
 #### Scenario: Reload
 - **WHEN** the person reloads after successfully saving board inbox expansion, hiding an item, dismissing the indicator and choosing a quiet filter
@@ -95,3 +95,36 @@ Return-summary revisions SHALL use separate host device points partitioned by ac
 - **WHEN** a point cannot be read or saved, or device storage is not advertised
 - **THEN** the guest does not claim a durable acknowledgement, overwrite a malformed point or fall back to instance, server or browser storage
 - **AND** another binding or a same-ID plan from another source cannot inherit the point
+
+### Requirement: Last readings of plans kept in files
+
+For plans that planning tools keep in files the extension SHALL compare an accepted reading with an earlier one on the same device, and SHALL say how many tasks more are done since the time of that earlier reading, never as the time of the work. Only reading an open plan SHALL move what is compared. Nothing SHALL be said when either reading is incomplete or has a task whose progress is not tracked. This MUST NOT change recorded progress or add a read of the project's files.
+
+#### Scenario: Return on another day
+- **WHEN** two tasks of a plan were done since the person last had it open on this device, and Project plans is opened after a reload
+- **THEN** the plan's card, its header and its Map and List say that two more are done, since the time of that earlier reading, and mark those two tasks
+- **AND** the marks are gone at the visit after this one if nothing more was done
+
+#### Scenario: First visit
+- **WHEN** nothing of a plan was read on this device before
+- **THEN** no number, dot or sentence about earlier readings is shown
+
+#### Scenario: Looking at the list
+- **WHEN** the list is read again or a card's small map is read, and the plan is not opened
+- **THEN** what the plan is compared with stays as it was
+
+### Requirement: Record of the last readings
+
+The extension SHALL keep the last readings in at most one device record of at most 120 plans and 32 KiB, which holds only scrambled identifiers, counts and times. The record MUST NOT hold a title, path, name or other readable text, and MUST NOT need a new permission.
+
+#### Scenario: Another account or folder
+- **WHEN** another account, or a plan with the same path in another folder, is read
+- **THEN** nothing that was kept for the first is compared or shown
+
+#### Scenario: Storage missing, refused or malformed
+- **WHEN** device storage is not advertised, a read or write fails, or the record has an unknown version or shape
+- **THEN** the comparison works from the frame's memory alone, a record that could not be read is not written over, and nothing claims that anything was saved
+
+#### Scenario: Limits
+- **WHEN** the record would exceed its limits, or a plan was not opened for 90 days
+- **THEN** the oldest plans lose their tasks first and then their place, and the unused plan is no longer compared and is left out of the next write

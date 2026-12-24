@@ -19,6 +19,9 @@ export function miniMap(tasks: readonly MiniTask[], size: { width: number; heigh
   return drawMini && tasks.length > 0 && tasks.length <= MINI_MAX ? drawMini(tasks, size) : null;
 }
 
+/** Marks what was done since an earlier reading. The words beside it, or the name of what holds it, say so. */
+export function freshDot(title: string): HTMLElement { const dot = hidden(el('span', 'ap-fresh')); dot.title = title; return dot; }
+
 const hidden = <T extends Element>(node: T): T => { node.setAttribute('aria-hidden', 'true'); return node; };
 
 /** Counts of one plan or group. Whatever is in none of the named states is open. */
@@ -128,6 +131,7 @@ export const PLAN_VISUALS_CSS = `
 .ap-tick-note{margin-inline-start:7px;font-size:11.5px;font-weight:600;color:var(--oc-warning-text,var(--oc-warning))}
 .ap-tick-more{font-size:11.5px;color:var(--oc-muted)}
 .ap-ring{flex:none;width:16px;height:16px;border-radius:50%;background:conic-gradient(var(--oc-success) var(--ap-part),color-mix(in srgb,var(--oc-fg) 20%,var(--oc-bg)) 0);-webkit-mask:radial-gradient(circle,transparent 4.6px,#000 5.1px);mask:radial-gradient(circle,transparent 4.6px,#000 5.1px)}
+.ap-fresh{flex:none;box-sizing:border-box;width:7px;height:7px;border-radius:50%;background:var(--oc-success)}
 .ap-stamp{flex:none;padding:1px 7px;border:1.5px solid currentColor;border-radius:5px;transform:rotate(-3deg);font-size:10.5px;font-weight:700;letter-spacing:.05em;line-height:1.5;color:var(--oc-success-text,var(--oc-success))}
 .ap-page{position:relative;display:flex;flex-direction:column;gap:5px;box-sizing:border-box;width:100%;aspect-ratio:104/118;padding:11px 10px;border:1px solid var(--oc-border);border-radius:7px;background:var(--oc-elevated,var(--oc-bg));overflow:hidden}
 .ap-page>i{flex:none;display:block;width:92%;height:4px;border-radius:2px;background:color-mix(in srgb,var(--oc-fg) 20%,var(--oc-bg))}
@@ -140,6 +144,7 @@ export const PLAN_VISUALS_CSS = `
 .ap-tp-glyph{display:block;width:16px;height:16px}
 @media(forced-colors:active){
 .ap-tick{forced-color-adjust:none;border-color:CanvasText}.ap-tick[data-done="true"]{border-color:CanvasText;background:CanvasText}.ap-tick[data-done="true"]::after{border-color:Canvas}.ap-tick[data-done="none"]{background:CanvasText}
+.ap-fresh{forced-color-adjust:none;background:CanvasText}
 .ap-ring{forced-color-adjust:none;background:conic-gradient(CanvasText var(--ap-part),GrayText 0)}
 .ap-page{forced-color-adjust:none;border-color:CanvasText;background:Canvas}.ap-page>i{background:GrayText}.ap-page>i:is([data-k="heading"],[data-k="done"]){background:CanvasText}
 .ap-page[data-corner]::before{background:CanvasText}.ap-page[data-corner]::after{border-color:Canvas}

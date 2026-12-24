@@ -79,9 +79,12 @@ Only the following is stored, and only through SDK storage. Everything else is f
 | `quiet-plans.v1` | device | quiet-plan filter |
 | `progress-view.v1` | device | hidden inbox items, board inbox expansion, dismissed count notes |
 | `rv1.*`, `sv1.*` | device | reviewed and seen revisions |
+| `plan-seen.v1` | device | what was last read of each plan kept in files: scrambled ids, counts and times, at most 120 plans and 32 KiB ([rules](project-plans.md#done-since-the-last-reading)) |
 | `rail-plan:<sessionId>` | host storage | the plan chosen on the rail |
 
 Device records need `features.deviceStorage`. There is no browser-storage, instance or server fallback. The host separates them by browser profile, runtime, extension and installation. They are not isolated per signed-in person and not synchronised across devices.
+
+There is no button that clears them. They lie in the storage the browser or the desktop app keeps for OpenChamber: clearing its site data removes them, together with everything else OpenChamber keeps there. After the extension is uninstalled they can no longer be reached, and a new installation starts without them. Losing them changes no report and no file.
 
 ## Planning tools
 

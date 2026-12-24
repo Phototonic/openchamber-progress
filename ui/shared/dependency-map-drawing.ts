@@ -137,11 +137,14 @@ export function whoBadge(name: string) {
   badge.setAttribute('aria-hidden', 'true');
   return badge;
 }
-/** The states on this map, each with its shape. Decorative: every card's name says its own. */
-export function mapKey(states: readonly (readonly [Mark | 'unknown', string])[]) {
+/** Marks a card that was settled since an earlier reading. */
+export function freshDot(title = '') { const dot = el('span', 'ap-map-fresh'); dot.setAttribute('aria-hidden', 'true'); if (title) dot.title = title; return dot; }
+/** The states on this map, each with its shape, and what a dot on a card means. Decorative: every card's name says its own. */
+export function mapKey(states: readonly (readonly [Mark | 'unknown', string])[], fresh?: string) {
   const key = testid(el('div', 'ap-map-key'), 'map-key');
   key.setAttribute('aria-hidden', 'true');
   for (const [kind, word] of states) { const item = el('span'); item.append(mark(kind), word); key.append(item); }
+  if (fresh) { const item = el('span'); item.dataset.fresh = ''; item.append(freshDot(), fresh); key.append(item); }
   return key;
 }
 export const KEY_ORDER = ['blocked', 'working', 'ready', 'waiting', 'waiting-skipped', 'pending', 'done', 'skipped', 'unknown'] as const;
