@@ -1,5 +1,5 @@
 // A map that was read or drawn while nobody could see its frame opens as it would have opened in view: a report that is
-// being read just as the frame is shown, and a closed frame that comes back in another size. Rail and board, with a mouse
+// being read just as the frame is shown, work that moved on while it was closed, and a closed frame that comes back in another size. Rail and board, with a mouse
 // and by touch. Synthetic host, source guests and a disposable real service; not native-host evidence.
 // Usage: node --experimental-strip-types tests/browser/dependency-map-first-shown-qa.ts --chromium <binary> --artifacts <directory>
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -120,6 +120,37 @@ try {
       check(`${name}:a-moved-view-stays`, moved.zoom < opened.zoom && near(await drawn(surface), moved), { moved: facts(moved), now: facts(await drawn(surface)) });
 
       if (width !== 390) continue;
+      // The work moves on in a closed frame, and the frame comes back in the size it had.
+      const work = (from: string, to: string) => fx!.reportMap('P-many', { op: 'change', changes: [{ id: from, status: 'pending' }, { id: to, status: 'working' }] });
+      await close(surface);
+      await load(surface, 'P-many', 100); await new Promise(resolve => setTimeout(resolve, 300));
+      const before = await drawn(surface);
+      work('M-3-0', 'M-8-0');
+      await wait(surface, `${region}.dataset.current==='true'&&d.querySelector('.ap-map-card[data-task="M-8-0"]').dataset.status==='working'`);
+      await show(surface, width); await frames(12);
+      const after = await drawn(surface);
+      await shot(`${name}-moved-on-opened`);
+      check(`${name}:opens-on-the-work-of-the-moment-it-is-seen`, before.whole.includes('M-3-0') && after.zoom === before.zoom && after.whole.includes('M-3-1') && after.whole.includes('M-3-2'), { before: facts(before), after: facts(after) });
+      work('M-8-0', 'M-3-0');
+      await wait(surface, `${region}.dataset.current==='true'&&d.querySelector('.ap-map-card[data-task="M-3-0"]').dataset.status==='working'`); await frames(8);
+      check(`${name}:and-then-stays-there`, near(await drawn(surface), after), facts(await drawn(surface)));
+
+      // The keyboard reaches a card while the report is being read: the card stays in view when the map opens.
+      await evaluate(`qa.show([],${width});true`); await wait(surface, 'd.body.getBoundingClientRect().width===0');
+      await load(surface, 'P-many', 0);
+      await evaluate(`qa.holds.push({tag:'late',path:'/v1/plan-graph',frame:${js(surface)}});true`);
+      report();
+      await wait(surface, `qa.held.length===1&&${region}.dataset.current!=='true'`);
+      await show(surface, width);
+      await wait(surface, `${viewport}?.clientWidth>0&&d.querySelectorAll('.ap-map-card').length===100`); await frames(8);
+      await evaluate(`frame(${js(surface)}).focus();true`);
+      await guest(surface, `d.querySelector('.ap-map-card[data-task="M-0-0"]').focus();return true`); await frames(3);
+      await evaluate(`qa.release('late');true`);
+      await wait(surface, `${region}.dataset.current==='true'`); await frames(8);
+      const focused = await guest(surface, `const n=d.activeElement,r=n.getBoundingClientRect(),v=${viewport}.getBoundingClientRect();return {task:n.dataset.task,whole:r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom}`), zoom = (await drawn(surface)).zoom;
+      await shot(`${name}-focused-opened`);
+      check(`${name}:a-focused-card-stays-in-view`, focused.task === 'M-0-0' && focused.whole && zoom >= .8, { ...focused, zoom });
+
       // A plan drawn in a closed frame that is then opened in another size.
       await show(surface, width);
       await load(surface, 'P-lanes', LANES.length); await frames(8);

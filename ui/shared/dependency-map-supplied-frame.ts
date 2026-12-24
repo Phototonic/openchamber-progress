@@ -105,7 +105,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
         identity: model.key, layout,
         items: model.cards.map((card): ItemView => ({ id: card.id, title: card.name, kind: 'task', status: STATUS[card.mark], dependencies: card.requires })),
         // Focus current work frames what can be worked on now, with its neighbours.
-        working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
+        working: model.current, ready: model.current, current: true, seen: arrangement.seen, guidance: true, status: 'all',
         viewport: { width: canvas.width, height: canvas.height },
         ...mapFraming(layout, canvas.width, touch, true),
       });
@@ -126,7 +126,12 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
   }) : null;
-  const sight = firstSight(() => { measure(); return arrangement.see(); });
+  const sight = firstSight(() => {
+    measure();
+    const seen = arrangement.see();
+    if (seen) interaction.settle();
+    return seen;
+  });
   const onCanvas = (viewport: HTMLElement) => {
     // A selection brings its own row under the same canvas.
     if (measured === viewport) { const under = viewport.closest('.ap-map')?.querySelector('.ap-map-under'); if (under) observer?.observe(under); else measure(); return; }

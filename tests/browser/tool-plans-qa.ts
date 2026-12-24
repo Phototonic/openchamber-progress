@@ -682,6 +682,27 @@ async function atRest() {
   const opened = await drawn();
   assert.deepEqual([opened.height, opened.at], [after.height, arranged(opened)], `${page.phase}: as if it opened there`);
   await page.shot('closed-then-resized');
+  // A long plan drawn in a closed rail, whose tasks are then finished one after another: it opens on what can be worked on now.
+  say('moved on in a closed rail');
+  const chain = (done: number) => filePlansWorld([filePlanOf('speckit', 'specs/004-reminders', 'Reminders', Array.from({ length: 40 }, (_, n) => item(`T${n + 1}`, `Write part ${n + 1}`, { state: n < done ? 'done' : 'open', waits: n ? [`T${n}`] : [] })), { documents: ['specs/004-reminders/tasks.md'] })]);
+  const inView = () => page.guest<string[]>(`const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left>=v.left&&r.right<=v.right&&r.top>=v.top&&r.bottom<=v.bottom}).map(n=>n.getAttribute('aria-label').split(' ')[0])`);
+  /** The plan is read again; a closed rail has no place for a mouse. */
+  const again = async (done: number) => {
+    await page.guest(`const n=d.querySelector('[data-testid="tool-plan-refresh"]');(n.querySelector('button')??n).click();return 1`);
+    await page.wait(`d.body.textContent.replace(/\\s/g,'').includes('${done}/40')`, `${done} of 40`); await sleep(250);
+  };
+  everything(); state.files = chain(2);
+  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry();
+  await rail(`n.parentElement.style.contentVisibility='hidden'`); await sleep(100);
+  await page.guest(`d.querySelector(${js(page.planRow('speckit', 'Reminders'))}).click();return 1`); await page.exists('.ap-map-card'); await sleep(250);
+  assert.ok((await inView()).includes('T3') && !(await inView()).includes('T31'), `${page.phase}: ${await inView()}`);
+  state.files = chain(30); await again(30);
+  await rail(`n.parentElement.style.contentVisibility=''`); await sleep(400);
+  assert.ok((await inView()).includes('T31'), `${page.phase}: opens on T31, not on ${await inView()}`);
+  await page.shot('closed-then-moved-on');
+  // From now on the view is at rest: a refresh moves nothing.
+  const rest = await inView(); state.files = chain(5); await again(5);
+  assert.deepEqual(await inView(), rest, `${page.phase}: a map in view stays where it is`);
   done('arranged once, for the final canvas, and kept through a small resize');
 }
 

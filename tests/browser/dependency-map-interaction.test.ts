@@ -214,6 +214,35 @@ test('a map first shown while its picture is being checked opens on current work
   led.endTour(); led.reconcile(current); assert.deepEqual(led.value.transform, usual.transform);
 });
 
+test('a map that has not been on screen opens on the work of the moment it is first seen', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 };
+  const at = (id: string, seen: boolean): MapInteractionInput => ({ ...input, viewport: room, current: true, guidance: true, working: [id], ready: [], seen });
+  const opened = (id: string) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(at(id, true)); return c.value.transform; };
+  const [first, last] = [input.layout.order[0]!, input.layout.order.at(-1)!];
+  assert.notDeepEqual(opened(first), opened(last));
+  const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false);
+  c.reconcile(at(first, false)); assert.equal(c.value.initialFramingDone, false);
+  c.reconcile(at(last, false)); assert.deepEqual(c.value.transform, opened(last), 'the work has moved on in a closed frame');
+  c.settle(); assert.equal(c.value.initialFramingDone, true);
+  c.reconcile(at(first, true)); assert.deepEqual(c.value.transform, opened(last), 'seen: a poll moves nothing');
+  // On screen before its picture is current: that picture still opens it.
+  const early = new DependencyMapInteraction(); early.identify(input.identity); early.enter(false);
+  early.reconcile({ ...at(first, false), current: false, guidance: false, working: [] }); early.settle();
+  assert.equal(early.value.initialFramingDone, false);
+  early.reconcile(at(last, true)); assert.deepEqual(early.value.transform, opened(last)); assert.equal(early.value.initialFramingDone, true);
+});
+
+test('a card with the keyboard focus stays in view when the map opens after its picture is current', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 }, [id, work] = [input.layout.order[0]!, input.layout.order.at(-1)!];
+  const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false);
+  c.reconcile({ ...input, viewport: room, current: false, guidance: false, working: [], ready: [] });
+  c.focusOwner(true); c.dispatch({ type: 'canvas-focus', id });
+  c.reconcile({ ...input, viewport: room, current: true, guidance: true, working: [work], ready: [] });
+  const { transform: t } = c.value, slot = input.layout.positions.get(id)!, x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom;
+  assert.ok(x >= 0 && y >= 0 && x + input.layout.metrics.width * t.zoom <= room.width && y + input.layout.metrics.height * t.zoom <= room.height, JSON.stringify({ x, y, t }));
+  assert.equal(c.value.initialFramingDone, true);
+});
+
 test('relation reveal keeps an unrelated group filter and clears only hiding predicates', () => {
   const { c, input, cache, update } = setup();
   const grouped = [{ id: 'G', title: 'Group', kind: 'group' as const, status: 'pending' as const }, ...items.map(i => ({ ...i, parentId: 'G' }))];

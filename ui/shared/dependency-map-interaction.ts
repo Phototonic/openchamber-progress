@@ -99,6 +99,8 @@ export interface MapInteractionInput {
   ready: readonly string[];
   /** False for superseded pictures: pending handoffs wait for the matched current picture. */
   current?: boolean;
+  /** False while the canvas has not been on screen yet: every paint opens it anew, for the work and the size of that moment. */
+  seen?: boolean;
   /** False for closed/superseded plans: no readiness recommendation. */
   guidance?: boolean;
   viewport: MapViewport;
@@ -123,7 +125,7 @@ export interface MapInteractionState {
   readonly status: StatusFilter;
   readonly group: string | null;
   readonly following?: boolean;
-  /** The opening view is settled: framed with a current picture, or the reader has taken the view over. */
+  /** The opening view is settled: framed with a current picture in a canvas that has been on screen, or the reader has taken the view over. */
   readonly initialFramingDone: boolean;
   readonly active: boolean;
   readonly generation: number;
@@ -501,9 +503,12 @@ export class DependencyMapInteraction {
       this.focus(fallback); this.focusedTask = fallback;
     }
     // Framed as it always opens, and then moved no further than a waiting target needs. A picture that is being checked names
-    // no current work: it is framed for now, and opens once the picture is current.
+    // no current work, and nobody has seen a canvas that was never on screen: both are framed for now, and open once that is so.
     if (this.state.active && !this.state.initialFramingDone && !this.tour && next.viewport.width > 0 && next.viewport.height > 0) {
-      this.current(); this.state = { ...this.state, initialFramingDone: next.current !== false };
+      this.current(); this.settle(next.seen);
+      // A card that got the keyboard focus meanwhile does not go out of view.
+      const by = this.ownsFocus && this.focusedTask ? broughtIntoView(next.layout, [this.focusedTask], this.state.transform, next.viewport) : null;
+      if (by) this.viewport({ ...this.state.transform, x: this.state.transform.x + by.x, y: this.state.transform.y + by.y });
     }
     this.consumeTarget();
     this.followWorking();
@@ -518,6 +523,8 @@ export class DependencyMapInteraction {
     this.reconcile({ ...this.input, status: this.state.status, viewport }, held);
     return true;
   }
+  /** The canvas is on screen: a view that was framed with a current picture is now the opening one. */
+  settle(seen = true) { if (seen && this.input && this.input.current !== false) this.state = { ...this.state, initialFramingDone: true }; }
   /** A replay begins to lead the view. One that leads already keeps the place it began from. */
   beginTour() { if (this.state.active && this.input) this.tour ??= { home: this.state.transform, framed: this.framed, stale: false }; }
   /** The reader has the view: it stays where it is. */

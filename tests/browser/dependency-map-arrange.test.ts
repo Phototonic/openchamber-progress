@@ -140,6 +140,11 @@ test('until its map is seen, a frame of another size arranges it as if it opened
   assert.equal(opened.key, anew(first));
   assert.equal(hidden.see(), true);
   assert.equal(hidden.arrange(logical, second).direction, opened.direction, 'seen: only a clear gain turns it');
+  // A plan that is revised before anyone saw it is not a drawn one either.
+  const revised = base([...plan(), task('N', ['B']), task('O')]);
+  assert.notEqual(hidden.arrange(revised, second).key, new MapArrangement().arrange(revised, second).key);
+  const unseen = new MapArrangement(true); unseen.arrange(logical, second);
+  assert.deepEqual(unseen.arrange(revised, second), new MapArrangement().arrange(revised, second));
   hidden.clear();
   hidden.arrange(logical, first);
   assert.equal(hidden.arrange(logical, second).key, anew(second), 'another reading has not been seen');

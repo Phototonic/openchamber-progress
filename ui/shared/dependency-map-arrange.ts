@@ -165,19 +165,20 @@ function settle(row: readonly Node[], want: readonly number[], card: number, lan
 export class MapArrangement {
   private kept: Kept | null = null;
   private readonly watched: boolean;
-  private seen: boolean;
-  /** `watched`: the frame says when its map is first on screen (`see`). Until then nobody has seen it, and in a frame of another size it is arranged as if it opened there. */
-  constructor(watched = false) { this.watched = watched; this.seen = !watched; }
-  clear() { this.kept = null; this.seen = !this.watched; }
+  private shown: boolean;
+  /** `watched`: the frame says when its map is first on screen (`see`). Until then nobody has seen it, and another size or another plan is arranged as if it opened so. */
+  constructor(watched = false) { this.watched = watched; this.shown = !watched; }
+  clear() { this.kept = null; this.shown = !this.watched; }
+  get seen(): boolean { return this.shown; }
   /** The map is on screen. False: it has no measured room yet, so there was nothing to see. */
-  see(): boolean { return this.seen = !!this.kept?.room; }
+  see(): boolean { return this.shown = !!this.kept?.room; }
 
   /** The placed layout. The same logical layout in a frame of about the same shape returns the same object. */
   arrange(base: MapLayout, o: ArrangeFor): MapLayout {
     if (!base.order.length) return base;
     const old = this.kept, linked = new Set(base.edges.flat());
     const reshaped = !!old?.room && !!o.room && (['width', 'height'] as const).some(k => o.room![k] > old.room![k] * RESHAPED || o.room![k] < old.room![k] / RESHAPED);
-    const reopened = !this.seen && !!old?.room && !!o.room && (reshaped || o.room.width !== old.room.width);
+    const reopened = !this.shown && !!old?.room && !!o.room && (reshaped || o.room.width !== old.room.width || old.base !== base);
     const fresh = !old || reopened || !old.room && !!o.room || old.base !== base && (!old.base.edges.length !== !base.edges.length || base.order.length > 2 * old.base.order.length);
     if (old && !fresh && !reshaped && old.base === base) return old.layout;
     // Cards without an arrow keep their order; one that is new to them comes last.

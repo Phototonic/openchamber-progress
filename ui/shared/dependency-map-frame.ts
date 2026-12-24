@@ -130,7 +130,9 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   const sight = firstSight(() => {
     measureCanvas();
     if (base && latest) arrangement.arrange(base, mapRoom(measured, mapCoarsePointer(latest.device)));
-    return arrangement.see();
+    const seen = arrangement.see();
+    if (seen) interaction.settle();
+    return seen;
   });
   const stopMeasuring = () => {
     canvasObserver?.disconnect(); sight.pause();
@@ -290,7 +292,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         try {
           const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
           interaction.reconcile({
-            identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, guidance,
+            identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, seen: arrangement.seen, guidance,
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
