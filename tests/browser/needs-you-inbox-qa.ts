@@ -181,6 +181,10 @@ const live = `d.querySelector('[data-testid="frame-status"]')`;
 const focusAt = (selector: string) => `d.activeElement?.matches(${js(selector)})`;
 const retryBusy = (selector: string) => `d.querySelector(${js(selector)})?.matches('[aria-busy="true"][aria-disabled="true"]')`;
 const retryFailed = `d.querySelector('[data-testid="footer-retry-failed"]')`;
+/** Whether Hide stands whole under the answer box, clear of the box and of every shadow the box paints below itself. */
+const clearHide = `(()=>{const e=d.querySelector('[data-testid="needs-you-reply"]'),h=d.querySelector('${row('task-a')} [data-testid="needs-you-hide"] button').getBoundingClientRect(),v=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();
+  const under=w.getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map(s=>s.replace(/\\([^)]*\\)/,'').match(/-?[\\d.]+px/g)?.map(parseFloat)??[]).map(([,y=0,blur=0,spread=0])=>y+blur+spread);
+  return h.top>=e.getBoundingClientRect().bottom+Math.max(0,...under)-.5&&h.bottom<=v.bottom+1})()`;
 const painted = () => guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
 const announceLog = () => guest('panel', `
   w.observeOutcomes?.disconnect();w.outcomes=[];
@@ -542,6 +546,7 @@ async function verifyAnswers() {
   check('answer-survives-language', russian.text === typed.text && russian.focused && russian.start === 2 && russian.end === 7 && russian.button === 'Добавить в чат', russian);
   await evaluate(`qa.locale='en';qa.ready();true`); await wait('panel', `d.documentElement.lang==='en'`);
   await shot('answer-rail-light');
+  check('answer-leaves-hide-whole', await guest('panel', `const v=d.querySelector('[data-testid="needs-you-sheet-body"]');v.scrollTop=v.scrollHeight;return ${clearHide}`));
   // The chat is already on screen: the list closes, though nothing else changes.
   await click('panel', PRESS); await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')&&qa.composed.length===1`);
   check('answer-added-once', await evaluate(`JSON.stringify(qa.composed)===${js(JSON.stringify([{ f: 'panel', session: S.M, text: `${FRAME_A}CSV, please.\nKeep the header row.`, mode: 'append' }]))}`), await evaluate('qa.composed'));
@@ -820,12 +825,12 @@ async function verifyMapAnswers() {
     await sheet(); if (!await guest('panel', `return !!d.querySelector('${row('task-a')} ${FIELD}')`)) await click('panel', open('task-a'));
     await wait('panel', `!!d.querySelector('${row('task-a')} ${FIELD}')`); await guest('panel', `d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop=0;return true`); await painted();
     const after = await measured();
-    const seen = await guest<{ box: number[]; body: number[]; gap: boolean; end: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-sheet-body"]'),r=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=b.getBoundingClientRect(),f=d.querySelector('[data-testid="rail-footer"]').getBoundingClientRect();
+    const seen = await guest<{ box: number[]; body: number[]; gap: boolean; end: boolean; hide: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-sheet-body"]'),r=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=b.getBoundingClientRect(),f=d.querySelector('[data-testid="rail-footer"]').getBoundingClientRect();
       const gap=[12,w.innerWidth/2,w.innerWidth-12].every(x=>d.elementFromPoint(x,f.top-3)?.dataset.testid==='rail-footer');
       b.scrollTop=b.scrollHeight;const q=d.querySelector('${row('task-a')} [data-testid="needs-you-next"]').getBoundingClientRect(),e=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect();
-      const end=q.bottom<=e.top+1;b.scrollTop=0;return {box:[r.top,r.bottom],body:[s.top,s.bottom],gap,end}`);
+      const end=q.bottom<=e.top+1,hide=${clearHide};b.scrollTop=0;return {box:[r.top,r.bottom],body:[s.top,s.bottom],gap,end,hide}`);
     await shot(`sheet-long-${name}`);
-    check(`sheet-long-request-${name}`, seen.box[0] >= seen.body[0] && seen.box[1] <= seen.body[1] && seen.gap && seen.end, seen);
+    check(`sheet-long-request-${name}`, seen.box[0] >= seen.body[0] && seen.box[1] <= seen.body[1] && seen.gap && seen.end && seen.hide, seen);
     check(`sheet-leaves-the-page-behind-${name}`, JSON.stringify(before) === JSON.stringify(after), { before, after });
   }
   await sheet(false);

@@ -31,8 +31,9 @@ export const INBOX_CSS = `
 .ap-reply-line{flex:1 1 11rem;min-width:0;margin:0;overflow-wrap:anywhere}
 .ap-reply button[aria-disabled="true"]{opacity:.55;cursor:default}
 .ap-reply-mark{color:var(--oc-warning-text,var(--oc-warning))}
-/* In the side panel's sheet the box stays at the edge while a long request scrolls behind it, where the sheet has room for both. */
-@media(min-height:560px){.ap-footer-sheet .ap-reply{position:sticky;bottom:2px;z-index:1;box-shadow:0 0 0 1px var(--oc-elevated,var(--oc-bg)),0 -14px 12px -4px var(--oc-elevated,var(--oc-bg)),0 14px 0 2px var(--oc-elevated,var(--oc-bg))}}
+/* In the side panel's sheet the box stays at the edge while a long request scrolls behind it, where the sheet has room for both.
+   It stands in the sheet's lower padding (8px). The few pixels left under it are painted, no more than its own margin, so Hide stays whole. */
+@media(min-height:560px){.ap-footer-sheet .ap-reply{position:sticky;bottom:-6px;z-index:1;margin-bottom:6px;box-shadow:0 -14px 12px -4px var(--oc-elevated,var(--oc-bg)),0 6px 0 0 var(--oc-elevated,var(--oc-bg))}.ap-footer-sheet .ap-inbox-row:has(.ap-reply):hover{background:transparent}}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-reply-field{--lines:3;font-size:16px}}
 [data-device-pointer="coarse"] .ap-reply-field{--lines:3;font-size:16px}
 @media(forced-colors:active){.ap-reply{border-color:CanvasText}.ap-reply:has(.ap-reply-field:focus){outline-color:Highlight}}
