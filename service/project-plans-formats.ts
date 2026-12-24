@@ -495,6 +495,8 @@ export function readSlimRouter(text: string): { slug: string; state: ProjectWork
 
 /** Longer than any text that is passed on, so that a shortened one still ends in the mark. */
 const SLIM_LINE = 4096;
+/** The most lanes that are kept of one file. */
+const SLIM_LANES = 4 * L.itemsPerPlan;
 /** A line as it is compared: without its list mark, checkbox, bold marks and backticks. */
 const slimWords = (text: string): string => tidy(text).replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, '').replace(/^\[[ xX~]\] /, '').replaceAll('`', '').trim();
 const SLIM_FIELD = /^(status|current pass|pass|(?:pass (?:\d{1,3} )?)?goal|next(?: steps?| actions?| up)?|(?:pass \d{1,3} )?(?:(?:running|active|current|open) )?lanes|constraints|decisions|constraints (?:and|&) decisions|references|known issues|blockers?)( ?\([^()]{0,80}\))?(?: ?: ?(.*))?$/i;
@@ -562,7 +564,11 @@ export function readSlimProgress(text: string): PlanContent {
   /** `under`: the pass whose heading, or whose own line, it stands below. */
   const fields: { kind: 'status' | 'pass' | 'goal' | 'pass goal' | 'next'; pass: number | null; under: number | null; said: Said }[] = [];
   /** `form`: below a label, on a line of its own, or all of them on one line. `said` is null where the file says that there are none. */
-  const lanes: { form: 0 | 1 | 2; name: string; under: number | null; said: Said | null }[] = [];
+  /** `more`: how many lanes of the same line follow it that are only counted. */
+  const lanes: { form: 0 | 1 | 2; name: string; under: number | null; said: Said | null; more?: number }[] = [];
+  /** Those of every pass and form together. Past the limit they are dropped, and the reading is not complete. */
+  let dropped = false;
+  const add = (lane: (typeof lanes)[number]): void => { if (lanes.length < SLIM_LANES) lanes.push(lane); else dropped = true; };
   let here = null as { pass: number; level: number; indent: number } | null;
   let need: { kind: string; put(words: string): void } | null = null;
   /** `loose`: blank lines stand between its items, and `gap`: the last line was such a one. */
@@ -610,11 +616,14 @@ export function readSlimProgress(text: string): PlanContent {
         const of = /\d+/.exec(label), whose: number | null = of ? Number(of[0]) : under;
         // A number alone only counts them.
         if (value === '' || /^\d+$/.test(value)) section = { name: found[1]!, under: whose, indent: null, list: false, count: 0, loose: false, gap: false, last: null };
-        else if (SLIM_NO_LANES.test(value)) lanes.push({ form: 2, name: found[1]!, under: whose, said: null });
-        // The line is taken apart before any lane is cut. Lanes past the limit are only counted.
-        else for (const piece of whole.slice(words.length - value.length).split(';')) {
-          const part = piece.trim().slice(0, SLIM_LINE);
-          if (lanes.length < L.itemsPerPlan ? namesLane(part) : part !== '') lanes.push({ form: 2, name: found[1]!, under: whose, said: saying(part) });
+        else if (SLIM_NO_LANES.test(value)) add({ form: 2, name: found[1]!, under: whose, said: null });
+        // The line is taken apart before any lane is cut, and one at a time: past the limit they are only counted.
+        else for (let from = words.length - value.length, kept = 0; from <= whole.length;) {
+          const mark = whole.indexOf(';', from), end = mark < 0 ? whole.length : mark;
+          if (dropped) break;
+          if (kept === L.itemsPerPlan) { if (end > from) { const last = lanes.at(-1)!; last.more = (last.more ?? 0) + 1; } }
+          else { const part = whole.slice(from, end).trim().slice(0, SLIM_LINE); if (namesLane(part)) { add({ form: 2, name: found[1]!, under: whose, said: saying(part) }); kept++; } }
+          from = end + 1;
         }
         continue;
       }
@@ -640,7 +649,7 @@ export function readSlimProgress(text: string): PlanContent {
     if (line.level) need = section = null;
     const lane = (form: 0 | 1, name: string, whose: number | null): Said => {
       const said = saying(words);
-      lanes.push({ form, name, under: whose, said });
+      add({ form, name, under: whose, said });
       if (!line.level) owner = { indent, take: (added, listed) => { more(said, added, listed); return true; } };
       return said;
     };
@@ -650,7 +659,7 @@ export function readSlimProgress(text: string): PlanContent {
       // A sentence that leads to the list is no lane.
       else if (!list && words.endsWith(':')) continue;
       else {
-        if (SLIM_NO_LANES.test(words)) lanes.push({ form: 0, name: at.name, under: at.under, said: null }); else if (namesLane(words)) at.last = lane(0, at.name, at.under);
+        if (SLIM_NO_LANES.test(words)) add({ form: 0, name: at.name, under: at.under, said: null }); else if (namesLane(words)) at.last = lane(0, at.name, at.under);
         at.indent ??= indent; at.list ||= list; at.count++;
         continue;
       }
@@ -683,7 +692,7 @@ export function readSlimProgress(text: string): PlanContent {
     item.details = [{ name: clean(name, T.detailName), text: clean(said!.text, T.detail) }];
     return item;
   });
-  const goals = new Map<number, string>();
+  const counted = shown.reduce((sum, { more = 0 }) => sum + more, 0), goals = new Map<number, string>();
   for (const { kind, pass: of, under, said: { text } } of fields) { const number = kind === 'pass goal' ? of ?? under : kind === 'goal' ? under : null, goal = said(text, T.goal); if (number !== null && goal !== null && !goals.has(number)) goals.set(number, goal); }
   if (!items.length && passes.size > 1) items = [...passes].map(([number, said]) => {
     const label = said.line.slice(0, SLIM_PASS.exec(said.line)![0].length), title = slimName(said.line.slice(label.length).replace(/^ ?(?:of|\/) ?\d{1,3}\b/i, '').replace(/^[ :.–—-]+/, ''));
@@ -691,7 +700,9 @@ export function readSlimProgress(text: string): PlanContent {
     item.details = [{ name: 'Pass', text: clean(said.text, T.detail) }, ...(goal === undefined ? [] : [{ name: 'Goal', text: goal }])];
     return item;
   });
-  return { ...finish(items, { title: firstTitle(lines), goal: field('goal', at => at.under === null) ?? field('pass goal', at => at.pass === null) ?? pass.goal, openspec: openspecOf(text) }), pass };
+  const content = finish(items, { title: firstTitle(lines), goal: field('goal', at => at.under === null) ?? field('pass goal', at => at.pass === null) ?? pass.goal, openspec: openspecOf(text) });
+  const { counts, complete } = content;
+  return { ...content, counts: { ...counts, total: counts.total + counted, unknown: counts.unknown + counted }, complete: complete && counted === 0 && !dropped, pass };
 }
 /** The file of a finished run begins with this line, and the head that named the run may be gone. An open one says nothing: it may be old. */
 export const isSlimFinished = (text: string): boolean => /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed\b(?![^\r\n]*\b(?:pass|lane)\b)/i.test(text.slice(0, 200));

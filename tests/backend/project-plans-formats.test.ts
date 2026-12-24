@@ -380,6 +380,11 @@ test('Deepwork: a long line of lanes loses none of them', () => {
   assert.deepEqual(deepwork(`Lanes: Import: ${'word '.repeat(1000)}; Export\n`).items, ['Import', 'Export']);
   const many = readSlimProgress(`Lanes: ${Array.from({ length: 3000 }, (_, n) => `Import ${n}`).join('; ')}\n`);
   assert.deepEqual([many.items.length, many.counts.total, many.complete], [1000, 3000, false]);
+  // However they are spread, no more than four times the limit are kept, and the reading says that it is not whole.
+  for (const spread of [`Lanes: ${Array.from({ length: 900 }, (_, n) => `a${n}x`).join(';')}\n`.repeat(20), `Lanes:\n${Array.from({ length: 18_000 }, (_, n) => `- a${n}x`).join('\n')}\n`]) {
+    const kept = readSlimProgress(spread);
+    assert.deepEqual([kept.items.length, kept.counts.total, kept.complete], [1000, 4000, false]);
+  }
 });
 
 test('Deepwork: a status that a pass is over makes it no current one, however it is put', () => {
