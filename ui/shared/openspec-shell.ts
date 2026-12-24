@@ -389,6 +389,7 @@ export class OpenSpecReading implements ToolReading {
   get listBusy(): boolean { return this.checked && this.scopeProblem === null && (this.list?.active.state === 'loading' || this.list?.archived?.state === 'loading'); }
   get planBusy(): boolean { return this.change?.change.state === 'loading'; }
   get cardBusy(): boolean { return this.cardRead !== null; }
+  get cardsAsked(): number { return this.drawingAsked.size; }
   get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
     const change = this.shownKind === 'change' ? this.changeReading() : null;
     if (!change) return null;
