@@ -146,7 +146,8 @@ export async function startToolPlansPage(options: { chromium: string; artifacts:
     },
     async openEntry(): Promise<void> {
       await page.chooseEntry();
-      await page.exists(hook('tool-plans-list'));
+      // A project's only unfinished plan opens by itself, about a millisecond after the list is there.
+      await page.wait(`!!d.querySelector('[data-testid="tool-plans-list"],[data-testid="beads-epic-name"]')`, 'the list, or the plan that opened by itself');
       await page.settled();
     },
     /** Every tool's list was read, or said why not. */
