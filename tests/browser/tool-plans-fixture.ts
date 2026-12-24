@@ -105,6 +105,16 @@ export function samplePlans(): ProjectPlanReading[] {
     ], { current: true, dependsOn: 'Phase 1', documents: ['.planning/phases/02-accounts/02-01-PLAN.md', '.planning/phases/02-accounts/02-CONTEXT.md'] }),
   ];
 }
+/** Seven tasks in five steps, the first of them without an arrow. */
+export const independentPlan = (): ProjectPlanReading => filePlanOf('speckit', 'specs/004-reminders', 'Reminders', [
+  item('T1', 'Choose the wording of a reminder'),
+  item('T2', 'Store when a note is due', { state: 'done' }),
+  item('T3', 'Find the notes that are due', { waits: ['T2'] }),
+  item('T4', 'Show a reminder in the app', { waits: ['T3'] }),
+  item('T5', 'Send a reminder by mail', { waits: ['T3'] }),
+  item('T6', 'Put a reminder off until later', { waits: ['T4'] }),
+  item('T7', 'Test both ways end to end', { waits: ['T5', 'T6'] }),
+], { documents: ['specs/004-reminders/tasks.md'] });
 export const SAMPLE_TEXTS: Record<string, string> = {
   'specs/002-share/spec.md': '# Share an album\n\nA person can open a shared album **without an account**.\n\n- One link for each album\n- The owner can take it back\n',
 };

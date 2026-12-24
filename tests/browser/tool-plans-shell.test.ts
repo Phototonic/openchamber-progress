@@ -4,9 +4,9 @@
 // synthetic projects and passes the contracts' own parsers. The map is a stand-in: Work Status has none either.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
 import { beadsWorld, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
-import type { FakeElement } from './fake-page.ts';
+import { FakeEvent, type FakeElement } from './fake-page.ts';
 import { surfacePage } from './guest.ts';
 import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { loadUi } from './ui-modules.ts';
@@ -23,6 +23,8 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
     listing: false, changed: 0, announced: [] as string[], asked: [] as { path: string; body: any }[], held: [] as Held[], composed: [] as string[], rechecked: 0, now: 1_000_000,
     openspec: openspecWorld({ stores: options.stores ?? [], single: options.single ?? false }) as { answer(path: string, body: string): { status: number; body: string } }, beads: beads() as { answer(path: string, body: string): { status: number; body: string } | null }, files: sampleWorld() as { answer(path: string, body: string): { status: number; body: string } },
     listeners: new Set<() => void>(),
+    /** Where the painted pictures stand: without it none has a size, so none is in view. */
+    layout: null as ((pictures: FakeElement[]) => void) | null,
   };
   const { exports } = loadUi('ui/shared/project-plans-shell.ts', { page });
   const answer = (path: string, body: string) => (path.startsWith('/v1/beads/') ? state.beads : path.startsWith('/v1/openspec/') ? state.openspec : state.files).answer(path, body)!;
@@ -50,6 +52,7 @@ function fixture(options: { surface?: 'panel' | 'page'; choices?: Record<string,
     plans.observe();
     const parts = plans.render('en') as { column: FakeElement | null; detail: FakeElement; corner: FakeElement | null } | null;
     root.replaceChildren(...parts ? [parts.corner, parts.column, parts.detail].filter((part): part is FakeElement => part !== null) : []);
+    state.layout?.(root.querySelectorAll('.ap-tp-thumb'));
     plans.afterPaint(root);
     return parts;
   };
@@ -230,6 +233,115 @@ test('the first six cards are drawn: read once each, one after another, and neve
   assert.equal(plans().length - before, 6);
 });
 
+/** `count` plans with two tasks each, in a grid of four beside each other; `scroll` moves it in a frame of 768 px. */
+function manyCards(count: number, options: Parameters<typeof fixture>[0] = {}) {
+  const f = fixture({ surface: 'page', health: { projectPlans: 1 }, ...options }), at = { top: 0 };
+  f.state.files = filePlansWorld(Array.from({ length: count }, (_, n) => filePlanOf('speckit', `specs/${String(n + 1).padStart(3, '0')}-plan`, `Plan ${n + 1}`, [item('T001', 'Write it', { state: 'done' }), item('T002', 'Check it', { waits: ['T001'] })])));
+  const layout = (pictures: FakeElement[]) => pictures.forEach((picture, n) => { picture.box = { left: 0, top: 100 + Math.floor(n / 4) * 300 - at.top, width: 280, height: 148 }; });
+  f.state.layout = layout;
+  /** As the browser has it: the pictures move, the page hears of it more than once, and the frame follows. */
+  const scroll = async (top: number) => { at.top = top; layout(f.root.querySelectorAll('.ap-tp-thumb')); for (let i = 0; i < 3; i++) f.page.document.dispatchEvent(new FakeEvent('scroll')); assert.ok(f.page.pendingFrames <= 1, 'one look for each frame'); f.page.flushFrames(); await f.settle(); };
+  const read = () => f.state.asked.filter(q => q.path === PROJECT_PLAN_ROUTES.plan).map(q => Number(q.body.id.path.slice(6, 9)));
+  const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => from + n);
+  return { ...f, scroll, read, numbers };
+}
+
+test('cards past the sixth are read as they come into view, once each and in turn; until then their picture is what the list counted', async () => {
+  const f = manyCards(24), counted = () => f.root.querySelectorAll('.ap-tp-thumb').map(picture => picture.dataset.counted === '');
+  await f.open();
+  // Four rows begin in the frame or in the half frame below it; the fifth begins at 1300 px.
+  assert.deepEqual(f.read(), f.numbers(1, 16));
+  assert.deepEqual(counted(), f.numbers(1, 24).map(n => n > 16));
+  assert.ok(f.root.querySelectorAll('.ap-tp-thumb').every((picture, n) => (picture.dataset.further === '') === n >= 6), 'the first six keep their place in one column too');
+  for (let i = 0; i < 3; i++) { f.paint(); await f.settle(); }
+  assert.equal(f.read().length, 16, 'a paint reads nothing');
+  f.state.hold = true;
+  await f.scroll(700);
+  assert.deepEqual(f.read().slice(16), [17], 'one at a time');
+  await f.scroll(720); f.paint(); await f.settle();
+  assert.equal(f.read().length, 17, 'and none beside a read that is not over');
+  f.state.hold = false; await f.release('/v1/'); await f.drawn();
+  assert.deepEqual(f.read(), f.numbers(1, 24));
+  await f.scroll(0); await f.scroll(720); await f.drawn();
+  assert.equal(f.read().length, 24, 'never twice');
+  // What a card far down needs is read before what the reader has passed.
+  const far = manyCards(60);
+  await far.open(); await far.scroll(4000); await far.drawn();
+  assert.deepEqual([far.read().slice(0, 16), far.read()[16]], [far.numbers(1, 16), 53]);
+});
+
+test('no card is read while the frame is hidden, where its picture is, beside a read of the reader\'s, or past the bound', async () => {
+  const f = manyCards(24);
+  await f.open();
+  f.page.show(false);
+  await f.scroll(700); await f.drawn();
+  assert.equal(f.read().length, 16, 'hidden');
+  f.page.show(true); f.page.flushFrames(); await f.settle();
+  assert.equal(f.read().length, 17, 'seen again, without a paint or a scroll');
+  await f.drawn();
+  assert.equal(f.read().length, 24, 'and the rest in turn');
+  // The first cards wait for a frame that is seen, and need no paint then either.
+  const unseen = manyCards(4);
+  unseen.page.show(false);
+  await unseen.open(); await unseen.drawn();
+  assert.deepEqual(unseen.read(), []);
+  unseen.page.show(true); unseen.page.flushFrames(); await unseen.settle();
+  assert.deepEqual(unseen.read(), [1]);
+  const hidden = manyCards(24);
+  hidden.state.layout = pictures => pictures.forEach(picture => { picture.hidden = picture.dataset.further === ''; });
+  await hidden.open(); await hidden.drawn();
+  assert.deepEqual(hidden.read(), hidden.numbers(1, 6), 'in one column the others have no picture');
+  // Made wider, the cards stand side by side: their pictures are there without a scroll.
+  hidden.state.layout = null; hidden.root.querySelectorAll('.ap-tp-thumb').forEach((picture, n) => { picture.hidden = false; picture.box = { left: 0, top: 100 + n * 300, width: 280, height: 148 }; });
+  hidden.page.window.dispatchEvent(new FakeEvent('resize')); hidden.page.flushFrames(); await hidden.settle();
+  assert.deepEqual(hidden.read(), hidden.numbers(1, 6), 'none of them is near the frame');
+  hidden.root.querySelectorAll('.ap-tp-thumb')[6]!.box = { left: 0, top: 1100, width: 280, height: 148 };
+  hidden.page.window.dispatchEvent(new FakeEvent('resize')); hidden.page.flushFrames(); await hidden.settle();
+  assert.deepEqual(hidden.read(), hidden.numbers(1, 7));
+  const beside = manyCards(24);
+  await beside.open();
+  beside.state.hold = true;
+  beside.root.hook('tool-plans-refresh')!.click(); beside.paint(); await beside.settle();
+  await beside.scroll(700);
+  assert.equal(beside.read().length, 16, 'the list is read again');
+  // The bound counts the reads of one reading of the list, whichever cards they were for.
+  const many = manyCards(90);
+  await many.open();
+  for (let top = 0; top < 7000; top += 300) { await many.scroll(top); await many.drawn(); }
+  assert.deepEqual(many.read(), many.numbers(1, 48));
+  await many.refresh();
+  assert.deepEqual(many.read().slice(48, 54), many.numbers(1, 6), 'the list was read again');
+  await many.scroll(4800); await many.drawn();
+  assert.equal(many.read()[54], 65, 'and with it cards that the bound had left out');
+});
+
+test('the list listens for scrolling, another size of the frame and being seen again only while it is open', async () => {
+  const f = manyCards(24), waiting = () => f.page.document.listenerCount('scroll') + f.page.window.listenerCount('resize') + f.page.document.listenerCount('visibilitychange');
+  await f.open();
+  // The host kit has listeners of its own on the page.
+  const open = waiting(); f.paint(); await f.drawn();
+  assert.equal(waiting(), open, 'one of each, however often it was painted');
+  f.page.document.dispatchEvent(new FakeEvent('scroll')); f.page.window.dispatchEvent(new FakeEvent('resize'));
+  assert.equal(f.page.pendingFrames, 1);
+  f.plans.close(); f.paint();
+  assert.deepEqual([waiting(), f.page.pendingFrames], [open - 3, 0]);
+  await f.open();
+  assert.equal(waiting(), open);
+  f.plans.dispose();
+  assert.equal(waiting(), open - 3);
+});
+
+test('a chip stands on the edge of any picture, so a map that arrives moves no word of the card', async () => {
+  const f = manyCards(1, { health: { beadsIssues: 1, projectPlans: 1 } }), chip = (title: string) => { const at = f.row(title)!.querySelector('.ap-tp-person'); return at && at.dataset.edge === ''; };
+  f.state.files = filePlansWorld(Array.from({ length: 8 }, (_, n) => filePlanOf('gsd', `.planning/phases/0${n + 1}-step`, `Phase ${n + 1}`, [item('01-01', 'Build it', { state: 'done' })], { verification: 'person' })));
+  const layout = f.state.layout; f.state.layout = null;
+  await f.open();
+  assert.deepEqual([chip('Phase 1'), chip('Phase 8'), chip('Offline mode')], [true, true, null], 'the list does not know yet that a person is needed for the epic');
+  f.state.layout = layout; await f.drawn();
+  assert.equal(f.row('Phase 8')!.querySelector('.ap-tp-thumb')!.dataset.counted, undefined, 'read by now');
+  assert.deepEqual([chip('Phase 1'), chip('Phase 8'), chip('Offline mode')], [true, true, true]);
+});
+
 test('a card that cannot be read keeps its bar and is not asked for again; a tool that is alone reads no other', async () => {
   const f = fixture({ health: { projectPlans: 1 } }), world = f.state.files;
   f.state.files = { answer: (path: string, body: string) => path === PROJECT_PLAN_ROUTES.plan ? { status: 503, body: '{"error":"unavailable"}' } : world.answer(path, body) };
@@ -242,6 +354,9 @@ test('a card that cannot be read keeps its bar and is not asked for again; a too
   assert.ok(f.row('Billing')!.querySelector('.ap-blocks'));
   assert.doesNotMatch(text(f.root), /could not be read/, 'a missing drawing is no failure of the list');
 });
+
+/** As many plans of one tool as a list holds: these, and finished ones. */
+const fullList = (tool: 'omo' | 'slim', ...plans: ReturnType<typeof filePlanOf>[]) => [...plans, ...Array.from({ length: PROJECT_PLAN_LIMITS.plansPerTool - plans.length }, (_, n) => filePlanOf(tool, `.${tool}/plans/over-${n}.md`, `Over ${n}`, [item('1', 'Did it', { state: 'done' })]))];
 
 test('exactly one unfinished plan opens at once, with the way back; more than one, or a list that may miss one, does not', async () => {
   const f = fixture({ health: { openspecChanges: 1 }, single: true });
@@ -268,6 +383,60 @@ test('exactly one unfinished plan opens at once, with the way back; more than on
   gaps.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { gaps: [{ reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
   await gaps.open();
   assert.equal(gaps.plans.planOpen, false);
+  // One tool has more plans than are listed: one of the others may be unfinished too.
+  for (const [hidden, opens] of [[0, true], [2, false]] as const) {
+    const full = fixture({ health: { projectPlans: 1 } });
+    full.state.files = filePlansWorld(fullList('omo', filePlanOf('omo', '.omo/plans/open.md', 'Open', [item('1', 'Do it')])), { hidden });
+    await full.open();
+    assert.equal(full.plans.planOpen, opens, `${hidden} not listed`);
+  }
+});
+
+test('of several unfinished plans the rail opens the only current one that its tool recorded for this session', async () => {
+  type Over = Parameters<typeof filePlanOf>[4];
+  const slim = (name: string, over: Over = {}, done = false) => filePlanOf('slim', `.slim/deepwork/${name}`, name, done ? [item('1', 'Do it', { state: 'done' })] : [], { documents: [`.slim/deepwork/${name}/progress.md`], work: 'active', current: true, sessions: ['ses_other'], ...over });
+  const mine = { sessions: ['ses_before', 'ses_mine'] }, other = slim('Other'), here = slim('Here', mine);
+  const start = async (files: ReturnType<typeof filePlanOf>[], options: Parameters<typeof fixture>[0] = {}, world: Parameters<typeof filePlansWorld>[1] = {}) => {
+    const f = fixture({ health: { projectPlans: 1 }, ...options });
+    f.state.session = options.surface === 'page' ? null : 'ses_mine';
+    f.state.files = filePlansWorld(files, world);
+    await f.open();
+    return f;
+  };
+  const opened = (f: ReturnType<typeof fixture>) => f.plans.planOpen ? text(f.root.hook('tool-plan-name')) : null;
+  const f = await start([other, here]);
+  assert.equal(opened(f), 'Here');
+  f.root.hook('tool-plans-all')!.click(); await f.drawn();
+  assert.deepEqual([...f.titles()].sort(), ['Here', 'Other']);
+  await f.refresh();
+  assert.equal(opened(f), null, 'the reader went back: it does not open again');
+  // Beside plans of other tools, which record no session.
+  assert.equal(opened(await start([here], { health: { openspecChanges: 1, projectPlans: 1 } })), 'Here');
+  for (const [why, files] of [
+    ['recorded for none of them', [other, slim('Third')]],
+    ['recorded for two', [here, slim('Third', mine), other]],
+    ['recorded, but no longer the current plan', [slim('Here', { ...mine, current: false, work: 'other' }), other, slim('Third')]],
+    ['recorded, but finished', [slim('Here', { ...mine, work: 'completed' }), slim('Done', mine, true), other, slim('Third')]],
+  ] as const) assert.equal(opened(await start([...files])), null, why);
+  assert.equal(opened(await start([slim('Here', { ...mine, current: false, work: 'other' }), slim('Third', mine), other])), 'Third', 'one that is no longer current does not stand in the way');
+  assert.equal(opened(await start([other, here], { surface: 'page' })), null, 'the board has no session');
+  // Where a list failed or may miss a plan, there may be another one.
+  const failed = fixture({ health: { projectPlans: 1, beadsIssues: 1 }, uses: { beads: true } });
+  failed.state.session = 'ses_mine'; failed.state.files = filePlansWorld([other, here]); failed.state.beads = { answer: () => ({ status: 503, body: '{"error":"unavailable"}' }) };
+  await failed.open();
+  assert.equal(opened(failed), null, 'a tool failed');
+  assert.equal(opened(await start([other, here], {}, { gaps: [{ reason: 'file-unreadable', file: '.slim/deepwork/locked/progress.md' }] })), null, 'a file was not read');
+  assert.equal(opened(await start(fullList('slim', other, here))), 'Here', 'a full list without others');
+  assert.equal(opened(await start(fullList('slim', other, here), {}, { hidden: 1 })), null, 'a plan is not listed');
+  // The place the reader left comes first: another plan, one that is gone, or the list.
+  const left = await start([other, here]);
+  left.plans.showList(); await left.drawn(); await left.pick('Other');
+  left.plans.close(); await left.open();
+  assert.equal(opened(left), 'Other', 'the plan that was left');
+  left.plans.close(); left.state.files = filePlansWorld([slim('Third'), here]); await left.open();
+  assert.equal(opened(left), null, 'the plan that was left is gone');
+  left.plans.close(); await left.open();
+  assert.equal(opened(left), null, 'the list was left');
 });
 
 test('going over to the agents\' plans keeps the place: the folder and the open plan, read again, and nothing of another account or session', async () => {
@@ -430,7 +599,7 @@ test('on the wide board the cards have all the room until a plan is open, then s
   assert.equal((await f.open())!.column, null, 'nothing is open: no column, no empty place beside it');
   assert.equal(listing().dataset.beside, undefined);
   await f.drawn();
-  assert.equal(plans(), 6, 'more room draws no more cards');
+  assert.equal(plans(), 6, 'cards out of view are not drawn');
   f.row('Billing')!.click();
   assert.notEqual(f.paint()!.column, null);
   assert.equal(listing().dataset.beside, '');

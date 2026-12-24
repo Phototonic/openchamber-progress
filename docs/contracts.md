@@ -4189,6 +4189,18 @@ lack one. A host read that is off, refused or unsupported adds nothing. The
 selected-plan inbox conservatively uses the source-wide traversal's completeness
 because independent per-plan coverage is unavailable.
 
+A read under way is not a finding. While the painted sub-agent section's first
+read, or a history request, is unanswered, the note and its reopen link are
+neither drawn nor announced, unless one already stands for that store; it then
+stays until the read ends. Plus marks, reasons and the support summary do not
+wait, a failed read keeps its own line, and a host census that is still loading
+does not hold the note back. No empty space is reserved for it. A history request
+counts as unanswered until the run read after it has ended, also when the frame
+was hidden meanwhile. A pass that this read still reports as pending or running
+no longer holds the note back; a later poll may then remove it. A note stands
+until a paint of the reading without it: Settings or Project plans shown in
+between does not end it.
+
 Dismissal uses only the existing bounded device view record, separately for rail
 and board, keyed by store, the canonical reason set and recording-gap detection
 sequence. Totals, page cursors, language, read time and attention ageing do not

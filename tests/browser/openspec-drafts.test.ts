@@ -207,13 +207,19 @@ test('a name with a line break or a direction-changing character, or any name ou
 
 // --- availability -----------------------------------------------------------------------------------
 
-test('availability follows the reading: blocked, all checked, unchecked, not known and archived', () => {
+const NO_TASKS: Record<Language, string> = {
+  en: 'No tasks are written yet. Archive would put the change away as it is.',
+  ru: 'Задач ещё нет. Архивирование уберёт изменение в архив как есть.',
+  'zh-CN': '尚未编写任务。归档会将此变更按现状收起。',
+};
+
+test('availability follows the reading: blocked, all checked, unchecked, no tasks yet, not known and archived', () => {
   const facts = (over: Record<string, unknown>) => ({ stage: 'in-progress', applyMissing: [], tasks: tracked(5, 12), ...over });
   for (const l of LANGUAGES) {
     const partial = availability(facts({ stage: 'planning', applyMissing: [], applyListsOmitted: true }), l);
     assert.deepEqual({ ...partial }, { apply: false, applyWhy: S.applyUnknown![l], archive: true, archiveWhy: S.archiveUnchecked![l]!.replace('{n}', '7') });
     assert.deepEqual({ ...availability(facts({ stage: 'planning', applyMissing: ['tasks'], tasks: { tracking: 'not-written', checked: 0, total: null, exact: true } }), l) },
-      { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null }, 'tasks must be written first');
+      { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: NO_TASKS[l] }, 'tasks must be written first');
     assert.deepEqual({ ...availability(facts({ stage: 'complete', tasks: tracked(8, 8) }), l) }, { apply: false, applyWhy: S.applyAllChecked![l], archive: true, archiveWhy: null });
     assert.deepEqual({ ...availability(facts({ tasks: tracked(9, 12) }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: S.archiveUnchecked![l]!.replace('{n}', '3') });
     assert.deepEqual({ ...availability(facts({ stage: 'unknown', tasks: { tracking: 'tracked', checked: 2, total: null, exact: false } }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: S.archiveUnknown![l] });
@@ -222,7 +228,9 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
     assert.deepEqual({ ...availability(facts({ stage: 'archived', tasks: tracked(6, 8) }), l) }, { apply: false, applyWhy: null, archive: false, archiveWhy: null });
     // No task file written: Apply waits for tasks even when the artifacts are not known and nothing is listed as missing.
     const notWritten = { tracking: 'not-written', checked: 0, total: null, exact: true };
-    assert.deepEqual({ ...availability(facts({ stage: 'unknown', applyMissing: [], tasks: notWritten }), l) }, { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null });
+    assert.deepEqual({ ...availability(facts({ stage: 'unknown', applyMissing: [], tasks: notWritten }), l) }, { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: NO_TASKS[l] });
+    // A task file that was read and holds no task says the same; it is neither finished nor unknown.
+    assert.deepEqual({ ...availability(facts({ stage: 'ready', tasks: tracked(0, 0) }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: NO_TASKS[l] });
     const withSpecs = availability(facts({ stage: 'planning', applyMissing: ['specs'], tasks: notWritten }), l);
     assert.equal(withSpecs.apply, false);
     assert.ok(withSpecs.applyWhy.includes('specs') && withSpecs.applyWhy.includes('tasks'), 'tasks is named beside what the reading lists');
@@ -232,12 +240,21 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
   }
 });
 
-test('rendered availability: Apply leaves with its reason, Archive states unchecked tasks and its draft is unchanged', async () => {
-  const blocked = paint(changeSlot({ identity: wt('add-export'), over: { stage: 'planning', applyMissing: ['tasks'], taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true } } }).slot)!;
+test('rendered availability: Apply leaves with its reason, Archive states unchecked or unwritten tasks and its draft is unchanged', async () => {
+  const unwritten = changeSlot({ identity: wt('add-export'), over: { stage: 'planning', applyMissing: ['tasks'], taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true } } });
+  const blocked = paint(unwritten.slot)!;
   assert.deepEqual(buttonLabels(blocked), ['Archive']);
-  assert.deepEqual(lines, ['Write tasks first; then the change can be applied.']);
+  assert.deepEqual(lines, ['Write tasks first; then the change can be applied.', NO_TASKS.en]);
   assert.equal(blocked.querySelector('button')!.dataset.variant, 'outline', 'a change that is still written is not asked to be archived');
-  assert.equal(blocked.hook('openspec-draft-archive-why'), null);
+  const noTasks = blocked.hook('openspec-draft-archive-why')!;
+  assert.equal(noTasks.textContent, NO_TASKS.en);
+  assert.ok(blocked.hook('openspec-draft-archive')!.querySelector('button')!.getAttribute('aria-describedby')!.split(' ').includes(noTasks.id), 'the button says it too');
+  press(blocked, 'openspec-draft-archive'); await settle();
+  for (const l of LANGUAGES) {
+    const empty = paint(changeSlot({ locale: l, identity: wt('add-export'), over: { stage: 'ready', taskCounts: tracked(0, 0) } }).slot)!;
+    assert.deepEqual(lines, [NO_TASKS[l]]);
+    assert.equal(empty.hook('openspec-draft-archive-why')!.textContent, NO_TASKS[l]);
+  }
 
   const unchecked = changeSlot({ identity: wt('add-export'), over: { taskCounts: tracked(9, 12) } });
   const box = paint(unchecked.slot)!;
@@ -254,7 +271,8 @@ test('rendered availability: Apply leaves with its reason, Archive states unchec
   assert.deepEqual(lines, ['Every task is checked.']);
   assert.equal(done.querySelector('button')!.dataset.variant, 'default', 'archiving is what is left to do');
   press(done, 'openspec-draft-archive'); await settle();
-  assert.equal(unchecked.composed[0], finished.composed[0], 'the draft is the same as for a finished change');
+  assert.deepEqual([unwritten.composed, unchecked.composed], [finished.composed, finished.composed], 'the draft is the same as for a finished change');
+  assert.equal(finished.composed.length, 1);
 
   assert.equal(paint(changeSlot({ identity: wt('add-export', '2026-11-30-add-export'), over: { stage: 'archived' } }).slot), null, 'an archived change offers neither');
   assert.equal(paint(changeSlot({ over: { stage: 'archived' } }).slot), null);

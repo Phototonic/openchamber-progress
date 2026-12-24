@@ -110,7 +110,7 @@ export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false)
   const inset = 2 * mapFrameInset(measured.width, coarse);
   return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < (supplied ? 624 : 560) ? .95 : .85,
     // A canvas under 624 px (592 by touch) is narrow, whichever margin it has.
-    narrow: coarse ? 560 : 624 - inset, ...(supplied && !coarse ? { compact: 0, across: 1.3 } : {}) };
+    narrow: coarse ? 560 : 624 - inset, ...(supplied && !coarse ? { compact: 0, across: 1.3, beside: measured.width < 624 } : {}) };
 }
 
 /**
