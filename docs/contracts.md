@@ -1909,7 +1909,9 @@ reads the document once more from its start.
     `unknown` or `done` without all its boxes.
   - Only a record in the folder that is read counts. A run in another worktree keeps its
     record there. The last 100 folders by name are looked at. A missing record is no gap; a
-    linked, oversized or unreadable one is.
+    linked, oversized or unreadable one is. Of one plan's records at most 1,000 task ids are
+    kept, as many as a plan may have tasks. Past that there is a gap, and a task that the kept
+    part does not name is `unknown`.
   - A plan of loose checkboxes without `Task N` headings is as far as its boxes. Only headings
     such as "Chunk 1", "Phase 2" or "Part: …" are groups of `Task N` items.
 - **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),

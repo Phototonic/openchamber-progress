@@ -153,8 +153,11 @@ class Around {
       if (!ledger || !plan) continue;
       // Two records of one plan are one. The ids go into the set that is there: a new one for each record would copy all before it.
       const held = found.get(plan);
-      if (held) for (const id of ledger.done) held.done.add(id); else found.set(plan, ledger);
+      if (!held) found.set(plan, ledger);
+      else for (const id of ledger.done) if (held.done.size < L.itemsPerPlan) held.done.add(id); else if (!held.done.has(id)) { held.cut = true; break; }
+      if (ledger.cut) found.get(plan)!.cut = true;
     }
+    if ([...found.values()].some(ledger => ledger.cut)) this.r.gap('bound-reached', home);
     return found;
   }));
   omoWorks = (): Promise<(OmoWork & { file: string })[]> => this.once('omo', () => this.aside(async () => {

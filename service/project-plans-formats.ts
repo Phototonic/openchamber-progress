@@ -242,14 +242,21 @@ export const namesSuperpowers = (text: string): boolean => /\bsuperpowers:[a-z][
 /** The two skills that carry out a plan. The header that every plan must begin with has always named one of them; a note about Superpowers may name any skill. */
 export const isSuperpowersPlan = (text: string): boolean => /\bsuperpowers:(?:executing-plans|subagent-driven-development)\b/.test(text.slice(0, 4096));
 /** Its own record of a run: which plan, as written, and the ids of the tasks it calls complete, in small letters. */
-export interface SuperpowersLedger { plan: string; done: Set<string> }
+export interface SuperpowersLedger { plan: string; done: Set<string>; /** It names more tasks than a plan can have here; the rest is left out. */ cut: boolean }
 const LEDGER = '# SDD ledger — plan:';
 /** `.superpowers/sdd/<name>/progress.md`. Only its first line says whose record it is; without that it is nobody's. */
 export function readSuperpowersLedger(text: string): SuperpowersLedger | null {
   const lines = text.split(/\r?\n/), plan = lines[0]!.startsWith(LEDGER) ? lines[0]!.slice(LEDGER.length).trim() : '';
   if (plan === '') return null;
   // Every other line, such as one about a round of fixes, says nothing of a whole task.
-  return { plan, done: new Set(lines.flatMap(line => /^(?:[-*] )?Task ([A-Za-z0-9]{1,16}(?:\.[A-Za-z0-9]{1,16}){0,8}): complete\b/.exec(line)?.[1]!.toLowerCase() ?? [])) };
+  const done = new Set<string>();
+  for (const line of lines) {
+    const id = /^(?:[-*] )?Task ([A-Za-z0-9]{1,16}(?:\.[A-Za-z0-9]{1,16}){0,8}): complete\b/.exec(line)?.[1]!.toLowerCase();
+    if (id === undefined || done.has(id)) continue;
+    if (done.size === L.itemsPerPlan) return { plan, done, cut: true };
+    done.add(id);
+  }
+  return { plan, done, cut: false };
 }
 /** The headings that hold tasks. A plan's header ends with sections of its own, such as "Global Constraints", which hold none. */
 const SUPERPOWERS_GROUP = /^(?:Chunk|Phase|Wave|Stage|Part|Milestone|Batch|Group)(?:\s+[A-Za-z0-9]|\s*[:—–-])/;
@@ -290,7 +297,7 @@ export function readSuperpowersPlan(text: string, ledger: SuperpowersLedger | nu
   for (const item of items) {
     const id = item.label!.toLowerCase(), some = item.steps.some(at => at.done), all = some && item.steps.every(at => at.done);
     const byLedger = ledger !== null && !all && times.get(id) === 1;
-    if (byLedger) { item.state = ledger.done.has(id) ? 'done' : 'open'; item.evidence = 'status'; }
+    if (byLedger) { const done = ledger.done.has(id); if (done || !ledger.cut) { item.state = done ? 'done' : 'open'; item.evidence = 'status'; } }
     // Without a record, one ticked box shows that boxes are kept here. With one, an id of two tasks has only its own boxes.
     else if (ledger ? some : ticked && item.steps.length) { item.state = all ? 'done' : 'open'; item.evidence = 'steps'; }
     // Boxes that nobody ticks have no state, and those of a task that the record calls done would say that it is not.
