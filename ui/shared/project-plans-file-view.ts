@@ -14,7 +14,7 @@ import { icon, statusMark } from './primitives.ts';
 import { colon, listOf, nameList, psay, readFailureText, sentences } from './project-plans-copy.ts';
 import { itemDraft, planDraft, type PlanDraft } from './project-plans-draft.ts';
 import type { FilePlanSlot, FilePlanState } from './project-plans-files.ts';
-import { cleanName, documentName, fullName, goneText, isFinished, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
+import { cleanName, documentName, evidenceText, fullName, goneText, isFinished, isUntracked, itemGroups, markOfItem, marksLine, nextItems, openWaits, planWord, stateText, stepsBar, stepsText, stepsTracked, taskDocument, taskParts, unreadFiles, unreadGaps, waitsLine, wordShown, wordStatus, type FilePlan, type FilePlanView, type ItemGroup } from './project-plans-model.ts';
 import { nextCard, type NextCard } from './next-cards.ts';
 import { documentPages, planStrip, taskSheet, type PlanPage } from './project-plans-pages.ts';
 import { busyLine, documentText, escapeCloses, factList, failedLine, linkButton, linkSection, note, openingRow, planHead, quietCorner, type LinkLine } from './project-plans-parts.ts';
@@ -128,14 +128,13 @@ function itemDetails(item: ProjectPlanItem, slot: FilePlanSlot, jump: (key: stri
       tickList(stepLines(item, locale), item.stepsTotal - item.steps.length, locale));
     box.append(part);
   }
-  const evidence = { checkbox: 'fromCheckbox', steps: 'fromSteps', summary: 'fromSummary', status: 'fromStatus', none: null } as const, from = evidence[item.evidence];
   box.append(factList([
     [psay('factGroup', locale), item.group === null ? null : cleanName(r.groups[item.group] ?? '') || null],
     [psay('factStory', locale), item.story === null ? null : cleanName(item.story)],
     [psay('factWave', locale), item.wave === null ? null : formatCount(item.wave, locale)],
     [psay('factParallel', locale), item.parallel ? psay('parallelMarked', locale) : null],
     ...item.details.map(detail => [cleanName(detail.name), cleanName(detail.text, 1024)] as const),
-    [psay('factEvidence', locale), from && psay(from, locale)],
+    [psay('factEvidence', locale), evidenceText(item, r.id.tool, locale)],
     [psay('factId', locale), item.label && cleanName(item.label)],
   ]));
   return box;

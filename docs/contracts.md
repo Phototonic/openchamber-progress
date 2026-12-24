@@ -1866,7 +1866,7 @@ reads the document once more from its start.
 | Tool | Plans | Items | Beside them |
 | --- | --- | --- | --- |
 | Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
-| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
 | OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column; for Deepwork the lanes of `progress.md`, or its passes when it names no lane | the head files of `.slim/deepwork` |
 | GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
@@ -1882,15 +1882,44 @@ reads the document once more from its start.
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
   as done", never that work began. Any other GSD summary says that a plan was carried out;
   whether the result holds is `verification`.
+- **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
+  a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
+  deletes it after a clean final review.
+  - With a record of this plan, a task is `done` when all its boxes are ticked or the record
+    has a line `Task N: complete`, also with parked findings. Every other task is `open`. The
+    evidence is `status` where the record decides, and the interface then names the record as
+    its source. Two records of one plan count as one. An id that two tasks share is left to
+    their boxes: without a ticked one the task is `unknown`.
+  - Without a record, the boxes decide as soon as one step of any task is ticked. Until then
+    every task is `unknown`, because empty boxes say nothing.
+  - Steps come with `done: null` while no step of the plan is ticked, and for a task that is
+    `unknown` or `done` without all its boxes.
+  - Only a record in the folder that is read counts. A run in another worktree keeps its
+    record there. The last 100 folders by name are looked at. A missing record is no gap; a
+    linked, oversized or unreadable one is.
+  - A plan of loose checkboxes without `Task N` headings is as far as its boxes. Only headings
+    such as "Chunk 1", "Phase 2" or "Part: …" are groups of `Task N` items.
 - **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),
   which may have the project's code in capitals before it: `CK-03-post-feed`. The same
   code may stand before the names of its files. The number finds the phase's title in
   `ROADMAP.md` and the current phase in `STATE.md`. Where one of these names a phase
   with its milestone (`2-01`), it is not taken for phase 2. With the code and two numbers
   (`GSD-03-04-zeta`) the first is a milestone: the plan has the folder's name, is never
-  matched with either file, and a plan's id is all the numbers its file starts with. Any
+  matched with either file, and a plan's id is all the numbers its file starts with. The
+  letter of a phase may be in either case, there too (`GSD-03-04a-zeta`). Any
   other folder there that holds a `*PLAN.md` file is a `file-unreadable` gap; one without
-  is passed over. `depends_on` may have the plan's name after the id.
+  is passed over. One that cannot be looked at, or not to its end, leaves the gap that says
+  so. `depends_on` may have the plan's name after the id.
+- **A GSD phase is verified by its own report only.** The `*-VERIFICATION.md` file must have
+  exactly the numbers of the phase, with or without the project's code: in `GSD-03-04-zeta`
+  that is `03-04-VERIFICATION.md`, in `01-base` it is `01-VERIFICATION.md`. A nought in front
+  and the case of a letter make no difference. The report of one plan
+  (`03-04-01-VERIFICATION.md`) or of another phase stays a document and says nothing about
+  this one. Without its own report `verification` is `none`. Where the name of a folder goes
+  on with a number (`CK-03-24-hour-clock`), a plan `03-01` in it tells that the phase is 03.
+- **A GSD summary finishes one plan.** It is the plan's with the same name, or the only one
+  whose name begins with it, or else the only one with its id. When several plans share that
+  id, which of them it is about is not known, and each is `unknown`.
 - **A superseded GSD plan** (`status: superseded` at its start) is in neither count of its
   phase, as in GSD itself. It stays a document, and a plan that depends on it has it as
   `unresolved`. Past the 60 plan files that are read, plans are counted by name only, so a

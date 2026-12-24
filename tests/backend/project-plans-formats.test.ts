@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan,
+  type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
 
@@ -94,6 +95,60 @@ Just prose.
   assert.deepEqual(waits(plan), {});
   assert.equal(namesSuperpowers(text), true);
   assert.equal(namesSuperpowers('# A plan of my own\n- [ ] one'), false);
+});
+
+/** Tasks 1 to 3 with two steps each; `ticks` has the marks of the six boxes. */
+const TASKS = (ticks = '      ') => `# Search Implementation Plan\n\n## Global Constraints\nKeep it small.\n\n${[1, 2, 3].map(n => `### Task ${n}: Part ${n}\n- [${ticks[n * 2 - 2]}] **Step 1**\n- [${ticks[n * 2 - 1]}] **Step 2**\n`).join('\n')}`;
+/** State, evidence and the state of each step. */
+const progress = (plan: PlanContent) => plan.items.map(item => `${item.label} ${item.state} ${item.evidence} ${item.steps.map(step => step.done === null ? '-' : step.done ? 'x' : 'o').join('')}`.trim());
+const ledger = (lines: string, plan = 'docs/superpowers/plans/a.md') => readSuperpowersLedger(`# SDD ledger — plan: ${plan}\n${lines}`)!;
+
+test('Superpowers: empty boxes alone say nothing of the progress, and one ticked step shows that boxes are kept', () => {
+  const none = readSuperpowersPlan(TASKS());
+  assert.deepEqual([progress(none), none.counts], [['1 unknown none --', '2 unknown none --', '3 unknown none --'], { total: 3, done: 0, stopped: 0, unknown: 3 }]);
+  assert.deepEqual([none.items[0]!.stepsTotal, none.items[0]!.stepsDone], [2, 0], 'its steps are still counted');
+  assert.deepEqual(progress(readSuperpowersPlan(TASKS('xxx   '))), ['1 done steps xx', '2 open steps xo', '3 open steps oo']);
+  // A list that is no task's says nothing of the tasks, and a plan of loose boxes is as far as its boxes.
+  assert.deepEqual(progress(readSuperpowersPlan(`${TASKS()}\n## Self-Review\n- [x] Every requirement has a task\n`)), ['1 unknown none --', '2 unknown none --', '3 unknown none --']);
+  assert.deepEqual(brief(readSuperpowersPlan('# Notes\n## To do\n- [ ] One\n- [ ] Two\n')), ['- open One', '- open Two']);
+});
+
+test('Superpowers: the record of a run names its plan first, and only its lines about complete tasks count', () => {
+  const read = readSuperpowersLedger(`# SDD ledger — plan: docs/superpowers/plans/a b.md\r
+Preflight: Task 9: complete is no line of its own
+Task 1: complete (commits 1a2b3c4..5d6e7f8, review clean)\r
+- Task 2: complete (commits 5d6e7f8..9a0b1c2, 2 parked)
+* Task F3.1: complete
+Task 4: fix round 2 (commits 9a0b1c2..3d4e5f6)
+Task 5: completed by hand
+Task 6: not complete
+task 7: complete
+Task 8 : complete
+Ruling: Task 3: complete once its test passes
+`);
+  assert.deepEqual([read?.plan, [...read!.done]], ['docs/superpowers/plans/a b.md', ['1', '2', 'f3.1']]);
+  for (const text of ['', '# SDD ledger — plan:', '# SDD ledger — plan:   \nTask 1: complete', '# Progress\nTask 1: complete', '\n# SDD ledger — plan: a.md\nTask 1: complete', 'Task 1: complete\n# SDD ledger — plan: a.md']) assert.equal(readSuperpowersLedger(text), null, JSON.stringify(text));
+});
+
+test('Superpowers: with a record of its run a task is done when that or all its boxes say so, and never both done and untouched', () => {
+  assert.deepEqual(progress(readSuperpowersPlan(TASKS(), ledger('Task 1: complete (commits a..b, review clean)\nTask 2: complete (commits b..c, 1 parked)\nTask 3: fix round 1'))), ['1 done status --', '2 done status --', '3 open status --']);
+  assert.deepEqual(progress(readSuperpowersPlan(TASKS(), ledger(''))), ['1 open status --', '2 open status --', '3 open status --'], 'a run that has completed nothing is still a record');
+  assert.deepEqual(progress(readSuperpowersPlan(TASKS('xxx   '), ledger('Task 3: complete'))), ['1 done steps xx', '2 open status xo', '3 done status --']);
+  assert.deepEqual(progress(readSuperpowersPlan(TASKS('  x   '), ledger('Task 2: complete'))), ['1 open status oo', '2 done status --', '3 open status oo'], 'one box ticked by hand makes no half of a complete task');
+  assert.deepEqual(progress(readSuperpowersPlan('### Task F1: No steps\n### Task 2: None either\n', ledger('Task f1: complete'))), ['F1 done status', '2 open status']);
+  // A line cannot say which of two tasks with one id it means: their own boxes can.
+  const twice = (ticks: string) => progress(readSuperpowersPlan(`### Task 1: a\n- [${ticks[0]}] s\n### Task 1: b\n- [${ticks[1]}] s\n- [${ticks[2]}] s\n### Task 2: c\n- [ ] s\n`, ledger('Task 1: complete')));
+  assert.deepEqual(twice('   '), ['1 unknown none -', '1 unknown none --', '2 open status -']);
+  assert.deepEqual(twice('xx '), ['1 done steps x', '1 open steps xo', '2 open status o']);
+  assert.deepEqual(twice(' x '), ['1 unknown none -', '1 open steps xo', '2 open status o']);
+});
+
+test('Superpowers: the sections of a plan’s header are no groups of its tasks', () => {
+  const groups = (text: string) => { const plan = readSuperpowersPlan(text); return [plan.groups, plan.items.map(item => item.group)]; };
+  assert.deepEqual(groups(TASKS()), [[], [null, null, null]]);
+  const task = (n: number) => `### Task ${n}: a\n- [ ] s\n`;
+  assert.deepEqual(groups(`## Review Focus\n${task(1)}## Chunk 1: Index\n### Notes\n${task(2)}## Phase: Later\n${task(3)}## Partial work\n${task(4)}`), [['Chunk 1: Index', 'Phase: Later'], [null, 0, 1, null]]);
+  assert.deepEqual(groups('## Global Constraints\n- [ ] One\n## Later\n- [ ] Two\n'), [['Global Constraints', 'Later'], [0, 1]], 'loose boxes stay below their headings');
 });
 
 const OMO = `# billing - Work Plan
@@ -418,7 +473,7 @@ test('GSD: a phase is a number, with a letter or the project’s code where it h
   for (const text of ['---\ncurrent_phase: 2-01\n---\nPhase: 2 of 4\n', '---\ncurrent_phase: "GSD-02-01"\n---\n', 'Phase: 2-01 (Foundation)\n\n## Before\nPhase: 2 of 4\n', 'Phase: 2.1-01\n']) assert.equal(readGsdCurrent(text), null, text);
   assert.deepEqual(['Phase: 2-foundation\n', 'Phase: 2 - 24-hour clock\n', 'Phase: 12 — COMPLETE\n'].map(readGsdCurrent), ['2', '2', '12']);
   // The first number of these is a milestone. Which one is the phase is not said, so none is taken for it.
-  for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
+  for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta', 'GSD-03-04a-zeta', 'GSD-03-04a']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
 });
 
 test('GSD: a prerequisite may have the name of the plan after its id', () => {
@@ -428,6 +483,14 @@ test('GSD: a prerequisite may have the name of the plan after its id', () => {
   assert.deepEqual(waits(readGsdPhase([plan('12A-01'), plan('12A-02', '12a-01-login')], null)), { '12A-02': ['12A-01'] });
   // With a milestone in front the id has three numbers, and one that is not there is not cut to look like another.
   assert.deepEqual(waits(readGsdPhase([plan('02-04-01'), plan('02-04-02', '02-04-01-auth, 02-04-07-gone')], null)), { '02-04-02': ['02-04-01', '?02-04-07-gone'] });
+});
+
+test('GSD: a summary that fits several plans with one id finishes none of them', () => {
+  const plan = (text: string, summary: { text: string; own?: boolean } | null) => ({ id: '02-05', text, summary }), done = '---\nstatus: complete\n---\n';
+  const states = (...plans: ReturnType<typeof plan>[]) => brief(readGsdPhase(plans, null));
+  assert.deepEqual(states(plan('# One', { text: done, own: true }), plan('# Two', { text: done, own: false }), plan('# Three', null)), ['02-05 done One', '02-05 unknown Two', '02-05 open Three']);
+  // A superseded plan is no plan of the phase any more, so the summary is that of the one that is left.
+  assert.deepEqual(states(plan('---\nstatus: superseded\n---\n# One', { text: done, own: false }), plan('# Two', { text: done, own: false })), ['02-05 done Two']);
 });
 
 test('GSD: a comment in the block at the start is no title', () => {
@@ -457,7 +520,7 @@ test('long and hostile text stays bounded and quick', () => {
   for (const text of ['- [ ] T1 ' + 'depends on '.repeat(20_000), '<!--'.repeat(60_000), '| '.repeat(120_000) + '\n' + '|-'.repeat(120_000), '**'.repeat(120_000) + ':', '# ' + '#'.repeat(200_000) + ' x', ' '.repeat(250_000) + 'x',
     '- [ ] 1. a\n  ' + 'A '.repeat(100_000), '- [ ] 1. a\n  Blocked by: ' + '1-'.repeat(100_000), '- [ ] T1 a (depends on ' + 'T1 to '.repeat(40_000) + ')', '<task '.repeat(40_000), '[P] '.repeat(60_000), '---\n' + 'a: "'.repeat(60_000), '### Phase 1' + ' '.repeat(200_000) + 'x',
     '\n'.repeat(250_000) + 'x', '| ID | Needs |\n|--|--|\n' + Array.from({ length: 4000 }, (_, n) => `| U${n} | U${n + 1} |`).join('\n')]) {
-    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdVerification]) read(text);
+    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdVerification, readSuperpowersLedger]) read(text);
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
@@ -481,9 +544,11 @@ test('the work on a hostile text grows with its length alone', () => {
     'a field name in brackets': `## TODOs\n- [ ] 1. a\n  A (${run('a')}): b`, 'brackets in a field name': `## TODOs\n- [ ] 1. a\n  A${run('(')}: b`, 'many field names in brackets': `## TODOs\n- [ ] 1. a\n${run(`  A${'a'.repeat(79)}(${'b'.repeat(300)}\n`)}`, 'spaces in a field name': `## TODOs\n- [ ] 1. a\n  A${run(' ')}()`,
     'a lane of many states': `Lanes:\n- a${run(' done')}`, 'a lane of many links': `Lanes:\n- a${run(' is')} done`, 'a lane of many pieces': `Lanes: ${run('a, ')}`, 'a lane of many names': `Lanes:\n- ${run('@a: ')}`, 'a lane of open brackets': `Lane A (${run('(')}: x`, 'many lanes on one line': `Lanes: ${run('a;')}`, 'many lanes': `Lanes:\n${run('- a\n')}`,
     'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'many lanes with blank lines': `Lanes:\n${run('- a\n\n')}`, 'many lines below a heading': `# Lane A: x\n${run('b\n')}`, 'a status of many joined passes': `status: ${run('pass 1 and ')}`, 'no lanes at length': `Lanes: no ${run('a')}`, 'no lanes in many words': `Lanes: ${run('no a a ')}`, 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
+    'a run record of one long id': `# SDD ledger — plan: a\nTask ${run('1.')}: complete`, 'a run record of spaces': `# SDD ledger — plan:${run(' ')}\u2028x`, 'a run record of many tasks': `# SDD ledger — plan: a\n${rows(12_000, n => `Task ${n}: complete`)}`,
+    'many tasks of one id': run('## Task 1\n- [x] a\n'), 'spaces after a group': `## Phase${run(' ')}-`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
-  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,
+  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase, readSuperpowersLedger,
     (at: string) => readGsdPhase([{ id: '01-01', text: at, summary: { text: at } }, ...Array.from({ length: 59 }, (_, n) => ({ id: `01-${n + 2}`, text: '', summary: null }))], null)]) {
     const started = performance.now();
     read(text);

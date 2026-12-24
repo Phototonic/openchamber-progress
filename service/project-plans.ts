@@ -12,8 +12,9 @@ import {
 import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  gsdFiles, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap,
+  readGsdVerification, readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger,
+  readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
 } from './project-plans-formats.ts';
 
 export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
@@ -29,6 +30,8 @@ export interface ProjectPlans {
 const TOGETHER = 4;
 /** What one request may read, all its files together. */
 const REQUEST_FILES = 1500, REQUEST_BYTES = 48 * 1024 * 1024;
+/** Run records of Superpowers read in one request. */
+const LEDGERS = 100;
 const EMPTY: PlanContent = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
 const documentId = (path: string): string => `d${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -81,7 +84,7 @@ class Reading {
     const found = await locate(this.d, this.base, path.split('/'), null).catch(() => null);
     return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1]!.modifiedMs)) : 0;
   }
-  /** The Markdown files of a folder. Nothing is reported when it cannot be looked at. */
+  /** The Markdown files of a folder, to find the order of the plans only: it is not reported when some or all of them cannot be seen. */
   async markdownIn(path: string): Promise<string[]> {
     const found = await locate(this.d, this.base, path.split('/'), 'directory').catch(() => null);
     const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1]!, L.folderEntries) : null;
@@ -94,8 +97,8 @@ class Reading {
   async modifiedFolder(tool: ProjectPlanTool, path: string): Promise<number | null> {
     let names = tool === 'speckit' ? ['spec.md', 'plan.md', 'tasks.md'] : ['progress.md'];
     if (tool === 'gsd') {
-      const { plan, summary, verification } = gsdFiles(nameOf(path)), forms = [plan, summary, verification];
-      names = (await this.markdownIn(path)).filter(name => forms.some(form => form.test(name))).slice(0, L.filesPerPlan);
+      const files = await this.markdownIn(path), { plan, summary, verification } = gsdFiles(nameOf(path), files), forms = [plan, summary, verification];
+      names = files.filter(name => forms.some(form => form.test(name))).slice(0, L.filesPerPlan);
     }
     let at = 0;
     for (const name of names) at = Math.max(at, await this.modified(`${path}/${name}`));
@@ -133,6 +136,23 @@ class Around {
     const named = readSpecKitCurrent(await this.r.text('.specify/feature.json') ?? '');
     return named === null ? null : this.r.below(named);
   }));
+  /** What Superpowers recorded of its runs in this folder, by plan. A run in another worktree keeps its record there. */
+  superpowersLedgers = (): Promise<Map<string, SuperpowersLedger>> => this.once('superpowers', () => this.aside(async () => {
+    const home = '.superpowers/sdd', found = new Map<string, SuperpowersLedger>(), entries = await this.r.folder(home) ?? [];
+    for (const entry of entries) if (entry.kind === 'link') this.r.gap('file-linked', `${home}/${entry.name}`);
+    // They have the names of their plans, which start with a date: the last ones are the newest.
+    const runs = entries.filter(entry => entry.kind === 'directory');
+    if (runs.length > LEDGERS) this.r.gap('bound-reached', home);
+    for (const { name } of runs.slice(-LEDGERS)) {
+      if (this.r.over) break;
+      const ledger = readSuperpowersLedger(await this.r.text(`${home}/${name}/progress.md`) ?? ''), plan = ledger && this.r.below(ledger.plan);
+      if (!ledger || !plan) continue;
+      // Two records of one plan are one. The ids go into the set that is there: a new one for each record would copy all before it.
+      const held = found.get(plan);
+      if (held) for (const id of ledger.done) held.done.add(id); else found.set(plan, ledger);
+    }
+    return found;
+  }));
   omoWorks = (): Promise<(OmoWork & { file: string })[]> => this.once('omo', () => this.aside(async () => {
     const works = [...readOmoWorks(await this.r.text('.sisyphus/boulder.json') ?? ''), ...readOmoWorks(await this.r.text('.omo/boulder.json') ?? '')];
     return works.flatMap(work => {
@@ -167,7 +187,7 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     if (place.tool === 'superpowers') {
       if (place.folder === 'docs/plans' && !namesSuperpowers(text)) return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
-      return { content: readSuperpowersPlan(text), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
+      return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
     }
     if (place.tool === 'slim') return { content: readSlimPlan(text), beside: {}, documents: [path] };
     const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
@@ -209,21 +229,21 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
 
   const folder = nameOf(path);
   if (gsdPhase(folder) === null) return null;
-  const forms = gsdFiles(folder), plans = files.filter(name => forms.plan.test(name)), summaries = new Map(files.flatMap(name => { const found = forms.summary.exec(name); return found ? [[found[1]!.toLowerCase(), name] as const] : []; }));
+  const forms = gsdFiles(folder, files), plans = files.filter(name => forms.plan.test(name)), summaryFor = gsdSummaries(forms, files);
   const taken = plans.slice(0, Math.floor(L.filesPerPlan / 2));
   if (taken.length < plans.length) r.gap('bound-reached', path);
   const phase = gsdRoadmapPhase(await around.gsdRoadmap(), folder), read = [];
   const before = r.gaps.length;
   for (const name of taken) {
-    const id = forms.plan.exec(name)![1]!, summary = summaries.get(id.toLowerCase());
-    read.push({ id, text: await r.text(`${path}/${name}`), summary: summary === undefined ? null : { text: await r.text(`${path}/${summary}`) } });
+    const summary = summaryFor(name);
+    read.push({ id: forms.plan.exec(name)![1]!, text: await r.text(`${path}/${name}`), summary: summary && { text: await r.text(`${path}/${summary.file}`), own: summary.own } });
   }
-  // The report of the phase has the fewest numbers; one of a single plan has the plan's too.
+  // It may be there with the project's code and without it.
   const report = files.filter(name => forms.verification.test(name)).sort((a, b) => a.length - b.length)[0], said = report === undefined ? null : await r.text(`${path}/${report}`);
   const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
   // Plans past the limit still count: one without a summary was not carried out, and what the summary of another says is not known.
   // They are counted by their names alone, so one of them that is superseded still counts.
-  const left = plans.slice(taken.length), unknown = left.filter(name => summaries.has(forms.plan.exec(name)![1]!.toLowerCase())).length;
+  const left = plans.slice(taken.length), unknown = left.filter(name => summaryFor(name) !== null).length;
   const counts = { ...content.counts, total: content.counts.total + left.length, unknown: content.counts.unknown + unknown };
   return {
     content: { ...content, counts, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },
@@ -324,7 +344,8 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
       }
     }
     // With a plan in it, such a folder is most likely a phase named in a way that is not read. Every other one is none of GSD's.
-    for (const path of others) { if (r.over) break; if ((await r.markdownIn(path)).some(name => name.endsWith('PLAN.md'))) r.gap('file-unreadable', path); }
+    // One that cannot be looked at, or not to its end, may have a plan: looking leaves that gap itself.
+    for (const path of others) { if (r.over) break; if ((await r.folder(path))?.some(entry => isMarkdown(entry) && entry.name.endsWith('PLAN.md'))) r.gap('file-unreadable', path); }
     const order = (plan: ProjectPlanSummary) => PLAN_PLACES.findIndex(place => place.tool === plan.id.tool);
     plans.sort((a, b) => order(a) - order(b) || (b.changedAt ?? 0) - (a.changedAt ?? 0) || (projectPlanKey(a.id) < projectPlanKey(b.id) ? -1 : 1));
     return { tools: [...tools], plans, hidden, gaps: r.gaps };

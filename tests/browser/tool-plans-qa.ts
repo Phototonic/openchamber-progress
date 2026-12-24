@@ -21,6 +21,7 @@ import { PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
 import { Store } from '../../shared/store.ts';
 import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
 import { createProjectPlans } from '../../service/project-plans.ts';
+import { readSuperpowersLedger, readSuperpowersPlan } from '../../service/project-plans-formats.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
@@ -620,6 +621,16 @@ async function details() {
   done('the row under the map and the open plan in its column');
 }
 
+/** A plan as Superpowers writes it, read without a record of its run and with one. */
+function untouched() {
+  const text = (title: string) => `# ${title} Implementation Plan\n\n**Goal:** People find their way.\n\n## Global Constraints\nPlain words.\n\n${['Write the page', 'Take the pictures', 'Link it from the app', 'Read it once more'].map((task, n) => `### Task ${n + 1}: ${task}\n- [ ] **Step 1: Write the failing test**\n- [ ] **Step 2: Make it pass**\n- [ ] **Step 3: Commit**\n`).join('\n')}`;
+  const plan = (name: string, title: string, record: string | null) => {
+    const path = `docs/superpowers/plans/2027-05-01-${name}.md`, read = readSuperpowersPlan(text(title), record === null ? null : readSuperpowersLedger(`# SDD ledger — plan: ${path}\n${record}`));
+    return filePlanOf('superpowers', path, title, read.items, { goal: read.goal, groups: read.groups });
+  };
+  return [plan('help', 'Help pages', null), plan('import', 'Import notes', 'Task 1: complete (commits a..b, review clean)\nTask 2: complete (commits b..c, 1 parked)\n')] as const;
+}
+
 async function pictures() {
   for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
@@ -642,8 +653,31 @@ async function pictures() {
       }
       await toList();
     }
+    // Two Superpowers plans with empty boxes: nothing records the progress of the one, and a run has recorded the other's.
+    const [untracked, recorded] = untouched();
+    state.files = filePlansWorld([...samplePlans(), untracked, recorded]);
+    await page.click(hook('tool-plans-refresh')); await page.settled(); await page.openPlan('superpowers', 'Help pages'); await page.exists('.ap-map-card'); await sleep(250);
+    assert.equal(await page.text(hook('tool-plan-word')), 'Progress not tracked', `${name}: the plan says so`);
+    const seen = () => page.guest<{ words: string[]; next: number; count: string; more: boolean }>(`return {words:[...d.querySelectorAll('.ap-map-card')].map(n=>n.getAttribute('aria-label')),next:d.querySelectorAll('[data-testid="tool-next-open"]').length,count:d.querySelector('[data-testid="tool-plan-header"]').textContent,more:!!d.querySelector('[data-testid="tool-plan-draft-prompt"]')}`);
+    const without = await seen();
+    assert.ok(without.words.length === 4 && without.words.every(text => /Not tracked/.test(text) && !/Not done|\d\/\d/.test(text)), `${name}: no task is called not done ${JSON.stringify(without)}`);
+    assert.ok(without.next === 0 && without.more && !/\b0\b/.test(without.count), `${name}: no count, nothing said to come next, but it can be continued ${JSON.stringify(without)}`);
+    await take('untracked');
+    await page.click('.ap-map-card:not([aria-current="true"])', `!!d.querySelector('.ap-map-inspector:not([hidden])')`); await page.exists(button('tool-item-draft')); await take('untracked-details');
+    await page.view('list', 'tool-plan'); await sleep(150); await take('untracked-list');
+    await toList(); await page.openPlan('superpowers', 'Import notes'); await page.exists('.ap-map-card'); await sleep(250);
+    const run = await seen();
+    assert.ok(run.words.filter(text => / Done\./.test(text)).length === 2 && run.words.every(text => !/\d\/\d/.test(text)) && run.next > 0, `${name}: tasks are done as the run recorded them, never beside steps that say otherwise ${JSON.stringify(run)}`);
+    await take('recorded');
+    await page.click('.ap-map-card', `!!d.querySelector('.ap-map-inspector:not([hidden])')`);
+    assert.match(await page.guest<string>(`return d.querySelector('.ap-map-inspector').textContent`), /State read from\s*the record of the run/, `${name}: a state from the record is not said to be in the plan's file`);
+    await take('recorded-details');
+    await page.view('list', 'tool-plan'); await sleep(150); await take('recorded-list');
+    await page.view('document', 'tool-plan'); await page.exists(hook('tool-document-sheet')); await take('recorded-document');
+    assert.deepEqual(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-document-section"]')].map(n=>'done' in n.dataset)`), [true, true, false, false], `${name}: its sections say the same`);
+    await toList(); await take('list-untracked');
   }
-  done('taken');
+  done('taken, with a plan whose progress nothing records');
 }
 
 /** The five tools' files as they are written, read by the service's own parsers through its own routes. */
