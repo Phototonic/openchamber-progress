@@ -441,8 +441,8 @@ which release wrote them, and those of any other release are read all the same.
   `PLAN.md` and other plan names without the numbers of phase and plan in front (`03-PLAN.md`, `01-PLAN-02.md`). A phase
   with a milestone before its number is listed under its folder's name when the folder has the project's code
   (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
-  for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`, so one summary marks both
-  as done.
+  for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`. A summary still finishes
+  only the plan it is named after. The report `02-05-VERIFICATION.md` stays a document, as it does not name phase 2.
 - **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder.
 
 **The next check**, for one tool at a time:
