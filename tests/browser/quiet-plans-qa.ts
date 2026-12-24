@@ -108,7 +108,7 @@ try{
     await c.send('Emulation.setTouchEmulationEnabled',{enabled:width===390});
     await c.send('Page.navigate',{url:`http://127.0.0.1:${shell.port}/`});
     const prefix=`${width}-${lang}`;
-    await evaluate(`(async()=>{while(!window.qa || !frame('panel'))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(f.actor.sessionId)});qa.ready(undefined,{locale:${js(lang)},device:{formFactor:${js(width===390?'phone':'desktop')},pointer:${js(width===390?'coarse':'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});${dark?'qa.dark();':''}
       return true;})()`);

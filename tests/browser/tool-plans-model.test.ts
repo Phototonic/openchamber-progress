@@ -80,6 +80,12 @@ test('steps without a checkbox are counted, and steps left out of a large reply 
   assert.equal(steps({ steps: [{ text: 'a', done: true, person: false }, { text: 'b', done: false, person: false }] }), 'steps 1/2');
   assert.equal(steps({ steps: [{ text: 'a', done: null, person: false }] }), 'steps: 1');
   assert.equal(steps({ steps: [], stepsTotal: 9, stepsDone: 4 }), 'steps 4/9');
+  // Without the list, only the source of the task's state tells whether its steps are ticked.
+  for (const evidence of ['steps', 'checkbox']) assert.equal(steps({ steps: [], stepsTotal: 9, evidence }), 'steps 0/9');
+  for (const evidence of ['status', 'summary', 'none']) assert.equal(steps({ steps: [], stepsTotal: 9, evidence }), 'steps: 9');
+  const done = A({ state: 'done', steps: [], stepsTotal: 9, evidence: 'status' });
+  assert.equal(model.stepsBar(done), null, 'a done task has no empty bar');
+  assert.deepEqual(plain(model.taskParts(filePlanOf('superpowers', FOLDER, 'P', [done]))).map((part: any) => [part.done, part.total]), [[1, 1]], 'and keeps its stamp');
 });
 
 test('groups keep the file’s order, what has none comes last, and a group counts only what the file tracks', () => {

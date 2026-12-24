@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { ARROW_SMALL, seedArrowPlan } from '../fixtures/dependency-map-arrows.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -92,8 +92,7 @@ try {
   const state = () => guest(`const v=d.querySelector('[data-testid="map-viewport"]'),r=d.querySelector('[data-testid="map-region"]');return {view:d.querySelector('[data-testid="plan-view-map"] button')?.getAttribute('aria-pressed'),interactive:v?.hasAttribute('data-interactive'),width:v?.clientWidth,height:v?.clientHeight,canvasWidth:d.querySelector('[data-testid="map-host"]')?.dataset.canvasWidth,motion:r?.dataset.motion??null,inner:w.innerWidth}`);
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data, 'base64')); };
 
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
-  await waitTop('!!document.body&&!!window.qa');
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await evaluate(`document.querySelectorAll('section').forEach(n=>n.style.margin='0');true`);
   const mapReady = `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelectorAll('.ap-map-card').length===${ARROW_SMALL.length}`;
 

@@ -226,6 +226,8 @@ export interface ViewSpec<U> {
   reconcilePaint?: (previous: HTMLElement, next: HTMLElement) => HTMLElement;
   /** Optional retry notification on the existing successful refresh cadence; no additional poller. */
   refreshed?: (vc: ViewContext<U>) => void;
+  /** The held inbox changed outside a refresh, for example because a continuation or recheck began or ended. */
+  inboxMoved?: (vc: ViewContext<U>) => void;
   /** A refresh failed. Unlike a paint, this never waits for an open popup or a text selection. */
   readFailed?: (vc: ViewContext<U>) => void;
   /** The account, store or binding changed: what was read under the previous one ends now, before the next read or paint. */
