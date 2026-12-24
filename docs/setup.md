@@ -682,7 +682,8 @@ migrates or syncs an issue, and it installs nothing. Beads states are not plan p
   [service runtime folder](#the-service-runtime-folder), readable by you only on Linux and macOS, and is removed as
   soon as the reads are done. After a crash, the next service that reads Beads removes what is older than 80 seconds.
   To remove leftovers by hand, disable the extension first; `beads-runs` holds copies and no links.
-- **Worktrees** without Beads data of their own show the store of their main checkout and say **from the main checkout**.
+- **Worktrees** without Beads data of their own show the store of their main checkout. The ⓘ beside Refresh then says
+  **Read from the main checkout.**
 - Nothing is polled. A change made with `bd` shows after **Refresh**.
 - To always or never see the entry, use **Settings → Planning tools** ([below](#choosing-which-planning-tools-you-see)).
 

@@ -250,7 +250,11 @@ async function journey() {
   };
   stage = 'board: a linked worktree';
   await scope('offline-notes');
-  check('a worktree shows the store of its main checkout and says so', (await words('page', 'tool-plans-row')).length === 2 && (await words('page', 'beads-location')).join().includes('main checkout'));
+  // Where a list was read is behind its information control.
+  const about = `${hook('tool-plans-corner')} ${hook('info-trigger')}`;
+  await press('page', about);
+  await until('page', `document.querySelector(${literal(about)})?.getAttribute('aria-expanded')==='true'`, 'what the list says about itself');
+  check('a worktree shows the store of its main checkout and says so', (await words('page', 'tool-plans-row')).length === 2 && (await words('page', 'info-content')).join().includes('Read from the main checkout.'));
   await picture('page-worktree');
 
   stage = 'board: every case';
