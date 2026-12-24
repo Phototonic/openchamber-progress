@@ -841,12 +841,13 @@ it; `scripts/verify-package.ts` checks both.
 
 ## Project plan reading
 
-The plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD Core are read by two modules; what
+The plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD Core are read by three modules; what
 they accept and answer is in [the contract](contracts.md#project-plan-reading-additive-v2-read-revision-1).
 
 | Component | Owns | Does not |
 | --- | --- | --- |
 | `service/project-plans.ts`, the **reader** | Which files belong to a plan, the limits of one request, fitting a reply | Decide what text means; keep anything between requests; start a process |
+| `service/superpowers-places.ts`, the **places** | Which files outside Superpowers' own folder begin as its plans, for the list and for the look of `service/planning-tools.ts` | Read more than a beginning; look anywhere but in the fixed list of `shared/project-plans.ts`; report a file that may be anyone's |
 | `service/project-plans-formats.ts`, the **formats** | One pure function for each tool's text | Touch the file system; repair a file or guess at one |
 
 Every file goes through the confined reader of `service/openspec-root.ts`. The formats take text written by

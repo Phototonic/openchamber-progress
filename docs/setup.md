@@ -696,7 +696,9 @@ has three choices under **Settings → Planning tools** (the gear on the board, 
 
 - **Automatic**, the default: the tool is listed only when a project uses it. The side panel looks at the
   session's folder, the board at every folder OpenChamber lists. The service checks for the tool's own folders, such as
-  `openspec`, `.beads` or `.specify`, and opens nothing in them.
+  `openspec`, `.beads` or `.specify`. Of the tools' files it opens only possible Superpowers plans, because those
+  may lie in folders that any project may have, such as `docs/plans` or `plans`. It reads their first 4 KB to see whether they
+  name Superpowers.
 - **Always show**: the tool is listed in every project. Use it when OpenSpec works from a registered store and the
   project has no `openspec` folder of its own.
 - **Hide**: the tool is not listed, and none of its plans is read or looked for.

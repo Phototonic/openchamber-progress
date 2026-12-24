@@ -34,6 +34,10 @@ export type ProjectPlanRoute = keyof typeof PROJECT_PLAN_ROUTES;
 export const PROJECT_PLANS_HEALTH_FLAG = 'projectPlans' as const;
 export const PROJECT_PLANS_FLAG_REVISION = 1 as const;
 export const projectPlansEnabled = (health: { readonly projectPlans?: unknown } | null | undefined): boolean => health?.projectPlans === PROJECT_PLANS_FLAG_REVISION;
+/** Ready health advertises `{ superpowersElsewhere: 1 }`: a list request and a planning-tools request may carry `elsewhere`. */
+export const SUPERPOWERS_ELSEWHERE_HEALTH_FLAG = 'superpowersElsewhere' as const;
+export const SUPERPOWERS_ELSEWHERE_FLAG_REVISION = 1 as const;
+export const superpowersElsewhereEnabled = (health: { readonly superpowersElsewhere?: unknown } | null | undefined): boolean => health?.superpowersElsewhere === SUPERPOWERS_ELSEWHERE_FLAG_REVISION;
 
 // ---------------------------------------------------------------------------------------------
 // Identity
@@ -44,12 +48,21 @@ export const projectPlansEnabled = (health: { readonly projectPlans?: unknown } 
 export interface ProjectPlanId { tool: ProjectPlanTool; path: string }
 
 /** Where each tool keeps its plans: Markdown files, or one folder for each plan. */
-export interface PlanPlace { tool: ProjectPlanTool; folder: string; kind: 'file' | 'folder' }
+export interface PlanPlace {
+  tool: ProjectPlanTool;
+  /** Below the project folder; empty for that folder itself. */
+  folder: string;
+  kind: 'file' | 'folder';
+  /** The folder also holds files of others: only one that names the tool is its plan. */
+  shared?: true;
+  /** Only files with such a name. */
+  named?: RegExp;
+}
 export const PLAN_PLACES: readonly PlanPlace[] = [
   { tool: 'speckit', folder: 'specs', kind: 'folder' },
   { tool: 'superpowers', folder: 'docs/superpowers/plans', kind: 'file' },
   // The default of older Superpowers releases. Other tools use that folder too, so a file there must name Superpowers itself.
-  { tool: 'superpowers', folder: 'docs/plans', kind: 'file' },
+  { tool: 'superpowers', folder: 'docs/plans', kind: 'file', shared: true },
   { tool: 'omo', folder: '.omo/plans', kind: 'file' },
   { tool: 'omo', folder: '.sisyphus/plans', kind: 'file' },
   { tool: 'slim', folder: '.slim/plans', kind: 'file' },
@@ -57,13 +70,23 @@ export const PLAN_PLACES: readonly PlanPlace[] = [
   { tool: 'gsd', folder: '.planning/phases', kind: 'folder' },
 ];
 
+/** Where projects also keep Superpowers plans, since its users may name a place of their own. Only the beginning of a file there
+ * tells whether it is one. They are looked in only for a request that says `elsewhere`. */
+export const SUPERPOWERS_ELSEWHERE: readonly PlanPlace[] = [
+  { tool: 'superpowers', folder: 'plans', kind: 'file', shared: true },
+  { tool: 'superpowers', folder: '.agents/plans', kind: 'file', shared: true },
+  { tool: 'superpowers', folder: 'specs/plans', kind: 'file', shared: true },
+  { tool: 'superpowers', folder: 'docs', kind: 'file', shared: true, named: /plan/i },
+  { tool: 'superpowers', folder: '', kind: 'file', shared: true, named: /plan/i },
+];
+
 /** The place a path belongs to, or null. */
 export function planPlaceOf(tool: unknown, path: unknown): PlanPlace | null {
   if (!isProjectPlanTool(tool) || !isRelativePath(path)) return null;
-  const cut = path.lastIndexOf('/'), name = path.slice(cut + 1);
+  const cut = path.lastIndexOf('/'), name = path.slice(cut + 1), folder = path.slice(0, Math.max(cut, 0));
   if (!isEntryName(name)) return null;
-  const place = PLAN_PLACES.find(at => at.tool === tool && at.folder === path.slice(0, cut));
-  return place !== undefined && (place.kind === 'folder' ? !name.startsWith('.') : /^[^.].*\.md$/i.test(name)) ? place : null;
+  const place = [...PLAN_PLACES, ...SUPERPOWERS_ELSEWHERE].find(at => at.tool === tool && at.folder === folder);
+  return place !== undefined && (place.kind === 'folder' ? !name.startsWith('.') : /^[^.].*\.md$/i.test(name)) && (place.named?.test(name) ?? true) ? place : null;
 }
 export const isProjectPlanId = (value: unknown): value is ProjectPlanId =>
   isRec(value) && Object.keys(value).length === 2 && planPlaceOf(value.tool, value.path) !== null;
@@ -150,8 +173,9 @@ export interface ProjectPlanReading extends ProjectPlanSummary {
   gaps: ProjectPlanGap[];
 }
 
-/** `tools`: only these are looked for. Without it, all of them are. */
-export interface ProjectPlanListRequest { directory: string; tools?: ProjectPlanTool[] }
+/** `tools`: only these are looked for. Without it, all of them are. `elsewhere`: Superpowers plans in `SUPERPOWERS_ELSEWHERE` too. An
+ * interface that does not know those places refuses a reply that names one, so only a request that asks for them gets them. */
+export interface ProjectPlanListRequest { directory: string; tools?: ProjectPlanTool[]; elsewhere?: true }
 export interface ProjectPlanRequest { directory: string; id: ProjectPlanId }
 export interface ProjectPlanDocumentRequest { directory: string; id: ProjectPlanId; document: string; cursor: string | null }
 /** `tools` are those with a plan folder here. `hidden` counts plans that were found but are not listed. */
@@ -174,10 +198,10 @@ const requestKeys = (body: unknown, keys: readonly string[]): body is Record<str
   isRec(body) && Object.keys(body).every(key => keys.includes(key)) && isPlanningDirectory(body.directory);
 
 export function parseProjectPlanListRequest(body: unknown): ProjectPlanListRequest | null {
-  if (!requestKeys(body, ['directory', 'tools'])) return null;
-  const directory = body.directory as string, { tools } = body;
-  if (tools === undefined) return { directory };
-  return Array.isArray(tools) && tools.length > 0 && tools.every(isProjectPlanTool) && new Set(tools).size === tools.length ? { directory, tools } : null;
+  if (!requestKeys(body, ['directory', 'tools', 'elsewhere']) || (body.elsewhere !== undefined && body.elsewhere !== true)) return null;
+  const { tools } = body, request: ProjectPlanListRequest = { directory: body.directory as string, ...(body.elsewhere ? { elsewhere: true } : {}) };
+  if (tools === undefined) return request;
+  return Array.isArray(tools) && tools.length > 0 && tools.every(isProjectPlanTool) && new Set(tools).size === tools.length ? { ...request, tools } : null;
 }
 export function parseProjectPlanRequest(body: unknown): ProjectPlanRequest | null {
   return requestKeys(body, ['directory', 'id']) && isProjectPlanId(body.id) ? { directory: body.directory as string, id: { tool: body.id.tool, path: body.id.path } } : null;

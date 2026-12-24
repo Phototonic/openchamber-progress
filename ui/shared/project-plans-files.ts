@@ -3,7 +3,7 @@
 //
 // Reads happen only when the reader opens the list, a plan or a document, or refreshes. What was read stays on screen while it is
 // read again, so a Refresh moves nothing; it is dropped as soon as it can no longer be shown to be this project's.
-import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_TOOLS, projectPlanKey, projectPlansEnabled, superpowersElsewhereEnabled, type ProjectPlanId, type ProjectPlanListReply, type ProjectPlanReply, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
 import type { CopyResult } from './clipboard.ts';
 import { composeDraft, type DraftCalls } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -67,7 +67,7 @@ export interface FilePlanSlot { readonly locale: InterfaceLanguage; readonly fra
 export interface FilePlansHooks {
   /** A proxy whose requests are refused once `current` is false. */
   service(current: () => boolean): ServiceHost;
-  health(): { readonly projectPlans?: unknown } | null;
+  health(): { readonly projectPlans?: unknown; readonly superpowersElsewhere?: unknown } | null;
   context(): FrameContext;
   changed(): void;
   announce(text: string): void;
@@ -181,7 +181,9 @@ export class FilePlansReading implements ToolReading {
     if (!tools.length) { this.list = { ...this.list, busy: false }; return; }
     this.asked = tools;
     this.list = { ...this.list, busy: true };
-    this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory, tools }), result => {
+    // A service that does not know the key refuses the request.
+    const elsewhere = tools.includes('superpowers') && superpowersElsewhereEnabled(this.hooks.health()) ? { elsewhere: true as const } : {};
+    this.read(LIST, host => readProjectPlans(host, this.hooks.health(), { directory, tools, ...elsewhere }), result => {
       this.list = settled(this.list, result, this.now());
       // The small maps belong to the list they were read for.
       if (result.ok) { this.held = tools; this.dropCards(); }

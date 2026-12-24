@@ -1,6 +1,6 @@
 // What the plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD are said to mean on screen. The files are not
 // reports: a task is done or not done, never ready or in progress, and an order, group, wave or mark is never a prerequisite.
-import { PLAN_PLACES, type ProjectPlanDocument, type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { PLAN_PLACES, SUPERPOWERS_ELSEWHERE, type ProjectPlanDocument, type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor } from './openspec.ts';
 import type { MarkStatus } from './primitives.ts';
@@ -39,7 +39,8 @@ export const wordStatus = (plan: ProjectPlanSummary): string => plan.verificatio
 export function toolOfFile(file: string | null): ProjectPlanTool | null {
   if (file === null) return null;
   const under = (folder: string) => file === folder || file.startsWith(`${folder}/`);
-  const place = PLAN_PLACES.find(at => under(at.folder));
+  // `specs/plans` lies in the folder of another tool. `docs` and the project folder, where only names count, belong to nobody.
+  const place = [...SUPERPOWERS_ELSEWHERE.filter(at => !at.named), ...PLAN_PLACES].find(at => under(at.folder));
   if (place) return place.tool;
   return under('.specify') ? 'speckit' : under('.superpowers') ? 'superpowers' : under('.omo') || under('.sisyphus') ? 'omo' : under('.slim') ? 'slim' : under('.planning') ? 'gsd' : null;
 }

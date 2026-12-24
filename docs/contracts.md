@@ -1810,7 +1810,7 @@ nothing and asks nothing. Vocabulary, limits and parsers are in
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or more of `openspec`, `beads`, `speckit`, `superpowers`, `omo`, `slim`, `gsd`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or more of `openspec`, `beads`, `speckit`, `superpowers`, `omo`, `slim`, `gsd`, each once), optional `elsewhere: true` | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
 
 A place is the position in `directories` of a folder that uses the tool, in
 rising order. A reply names no folder and says nothing else about one.
@@ -1821,12 +1821,23 @@ rising order. A reply names no folder and says nothing else about one.
   others, a folder in this one: `.specify` (Spec Kit), `docs/superpowers/plans`
   (Superpowers), `.omo/plans` or `.sisyphus/plans` (Oh My OpenAgent), `.slim/plans`
   or `.slim/deepwork` (OmO-Slim), `.planning` (GSD).
+- **Superpowers without that folder** is in use when a file in `docs/plans` begins as
+  one of its plans. With `elsewhere: true` a plan in the other places of
+  [Project plan reading](#superpowers-plans-in-other-places) counts too. An interface sends the key
+  only where ready `/health` advertises `superpowersElsewhere:1`: an older service
+  refuses it, and an older interface could not show those plans.
 - A service that does not advertise `projectPlans:1` knows only `openspec` and
   `beads` and refuses the rest, so the interface asks it only about those two.
 - **What the look does.** It asks the file system whether those names are there,
-  and reads the small `.git` file of a worktree to find its main checkout. It opens
-  no file of any tool, starts no process, writes nothing, keeps nothing and
-  logs nothing. It says that a folder is there, not that it can be read.
+  and reads the small `.git` file of a worktree to find its main checkout. Of the tools'
+  files it opens only the beginnings of possible Superpowers plans: the first 4,096 bytes
+  of the Markdown files in the shared folders above, never through a link. It starts no
+  process, writes nothing, keeps nothing and logs nothing. It says that a folder or a
+  plan is there, not that all of it can be read.
+- **That look comes last**, after the names of all tools, and may take a second of the
+  request's three. It stops at a project's first plan and reads at most 40 beginnings in
+  each folder, the last names first. What was not reached in time counts as not
+  used, and the answers for the other tools still go out.
 - A folder that is missing or cannot be looked at counts as not using the tool.
 - OpenSpec used only through a registered store, with no `openspec` folder in the
   project, is not seen. **Always show** offers the entry there.
@@ -1848,7 +1859,7 @@ format in `service/project-plans-formats.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/project-plans/list` | `directory`, optional `tools` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/list` | `directory`, optional `tools`, optional `elsewhere: true` | `{tools, plans, hidden, gaps}` |
 | `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
 | `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
 
@@ -1857,7 +1868,9 @@ folders are looked at. Without it all five are. The interface asks for those tha
 settings offer and the folder may use, so a hidden tool's files are never opened.
 
 An `id` is `{tool, path}`. The path is below the project folder and must have the
-form of that tool's plans, so a request can name no other file. A document is
+form of that tool's plans, so a request can name no other file. For Superpowers these
+forms include the names in the places [below](#superpowers-plans-in-other-places), and a file there is
+answered for only when it begins as one of its plans. A document is
 asked for by an id from the plan's own listing, which is made again for each page.
 Its `cursor` carries a mark of the text. When the file has changed since the page
 before, the reply has no page and the reason `file-unreadable`, and the interface
@@ -1866,7 +1879,7 @@ reads the document once more from its start.
 | Tool | Plans | Items | Beside them |
 | --- | --- | --- | --- |
 | Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
-| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill; [other places](#superpowers-plans-in-other-places) | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
 | OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
 | GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
@@ -1919,7 +1932,7 @@ reads the document once more from its start.
   process is started, nothing is written or kept, and no absolute path is in a
   reply. A path a tool wrote down counts only when it lies in this folder.
 - **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
-  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead,
+  the rest; entries not known to be plans, as in `docs/plans`, make a gap instead,
   and so does a file there that cannot be read;
   1,000 items of a plan and 60 plan files of a GSD phase, whose counts still include the rest; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
@@ -1934,6 +1947,28 @@ reads the document once more from its start.
   whatever reason, is a `file-unreadable` gap; the list still has all the others.
 - Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
   `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
+
+### Superpowers plans in other places
+
+Its users may name a folder of their own. The service looks in a fixed list,
+`SUPERPOWERS_ELSEWHERE`: the Markdown files directly in `plans`, `.agents/plans` and
+`specs/plans`, and those with "plan" in their name directly in `docs` and in the project
+folder. Folders in them and dotfiles are left out. The tool's own `plan-path` pointer is
+not followed, because it can name any file.
+
+- **The header.** Every Superpowers plan must begin with a line that names the skill to
+  carry it out. A file in these places is a plan only when its first 4,096 characters
+  contain `superpowers:executing-plans` or `superpowers:subagent-driven-development`. For
+  any other file all three routes answer as if it were not there.
+- **The key and the flag.** A list has these plans only for a request with
+  `elsewhere: true`, because an older interface refuses a whole reply with an id it does
+  not know. Ready `/health` advertises `superpowersElsewhere:1`, and an interface sends
+  the key only then, because an older service refuses it. An `id` needs no key.
+- **Limits.** At most 200 beginnings are read for one list, in each folder the last names
+  first, and for at most a quarter of its time. A folder that was not looked through to
+  its end is a `bound-reached` gap, without a name when it is the project folder. A folder
+  that is missing or linked, a link, and a file whose beginning cannot be read are passed
+  over: they may be anyone's.
 
 ## Beads issue reading (additive v2 read, revision 1)
 

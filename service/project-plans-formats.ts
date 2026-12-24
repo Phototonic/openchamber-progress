@@ -237,6 +237,8 @@ export function readSpecKitCurrent(text: string): string | null {
 
 /** Its plans tell the agent which of its skills to use. In a folder other tools use too, only that makes a file one of them. */
 export const namesSuperpowers = (text: string): boolean => /\bsuperpowers:[a-z][a-z-]+/.test(text.slice(0, 4096));
+/** The two skills that carry out a plan. The header that every plan must begin with has always named one of them; a note about Superpowers may name any skill. */
+export const isSuperpowersPlan = (text: string): boolean => /\bsuperpowers:(?:executing-plans|subagent-driven-development)\b/.test(text.slice(0, 4096));
 /** Its own record of a run: which plan, as written, and the ids of the tasks it calls complete, in small letters. */
 export interface SuperpowersLedger { plan: string; done: Set<string> }
 const LEDGER = '# SDD ledger — plan:';

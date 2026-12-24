@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSuperpowersPlan, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
@@ -94,6 +94,11 @@ Just prose.
   assert.deepEqual(waits(plan), {});
   assert.equal(namesSuperpowers(text), true);
   assert.equal(namesSuperpowers('# A plan of my own\n- [ ] one'), false);
+});
+
+test('Superpowers: the header of a plan is known in every wording it has had, and naming another skill is no header', () => {
+  for (const header of ['**For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans', '**For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents are available)', '**For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended)']) assert.equal(isSuperpowersPlan(`# Search Implementation Plan\n\n> ${header}\n`), true, header);
+  for (const text of ['Written with superpowers:writing-plans', 'mysuperpowers:executing-plans', 'superpowers: executing-plans', 'executing-plans', `${'x'.repeat(4096)} superpowers:executing-plans`]) assert.equal(isSuperpowersPlan(text), false, text.slice(-60));
 });
 
 /** Tasks 1 to 3 with two steps each; `ticks` has the marks of the six boxes. */
