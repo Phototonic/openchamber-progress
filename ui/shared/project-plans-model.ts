@@ -41,7 +41,7 @@ export function toolOfFile(file: string | null): ProjectPlanTool | null {
   const under = (folder: string) => file === folder || file.startsWith(`${folder}/`);
   const place = PLAN_PLACES.find(at => under(at.folder));
   if (place) return place.tool;
-  return under('.specify') ? 'speckit' : under('.omo') || under('.sisyphus') ? 'omo' : under('.slim') ? 'slim' : under('.planning') ? 'gsd' : null;
+  return under('.specify') ? 'speckit' : under('.superpowers') ? 'superpowers' : under('.omo') || under('.sisyphus') ? 'omo' : under('.slim') ? 'slim' : under('.planning') ? 'gsd' : null;
 }
 /** The files that were not read, each once. A bound that was reached names a folder that was not looked through to its end: that is no unread file. */
 export const unreadGaps = (gaps: readonly ProjectPlanGap[]): ProjectPlanGap[] => [...new Map(gaps.filter(gap => gap.file !== null && gap.reason !== 'bound-reached').map(gap => [gap.file, gap])).values()];
@@ -78,6 +78,12 @@ export const fullName = (item: ProjectPlanItem): string => item.label !== null ?
 export const markOfItem = (item: ProjectPlanItem): MarkStatus => item.state === 'done' ? 'done' : item.state === 'stopped' ? 'blocked' : item.state === 'unknown' ? 'unknown' : 'pending';
 export const stateText = (item: ProjectPlanItem, locale: InterfaceLanguage): string => psay(item.state === 'done' ? 'stateDone' : item.state === 'open' ? 'stateOpen' : item.state === 'stopped' ? 'stateStopped' : 'stateUnknown', locale);
 
+/** Where its state was read, or null when it has none. Superpowers has no states in the plan itself: they are in the record of its run. */
+export function evidenceText(item: ProjectPlanItem, tool: ProjectPlanTool, locale: InterfaceLanguage): string | null {
+  const from = { checkbox: 'fromCheckbox', steps: 'fromSteps', summary: 'fromSummary', status: tool === 'superpowers' ? 'fromRecord' : 'fromStatus', none: null } as const, key = from[item.evidence];
+  return key && psay(key, locale);
+}
+
 /**
  * What an item still comes after: the named prerequisites that are not done, or, when the file does not track the ones that are
  * left, that it only comes after them. Null when it is done itself or nothing is left.
@@ -94,7 +100,7 @@ export function waitsLine(item: ProjectPlanItem, plan: FilePlan, locale: Interfa
   return waits && psay(waits.sure ? 'waitsFor' : 'comesAfter', locale, { list: namesOf(waits.items.map(shortName), locale, max) });
 }
 /** Steps without a checkbox are counted, never called done or not done. */
-export const stepsTracked = (item: ProjectPlanItem): boolean => item.stepsDone > 0 || !item.steps.length || item.steps.some(step => step.done !== null);
+export const stepsTracked = (item: ProjectPlanItem): boolean => item.stepsDone > 0 || (item.steps.length ? item.steps.some(step => step.done !== null) : item.stepsTotal === 0 || item.evidence === 'steps' || item.evidence === 'checkbox');
 export const stepsText = (item: ProjectPlanItem, locale: InterfaceLanguage): string =>
   stepsTracked(item) ? psay('stepsCount', locale, { d: item.stepsDone, t: item.stepsTotal }) : psay('stepsPlain', locale, { n: item.stepsTotal });
 /** An item's own ticked steps, or null when it has none or the file does not tick them. */
@@ -139,7 +145,7 @@ export function taskParts(reading: ProjectPlanReading): TaskPart[] {
   if (reading.items.some(item => item.stepsTotal > 0)) return reading.items.map(item => {
     const bar = stepsBar(item), whole = item.state === 'done';
     return {
-      id: item.key, title: fullName(item), done: bar ? bar.done : whole ? 1 : 0, total: bar ? bar.total : item.stepsTotal > 0 || item.state === 'unknown' ? null : 1,
+      id: item.key, title: fullName(item), done: bar ? bar.done : whole ? 1 : 0, total: bar ? bar.total : !whole && (item.stepsTotal > 0 || item.state === 'unknown') ? null : 1,
       lines: item.steps.map(step => ({ text: cleanName(step.text, 512), done: step.done, person: step.person })), more: Math.max(0, item.stepsTotal - item.steps.length),
     };
   });

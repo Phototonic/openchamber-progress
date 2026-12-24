@@ -2,6 +2,7 @@
 // drafts that may leave for the composer. Synthetic plans only.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readSuperpowersLedger, readSuperpowersPlan } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_TOOLS } from '../../shared/project-plans.ts';
 import { internalCopy } from './interface-copy.ts';
 import { filePlanOf, item, samplePlans } from './tool-plans-fixture.ts';
@@ -79,6 +80,12 @@ test('steps without a checkbox are counted, and steps left out of a large reply 
   assert.equal(steps({ steps: [{ text: 'a', done: true, person: false }, { text: 'b', done: false, person: false }] }), 'steps 1/2');
   assert.equal(steps({ steps: [{ text: 'a', done: null, person: false }] }), 'steps: 1');
   assert.equal(steps({ steps: [], stepsTotal: 9, stepsDone: 4 }), 'steps 4/9');
+  // Without the list, only the source of the task's state tells whether its steps are ticked.
+  for (const evidence of ['steps', 'checkbox']) assert.equal(steps({ steps: [], stepsTotal: 9, evidence }), 'steps 0/9');
+  for (const evidence of ['status', 'summary', 'none']) assert.equal(steps({ steps: [], stepsTotal: 9, evidence }), 'steps: 9');
+  const done = A({ state: 'done', steps: [], stepsTotal: 9, evidence: 'status' });
+  assert.equal(model.stepsBar(done), null, 'a done task has no empty bar');
+  assert.deepEqual(plain(model.taskParts(filePlanOf('superpowers', FOLDER, 'P', [done]))).map((part: any) => [part.done, part.total]), [[1, 1]], 'and keeps its stamp');
 });
 
 test('groups keep the file’s order, what has none comes last, and a group counts only what the file tracks', () => {
@@ -88,8 +95,8 @@ test('groups keep the file’s order, what has none comes last, and a group coun
 
 test('a file that was not read is told to the tool whose folder holds it, or to none', () => {
   const tool = (file: string | null) => model.toolOfFile(file);
-  assert.deepEqual(['specs/001/tasks.md', '.specify/feature.json', 'docs/superpowers/plans/a.md', '.omo/boulder.json', '.sisyphus/plans/a.md', '.slim/plans/a.md', '.planning/STATE.md', 'README.md', 'specs-old/a.md', null].map(tool),
-    ['speckit', 'speckit', 'superpowers', 'omo', 'omo', 'slim', 'gsd', null, null, null]);
+  assert.deepEqual(['specs/001/tasks.md', '.specify/feature.json', 'docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '.superpowers/sdd', '.omo/boulder.json', '.sisyphus/plans/a.md', '.slim/plans/a.md', '.planning/STATE.md', 'README.md', 'specs-old/a.md', null].map(tool),
+    ['speckit', 'speckit', 'superpowers', 'superpowers', 'superpowers', 'omo', 'omo', 'slim', 'gsd', null, null, null]);
 });
 
 test('a file that was not read comes once, with the reason that helps; a bound names a folder and no file', () => {
@@ -142,6 +149,21 @@ test('a path or an id with anything but plain characters never enters a draft', 
   // A task without an id of its own, or with one that two tasks have, has a reason instead.
   const twice = filePlanOf('omo', '.omo/plans/a.md', 'P', [item('1', 'One', { key: 'a' }), item('1', 'Another', { key: 'b' }), item(null, 'Unnamed')]);
   for (const at of twice.items) assert.equal(drafts.itemDraft(twice, at, 'en').why, psay('noDraftId', 'en'));
+});
+
+test('a plan that nothing records the progress of has no count of done tasks, no next task, and can be continued', () => {
+  const text = '# Help pages Implementation Plan\n### Task 1: Write the page\n- [ ] **Step 1**\n- [ ] **Step 2**\n### Task 2: Take the pictures\n- [ ] **Step 1**\n', at = 'docs/superpowers/plans/2027-05-01-help.md';
+  const view = (reading: ReturnType<typeof readSuperpowersPlan>) => {
+    const plan = { ...filePlanOf('superpowers', at, 'Help pages', reading.items), counts: reading.counts }, file = model.filePlan(plan), cards = new Map(plan.items.map((item, n) => [item.key, `i${n + 1}`]));
+    const map = filePlanMap({ locale: 'en', frame: { placement: 'rail' }, calls: {}, state: { key: 'k', id: plan.id, title: plan.title, plan: file, selected: null, cards } });
+    return plain({ word: model.planWord(plan, 'en'), shown: model.wordShown(plan), finished: model.isFinished(plan), region: map.copy.region, cards: map.cards.map((card: any) => [card.mark, card.word, card.ticks ?? null]), lines: plan.items.map(item => model.marksLine(item, 'en')), from: plan.items.map(item => model.evidenceText(item, 'superpowers', 'en')), parts: model.taskParts(plan).map((part: any) => [part.done, part.total]), next: model.nextItems(file, 3).map((item: any) => item.label), drafts: [drafts.planDraft(plan, 'en')?.text, ...plan.items.map(item => drafts.itemDraft(plan, item, 'en')?.text)].map(text => text !== undefined) });
+  };
+  const untracked = view(readSuperpowersPlan(text));
+  assert.match(untracked.region, /Progress not tracked/); assert.doesNotMatch(untracked.region, /0/);
+  assert.deepEqual({ ...untracked, region: '' }, { word: 'Progress not tracked', shown: true, finished: false, region: '', cards: [['unknown', 'Not tracked', null], ['unknown', 'Not tracked', null]], lines: ['steps: 2', 'steps: 1'], from: [null, null], parts: [[0, null], [0, null]], next: [], drafts: [true, true, true] });
+  // Once a run is recorded, its tasks have a state and what is left comes next.
+  const run = view(readSuperpowersPlan(text, readSuperpowersLedger(`# SDD ledger — plan: ${at}\nTask 1: complete\n`)));
+  assert.deepEqual({ ...run, region: '' }, { word: null, shown: false, finished: false, region: '', cards: [['done', 'Done', null], ['pending', 'Not done', null]], lines: [null, 'steps: 1'], from: ['the record of the run', 'the record of the run'], parts: [[1, 1], [0, null]], next: ['2'], drafts: [true, false, true] });
 });
 
 test('the samples hold a plan of each tool', () => {

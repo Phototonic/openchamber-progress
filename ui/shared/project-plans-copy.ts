@@ -123,6 +123,7 @@ export const projectPlansStrings = {
   fromSteps: t('the checkboxes of its steps', 'отметок её шагов', '步骤复选框'),
   fromSummary: t('its written summary', 'написанной сводки', '已写的总结'),
   fromStatus: t('its status in the file', 'статуса в файле', '文件中的状态'),
+  fromRecord: t('the record of the run', 'записи о ходе выполнения', '运行记录'),
   // Draft
   draftPlan: t('Continue in chat', 'Продолжить в чате', '在聊天中继续'),
   draftTask: t('Do this', 'Сделать это', '执行此项'),

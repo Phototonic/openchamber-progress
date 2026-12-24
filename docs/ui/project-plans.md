@@ -76,6 +76,7 @@ GSD, Oh My OpenAgent, OmO-Slim, Spec Kit and Superpowers.
 - The graph of an Oh My OpenAgent `mass-ulw` workflow run is not read. It belongs to that project's own `omo` program and not to its OpenCode plugin, is normally kept outside the project folder, and names neither a plan file nor a plan's tasks, so an arrow taken from it would be a guess. The arrows of its plans come from "Blocked by" and the dependency table alone.
 - Ids that are not clearly in the plan, and a prerequisite in the file's own words, are shown as written.
 - What a tool recorded about work or sessions is behind the plan's ⓘ with the tool's name. It never says that a session is running.
+- **Superpowers** never asks its agents to tick the boxes of a plan. Tasks turn done as the tool's own record of the run (`.superpowers/sdd`) names them; their steps are then listed without boxes. That record is deleted after a clean final review and lies in the worktree where the run happens, so the same plan in another worktree does not show it. Without a record, and while no step is ticked, the plan reads **Progress not tracked**, never "0 of 12": nothing is said to come next, but **Continue in chat** and a task's **Do this** stay.
 - A file without checkboxes or states has no count, only **Progress not tracked**. Counts are of all tasks, also of those a large reply left out, which are counted in a line of their own.
 - An incomplete reading marks the plan's ⓘ, which says what is missing.
 
