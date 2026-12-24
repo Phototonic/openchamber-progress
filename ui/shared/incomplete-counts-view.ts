@@ -34,6 +34,8 @@ export class IncompleteCounts {
   private error = false;
   /** The store whose failed read is being retried; its retry stays in place meanwhile, so it keeps focus. */
   private retrying: string | null = null;
+  /** The store whose line (the note, or its reopen link) the last paint of the indicator drew; null if it drew none. */
+  private shownFor: string | null = null;
   private announced = '';
   private announcedRefresh = -1;
   private announcementText = '';
@@ -44,7 +46,7 @@ export class IncompleteCounts {
   private outcomeGeneration = 0;
   private changed: () => void;
   constructor(changed: () => void) { this.changed = changed; }
-  dispose() { this.identity = ''; this.announced = ''; this.announcer?.remove(); this.announcer = null; this.outcomeGeneration++; this.outcomeAnnouncer?.remove(); this.outcomeAnnouncer = null; }
+  dispose() { this.identity = ''; this.shownFor = null; this.announced = ''; this.announcer?.remove(); this.announcer = null; this.outcomeGeneration++; this.outcomeAnnouncer?.remove(); this.outcomeAnnouncer = null; }
 
   /** Keep dismissal outcomes outside the repainted root, including repeated failures. */
   announceOutcome(runs: RunsPanel | null, attention: boolean, locale: string) {
@@ -102,6 +104,13 @@ export class IncompleteCounts {
       if (retrying) retry.setAttribute('aria-disabled', 'true');
       retry.addEventListener('click', retryFailed); line.append(' ', retry); root.append(line);
     }
+    // The first read of runs, or a history request, that is under way is not a finding: no line is drawn or announced
+    // before it is answered. One that already stands stays, with its focus. The host's session list alone holds nothing
+    // back: a panel in its own window may never get one.
+    const reading = !!runs && (runs.state === 'loading' && !runs.read || runs.reconciling);
+    const standing = this.shownFor === store;
+    this.shownFor = null;
+    if (reading && !standing) return;
     const canLoad = inbox?.model.canContinue || history || runs?.hasMore && facts.reasons.includes('runs-not-loaded');
     if (!facts.reasons.length || device?.dismissed(surface, identity) && !this.reopened) {
       this.announced = ''; if (this.announcer) this.announcer.textContent = '';
@@ -113,7 +122,7 @@ export class IncompleteCounts {
           if (this.identity !== identity) return;
           this.reopened = true; this.expanded = true; this.changed();
         });
-        root.append(reopen);
+        root.append(reopen); this.shownFor = store;
       }
       return;
     }
@@ -148,7 +157,7 @@ export class IncompleteCounts {
       if (this.error && runs?.lossDismissal !== 'error' && runs?.lossDismissal !== 'conflict') line.setAttribute('role', 'status');
       body.append(line);
     }
-    box.append(toggle, body); root.append(box);
+    box.append(toggle, body); root.append(box); this.shownFor = store;
     const announcement = JSON.stringify([identity, options.locale]);
     if (this.announced !== announcement) {
       this.announced = announcement;

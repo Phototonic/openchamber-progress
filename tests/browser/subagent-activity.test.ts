@@ -774,6 +774,36 @@ function historyHarness(posts: { status: number; error?: string }[]) {
 }
 const notesOf = (p: RunsPanel) => rosterFor(input({ runs: p }))!.notes.map((n) => n.kind);
 
+test('runs controller: a history request is under way until the read that shows its result', async () => {
+  const unasked = readOf([run('succeeded')], {}, { recovery: { state: 'not-requested', reason: null, token: null }, coverage: { scope: 'retained', complete: false, reasons: ['history-not-reconciled'] } });
+  const { paint, take, reply, paints } = lossHarness(unasked);
+  paint(); await reply(take(), unasked);
+  assert.equal(paint().reconciling, true, 'requested at once');
+  await reply(take('POST'), { state: 'pending', coalesced: false });
+  assert.equal(paint().reconciling, true, 'the painted record still predates the request');
+  let before = paints();
+  await reply(take(), { ...unasked, recovery: { state: 'complete', reason: null, token: null }, coverage: { scope: 'retained', complete: true, reasons: [] } });
+  assert.equal(paint().reconciling, false); assert.equal(paint().read!.recovery.state, 'complete'); assert(paints() > before);
+  // A re-read that fails, or that answers with the very same record, ends it as well, and says so with a repaint.
+  for (const [value, status] of [[{ error: 'busy' }, 503], [unasked, 200]] as const) {
+    const h = lossHarness(unasked);
+    h.paint(); await h.reply(h.take(), unasked); await h.reply(h.take('POST'), { state: 'pending', coalesced: false });
+    before = h.paints(); await h.reply(h.take(), value, status);
+    assert.equal(h.paint().reconciling, false); assert(h.paints() > before);
+  }
+});
+
+test('runs controller: a history request dropped with a hidden frame ends with the next visible read, even an identical one', async () => {
+  const unasked = readOf([run('succeeded')], {}, { recovery: { state: 'not-requested', reason: null, token: null }, coverage: { scope: 'retained', complete: false, reasons: ['history-not-reconciled'] } });
+  const h = lossHarness(unasked);
+  h.paint(); await h.reply(h.take(), unasked); assert.equal(h.paint().reconciling, true);
+  h.hide(); await h.reply(h.take('POST'), { error: 'refused' }, 403); h.show();
+  const before = h.paints();
+  h.ctl.poll(); await h.reply(h.take(), unasked);
+  assert(h.paints() > before, 'the screen still says that history is being requested');
+  assert.equal(h.paint().reconciling, false);
+});
+
 // Recording-gap protocol and visit races: all service replies are explicitly released, never timed.
 function lossRead(sequence = 1, dismissedThrough = 0, age = 0): RunRead {
   return readOf([run('running')], {}, { runFormat: 2, revision: 7 + sequence + dismissedThrough, readAt: T0 + age,
