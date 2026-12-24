@@ -1885,7 +1885,8 @@ reads the document once more from its start.
 - **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),
   which may have the project's code in capitals before it: `CK-03-post-feed`. The same
   code may stand before the names of its files. The number finds the phase's title in
-  `ROADMAP.md` and the current phase in `STATE.md`. With the code and two numbers
+  `ROADMAP.md` and the current phase in `STATE.md`. Where one of these names a phase
+  with its milestone (`2-01`), it is not taken for phase 2. With the code and two numbers
   (`GSD-03-04-zeta`) the first is a milestone: the plan has the folder's name, is never
   matched with either file, and a plan's id is all the numbers its file starts with. Any
   other folder there that holds a `*PLAN.md` file is a `file-unreadable` gap; one without

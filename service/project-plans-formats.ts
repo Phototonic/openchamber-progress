@@ -541,11 +541,13 @@ export function readGsdRoadmap(text: string): Map<string, GsdPhase> {
   return phases;
 }
 export const gsdRoadmapPhase = (roadmap: Map<string, GsdPhase> | null, folder: string): GsdPhase | null => { const key = phaseOfFolder(folder); return key === null ? null : roadmap?.get(key) ?? null; };
-const GSD_CURRENT = new RegExp(`^${GSD_CODE}(${GSD_NUMBER})\\b`), GSD_CURRENT_LINE = new RegExp(`^[ \\t]*(?:\\*\\*)?(?:(?:[Cc]urrent|CURRENT) )?(?:[Pp]hase|PHASE):(?:\\*\\*)?[ \\t]*${GSD_CODE}(${GSD_NUMBER})\\b`, 'm');
-/** `STATE.md`: the number of the phase GSD is on. */
+/** With `2-01` the second number is matched too: that is a phase of milestone 2, not phase 2. */
+const GSD_AT = `${GSD_CODE}(${GSD_NUMBER})\\b(-\\d)?`;
+const GSD_CURRENT = new RegExp(`^${GSD_AT}`), GSD_CURRENT_LINE = new RegExp(`^[ \\t]*(?:\\*\\*)?(?:(?:[Cc]urrent|CURRENT) )?(?:[Pp]hase|PHASE):(?:\\*\\*)?[ \\t]*${GSD_AT}`, 'm');
+/** `STATE.md`: the number of the phase GSD is on. Null when it is named with its milestone, as the folders of such phases are matched with none. */
 export function readGsdCurrent(text: string): string | null {
-  const number = GSD_CURRENT.exec(word(frontmatter(text), 'current_phase'))?.[1] ?? GSD_CURRENT_LINE.exec(text)?.[1];
-  return number === undefined ? null : phaseKey(number);
+  const found = GSD_CURRENT.exec(word(frontmatter(text), 'current_phase')) ?? GSD_CURRENT_LINE.exec(text);
+  return found === null || found[2] !== undefined ? null : phaseKey(found[1]!);
 }
 export const isGsdCurrent = (current: string | null, folder: string): boolean => current !== null && phaseOfFolder(folder) === current;
 export function readGsdVerification(text: string): ProjectVerification {

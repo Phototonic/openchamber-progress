@@ -294,6 +294,9 @@ test('GSD: a phase is a number, with a letter or the project’s code where it h
   assert.deepEqual(brief(readGsdPhase([{ id: '12a-01', text: '', summary: null }], gsdRoadmapPhase(roadmap, '12a-hotfix'))), ['12a-01 open Patch the login']);
   const current = (text: string, folder: string) => isGsdCurrent(readGsdCurrent(text), folder);
   assert.deepEqual([current('---\ncurrent_phase: "12A"\n---\n', '12a-hotfix'), current('Phase: 12A of 14 (Hotfix)\n', '12-later'), current('**Current Phase:** CK-03\n', 'CK-03-post-feed'), current('Phase: 3 of 14\n', '03-post-feed')], [true, false, true, true]);
+  // `2-01` is phase 1 of milestone 2. It is not phase 2, and no later line is taken in its place.
+  for (const text of ['---\ncurrent_phase: 2-01\n---\nPhase: 2 of 4\n', '---\ncurrent_phase: "GSD-02-01"\n---\n', 'Phase: 2-01 (Foundation)\n\n## Before\nPhase: 2 of 4\n', 'Phase: 2.1-01\n']) assert.equal(readGsdCurrent(text), null, text);
+  assert.deepEqual(['Phase: 2-foundation\n', 'Phase: 2 - 24-hour clock\n', 'Phase: 12 — COMPLETE\n'].map(readGsdCurrent), ['2', '2', '12']);
   // The first number of these is a milestone. Which one is the phase is not said, so none is taken for it.
   for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
 });

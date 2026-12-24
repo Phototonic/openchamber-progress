@@ -437,10 +437,12 @@ which release wrote them, and those of any other release are read all the same.
 | GSD Core ([open-gsd/gsd-core](https://github.com/open-gsd/gsd-core)) | v1.25.0, `5365a9354b15c454167748b730aa17e7079d4d76` | 2026-12-24 | the plan format, names of folders and files, its own scan of a phase | see below |
 
 - **GSD.** Not read: ids in brackets (`[GSD.02] 05`, folder `GSD.02-05-name`), custom phase names, the phases of a
-  workstream (`.planning/workstreams/<name>/phases`), plans in a folder of their own (`plans/PLAN-01.md`) and a bare
-  `PLAN.md`. A phase with a milestone before its number is listed under its folder's name when the folder has the project's
-  code (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
-  for phase 2.
+  workstream (`.planning/workstreams/<name>/phases`), plans in a folder of their own (`plans/PLAN-01.md`), a bare
+  `PLAN.md` and other plan names without the numbers of phase and plan in front (`03-PLAN.md`, `01-PLAN-02.md`). A phase
+  with a milestone before its number is listed under its folder's name when the folder has the project's code
+  (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
+  for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`, so one summary marks both
+  as done.
 - **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder.
 
 **The next check**, for one tool at a time:
