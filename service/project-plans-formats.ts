@@ -579,16 +579,16 @@ export function readSlimProgress(text: string): PlanContent {
   /** A lane that is a heading holds all that stands below it: a goal or a next step there is the lane's own. */
   let laneHead = null as { level: number; said: Said } | null;
   /** Below constraints, decisions, references, known issues or blockers, a list may speak of any pass or lane. */
-  let aside: { heading: boolean; indent: number; list: boolean } | null = null;
-  /** What deeper lines belong to. It answers whether it took the line. */
-  let owner: { indent: number; take(words: string, list: boolean): boolean } | null = null;
+  let aside: { heading: boolean; indent: number; list: boolean; /** Its value is on its own line, so a list after a blank line is another one. */ told: boolean } | null = null;
+  /** What deeper lines belong to. It answers whether it took the line. Those of a point (`list`) go on after a blank line. */
+  let owner: { indent: number; list: boolean; take(words: string, list: boolean): boolean } | null = null;
 
   for (const line of lines) {
     const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
     if (words === '' || /^[-*_=]{3,}$/.test(words)) {
-      owner = null;
+      if (words !== '' || !owner?.list) owner = null;
       if (section !== null && section.indent !== null) { if (words === '' && section.list) section.gap = true; else section = null; }
-      if (aside && !aside.heading) aside = null;
+      if (aside && aside.told && !aside.list) aside = null;
       continue;
     }
     const indent = line.level ? 0 : /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length, list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text);
@@ -612,7 +612,7 @@ export function readSlimProgress(text: string): PlanContent {
     const kind = label === '' ? null : label === 'status' ? 'status' : lanesLabel ? 'lanes' : label === 'goal' ? 'goal' : label.endsWith('goal') ? 'pass goal' : label.startsWith('next') ? 'next' : label.endsWith('pass') ? 'pass' : 'aside';
     if (found && kind !== null && (found[3] !== undefined || line.level) && (!found[2] || kind === 'lanes' || kind === 'aside') && (label !== 'pass' || /^[\p{L}\p{N}]/u.test(value))) {
       need = section = owner = null;
-      aside = kind === 'aside' ? { heading: line.level > 0, indent, list } : null;
+      aside = kind === 'aside' ? { heading: line.level > 0, indent, list, told: value !== '' && !line.level } : null;
       if (kind === 'aside') continue;
       if (kind === 'lanes') {
         const of = /\d+/.exec(label), whose: number | null = of ? Number(of[0]) : under;
@@ -632,7 +632,7 @@ export function readSlimProgress(text: string): PlanContent {
       const number = /\d+/.exec(label), put = (words: string) => {
         const said = saying(words);
         fields.push({ kind, pass: number ? Number(number[0]) : null, under, said });
-        owner = { indent, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_PASS.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
+        owner = { indent, list, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_PASS.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
       };
       if (value !== '') put(value); else need = { kind, put };
       continue;
@@ -645,14 +645,14 @@ export function readSlimProgress(text: string): PlanContent {
       if (!passes.has(number)) passes.set(number, said);
       need = section = null;
       here = { pass: number, level: line.level, indent };
-      if (!line.level) owner = { indent, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
+      if (!line.level) owner = { indent, list, take: (added, listed) => { if (listed || SLIM_FIELD.test(added) || SLIM_LANE.test(added)) return false; more(said, added, false); return true; } };
       continue;
     }
     if (line.level) need = section = null;
     const lane = (form: 0 | 1, name: string, whose: number | null): Said => {
       const said = saying(words);
       add({ form, name, under: whose, said });
-      if (!line.level) owner = { indent, take: (added, listed) => { more(said, added, listed); return true; } };
+      if (!line.level) owner = { indent, list, take: (added, listed) => { more(said, added, listed); return true; } };
       return said;
     };
     if (section) {

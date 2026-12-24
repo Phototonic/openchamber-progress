@@ -379,6 +379,8 @@ test('Deepwork: the points of notes are neither fields nor passes nor lanes of t
   // Where every field is a point of one list, the next point is not the note's own.
   assert.deepEqual(deepwork('- Constraints: offline only\n  - Next step: not this\n- Current pass: 2\n- Next step: run the gate\n').pass, { name: 'Pass 2', goal: null, next: 'run the gate' });
   assert.deepEqual(deepwork('## Decisions\n- one\nLanes:\n- Import\n').items, ['Import'], 'a label of the plan ends them');
+  for (const notes of ['Decisions:\n\n- Next step: ask first\n', '- Decisions: none\n\n  - Next step: ask first\n', 'Decisions:\n- one\n\n- Next step: ask first\n']) assert.equal(deepwork(`${notes}\nPass 2: Structure\n`).pass.next, null, notes);
+  assert.equal(deepwork('Decisions: none\n\n- Next step: run the gate\n').pass.next, 'run the gate', 'a list after a note that is complete is another one');
 });
 
 test('Deepwork: a long line of lanes loses none of them', () => {
@@ -406,6 +408,10 @@ test('Deepwork: words that there are no lanes are no lane', () => {
 
 test('Deepwork: a list with blank lines between its items is read whole, and what stands below a lane is the lane\u2019s own', () => {
   assert.deepEqual(deepwork('Lanes:\n- Import\n- Export\n\n- Names\nNext: gate\n').items, ['Import', 'Export', 'Names'], 'wherever the first blank line is');
+  const point = deepwork('- Lane A: Import\n\n  Next step: add import tests\n\n- Lane B: Export\n\nNext step: run the pass gate\n');
+  assert.deepEqual([point.items, point.details[0]![0]!.text, point.pass.next], [['Lane A: Import', 'Lane B: Export'], 'Lane A: Import; Next step: add import tests', 'run the pass gate']);
+  assert.deepEqual(deepwork('- Goal: Albums\n\n  for everyone\n- Next step: a\n\n  b\n\nc\n').pass.next, 'a b', 'the same holds for a field');
+  assert.deepEqual(deepwork('Lane A: Import\n\n  Next step: run the gate\n').pass.next, 'run the gate', 'but not for a line that is no point');
   const loose = deepwork('## Running lanes\n\n- Import: running\n\n  scope: src/import\n  next: more tests\n\n- Export\n\n- Names\n\nNext: the gate\n- not a lane\n');
   assert.deepEqual([loose.items, loose.pass.next, loose.details[0]![0]!.text], [['Import', 'Export', 'Names'], 'the gate', 'Import: running; scope: src/import; next: more tests']);
   const heads = deepwork('status: active, pass 2\n## Lanes\n### Lane A: Import\nGoal: old albums\nNext: more tests\n\nCurrent pass: 9\n### Lane B: Export\nStatus: done\n## Next step\nRun the gate\n## Goal\nAlbums for everyone\n');
