@@ -246,10 +246,10 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   }
   // It may be there with the project's code and without it.
   const report = files.filter(name => forms.verification.test(name)).sort((a, b) => a.length - b.length)[0], said = report === undefined ? null : await r.text(`${path}/${report}`);
-  const content = readGsdPhase(read, phase), cut = taken.length < plans.length || r.gaps.length > before;
+  const left = plans.slice(taken.length), content = readGsdPhase(read, phase, left.map(name => forms.plan.exec(name)![1]!)), cut = taken.length < plans.length || r.gaps.length > before;
   // Plans past the limit still count: one without a summary was not carried out, and what the summary of another says is not known.
   // They are counted by their names alone, so one of them that is superseded still counts.
-  const left = plans.slice(taken.length), unknown = left.filter(name => summaryFor(name) !== null).length;
+  const unknown = left.filter(name => summaryFor(name) !== null).length;
   const counts = { ...content.counts, total: content.counts.total + left.length, unknown: content.counts.unknown + unknown };
   return {
     content: { ...content, counts, title: content.title ?? folder }, beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? 'none' : said === null ? 'other' : readGsdVerification(said) },

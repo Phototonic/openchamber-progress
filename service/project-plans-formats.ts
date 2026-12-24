@@ -812,11 +812,13 @@ export interface GsdPlanFile { id: string; text: string | null; summary: { text:
 const SHORT_REF = /^(\d+)([a-z]?)$/i;
 /** The id at the start of `01-01-auth-hardening`: with a milestone in front, and as everywhere else. */
 const GSD_REFS = [GSD_MILESTONE_RUN, GSD_PLAN_ID].map(id => new RegExp(`^${GSD_CODE}(${id})(?=-|$)`));
-export function readGsdPhase(all: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
+/** `beyond`: the ids of the plans that were not read. Whether one of them is superseded is not known, so each may share a summary. */
+export function readGsdPhase(all: readonly GsdPlanFile[], phase: GsdPhase | null, beyond: readonly string[] = []): PlanContent {
   // Another plan took over the work of a superseded one, which never gets a summary. GSD counts it neither as a plan nor as done.
   const files = all.filter(({ text }) => word(frontmatter(text ?? ''), 'status').toLowerCase() !== 'superseded');
   const names = new Set<string>(), ids = new Set<string>(), shared = new Set<string>();
   for (const { id } of files) { const at = id.toLowerCase(); if (ids.has(at)) shared.add(at); ids.add(at); }
+  for (const id of beyond) shared.add(id.toLowerCase());
   /** `02` in a plan of phase 03 is that phase's plan 03-02. */
   const phaseOf = (id: string): string => id.slice(0, id.lastIndexOf('-') + 1);
   const place = (own: string, number: RegExpExecArray): string => `${own}${Number(number[1])}${number[2]!.toLowerCase()}`, places = new Map<string, string>();

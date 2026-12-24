@@ -1932,7 +1932,8 @@ reads the document once more from its start.
   on with a number (`CK-03-24-hour-clock`), a plan `03-01` in it tells that the phase is 03.
 - **A GSD summary finishes one plan.** It is the plan's with the same name, or the only one
   whose name begins with it, or else the only one with its id. When several plans share that
-  id, which of them it is about is not known, and each is `unknown`.
+  id, which of them it is about is not known, and each is `unknown`. This also holds when one
+  of them is past the 60 plan files that are read.
 - **A superseded GSD plan** (`status: superseded` at its start) is in neither count of its
   phase, as in GSD itself. It stays a document, and a plan that depends on it has it as
   `unresolved`. Past the 60 plan files that are read, plans are counted by name only, so a
