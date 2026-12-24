@@ -222,15 +222,15 @@ function choose(ranked: Ranked | null, loose: number, room: { width: number; hei
     if (held && ranked && better.scale < FAR) return { scale: held.scale, choice: current! };
     return held && better.scale < held.scale * SWITCH && (held.scale >= WHOLE || better.scale < WHOLE) ? held : better;
   };
-  const onScreen = (option: Option) => option.scale * sizeOf(cards, option.choice).width;
-  const smaller = (sides: boolean) => {
-    const small = biggest(true, false, sides), wide = cards.wide && biggest(true, true, sides);
-    return wide && (wide.scale >= small.scale * .95 || small.choice.beside && onScreen(wide) > onScreen(small)) ? wide : small;
-  };
   const full = biggest(false, false, !!o.beside);
-  let compact = smaller(!!o.beside);
-  // Standing beside must not cost a title its room: where the cards came out narrower on screen, they stay below.
-  if (o.beside) { const below = smaller(false); if (!compact.choice.beside || onScreen(compact) < onScreen(below)) compact = below; }
+  const both = (sides: boolean) => [biggest(true, false, sides), ...(cards.wide ? [biggest(true, true, sides)] : [])] as [Option, Option?];
+  const [small, wide] = both(false);
+  let compact = wide && wide.scale >= small.scale * .95 ? wide : small;
+  if (o.beside) {
+    // Standing beside must cost neither the plan its size nor a title its room: with a smaller scale or a narrower card they stay below.
+    const cardOf = (option: Option) => sizeOf(cards, option.choice).width, below = compact;
+    for (const option of both(true)) if (option?.choice.beside && option.scale >= below.scale && cardOf(option) >= cardOf(below) && (compact === below || option.scale * cardOf(option) > compact.scale * cardOf(compact))) compact = option;
+  }
   // Full cards while their text stays readable; compact ones in a narrow frame, or where they let the whole plan be read at once.
   const limit = o.full * (current ? current.compact ? 1.1 : .9 : 1);
   return (full.scale < limit && (room.width < o.narrow || compact.scale >= (o.compact ?? WHOLE)) ? compact : full).choice;

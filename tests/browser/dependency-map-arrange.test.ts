@@ -188,6 +188,12 @@ test('cards without an arrow stay below without a clear gain, by touch, on a wid
   // On a very narrow canvas a second column would leave room for the narrower card only, which cuts the titles.
   const narrow = at(seven(), supplied(314, 362));
   assert.deepEqual([below(narrow), narrow.metrics.width], [true, 148]);
+  // The same where that card is drawn so much larger that it is no narrower on screen: its title still has less room.
+  const twelve = at(chain(5, 7), supplied(406, 538));
+  assert.deepEqual([below(twelve), twelve.metrics.width], [true, 148]);
+  // Nor does the wider card come at the cost of a smaller plan: here the narrower one is drawn 87% large below, 98% beside, and the wider one 72%.
+  const { beside: _none, ...under } = supplied(349, 548), [side, rows] = [supplied(349, 548), under].map(o => { const layout = at(chain(5, 6), o); return { below: below(layout), zoom: Math.min(349 / layout.width, 548 / layout.height) }; });
+  assert.deepEqual([side!.below, rows!.below, side!.zoom > rows!.zoom * 1.1], [false, true, true]);
   // Beside a chain of ten the plan is 10% larger, beside one of eleven 9%.
   assert.deepEqual([10, 11].map(n => below(at(chain(n, 1), supplied(560, 406)))), [false, true]);
   assert.deepEqual([supplied(591, 406), supplied(592, 406), supplied(700, 406), supplied(560, 406, true), mapRoom({ width: 592, height: 438, room: 438 }, false)].map(o => !!o.beside), [true, false, false, false, false]);
