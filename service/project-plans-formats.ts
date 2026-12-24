@@ -948,8 +948,9 @@ export function readSlimProgress(text: string): PlanContent {
  * old.
  */
 export const isSlimFinished = (text: string): boolean => {
-  const rest = /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed(?![\w-])([^\r\n]*)/i.exec(text.slice(0, 200))?.[1];
-  return rest !== undefined && saysNoMore(rest);
+  const rest = /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed(?![\w-])([^\r\n]*)([\r\n])?/i.exec(text.slice(0, 200));
+  // A line that goes on past what is looked at may say more.
+  return rest !== null && (rest[2] !== undefined || text.length <= 200) && saysNoMore(rest[1]!);
 };
 
 // ---------------------------------------------------------------------------------------------

@@ -606,7 +606,7 @@ test('Deepwork: what is kept of a file does not grow with its lines', () => {
 
 test('Deepwork: a finished run is known by the first line of its file alone', () => {
   for (const text of ['status: completed\nOutcome: shipped\n', '\n- **Status:** `completed`\n', 'Status: Completed, 2027-01-01\n', 'status: completed (all lanes accepted)\n']) assert.equal(isSlimFinished(text), true, text);
-  for (const text of ['status: active\n', 'status: complete\n', 'status: completed pass 1, pass 2 is next\n', 'status: completed 3 of 5 lanes\n', 'status: completed except the export\n', 'status: completed, waiting for review\n', 'status: completed-with-issues\n', 'Outcome: shipped\nstatus: completed\n', `${' '.repeat(200)}status: completed\n`]) assert.equal(isSlimFinished(text), false, text);
+  for (const text of ['status: active\n', 'status: complete\n', 'status: completed pass 1, pass 2 is next\n', 'status: completed 3 of 5 lanes\n', 'status: completed except the export\n', 'status: completed, waiting for review\n', 'status: completed-with-issues\n', `status: completed${' '.repeat(190)}except the export\n`, 'Outcome: shipped\nstatus: completed\n', `${' '.repeat(200)}status: completed\n`]) assert.equal(isSlimFinished(text), false, text);
 });
 
 test('OmO-Slim: a first cell that is a whole text is not looked for in the other rows', () => {
