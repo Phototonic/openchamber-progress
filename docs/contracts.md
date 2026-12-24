@@ -1945,21 +1945,39 @@ reads the document once more from its start.
   characters in the file's own words, or null. Every other plan has `pass: null`, and a reply without the
   field, as an older service sends it, is read the same way; no health flag announces it.
   - **Fields** are lines `Label: value`, or a heading or label with its value on the next line: status, current
-    pass, pass goal, goal, next step, lanes. The first value counts. The current pass is the one the file states,
-    else the one its status names, else the only one there is. With several and no such statement `name` is null, as
-    it is when the status names two, or only one of several that it says is over. The points below constraints,
-    decisions, references, known issues or blockers are none of these.
+    pass, pass goal, goal, next step, lanes. A dash may stand for the colon, and a heading, or a line that is bold as
+    a whole, needs neither. The first value counts; of next steps in a list, the first that is not ticked. The
+    current pass is the one the file states, else the one its status names, else the only one there is. With several
+    and no such statement `name` is null, as it is when the status names two, or only one of several that it says is
+    over. The value of the current pass is never one of the passes itself.
+  - **What stands below belongs to what is above it.** That is a deeper line or point, and all lines up to the next
+    heading of the same level. A blank line, a bold mark, a tab or another line ending changes nothing in it.
+    Below a lane, a point that is not understood, or notes, nothing is said of the plan. Notes are constraints,
+    decisions, references, known issues and blockers, alone or together, and labels such as risks, open questions, notes,
+    history or the next pass. The points below a next step name no lane or pass. What stands below a pass, or below the
+    label of the current one, is said of that pass. A list right below a line that names a pass or a lane is its own too.
+  - **A field that is repeated** after several passes, lanes or headings, without standing below them, is their
+    own. One that stands there once is the plan's.
   - **Lanes** are read in the first form the file has: a list or lines directly below a label such as `Running
-    lanes`, lines `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A list whose items have
-    blank lines between them is one list. What stands below a lane's own heading belongs to that lane. A lane below
-    the heading of a pass that is not the current one, or below a label such as `Pass 1 lanes`, is left out.
-    Of one file at most 4,000 lanes are kept, those of every pass together; past that the reading is not complete.
+    lanes`, lines or headings `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A list
+    whose items have blank lines between them is one list. A sentence that leads to the list, a count (`3 of 5 done`) or
+    a word about the state names no lane. Words about the state alone, such as `Running` and `Done`, may divide the lanes from
+    the start. A line of text names a lane by a letter, by a name in bold or by its agent (`Import (@fixer)`); other text beside
+    such lines is none. One line that names several lanes goes before lines `Lane A: …` elsewhere, unless those name more. A
+    semicolon in brackets separates nothing. A lane with a letter or number that is told of again is not another one. A lane
+    below a pass that is not the current one, or below a label such as `Pass 1 lanes`, is left out. A second list
+    after a paragraph or another label below the heading of the lanes, and what stands below a subheading that is not
+    understood, may be something else: it is not read, and the reading is not complete.
+  - **Limits.** Of one file at most 4,000 lanes are kept, those of every pass together, and at most 4,000 fields, the
+    first of each kind and place; past that the reading is not complete. A pass has a number below 1,000.
   - **A lane or a pass has no state.** It is always `unknown` with the evidence `none`, whatever box or word
     stands beside it, and has no prerequisites. No progress is made from lanes. Its title is only its name, so that
     its key stays when the words about its state change; the whole line is a detail.
   - **Readings are never kept or compared.** A lane that is no longer in the file is not taken for done.
   - `work` comes from the head file. Only when no head names the folder does a `progress.md` that begins with
-    `status: completed` make it `completed`; an open status says nothing then, because it may be old. A head file that
+    `status: completed` make it `completed`; an open status says nothing then, because it may be old. Neither does a
+    line that goes on with more than a date or that all was accepted, such as `completed 3 of 5 lanes`, and a head
+    file with such a line is not finished either. A head file that
     could not be read may name the folder, so then `work` stays null.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
