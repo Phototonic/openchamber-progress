@@ -388,11 +388,11 @@ export class Replies {
   }
 
   /**
-   * The board's leave guard: while an answer is only typed, the host asks before it closes the page. One that is on its way or was
-   * handed over does not count, so our own button never asks because of the answer it takes.
+   * The board's leave guard: while an answer is only typed, or could not be copied either, the host asks before it closes the page. One
+   * that is on its way or was handed over does not count, so our own button never asks because of the answer it takes.
    */
   private guard() {
-    const answer = this.deps.pageGuard() ? [...this.answers.values()].find(a => a.state === 'typing' && unsent(a)) : undefined;
+    const answer = this.deps.pageGuard() ? [...this.answers.values()].find(unsent) : undefined;
     if (!answer && !this.reported) return;
     this.reported = !!answer;
     this.deps.host.reportPageDirty(answer ? { dirty: true, reason: replyCopy(this.deps.language()).guard(answer.row?.task.title ?? '') } : { dirty: false });

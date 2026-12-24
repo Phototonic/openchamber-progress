@@ -622,9 +622,10 @@ async function verifyAnswers() {
   check('answer-board-asks-before-leaving', await evaluate(`qa.dirty.at(-1)?.dirty===true&&qa.dirty.at(-1).reason==='Unsent answer: “Approve the window”'`), await evaluate('qa.dirty'));
   for (const darkMode of [false, true]) { await evaluate(`qa.dark=${darkMode};qa.ready();true`); await wait('page', `d.documentElement.dataset.ocTheme===${js(darkMode ? 'dark' : 'light')}`); await shot(`answer-board-${darkMode ? 'dark' : 'light'}`); }
   await evaluate(`qa.dark=false;qa.ready();true`);
-  // The side panel cannot take it and the copy is refused too: the button says what is left to do, and stays under the focus.
+  // The side panel cannot take it and the copy is refused too: the button says what is left to do, and stays under the focus. The words
+  // went nowhere, so the host still asks before the page is left.
   await evaluate('qa.noPanel=qa.refuseCopy=true;true'); await tabTo('page', PRESS); await key('Enter'); await wait('page', line('Could not copy.'));
-  check('answer-board-without-panel', (await box('page')).button === 'Open session' && await guest('page', `return !!${focusAt(PRESS)}`) && await evaluate('!qa.composed.length&&!qa.dirty.at(-1).dirty'), await box('page'));
+  check('answer-board-without-panel', (await box('page')).button === 'Open session' && await guest('page', `return !!${focusAt(PRESS)}`) && await evaluate(`!qa.composed.length&&qa.dirty.at(-1).dirty===true&&qa.dirty.at(-1).reason==='Unsent answer: “Approve the window”'`), { box: await box('page'), dirty: await evaluate('qa.dirty') });
   await evaluate('qa.noPanel=qa.refuseCopy=false;qa.dark=false;qa.ready();true');
   // The next answer starts anew; this one is copied from here on.
   await click('page', FIELD); await guest('page', `d.querySelector(${js(FIELD)}).select();return true`); await type('The window is fine.');

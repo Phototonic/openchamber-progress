@@ -208,6 +208,7 @@ test('board: an item that did not reach the rail is copied instead; an unknown f
     f.replies.type(row(), 'CSV'); await f.press();
     assert.equal(f.names().includes('env.openSession'), false);
     assert.deepEqual([f.view().text, f.view().state, f.view().button, f.view().line], ['CSV', 'uncopied', en.open, en.noCopy]);
+    assert.deepEqual(f.of('dirty').at(-1)[1], { dirty: true, reason: 'Unsent answer: “Choose task”' }, 'it went nowhere, so the host still asks');
     await f.press(); assert.equal(f.names().at(-1), 'env.openSession', 'the person can go on');
   });
   for (const code of ['HOST_UNAVAILABLE', 'HOST_TIMEOUT', undefined]) await t.test(String(code), async s => {

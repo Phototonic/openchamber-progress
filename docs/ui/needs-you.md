@@ -59,7 +59,7 @@ The words live in the frame's memory, never in storage, a request to the service
 | --- | --- |
 | Item, sheet or list closed; Hide; another scope, language, plan or chat of the same project | Kept |
 | Another account or store | Dropped, and a running attempt ends |
-| Leaving the board | OpenChamber asks first and names the task (hosts with the page guard). A person who stays, after pressing the button of another answer, finds both answers still in their boxes |
+| Leaving the board | OpenChamber asks first and names the task (hosts with the page guard), also when copying the answer failed. A person who stays, after pressing the button of another answer, finds both answers still in their boxes |
 | On the rail: a chat of another project or worktree on desktop, a reload, an extension update | **Lost** |
 
 What Agent Progress cannot see or prevent:
