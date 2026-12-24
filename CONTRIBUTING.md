@@ -107,26 +107,27 @@ Backend fixtures that acquire target-derived Setup coordination ports run in a
 separate `--test-concurrency=1` invocation; the rest remain parallel. Distinct
 synthetic directories can hash to the same port, which correctly refuses a
 concurrent writer. Keep new fenced HTTP/worker test files in the list in
-`scripts/ci-backend.ts`. For standalone mixed setup/managed suite runs use
-`--test-concurrency=1`, and do not overlap portable CI runs on the same machine.
+`scripts/ci-backend.ts`; a file left out fails in the parallel group (see below).
+For standalone mixed setup/managed suite runs use `--test-concurrency=1`, and do not
+overlap portable CI runs on the same machine.
 This isolates tests, not product requests; no port override or relaxed refusal
 is used.
 
 That serial group is the longest part of the run. It is one request after another,
 each starting a worker thread, plus a few deliberate deadline waits, so it is bound by
-latency rather than by cores; no other group acquires Setup ports (checked with a probe
-on the acquisition call). `scripts/ci.ts`
+latency rather than by cores; no other group may acquire Setup ports. `scripts/ci.ts`
 and `bun run test:all` therefore run it in one lane beside a second lane that
 holds both typechecks, the parallel backend group and the browser-model and
 automation tests (`scripts/test-plan.ts`, `scripts/test-lanes.ts`). The second
 lane is capped at the machine's cores minus two and runs under `nice`, so the
 timing assertions in the serial group keep their headroom (the cap never goes below
 one worker, so on one to three cores the lane runs one worker at a time). A file that takes
-a Setup port belongs in the serial group; never add one to the other lane. A listen probe
-(a preload on `net.Server.prototype.listen`, covering worker threads, child processes and the
-bundled `build/service/main.js`) found that no file in the parallel group or the browser and
-automation tests takes one in the CI configuration. One file does in one configuration CI does
-not use: `plan-cleanup-service.test.ts` runs the built service when `CP_BUILT_SERVICE=1`, and the
+a Setup port belongs in the serial group; never add one to the other lane. There the preload
+`scripts/test-port-guard.ts` refuses 25000–28999 in the test process and in the workers and
+child processes that inherit its `NODE_OPTIONS`, so such a file fails every time and its error
+output names the list. A fixture that starts a process with an environment of its own is not
+covered: check such a file yourself. One file takes Setup ports in one configuration CI does not
+use: `plan-cleanup-service.test.ts` runs the built service when `CP_BUILT_SERVICE=1`, and the
 plan then moves it into the serial group (`fencedWhenSet` in `scripts/ci-backend.ts`).
 
 The runner (`scripts/test-lanes.ts`) is POSIX-first: it prints each step's output whole under its

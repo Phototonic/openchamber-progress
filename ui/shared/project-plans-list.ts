@@ -35,7 +35,9 @@ export interface PlanRow {
   /** The tool itself says that a person is needed. */
   person?: boolean;
   rank: number;
-  /** Its details can bring a small map: a place is kept for it on the card. */
+  /** Its tool keeps it as the current plan and recorded the rail's session for it. That says nothing about what the session does now. */
+  mine?: boolean;
+  /** Its details can bring a small map: the first cards keep a place for it. */
   draws?: boolean;
   /** The tasks its small map draws. Absent while nothing of them was read; null when there is nothing to draw. */
   drawing?: readonly MiniTask[] | null;
@@ -70,6 +72,7 @@ export interface ToolSection {
   /** Behind the list's ⓘ: what is not listed here on purpose. */
   facts?: readonly string[];
   rows: readonly PlanRow[];
+  /** The tool has plans that are not listed here. */
   openEnded?: boolean;
   /** Said when there are no plans to show at all. */
   empty: string | null;
@@ -100,7 +103,7 @@ export interface PlanListModel {
   /** The plan open beside the list. */
   open: { tool: PlanningTool; key: string } | null;
   foldOpen: boolean;
-  /** How many of the first cards have, or may still get, a drawing: their place is kept. */
+  /** So many of the first cards keep the place of their drawing, however narrow the list is. */
   drawn: number;
 }
 export interface PlanListCalls {
@@ -126,20 +129,18 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
   if (how.small) card.dataset.small = '';
   if (model.open?.tool === tool && model.open.key === row.key) card.setAttribute('aria-current', 'true');
   card.setAttribute('aria-label', sentences([row.full ?? row.title, listOf(rowWords(row, locale), locale), how.named ? TOOL_NAMES[tool] : ''], locale));
-  if (row.draws && how.place) {
+  const kept = row.draws === true && how.place, picture = !how.small && (kept || row.count !== null || (row.draws && row.drawing !== undefined)) ? el('span', 'ap-tp-thumb') : null;
+  if (picture) {
     // Its place is there before the drawing is, so nothing moves when it arrives. Too many tasks for a map are a wall of blocks.
-    const place = el('span', 'ap-tp-thumb'), drawing = row.drawing ? miniMap(row.drawing, { width: 300, height: 124 }) : null;
-    place.setAttribute('aria-hidden', 'true');
-    if (drawing) place.append(drawing);
-    else if (row.drawing === null && row.count) place.append(blockWall({ ...row.count, ...row.parts }));
-    card.append(place);
-  } else if (row.count && !how.small) {
-    // Its tasks are not read: what the list counted is the picture. It keeps the card as high as its neighbours; in one column it is not needed.
-    const place = el('span', 'ap-tp-thumb');
-    place.setAttribute('aria-hidden', 'true');
-    place.dataset.counted = '';
-    place.append(blockWall({ ...row.count, ...row.parts }));
-    card.append(place);
+    const drawing = row.drawing ? miniMap(row.drawing, { width: 300, height: 124 }) : null, unread = !kept && row.drawing === undefined;
+    picture.setAttribute('aria-hidden', 'true');
+    // Past the first cards the picture is there only where cards stand side by side, whether it was read by then or not.
+    if (!kept) picture.dataset.further = '';
+    // Its tasks are not read yet: what the list counted is the picture until its card comes into view.
+    if (unread) picture.dataset.counted = '';
+    if (drawing) picture.append(drawing);
+    else if (row.count && (unread || row.drawing === null)) picture.append(blockWall({ ...row.count, ...row.parts }));
+    card.append(picture);
   }
   const body = el('span', 'ap-tp-card-body'), top = el('span', 'ap-tp-card-top'), title = el('span', 'ap-tp-card-title', row.title);
   title.title = row.full ?? row.title;
@@ -147,15 +148,17 @@ function planCard({ tool, row }: PlanCard, how: { small: boolean; place: boolean
   if (row.count) top.append(el('span', 'ap-tp-count', `${row.count.done}/${row.count.total}`));
   body.append(top);
   if (row.count) body.append(blockBar({ ...row.count, ...row.parts }));
-  // On the edge of the drawing where there is one: a reading that brings it later moves nothing.
-  const asks = row.person ? el('span', 'ap-tp-person') : null, edge = row.draws && how.place;
-  asks?.append(statusMark('blocked', { decorative: true }), el('span', '', psay('needsYou', locale)));
-  if (asks && !edge) body.append(asks);
+  if (row.person) {
+    const asks = el('span', 'ap-tp-person');
+    asks.append(statusMark('blocked', { decorative: true }), el('span', '', psay('needsYou', locale)));
+    // On the picture's edge, whether it is a map by now or not: neither a map nor a chip that arrives with it changes the card's height.
+    if (picture) asks.dataset.edge = '';
+    body.append(asks);
+  }
   const line = row.shown && row.word ? row.word : row.count ? null : row.noCount;
   if (line) body.append(el('span', 'ap-tp-card-line', line));
   if (how.named) body.append(el('span', 'ap-tp-card-tool', TOOL_NAMES[tool]));
   card.append(body);
-  if (asks && edge) { asks.dataset.edge = ''; card.append(asks); }
   card.addEventListener('click', () => calls.pick(tool, row.key));
   item.append(card);
   return item;
@@ -262,6 +265,8 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   return box;
 }
 
+/** The chip among the card's words, where the picture whose edge it stands on is not shown. */
+const CHIP_IN_LINE = '{position:static;max-width:none;height:auto;padding:0;border:0;border-radius:0;background:none;white-space:normal}';
 export const PLAN_LIST_CSS = `
 .ap-board.ap-tool-plans-board>.ap-plan-list.ap-tool-plans-column{display:flex;flex-direction:column;gap:12px;margin-inline:-6px;padding-inline:6px}
 /* The column is as high as the plan beside it, at least the rest of the window and at most the window: however many cards it has, it never makes the page scroll. */
@@ -304,8 +309,9 @@ export const PLAN_LIST_CSS = `
 .ap-tp-list-top{position:sticky;top:0;z-index:3;display:flex;flex-direction:column;gap:8px;margin-inline:-6px;padding:0 6px 8px;background:var(--oc-bg)}
 .ap-tp-list[data-beside] ul.ap-tp-grid{grid-template-columns:minmax(0,1fr);gap:10px}
 .ap-tp-list[data-beside] .ap-tp-thumb{height:92px}
-.ap-tp-list[data-beside] .ap-tp-thumb[data-counted]{display:none}
+.ap-tp-list[data-beside] .ap-tp-thumb[data-further]{display:none}
 .ap-tp-list[data-beside] .ap-tp-person[data-edge]{top:77px}
+.ap-tp-list[data-beside] .ap-tp-thumb[data-further]+.ap-tp-card-body>.ap-tp-person${CHIP_IN_LINE}
 .ap-tp-list[data-beside] .ap-tp-card-body{gap:7px;padding:11px 12px}
 .ap-tp-new{display:flex;flex-direction:column;gap:12px;box-sizing:border-box;width:100%;min-width:0;padding:14px;border:1px dashed color-mix(in srgb,var(--oc-fg) 26%,var(--oc-bg));border-radius:12px}
 .ap-tp-new-h{display:flex;align-items:center;gap:9px;margin:0;font-size:13px;font-weight:600;color:var(--oc-muted)}
@@ -322,6 +328,6 @@ export const PLAN_LIST_CSS = `
 .ap-tp-scope .oc-sdk-select{width:auto;max-width:100%}
 .ap-tp-scope .oc-sdk-trigger{max-width:100%}
 .ap-tp-scope .oc-sdk-trigger-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media(max-width:560px){.ap-tp-thumb{height:112px}.ap-tp-thumb[data-counted]{display:none}.ap-tp-person[data-edge]{top:102px}}
+@media(max-width:560px){.ap-tp-thumb{height:112px}.ap-tp-thumb[data-further]{display:none}.ap-tp-person[data-edge]{top:102px}.ap-tp-thumb[data-further]+.ap-tp-card-body>.ap-tp-person[data-edge]${CHIP_IN_LINE}}
 @media(forced-colors:active){.ap-tp-card[data-small] .ap-blocks{opacity:1}.ap-tool-plans button.ap-tp-card[aria-current="true"]{outline:2px solid Highlight;outline-offset:1px}.ap-tp-thumb{background:Canvas}.ap-tp-new{border-color:CanvasText}.ap-tp-plus{forced-color-adjust:none;color:CanvasText;border-color:CanvasText}}
 `;

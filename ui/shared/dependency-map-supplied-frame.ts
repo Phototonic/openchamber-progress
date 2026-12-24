@@ -29,7 +29,7 @@ export function suppliedGraphItems(input: readonly PlanGraphItem[]): PlanGraphIt
 }
 
 /** A supplied card says its state in one short line, so it is lower than a plan's and stands nearer to the next. */
-const CARDS = { full: { ...FULL_CARD, height: 76, step: { across: 52, down: 40 }, side: { across: 18, down: 18 } }, compact: { ...COMPACT_CARD, height: 60 }, wide: { ...COMPACT_CARD, width: 148, height: 60 } };
+export const SUPPLIED_CARDS = { full: { ...FULL_CARD, height: 76, step: { across: 52, down: 40 }, side: { across: 18, down: 18 } }, compact: { ...COMPACT_CARD, height: 60 }, wide: { ...COMPACT_CARD, width: 148, height: 60 } };
 
 /**
  * One frame per map and surface, outside the replaced root, like a plan's. It keeps the layout, the pan, zoom and selection
@@ -140,7 +140,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
       const items = next.cards.map(card => ({ id: card.id, kind: 'task' as const, status: STATUS[card.mark], parentId: null, dependencies: card.requires }));
       try { base = geometry.compute(items, CARD_METRICS, BASE_WIDTH, suppliedGraphItems); layoutKey = key; } catch { base = null; layoutKey = ''; }
     }
-    return layout = base && arrangement.arrange(base, { ...mapRoom(canvas, coarse(), true), cards: CARDS });
+    return layout = base && arrangement.arrange(base, { ...mapRoom(canvas, coarse(), true), cards: SUPPLIED_CARDS });
   };
   // A card focused when the reading was asked for again: it gets focus back once the reply is drawn, unless focus moved on.
   let refocus: string | null = null;

@@ -36,6 +36,8 @@ export interface ToolReading {
   listProblem(locale: InterfaceLanguage): string | null;
   /** Reading one plan for its card: at most one at a time. */
   readonly cardBusy: boolean;
+  /** How many plans were read for their cards since the list was read. */
+  readonly cardsAsked: number;
   /** Read a listed plan once for the small map on its card; false when there is nothing to ask, or it was asked since the list was read. */
   readCard(tool: PlanningTool, key: string): boolean;
   /** Other tools of this reader may be wanted now: it reads the list again when one of them was not asked for. */

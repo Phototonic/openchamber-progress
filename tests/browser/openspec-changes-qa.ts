@@ -406,7 +406,7 @@ try {
     await evaluate(`window.__previous=true`);
     await c.send('Page.navigate', { url: `http://127.0.0.1:${shell!.port}/` });
     const all = WORKSPACE.projects.map((p) => p.directory).concat(Object.values(WORKSPACE.worktrees).flat().map((w) => w.directory));
-    await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(window.__previous||!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       const W=${js(WORKSPACE)};
       qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:W.failed?.includes(q.projectId)?'error':'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:${js(all)}.map(directory=>({directory,state:'ready'})),sessions:[]};

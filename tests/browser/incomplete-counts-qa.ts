@@ -15,7 +15,75 @@ interface Harness {
   /** Opens or closes the rail's sub-agent sheet (it sits over the indicator just above the footer bar). */
   sheet?: (open: boolean) => Promise<void>;
 }
+/** Opening the rail while the first replies about sub-agent runs are held back: a read under way is not a finding. */
+async function verifyFirstRead({ evaluate, guest, wait, show, send, shot, check }: Harness) {
+  const line = '[data-testid="incomplete-counts"],[data-testid="incomplete-counts-reopen"]', map = '[data-testid="map-viewport"]';
+  // One arrow, so that the plan opens on its map. Every record is in one page, so a complete reply leaves no reason, and none
+  // failed or was interrupted: those would add words to the rail's footer bar, which may then take a second row from the map.
+  await evaluate(`items.find(i=>i.id==='task-3').dependencies=['task-1'];qa.graph=true;qa.first={...qa.runs.A};Object.assign(qa.runs.A,{useful:qa.first.useful.filter(r=>!['failed','interrupted'].includes(r.ran.state)),history:[],recovery:{state:'complete',reason:null,token:null}});qa.capture=true;qa.partialPlans=false;qa.clean();true`);
+  await show('panel', 390);
+  const height = () => evaluate(`frame('panel').style.height='844px';true`);
+  await height();
+  // From the guest's first script on: every change of the page that left a line, everything announced, and every height the map had.
+  await send('Page.enable');
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `if(location.search.startsWith('?first=')){
+    window.qaSeen={lines:0,said:[],map:[]};let last='';
+    new MutationObserver(()=>{
+      if(document.querySelector(${js(line)}))qaSeen.lines++;
+      const text=document.querySelector('[data-testid="incomplete-counts-announcer"]')?.textContent??'';if(text&&text!==last)qaSeen.said.push(text);last=text;
+    }).observe(document,{childList:true,subtree:true,characterData:true});
+    const look=()=>{const h=Math.round(document.querySelector(${js(map)})?.getBoundingClientRect().height??0);if(h&&qaSeen.map.at(-1)!==h)qaSeen.map.push(h);requestAnimationFrame(look)};requestAnimationFrame(look)}` });
+  let load = 0;
+  const open = async () => {
+    const search = `?first=${++load}`;
+    await evaluate(`qa.hold=true;frame('panel').src='/ui/panel/index.html${search}';true`);
+    await wait('panel', `d.defaultView.location.search===${js(search)}&&qa.held.length>0&&d.querySelector('${map}')&&d.querySelector('[data-testid="subagent-entry"]')`, 'map open while the run read is held');
+  };
+  const settle = () => guest('panel', `return new Promise(done=>setTimeout(()=>done(true),600))`);
+  const seen = () => guest<{ lines: number; said: string[]; map: number[]; line: boolean; entry: string; needs: string }>('panel', `return {...w.qaSeen,line:!!d.querySelector(${js(line)}),entry:d.querySelector('[data-testid="subagent-entry"]').textContent,needs:d.querySelector('[data-testid="needs-you-toggle"]').textContent}`);
+
+  await open(); await settle();
+  const pending = await seen();
+  check('first read under way: no line and nothing announced', !pending.line && pending.lines === 0 && !pending.said.length, pending);
+  check('first read under way: a count that may be low has its plus', pending.needs === 'Needs you 1+', pending);
+  await shot('panel', 'first-read-pending', 844); await height(); await settle();
+  const before = await seen();
+  await evaluate(`qa.hold=false;qa.release();true`);
+  await wait('panel', `d.querySelector('[data-testid="subagent-activity"]')?.dataset.state!=='host-only'`, 'complete run read shown'); await settle();
+  const complete = await seen();
+  check('a complete first reply: the line was never there', !complete.line && complete.lines === 0 && !complete.said.length, complete);
+  check('a complete first reply: the map keeps its height', before.map.length > 0 && JSON.stringify(complete.map) === JSON.stringify(before.map), { before: before.map, after: complete.map });
+  await shot('panel', 'first-read-complete', 844); await height();
+
+  // History that was never requested: the request is part of the same first reading, and its answer leaves a gap.
+  await evaluate(`Object.assign(qa.runs.A,{useful:qa.first.useful,recovery:{state:'not-requested',reason:null,token:null}});qa.bump();true`);
+  await open();
+  await evaluate(`qa.release();true`);
+  await wait('panel', `d.querySelector('[data-testid="subagent-entry"]')?.textContent.includes('1+ failed')&&qa.held.length>0`, 'history request held'); await settle();
+  const requested = await seen();
+  check('first history request under way: plus marks, no line', !requested.line && requested.lines === 0 && !requested.said.length, requested);
+  await shot('panel', 'first-read-history', 844); await height();
+  // The request is answered, the read that shows its result is not: a repaint for another reason still has nothing to say.
+  await guest('panel', `d.querySelector('main').dataset.before='1';return true`);
+  await evaluate(`qa.release();true`);
+  await wait('panel', `qa.held.length>0`, 'read after the history request held');
+  await evaluate(`qa.set('E1',{activity:'running'})`);
+  await wait('panel', `!d.querySelector('main').dataset.before&&d.querySelector('[data-testid="subagent-entry"]').textContent.includes('2 sub-agents running')`, 'repaint between the two'); await settle();
+  const between = await seen();
+  check('between the history request and the read after it: no line', !between.line && between.lines === 0 && !between.said.length, between);
+  await evaluate(`qa.set('E1',{activity:'idle'})`);
+  await evaluate(`qa.hold=false;qa.release();true`);
+  await wait('panel', `d.querySelector(${js(line)})`, 'line after the answer'); await settle();
+  const gap = await seen();
+  check('a first reading that leaves a gap: the line stands, announced once', gap.line && JSON.stringify(gap.said) === JSON.stringify(['Counts may be incomplete.']), gap);
+  await shot('panel', 'first-read-gap', 844);
+
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await evaluate(`delete items.find(i=>i.id==='task-3').dependencies;qa.graph=false;qa.runs.A=qa.first;qa.bump();frame('panel').style.height='900px';frame('panel').src='/ui/panel/index.html?first=done';true`);
+  await wait('panel', `d.defaultView.location.search==='?first=done'&&d.querySelector('[data-testid="subagent-activity"]')?.dataset.state!=='host-only'&&d.querySelector('.ap-tasks[data-complete]')`, 'rail reading restored');
+}
 export async function verifyIncompleteCounts(h: Harness) {
+  await verifyFirstRead(h);
   const { evaluate, guest, wait, show, click, key, send, shot, check } = h;
   const sheet = h.sheet ?? (async () => {});
   const note = '[data-testid="incomplete-counts"]', toggle = '[data-testid="incomplete-counts-toggle"]';
@@ -68,6 +136,7 @@ export async function verifyIncompleteCounts(h: Harness) {
   const before = await posts(); await evaluate(`qa.hold=true;true`); await click('panel', '[data-testid="incomplete-counts-more"]');
   await wait('panel', `d.querySelector('[data-testid="incomplete-counts-more"]')?.getAttribute('aria-disabled')==='true'`);
   check('Load more requests one bounded history pass', await posts() === before + 1);
+  check('the standing line and the focus on Load more stay while history is requested', await guest('panel', `return !!d.querySelector('${note}')&&d.activeElement?.dataset.testid==='incomplete-counts-more'`));
   await evaluate(`qa.hold=false;qa.release();true`);
   await changed(`qa.runs.A.recovery={state:'failed',reason:'budget',token:'example-retry'}`);
   await wait('panel', `d.querySelector('[data-testid="incomplete-counts-retry"]')`);

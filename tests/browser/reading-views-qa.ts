@@ -171,7 +171,7 @@ try {
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse });
     await evaluate(`window.__previous=true`);
     await c.send('Page.navigate', { url: `http://127.0.0.1:${shell!.port}/` });
-    await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(window.__previous||!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(actor.sessionId)});${dark ? 'qa.dark();' : ''}
       qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[${js(liveProject)}]}:
