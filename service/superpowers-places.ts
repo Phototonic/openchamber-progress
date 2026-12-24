@@ -12,7 +12,7 @@ const HEAD_BYTES = 4096;
 export interface PlanSearch {
   /** Beginnings read, in all places together and in each of them. */
   heads: number; each?: number;
-  /** No other beginning is read after this moment. */
+  /** The search ends at this moment, also while the file system has not answered. */
   until: number;
   /** Stop at the first plan. */
   first?: boolean;
@@ -33,15 +33,39 @@ async function planAt(d: FsDialect, base: string, path: string, place: PlanPlace
 }
 export const beginsAsPlan = async (d: FsDialect, base: string, path: string, place: PlanPlace): Promise<boolean> => await planAt(d, base, path, place) !== null;
 
-/** The plans in these places. `cut` names the folders that were not looked through to their end; empty stands for the project folder. */
-export async function findSuperpowersPlans(d: FsDialect, base: string, { heads, each = heads, until, first = false, places = SUPERPOWERS_ELSEWHERE }: PlanSearch): Promise<{ found: FoundPlan[]; cut: string[] }> {
-  const found: FoundPlan[] = [], cut = new Set<string>();
+/** The project folders whose search ended while a read of it had not. Each may hold a thread of the file system, and there are few. */
+const waiting = new WeakMap<FsDialect, Map<string, number>>();
+/** With so many of them no other search is begun. */
+const WAITING = 3;
+
+/**
+ * The plans in these places. `cut` names the folders that were not looked through to their end; empty stands for the project folder.
+ * A file that does not open ends the search with what was found before it. Until it does open, that project is not searched again.
+ */
+export async function findSuperpowersPlans(d: FsDialect, base: string, search: PlanSearch): Promise<{ found: FoundPlan[]; cut: string[] }> {
+  const { until, places = SUPERPOWERS_ELSEWHERE } = search, open = new Set(places.map(place => place.folder)), found: FoundPlan[] = [], cut = new Set<string>();
+  const held = waiting.get(d) ?? new Map<string, number>();
+  waiting.set(d, held);
+  if (held.has(base) || held.size >= WAITING) return { found, cut: [...open] };
+  let timer: ReturnType<typeof setTimeout> | undefined, ended = false;
+  const looking = lookIn(d, base, search, places, found, cut, open).then(() => { ended = true; });
+  const late = new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(0, until - Date.now())); });
+  try { await Promise.race([looking, late]); } finally { clearTimeout(timer); }
+  if (!ended) {
+    held.set(base, (held.get(base) ?? 0) + 1);
+    void looking.catch(() => {}).finally(() => { const left = held.get(base)! - 1; if (left) held.set(base, left); else held.delete(base); });
+    for (const folder of open) cut.add(folder);
+  }
+  return { found: [...found], cut: places.map(place => place.folder).filter(folder => cut.has(folder)) };
+}
+/** Fills `found` and `cut`, and takes from `open` each folder it is done with. */
+async function lookIn(d: FsDialect, base: string, { heads, each = heads, until, first = false }: PlanSearch, places: readonly PlanPlace[], found: FoundPlan[], cut: Set<string>, open: Set<string>): Promise<void> {
   let left = heads;
   for (const place of places) {
     if (Date.now() >= until) { cut.add(place.folder); continue; }
     const at = await locate(d, base, place.folder.split('/'), 'directory');
     const listed = at.ok ? await listFolder(d, at.target, at.stats[at.stats.length - 1]!, PROJECT_PLAN_LIMITS.folderEntries) : null;
-    if (!listed?.ok) continue;
+    if (!listed?.ok) { open.delete(place.folder); continue; }
     if (!listed.complete) cut.add(place.folder);
     let here = each;
     // Most names begin with a date: the newest come first.
@@ -53,8 +77,8 @@ export async function findSuperpowersPlans(d: FsDialect, base: string, { heads, 
       const changed = await planAt(d, base, path, place);
       if (changed === null) continue;
       found.push({ path, place, at: changed });
-      if (first) return { found, cut: [...cut] };
+      if (first) return;
     }
+    open.delete(place.folder);
   }
-  return { found, cut: [...cut] };
 }
