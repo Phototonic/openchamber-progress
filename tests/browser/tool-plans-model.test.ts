@@ -99,6 +99,9 @@ test('a file that was not read is told to the tool whose folder holds it, or to 
     ['speckit', 'speckit', 'superpowers', 'superpowers', 'superpowers', 'omo', 'omo', 'slim', 'gsd', null, null, null]);
   // The other places of Superpowers too, also the one inside Spec Kit's folder; `docs` and the project folder are nobody's.
   assert.deepEqual(['plans', 'plans/a.md', '.agents/plans', 'specs/plans', 'specs/plans/a.md', 'specs/plans-later/tasks.md', 'docs', 'docs/plan.md', 'PLAN.md'].map(tool), ['superpowers', 'superpowers', 'superpowers', 'superpowers', 'superpowers', 'speckit', null, null, null]);
+  // Unless the reply has a feature of Spec Kit with that name: then its folder and its own files are not Superpowers'.
+  const feature = { id: { tool: 'speckit', path: 'specs/plans' } }, plan = { id: { tool: 'superpowers', path: 'specs/plans/plan.md' } }, owner = (file: string, ...plans: unknown[]) => model.toolOfFile(file, plans);
+  assert.deepEqual([owner('specs/plans/tasks.md', feature), owner('specs/plans', feature), owner('specs/plans/a.md', feature), owner('specs/plans/plan.md', feature, plan), owner('specs/plans/tasks.md', plan)], ['speckit', 'speckit', 'superpowers', 'superpowers', 'superpowers']);
 });
 
 test('a file that was not read comes once, with the reason that helps; a bound names a folder and no file', () => {

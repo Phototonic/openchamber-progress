@@ -319,7 +319,7 @@ export class FilePlansReading implements ToolReading {
       const base = { tool, busy, at: reply ? at : 0, how: null, rows: [], fold: null, notes: [], unread: [], empty: null };
       // The shown reply may be older than the wish for this tool's plans.
       if (!reply || (!this.held.includes(tool) && this.asked.includes(tool))) return { ...base, at: 0, state: failed ? 'failed' : 'reading' };
-      const plans = reply.plans.filter(plan => plan.id.tool === tool), gaps = reply.gaps.filter(gap => toolOfFile(gap.file) === tool), files = unreadGaps(gaps);
+      const plans = reply.plans.filter(plan => plan.id.tool === tool), gaps = reply.gaps.filter(gap => toolOfFile(gap.file, reply.plans) === tool), files = unreadGaps(gaps);
       if (!plans.length && !gaps.length && !reply.tools.includes(tool)) return { ...base, state: 'none', empty: psay('noneOf', locale, { tool: TOOL_NAMES[tool] }) };
       const over = plans.filter(isFinished), rows = plans.filter(plan => !isFinished(plan)).map(plan => this.row(plan, locale)), hidden = this.hiddenIn(tool);
       return {

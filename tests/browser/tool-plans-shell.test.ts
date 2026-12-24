@@ -562,6 +562,11 @@ test('what was not read marks the ⓘ, in its name and first in what it holds; w
   assert.match(g.root.hooks('tool-plans-empty').map(text).join(' '), /The list may be incomplete\./);
   assert.equal(g.root.hook('tool-plans-none'), null, 'nobody says that there is none');
   assert.doesNotMatch(text(g.root.hook('tool-plans-list')), /No Superpowers plans/);
+  // A feature of Spec Kit called `plans` lies where Superpowers plans may lie too: its file is told with it, also when those are hidden.
+  const h = fixture({ uses: { speckit: true, superpowers: false, beads: false, openspec: false, gsd: false, slim: false, omo: false } });
+  h.state.files = filePlansWorld([filePlanOf('speckit', 'specs/plans', 'Plans', [item('T001', 'Sort by date')])], { gaps: [{ reason: 'file-not-text', file: 'specs/plans/tasks.md' }] });
+  await h.open();
+  assert.match(text(h.root.hook('tool-plans-corner-about')), /Files not read: 1\..*specs\/plans\/tasks\.md/);
 });
 
 test('Refresh reads every tool once, stays painted, and says once that it is done', async () => {
