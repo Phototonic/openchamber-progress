@@ -110,6 +110,14 @@ test('a drawn map too large to be seen whole stays when a strip comes under it',
   assert.equal(kept.arrange(logical, frame(364, 270)).compact, true, 'a narrow frame still gets compact cards');
 });
 
+test('the first cards without an arrow that come to a very large plan together with a resize get their places', () => {
+  const kept = new MapArrangement(), linked = chain(60, 0), before = kept.arrange(base(linked), supplied(560, 406));
+  const after = kept.arrange(base(chain(60, 3)), supplied(900, 406));
+  assert.equal(after.direction, before.direction);
+  assert.ok([...after.positions.values(), { x: after.width, y: after.height }].every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)));
+  sound(after, 'sixty steps and three cards');
+});
+
 test('an unmeasured frame is only a guess: the first real size decides', () => {
   const kept = new MapArrangement(), logical = base(plan());
   kept.arrange(logical, { ...TALL, room: null });

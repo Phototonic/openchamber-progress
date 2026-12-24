@@ -44,7 +44,7 @@ interface Choice { direction: MapDirection; compact: boolean; wide: boolean; ste
 interface Option { scale: number; choice: Choice }
 interface Kept { base: MapLayout; layout: MapLayout; choice: Choice; room: { width: number; height: number } | null; across: ReadonlyMap<string, number>; loose: readonly string[] }
 
-/** Another arrangement (across, down, or down with cards beside it) must be this much larger on screen before a map that is already drawn changes. */
+/** The arrangement (across, down, or down with cards beside it) a map would open with now must be this much larger on screen before one that is already drawn changes. */
 const SWITCH = 1.25;
 /** Cards without an arrow open beside the others and not in rows below them only where the whole plan is then drawn this much larger. */
 const BESIDE = 1.1;
@@ -227,13 +227,14 @@ function choose(ranked: Ranked | null, loose: number, room: { width: number; hei
     // Across is how a plan reads by default: down has to be larger, not equal.
     return down && down.scale > across!.scale * (o.across ?? 1.04) ? down : across!;
   };
-  /** The one rule for a drawn map: how it is arranged stays, unless `better` is clearly larger or shows the whole plan where it no longer does. */
+  /** The one rule for a drawn map: how it is arranged stays, unless `better`, what it would open with now, is clearly larger or shows the whole plan where it no longer does. */
   const settled = (better: Option): Option => {
     if (current?.compact !== better.choice.compact) return better;
     const asDrawn = (wide: boolean) => optionsOf(current.compact, wide, current.columns).find(({ choice }) => choice.direction === current.direction && !!choice.beside === (!!current.beside && loose > 0));
     const held = asDrawn(current.wide);
     if (!held) return better;
-    if (ranked && better.scale < FAR) return { scale: held.scale, choice: current };
+    // Its first loose cards may come with this very resize: they still need a number for a row.
+    if (ranked && better.scale < FAR) return { scale: held.scale, choice: { ...current, columns: current.columns || held.choice.columns } };
     if (better.scale >= held.scale * SWITCH || held.scale < WHOLE && better.scale >= WHOLE) return better;
     // It may still get the card with more room for its title in the same places.
     const wider = cards.wide && current.compact && !current.wide ? asDrawn(true) : undefined;
