@@ -1942,16 +1942,19 @@ reads the document once more from its start.
     Below a lane, a point that is not understood, or notes, nothing is said of the plan. Notes are constraints,
     decisions, references, known issues and blockers, alone or together, and labels such as risks, open questions, notes,
     history or the next pass. The points below a next step name no lane or pass. What stands below a pass, or below the
-    label of the current one, is said of that pass.
+    label of the current one, is said of that pass. A list right below a line that names a pass or a lane is its own too.
   - **A field that is repeated** after several passes, lanes or headings, without standing below them, is their
     own. One that stands there once is the plan's.
   - **Lanes** are read in the first form the file has: a list or lines directly below a label such as `Running
     lanes`, lines or headings `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A list
     whose items have blank lines between them is one list. A sentence that leads to the list, a count (`3 of 5 done`) or
-    a word about the state names no lane. A lane with a letter or number that is told of again is not another one. A lane
+    a word about the state names no lane. Words about the state alone, such as `Running` and `Done`, may divide the lanes from
+    the start. A line of text names a lane by a letter, by a name in bold or by its agent (`Import (@fixer)`); other text beside
+    such lines is none. One line that names several lanes goes before lines `Lane A: …` elsewhere, unless those name more. A
+    semicolon in brackets separates nothing. A lane with a letter or number that is told of again is not another one. A lane
     below a pass that is not the current one, or below a label such as `Pass 1 lanes`, is left out. A second list
-    after a paragraph below the heading of the lanes may be something else: it is not read, and the reading is not
-    complete.
+    after a paragraph or another label below the heading of the lanes, and what stands below a subheading that is not
+    understood, may be something else: it is not read, and the reading is not complete.
   - **Limits.** Of one file at most 4,000 lanes are kept, those of every pass together, and at most 4,000 fields, the
     first of each kind and place; past that the reading is not complete. A pass has a number below 1,000.
   - **A lane or a pass has no state.** It is always `unknown` with the evidence `none`, whatever box or word

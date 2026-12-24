@@ -517,6 +517,39 @@ test('Deepwork: a pass that is over, only spoken of, or said in another way is n
   assert.deepEqual(both.pass, { name: 'pass 1 accepted, pass 2 starting', goal: null, next: null }, 'the words are the file\u2019s; whose goal it is stays open');
 });
 
+test('Deepwork: a lane that is a line of text keeps the list and the text below it', () => {
+  const own = (n: number) => `- Scope: src/${n}\n- Next step: write test ${n}\n`;
+  for (const name of [(n: string) => `**${n}** (@fixer)`, (n: string) => `**${n}** \u2014 running`, (n: string) => `${n} (@fixer): running`, (n: string) => `Lane ${n[0]}: ${n}`, (n: string) => `**Lane ${n[0]}: ${n}**`]) for (const label of ['## Lanes\n\n', 'Lanes:\n', '**Lanes:**\n\n']) for (const blank of ['', '\n']) {
+    const text = `Current pass: 2\n\n${label}${name('Import')}\n${blank}${own(1)}\n${name('Export')}\n${blank}${own(2)}`, read = deepwork(`${text}\n## Next step\nRun the gate\n`);
+    assert.deepEqual([read.items.map(item => /Import|Export/.exec(item)?.[0]), read.pass.next], [['Import', 'Export'], 'Run the gate'], text);
+    assert.equal(deepwork(text).pass.next, null, 'the step of a lane is not the plan\u2019s');
+  }
+  assert.deepEqual(deepwork('Lane A: Import\n- Next step: write tests\n\nNext step: run the gate\n').pass.next, 'run the gate', 'without a label too');
+  const told = deepwork('## Lanes\n\n**Import** (@fixer)\n\nIt reads the old format.\nNext step: write tests\n\n**Export** (@fixer)\n\nNext step: draw\n');
+  assert.deepEqual([told.items, told.pass.next], [['Import (@fixer)', 'Export (@fixer)'], null]);
+  assert.deepEqual(deepwork('Lanes:\nLane A: Import\nLane B: Export\nBoth wait for the gate.\n').items, ['Lane A: Import', 'Lane B: Export'], 'a sentence after them is none');
+  assert.deepEqual(deepwork('## Lanes\nLane A: Import\n- Lane B: Export\n').items, ['Lane A: Import', 'Lane B: Export'], 'nor is a lane lost before a point');
+  // The same holds for the list directly below the line of a pass.
+  assert.deepEqual(deepwork('Current pass: 3\n\nPass 2: Structure\n- Goal: real data\n- Next step: draw\nPass 3: Polish\n').pass, { name: 'Pass 3: Polish', goal: null, next: null });
+});
+
+test('Deepwork: lanes divided by their state are all read, and what may be more lanes is not passed over in silence', () => {
+  for (const [running, done] of [['Running:', 'Done:'], ['**Running**', '**Done**'], ['**In progress (1):**', '**Done:**'], ['### Running', '### Done, accepted']])
+    for (const list of ['- ', '']) assert.deepEqual(deepwork(`## Lanes\n\n${running}\n${list}Import (@fixer)\n\n${done}\n${list}Export (@fixer)\n`).items, ['Import (@fixer)', 'Export (@fixer)'], running);
+  const whole = (text: string) => { const plan = readSlimProgress(text); return [plan.items.map(item => item.title), plan.pass!.next, plan.complete]; };
+  for (const other of ['Done:', 'Gate:', '### Finished']) assert.deepEqual(whole(`## Lanes\n- Import\n\n${other}\n- Export\n`), [['Import'], null, false], other);
+  assert.deepEqual(whole('## Lanes\n\n### Import\nNext step: write tests\n\n### Export\n- Next step: draw\n'), [[], null, false], 'headings that are not understood');
+  assert.deepEqual(whole('## Lanes\n### First\n- Lane A: Import\n### Second\n- Lane B: Export\n'), [['Lane A: Import', 'Lane B: Export'], null, true]);
+  assert.deepEqual(whole('Lanes:\n- Lane A: Import\n\nLane B: Export\n'), [['Lane A: Import'], null, false], 'another letter is another lane');
+  assert.deepEqual(whole('Lanes:\n- Import\n* * *\nNext step: draw\n'), [['Import'], 'draw', true], 'a line across the page is no lane');
+});
+
+test('Deepwork: one line of lanes keeps its names beside what is told of them', () => {
+  assert.deepEqual(deepwork('Lanes: A - Import; B - Export\n\nGate:\n- Lane A: 12 tests pass\n').items, ['A - Import', 'B - Export']);
+  assert.deepEqual(deepwork('Lanes: see below; two agents\nLane A: Import\nLane B: Export\n').items, ['Lane A: Import', 'Lane B: Export'], 'unless it only leads to them');
+  assert.deepEqual(deepwork('Lanes: Import (names; dates); Export\n').items, ['Import (names, dates)', 'Export'], 'a semicolon in brackets separates none');
+});
+
 test('Deepwork: the form of a page does not change what it says', () => {
   const page = '# Albums\n\n**Status:** active\n\n**Current pass:**\n\n- Pass 2\n\n**Known issues:**\n\n- Lane Z: slow\n    - Next step: ask\n\n**Lanes:**\n\n- **Lane A:** Import\n\n    - next step: write tests\n\n- **Lane B:** Export\n\n**Pass 1:** Sketch\n**Pass 2:** Structure\n\n**Next step:** run the gate\n';
   const right = readSlimProgress(page);
