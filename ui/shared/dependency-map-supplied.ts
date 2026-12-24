@@ -71,7 +71,7 @@ export interface SuppliedMapModel {
   arrow?(from: string, to: string): SuppliedArrow | null;
   /** What the arrow styles on this map mean, below the canvas. */
   legend?: { title: string; entries: { arrow: SuppliedArrow; text: string }[] };
-  /** Every map puts cards without an arrow in rows of their own below the linked ones, so this changes nothing. */
+  /** Every map keeps cards without an arrow together, below the linked ones or beside them on a narrow canvas, so this changes nothing. */
   packUnlinked?: boolean;
   selection?: SuppliedSelection;
   /** Which view of the plan is shown. It stands in the toolbar, as a plan's map has it, and leaves its line to the canvas. */

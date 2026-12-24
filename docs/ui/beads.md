@@ -49,7 +49,7 @@ Map is drawn by `dependency-map-supplied*.ts`, which every tool's plans share ([
 - An issue outside the epic, shown because it holds something back, has a dashed card and says **Outside epic**, or **By a person**. Something Beads does not list, or that is in another project, has such a card too.
 - A link that counts only after a failure is dashed, and one that waits for the issues in another issue is dotted. Both are named below the map when they are on it, and in the details.
 - A waiting issue says for how many things it waits, and **Deferred** where it only waits for a date. The arrows show which; the accessible name and the details say each of them, also those that come from an issue above.
-- Cards without an arrow stand in rows below the linked ones, so a flat epic does not become one tall column. They have no numbers: `bd` gives no order.
+- Cards without an arrow stand in rows below the linked ones, or [beside them](map.md#placing-the-cards) in a narrow frame, so a flat epic does not become one tall column. They have no numbers: `bd` gives no order.
 - **Under the map** are up to three issues, by `bd`'s own states: **Ready**, **Needs a person**, **In progress**. A ready one has **Do this**; one that needs a person says that an agent cannot do it.
 - Map and List share the selected issue. When the issues wait for each other in a circle, Map says so and offers List.
 
