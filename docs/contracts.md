@@ -1944,7 +1944,8 @@ reads the document once more from its start.
     its key stays when the words about its state change; the whole line is a detail.
   - **Readings are never kept or compared.** A lane that is no longer in the file is not taken for done.
   - `work` comes from the head file. Only when no head names the folder does a `progress.md` that begins with
-    `status: completed` make it `completed`; an open status says nothing then, because it may be old.
+    `status: completed` make it `completed`; an open status says nothing then, because it may be old. A head file that
+    could not be read may name the folder, so then `work` stays null.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
 - **What a read does.** It opens regular text files of at most 256 KiB through the

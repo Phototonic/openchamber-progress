@@ -164,14 +164,17 @@ class Around {
       return file === null ? [] : [{ ...work, file }];
     });
   }));
+  /** The heads of OmO-Slim's runs. `whole` is false when one that is there may be missing from them. */
   slimRouters = () => this.once('slim', () => this.aside(async () => {
-    const heads = [];
-    for (const entry of (await this.r.folder('.slim/deepwork') ?? []).filter(isMarkdown)) {
-      if (this.r.over) break;
-      const head = readSlimRouter(await this.r.text(`.slim/deepwork/${entry.name}`) ?? ''), session = entry.name.replace(/\.md$/i, '');
+    const home = '.slim/deepwork', heads = [], entries = await this.r.folder(home);
+    let whole = entries !== null && this.r.gaps.length < L.gaps && !this.r.gaps.some(gap => gap.file === home);
+    for (const entry of (entries ?? []).filter(isMarkdown)) {
+      const text = this.r.over ? null : await this.r.text(`${home}/${entry.name}`);
+      if (text === null) { whole = false; if (this.r.over) break; continue; }
+      const head = readSlimRouter(text), session = entry.name.replace(/\.md$/i, '');
       if (head) heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
     }
-    return heads;
+    return { heads, whole };
   }));
   gsdRoadmap = (): Promise<Map<string, GsdPhase> | null> => this.once('roadmap', () => this.aside(async () => { const text = await this.r.text('.planning/ROADMAP.md'); return text === null ? null : readGsdRoadmap(text); }));
   gsdCurrent = (): Promise<string | null> => this.once('state', () => this.aside(async () => { const text = await this.r.text('.planning/STATE.md'); return text === null ? null : readGsdCurrent(text); }));
@@ -224,9 +227,9 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
   if (place.tool === 'slim') {
     const before = r.gaps.length, text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
     if (text === null && r.gaps.length === before) return null;
-    const heads = (await around.slimRouters()).filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
-    // The head decides; a finished run may have none left, and then its progress file says so itself.
-    const work = active?.state ?? (text !== null && isSlimFinished(text) ? 'completed' : null), first = `${path}/progress.md`;
+    const routers = await around.slimRouters(), heads = routers.heads.filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
+    // The head decides; a finished run may have none left, and then its progress file says so itself. One that was not read may say otherwise.
+    const work = active?.state ?? (routers.whole && text !== null && isSlimFinished(text) ? 'completed' : null), first = `${path}/progress.md`;
     return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: [first, ...listed.filter(name => name !== first)] };
   }
 
