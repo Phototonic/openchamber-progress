@@ -1,5 +1,5 @@
 // Dark documentation captures from freshly built guests, a synthetic plan and disposable service.
-// Output names and where the guide and README use them: rail-list (README rail), rail (session-selected), rail-needs-you
+// Output names and where the guide and README use them: rail (README rail and session-selected), rail-needs-you
 // (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (map-arrows.gif).
 // OpenSpec phase (the same plan on a service that advertises OpenSpec reading, the fixture corpus read through the stand-in
 // command): rail-more (rail-more-menu-project-plans), board-plans-menu (board-plans-menu-project-plans), rail-openspec-list
@@ -102,12 +102,14 @@ try {
   }
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
+  // The disposable service records no sub-agents, so the rail may say that counts can be incomplete: put that line away.
+  if (await guest('panel', `return !!d.querySelector('[data-testid="incomplete-counts-toggle"]')`)) {
+    await click('panel', '[data-testid="incomplete-counts-toggle"]');
+    await wait('panel', `d.querySelector('[data-testid="incomplete-counts-toggle"]')?.getAttribute('aria-expanded')==='true'`);
+    await click('panel', '[data-testid="incomplete-counts-dismiss"]');
+    await wait('panel', `!d.querySelector('[data-testid="incomplete-counts"]')`);
+  }
   await shot('panel', 'rail');
-  await click('panel', '[data-testid="plan-view-list"] button');
-  await wait('panel', `!!d.querySelector('[data-testid="item-toggle-task-b"]')`);
-  await shot('panel', 'rail-list');
-  await click('panel', '[data-testid="plan-view-map"] button');
-  await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
   await click('panel', '[data-testid="needs-you-toggle"]');
   await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
