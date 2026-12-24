@@ -12,6 +12,7 @@ import { toolRecord } from '../../ui/shared/planning-tools.ts';
 import { boardInput } from './board-qa.ts';
 import { LANGUAGE_KEY } from './interface-language-fixture.ts';
 import { progressInput } from './progress-qa.ts';
+import { openPage } from './phone-cdp.ts';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -127,7 +128,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/${only === 'prerequisites' ? '' : '?unscoped'}` });
+  await openPage(c, `${origin}/${only === 'prerequisites' ? '' : '?unscoped'}`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });

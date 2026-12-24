@@ -22,7 +22,7 @@ import { digest } from '../../shared/store.ts';
 import { copyRoot, disposableEnv, installStandin, testedReleases } from '../backend/openspec-fixture.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { phoneFixture, startPhoneShell } from './phone-layout-shell.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { internalCopy } from './interface-copy.ts';
 
@@ -74,8 +74,7 @@ try {
     const p = await guest<number[]>(surface, `const r=d.querySelector(${js(selector)}).getBoundingClientRect(),o=w.frameElement.getBoundingClientRect();return [o.x+r.x+r.width/2,o.y+r.y+r.height/2]`);
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x: p[0], y: p[1], button: 'left', clickCount: 1 });
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
-  if (!await evaluate(`(async()=>{const end=performance.now()+10000;while(performance.now()<end){if(window.qa)return true;await new Promise(r=>setTimeout(r,25))}return false})()`)) throw new Error('Documentation shell did not load');
+  await openPage(c, `http://127.0.0.1:${shell.port}/`);
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="surface-header"]')`);
   // The page around the frame shows through its scroll gutter.
@@ -273,7 +272,7 @@ try {
   };
 
   await c.send('Page.navigate', { url: `http://127.0.0.1:${openspecShell.port}/` });
-  await evaluate(`(async()=>{while(!window.qa||!frame('panel')||!frame('page'))await new Promise(r=>requestAnimationFrame(r));
+  await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
     document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');document.body.style.background='#191b20';
     const W=${js(workspace)};
     qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:W.projects}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:W.worktrees[q.projectId]||[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[{directory:${js(studio.realRoot)},state:'ready'}],sessions:[]};
