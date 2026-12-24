@@ -195,6 +195,15 @@ test('an open panel that is said to be shown again forgets nothing', () => {
   assert.deepEqual(f.calls, [1], 'an item that arrives right after closing is still new');
 });
 
+test('an item with a newer report counts once, also while another plan is unreadable', () => {
+  const f = fixture(); f.closedOn([]);
+  f.read([row('a')]);
+  f.read([row('a', 2)], gaps());
+  assert.deepEqual(f.calls, [1], 'the earlier report of the same task is gone');
+  f.read([], gaps());
+  assert.deepEqual(f.calls, [1, null], 'answered');
+});
+
 test('another account or store clears the mark and starts over, also without a reading', () => {
   const f = fixture(); f.closedOn([]);
   f.read([row('a')]);

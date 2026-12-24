@@ -16,6 +16,9 @@ const WHOLE = .9;
 /** A reading that is still being continued or checked cannot say which items are new: they may only not have been read before. */
 const settled = (m: InboxModel) => m.availability === 'ready' && !m.canContinue && !m.loadingMore && !m.rechecking && !m.moreFailed;
 
+/** The task of an item. The rest of its key is the report of the blocker, which changes when the agent adds to it. */
+const taskOf = (key: string): string => JSON.stringify((JSON.parse(key) as unknown[]).slice(0, 4));
+
 export class RailDot {
   private owner = '';
   /** Every item there when the panel was last seen, those hidden on this device too. */
@@ -51,7 +54,9 @@ export class RailDot {
     if (panel.device?.error === 'read') return;
     const marked = new Map<string, number>();
     // More plans are unreadable than when this item was last read: its own may be among them, so it stays. Otherwise it is taken as answered.
-    for (const [key, before] of this.marked) if (!keys.has(key) && skipped > before && marked.size < REMEMBERED) marked.set(key, before);
+    // An item that came back with a newer report was read, so its earlier one goes.
+    const read = new Set([...keys].map(taskOf));
+    for (const [key, before] of this.marked) if (!keys.has(key) && skipped > before && !read.has(taskOf(key)) && marked.size < REMEMBERED) marked.set(key, before);
     for (const key of keys) if (!this.seen.has(key)) marked.set(key, skipped);
     this.marked = marked; this.skipped = skipped;
     this.send([...marked.keys()].filter(key => !panel.device?.hidden(key)).length);
