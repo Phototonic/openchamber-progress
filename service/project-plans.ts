@@ -5,17 +5,18 @@
 import { createHash } from 'node:crypto';
 import { TEXT_CAPS, cleanLabel, isRelativePath, jsonBytes, takeWithinBudget, trimTail, type FolderEntry } from '../shared/openspec.ts';
 import {
-  PLAN_PLACES, PROJECT_PLAN_CURSOR, PROJECT_PLAN_GAPS, PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T, planPlaceOf, projectPlanKey,
+  PLAN_PLACES, PROJECT_PLAN_CURSOR, PROJECT_PLAN_GAPS, PROJECT_PLAN_LIMITS as L, PROJECT_PLAN_TEXT as T, SUPERPOWERS_ELSEWHERE, planPlaceOf, projectPlanKey,
   type PlanPlace, type ProjectPlanDocumentReply, type ProjectPlanDocumentRequest, type ProjectPlanGap, type ProjectPlanGapReason, type ProjectPlanId,
   type ProjectPlanListReply, type ProjectPlanListRequest, type ProjectPlanReading, type ProjectPlanReply, type ProjectPlanRequest, type ProjectPlanSummary, type ProjectPlanTool,
 } from '../shared/project-plans.ts';
 import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isSlimFinished, readGsdCurrent, readGsdPhase, readGsdRoadmap,
   readGsdVerification, readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger,
   readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
 } from './project-plans-formats.ts';
+import { beginsAsPlan, findSuperpowersPlans, isPlanOf } from './superpowers-places.ts';
 
 export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
 export type ProjectPlansRefusal = 'not-found' | 'busy' | 'unavailable';
@@ -32,6 +33,8 @@ const TOGETHER = 4;
 const REQUEST_FILES = 1500, REQUEST_BYTES = 48 * 1024 * 1024;
 /** Run records of Superpowers read in one request. */
 const LEDGERS = 100;
+/** Beginnings of possible Superpowers plans read for one list, beside the files above. */
+const HEADS = 200;
 const EMPTY: PlanContent = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
 const documentId = (path: string): string => `d${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -43,7 +46,8 @@ class Reading {
   readonly d: FsDialect; readonly base: string; readonly asked: string;
   readonly gaps: ProjectPlanGap[] = [];
   private files = 0; private bytes = 0;
-  private readonly until: number;
+  /** Nothing is read after this moment, so that the reply still goes out in time. */
+  readonly until: number;
   /** When the newest file read since this was last cleared changed. */
   changedAt: number | null = null;
   constructor(d: FsDialect, base: string, asked: string, until: number) { this.d = d; this.base = base; this.asked = asked; this.until = until; }
@@ -187,11 +191,13 @@ interface Found { content: PlanContent; beside: Beside; documents: string[]; /**
 async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: PlanPlace, full: boolean): Promise<Found | null> {
   const { path } = id;
   if (place.kind === 'file') {
+    // Any file may be in one of these places. Without the tool's header the answer is the one for a file that is not there, whatever else is wrong with it.
+    if (full && SUPERPOWERS_ELSEWHERE.includes(place) && !await beginsAsPlan(r.d, r.base, path, place)) return null;
     const before = r.gaps.length, text = await r.text(path);
     // In a folder other tools use too, a file that cannot be read may be anyone's: the list has the gap, not a plan.
-    if (text === null) return r.gaps.length > before && (full || place.folder !== 'docs/plans') ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    if (text === null) return r.gaps.length > before && (full || !place.shared) ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
     if (place.tool === 'superpowers') {
-      if (place.folder === 'docs/plans' && !namesSuperpowers(text)) return null;
+      if (place.shared && !isPlanOf(place, text)) return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
       return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
     }
@@ -262,7 +268,7 @@ async function planOf(...asked: Parameters<typeof readPlan>): Promise<Found | nu
   const [r, , { path }, place, full] = asked;
   try { return await readPlan(...asked); } catch {
     r.gap('file-unreadable', path);
-    return full || place.folder !== 'docs/plans' ? { content: { ...EMPTY, complete: false }, beside: {}, documents: place.kind === 'file' ? [path] : [] } : null;
+    return full || !place.shared ? { content: { ...EMPTY, complete: false }, beside: {}, documents: place.kind === 'file' ? [path] : [] } : null;
   }
 }
 
@@ -307,7 +313,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
     try { return await Promise.race([reading, late]); } finally { clearTimeout(timer); }
   }
 
-  async function list(r: Reading, around: Around, wanted: readonly ProjectPlanTool[] | undefined): Promise<ProjectPlanListReply> {
+  async function list(r: Reading, around: Around, { tools: wanted, elsewhere }: ProjectPlanListRequest): Promise<ProjectPlanListReply> {
     // Finding the order may take a part of the time only; after it a folder's own time has to do.
     const rankUntil = Date.now() + deadlineMs / 4;
     const tools = new Set<ProjectPlanTool>(), plans: ProjectPlanSummary[] = [];
@@ -322,7 +328,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
         if (place.tool !== tool || (tool === 'speckit' && !specKit)) continue;
         const entries = await r.folder(place.folder);
         if (entries === null) continue;
-        if (place.folder !== 'docs/plans') tools.add(tool);
+        if (!place.shared) tools.add(tool);
         for (const entry of entries) {
           const id = { tool, path: `${place.folder}/${entry.name}` };
           if (entry.kind === (place.kind === 'file' ? 'file' : 'directory') && planPlaceOf(tool, id.path) === place && (tool !== 'gsd' || gsdPhase(entry.name) !== null)) {
@@ -332,12 +338,17 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
           else if (entry.kind === 'link' && (place.kind === 'folder' || isMarkdown(entry))) r.gap('file-linked', id.path);
         }
       }
+      if (tool === 'superpowers' && elsewhere) {
+        const { found, cut } = await findSuperpowersPlans(d, r.base, { heads: HEADS, until: Math.min(r.until, Date.now() + deadlineMs / 4) });
+        for (const { path, place, at } of found) candidates.push({ id: { tool, path }, place, at, files: null });
+        for (const folder of cut) r.gap('bound-reached', folder || null);
+      }
       candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
       let kept = 0;
       for (const { id, place, files } of candidates) {
         if (kept >= L.plansPerTool || r.over) {
           // Without reading it, not every entry is known to be a plan of the tool.
-          if (tool === 'gsd' || files !== null || (place.kind === 'file' && place.folder !== 'docs/plans')) hidden++; else r.gap('bound-reached', place.folder);
+          if (tool === 'gsd' || files !== null || (place.kind === 'file' && !place.shared) || SUPERPOWERS_ELSEWHERE.includes(place)) hidden++; else r.gap('bound-reached', place.folder);
           continue;
         }
         r.changedAt = null;
@@ -364,7 +375,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
   };
 
   return {
-    list: ({ directory, tools }) => run(directory, (r, around) => list(r, around, tools)),
+    list: request => run(request.directory, (r, around) => list(r, around, request)),
     plan: ({ directory, id }) => run(directory, async (r, around) => {
       const place = await placed(r, id), found = place && await planOf(r, around, id, place, true);
       if (!found) return { plan: null };

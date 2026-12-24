@@ -1,5 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,8 +12,8 @@ import { createProgressServer } from '../../service/server.ts';
 import { jsonBytes } from '../../shared/openspec.ts';
 import { FILE_PLAN_TOOLS } from '../../shared/planning-tools.ts';
 import {
-  PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES, isProjectPlanId, parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlansEnabled,
-  type ProjectPlanId, type ProjectPlanReading, type ProjectPlanTool,
+  PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES, isProjectPlanId, parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlansEnabled, superpowersElsewhereEnabled,
+  type ProjectPlanId, type ProjectPlanListRequest, type ProjectPlanReading, type ProjectPlanTool,
 } from '../../shared/project-plans.ts';
 import { Store } from '../../shared/store.ts';
 import { readProjectPlanDocument, type ServiceHost } from '../../ui/shared/source.ts';
@@ -32,8 +33,8 @@ function folder(files: Record<string, string>): string {
   return dir;
 }
 const plans = createProjectPlans();
-async function list(directory: string, reader = plans) {
-  const result = await reader.list({ directory });
+async function list(directory: string, reader = plans, more: Partial<ProjectPlanListRequest> = {}) {
+  const result = await reader.list({ directory, ...more });
   assert.ok(result.ok);
   const reply = parseProjectPlanListReply(JSON.parse(JSON.stringify(result.reply)));
   assert.deepEqual(reply, result.reply, 'the reply is one the interface accepts');
@@ -250,13 +251,119 @@ test('Superpowers: the records of one plan are taken together, however many ids 
 });
 
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
-  const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
+  const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md'],
+    ['superpowers', 'plans/a.md'], ['superpowers', '.agents/plans/a.md'], ['superpowers', 'specs/plans/a.md'], ['superpowers', 'docs/The-Plan.MD'], ['superpowers', 'PLAN.md']];
   for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);
   for (const [tool, at] of [['speckit', 'specs/../.env'], ['speckit', 'specs'], ['speckit', '/specs/a'], ['speckit', 'specs/.git'], ['omo', '.omo/plans/a.json'], ['omo', '.omo/plans/.md'], ['omo', '.omo/plans/x/a.md'], ['omo', 'specs/a'], ['slim', '.slim/plans/a'], ['openspec', 'specs/a'],
-    ['omo', '.omo\\plans\\a.md'], ['gsd', '.planning/phases/a:b']] as const) assert.equal(isProjectPlanId({ tool, path: at }), false, at);
+    ['omo', '.omo\\plans\\a.md'], ['gsd', '.planning/phases/a:b'],
+    // Nor does one of the places of Superpowers open the folders in it, other names, dotfiles, or the way out.
+    ['superpowers', 'docs/notes.md'], ['superpowers', 'README.md'], ['superpowers', 'plan'], ['superpowers', 'PLAN.txt'], ['superpowers', '.plan.md'], ['superpowers', 'plans/.a.md'], ['superpowers', 'plans/old/a.md'], ['superpowers', 'docs/x/plan.md'],
+    ['superpowers', '.agents/plan.md'], ['superpowers', 'src/plan.md'], ['superpowers', '../plan.md'], ['superpowers', '/plan.md'], ['superpowers', './plan.md'], ['superpowers', 'plans/../plan.md'], ['superpowers', '/plans/a.md'], ['superpowers', 'plans'], ['omo', 'plans/a.md'], ['speckit', 'PLAN.md'],
+    // A name in the project folder is not the folder it begins like.
+    ['speckit', 'specsx'], ['slim', '.slim/deepworkx']] as const) assert.equal(isProjectPlanId({ tool, path: at }), false, at);
   // A folder that is not Spec Kit's, and a plan in the shared folder that is not Superpowers', are not read by asking either.
   const dir = folder({ 'specs/001-a/tasks.md': '- [ ] T001 a', 'docs/plans/mine.md': '# Mine\n- [ ] private\n' });
   assert.deepEqual([await list(dir), await read(dir, { tool: 'speckit', path: 'specs/001-a' }), await read(dir, { tool: 'superpowers', path: 'docs/plans/mine.md' })], [{ tools: [], plans: [], hidden: 0, gaps: [] }, null, null]);
+});
+
+/** One plan in each of the places, with its folder's own name in the title. */
+const ELSEWHERE = { 'plans/2026-01-02-a.md': 'A', '.agents/plans/b.md': 'B', 'specs/plans/c.md': 'C', 'docs/plan-d.md': 'D', 'MASTERPLAN.md': 'E' };
+const headed = (title: string) => `# ${title} Implementation Plan\n> REQUIRED SUB-SKILL: Use superpowers:executing-plans\n### Task 1: One\n- [x] a\n### Task 2: Two\n- [ ] b\n`;
+const elsewhere = (extra: Record<string, string> = {}) => folder({ ...Object.fromEntries(Object.entries(ELSEWHERE).map(([name, title]) => [name, headed(title)])), ...extra });
+
+test('Superpowers plans in the other usual places are listed for a request that asks for them, and for no other', { skip: skipWindows }, async () => {
+  const dir = elsewhere({ 'docs/plans/f.md': headed('F') }), all = await list(dir, plans, { elsewhere: true });
+  assert.deepEqual(all.plans.map(plan => [plan.id.path, plan.title, plan.counts.done, plan.counts.total, plan.complete]), [['docs/plans/f.md', 'F', 1, 2, true], ...Object.entries(ELSEWHERE).reverse().map(([name, title]) => [name, title, 1, 2, true])], 'the last changed first');
+  assert.deepEqual([all.tools, all.hidden, all.gaps], [['superpowers'], 0, []]);
+  const plain = await list(dir);
+  assert.deepEqual([plain.plans.map(plan => plan.id.path), plain.tools, plain.hidden, plain.gaps], [['docs/plans/f.md'], ['superpowers'], 0, []]);
+  assert.deepEqual((await list(dir, plans, { elsewhere: true, tools: ['omo'] })).plans, [], 'the key asks for Superpowers only where it is asked for');
+  // Each opens like any other plan, with the record of its run.
+  mkdirSync(path.join(dir, '.superpowers/sdd/e'), { recursive: true }); writeFileSync(path.join(dir, '.superpowers/sdd/e/progress.md'), '# SDD ledger — plan: MASTERPLAN.md\nTask 2: complete\n');
+  for (const name of Object.keys(ELSEWHERE)) {
+    const id: ProjectPlanId = { tool: 'superpowers', path: name }, one = (await read(dir, id))!;
+    assert.deepEqual([one.items.map(item => item.state), one.documents.map(at => at.path), one.complete], [['done', name === 'MASTERPLAN.md' ? 'done' : 'open'], [name], true], name);
+    assert.match((await document(dir, id, one.documents[0]!.id)).page!.text, /superpowers:executing-plans/);
+  }
+});
+
+test('a file in one of those places that does not begin as a plan of Superpowers is as good as not there', { skip: skipWindows }, async () => {
+  const mine = '# Mine\nWritten with superpowers:writing-plans\n- [ ] private\n', others = Object.fromEntries(Object.keys(ELSEWHERE).map(name => [name, mine]));
+  const dir = folder({ ...others, 'plans/big.md': `# Mine\n${'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)}`, 'plans/binary.md': `a\0${headed('Binary')}`, 'docs/notes.md': headed('Notes'), 'README.md': headed('Readme'), 'plans/old/plan.md': headed('Old'), 'PACKAGE.md': headed('Package'), 'package.json': '{}' });
+  writeFileSync(path.join(dir, 'plans/latin.md'), Buffer.concat([Buffer.from([0xe9]), Buffer.from(headed('Latin'))]));
+  const dialect = watchedDialect(), reader = createProjectPlans({ dialect });
+  assert.deepEqual(await list(dir, reader, { elsewhere: true }), { tools: [], plans: [], hidden: 0, gaps: [] });
+  assert.deepEqual(dialect.opened.map(file => path.relative(dir, file)).toSorted(), [...Object.keys(others), 'plans/big.md', 'plans/binary.md', 'plans/latin.md'].toSorted(), 'nothing is opened that does not have a name of a plan');
+  const omo = { tool: 'omo', path: '.omo/plans/gone.md' } as const, asked = 'd0123456789abcdef';
+  const nothing = [await read(dir, omo), await document(dir, omo, asked)];
+  assert.deepEqual(nothing, [null, { page: null, reason: null }]);
+  for (const name of [...Object.keys(others), 'plans/big.md', 'plans/binary.md', 'plans/latin.md', 'plans/gone.md']) {
+    const id: ProjectPlanId = { tool: 'superpowers', path: name }, own = `d${createHash('sha256').update(name).digest('hex').slice(0, 16)}`;
+    assert.deepEqual([await read(dir, id), await document(dir, id, own)], nothing, name);
+  }
+});
+
+test('one that is a plan and cannot be read whole is a gap in the list, and open it is incomplete', { skip: skipWindows }, async () => {
+  const dir = folder({ 'plans/big.md': headed('Big') + 'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes), 'plans/good.md': headed('Good') }), reply = await list(dir, plans, { elsewhere: true });
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps], [['plans/good.md'], [{ reason: 'file-oversized', file: 'plans/big.md' }]]);
+  assert.equal((await read(dir, { tool: 'superpowers', path: 'plans/big.md' }))!.complete, false);
+});
+
+test('links in those places are not followed and leave no gap, whatever they are', { skip: skipWindows }, async () => {
+  const outside = elsewhere(), dir = folder({ 'specs/plans/own.md': headed('Own') });
+  for (const name of ['plans', '.agents', 'docs']) symlinkSync(path.join(outside, name), path.join(dir, name));
+  symlinkSync(path.join(outside, 'MASTERPLAN.md'), path.join(dir, 'PLAN.md')); linkSync(path.join(outside, 'MASTERPLAN.md'), path.join(dir, 'plan-hard.md')); symlinkSync(path.join(outside, 'specs/plans/c.md'), path.join(dir, 'specs/plans/c.md'));
+  const dialect = watchedDialect(), reader = createProjectPlans({ dialect }), reply = await list(dir, reader, { elsewhere: true });
+  // `docs` holds the places of Superpowers itself too: that link is told, as it always was.
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps.filter(gap => !gap.file!.startsWith('docs/'))], [['specs/plans/own.md'], []]);
+  for (const name of ['plans/2026-01-02-a.md', '.agents/plans/b.md', 'specs/plans/c.md', 'docs/plan-d.md', 'PLAN.md', 'plan-hard.md']) assert.equal(await read(dir, { tool: 'superpowers', path: name }, reader), null, name);
+  assert.ok(dialect.opened.every(name => name.startsWith(dir)), 'nothing outside the folder is opened');
+});
+
+test('a character that the end of the beginning goes through does not hide a plan', { skip: skipWindows }, async () => {
+  const head = headed('Long'), size = Buffer.byteLength(head);
+  for (const [character, bytes] of [['é', 2], ['計', 3], ['🧭', 4]] as const) for (let before = 1; before < bytes; before++) {
+    const dir = folder({ 'plans/a.md': `${head}${'x'.repeat(4096 - size - before)}${character}\n` });
+    assert.deepEqual((await list(dir, plans, { elsewhere: true })).plans.map(plan => plan.title), ['Long'], `${character} after ${before}`);
+  }
+});
+
+test('beginnings are read up to a bound, and the list says where it stopped', { skip: skipWindows }, async () => {
+  const many = (count: number, text: string) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`plans/2026-${String(n).padStart(3, '0')}.md`, text]));
+  const dir = folder({ ...many(201, '# Mine'), 'plans/2025-old.md': headed('Old'), 'plans/2027-new.md': headed('New'), 'PLAN.md': headed('Root') });
+  const watched = watchedDialect(), reply = await list(dir, createProjectPlans({ dialect: watched }), { elsewhere: true });
+  assert.deepEqual([reply.plans.map(plan => plan.title), reply.gaps], [['New'], [{ reason: 'bound-reached', file: 'plans' }, { reason: 'bound-reached', file: null }]], 'the last names first, and the project folder has no name');
+  assert.equal(watched.opened.length, 201, '200 beginnings, and the plan');
+  // What was found is a plan, so what does not fit in the list is counted.
+  const full = await list(folder(many(PROJECT_PLAN_LIMITS.plansPerTool + 2, headed('One'))), plans, { elsewhere: true });
+  assert.deepEqual([full.plans.length, full.hidden, full.gaps], [PROJECT_PLAN_LIMITS.plansPerTool, 2, []]);
+  const crowded = await list(folder(Object.fromEntries(Array.from({ length: PROJECT_PLAN_LIMITS.folderEntries + 1 }, (_, n) => [`docs/${n}.txt`, '']))), plans, { elsewhere: true });
+  assert.deepEqual(crowded, { tools: [], plans: [], hidden: 0, gaps: [{ reason: 'bound-reached', file: 'docs' }] });
+});
+
+test('the look into those places ends with the time of the request, so that what was read still goes out', { skip: skipWindows }, async () => {
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/tasks.md': '- [ ] T001 a\n', ...Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`plans/${n}.md`, '# Mine'])) });
+  // Spec Kit's file takes the time of the reading; a quarter of the request's time on top of that would be past its end.
+  const slow = watchedDialect({ open: async (file, real) => { await new Promise(resolve => setTimeout(resolve, file.endsWith('tasks.md') ? 1_700 : file.includes('/plans/') ? 40 : 0)); return real(); } });
+  const reply = await list(dir, createProjectPlans({ dialect: slow, requestDeadlineMs: 2_000 }), { elsewhere: true, tools: ['speckit', 'superpowers'] });
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps.some(gap => gap.reason === 'bound-reached' && gap.file === 'plans')], [['specs/001-a'], true]);
+});
+
+test('a file there that does not open costs neither the list nor the next one', { skip: skipWindows }, async () => {
+  const dir = folder({ '.omo/plans/a.md': '- [ ] a', '.agents/plans/b.md': headed('B'), 'plans/1-later.md': headed('Later'), 'plans/2-stuck.md': headed('Stuck'), 'plans/3-first.md': headed('First') });
+  let letGo = () => {};
+  const held = new Promise<void>(resolve => { letGo = resolve; }), dialect = watchedDialect({ open: async (file, real) => { if (file.endsWith('stuck.md')) await held; return real(); } });
+  const reader = createProjectPlans({ dialect, requestDeadlineMs: 800 }), titles = (reply: Awaited<ReturnType<typeof list>>) => reply.plans.map(plan => plan.title).sort(), stuck = () => dialect.opened.filter(file => file.endsWith('stuck.md')).length;
+  const cut = ['plans', '.agents/plans', 'specs/plans', 'docs', null].map(file => ({ reason: 'bound-reached', file }));
+  const reply = await list(dir, reader, { elsewhere: true });
+  assert.deepEqual([titles(reply), reply.gaps], [['First', 'a'], cut], 'what was found before it still goes out');
+  // More than one request may hold: none of them waits for the same file again.
+  for (let n = 0; n < 6; n++) assert.deepEqual(titles(await list(dir, reader, { elsewhere: true })), ['a']);
+  assert.equal(stuck(), 1);
+  assert.deepEqual(titles(await list(folder({ 'plans/c.md': headed('C') }), reader, { elsewhere: true })), ['C'], 'another project is searched all the same');
+  letGo();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual([titles(await list(dir, reader, { elsewhere: true })), stuck() > 1], [['B', 'First', 'Later', 'Stuck', 'a'], true], 'once it has opened, all are there');
 });
 
 test('no link is followed, and what could not be read is said', { skip: skipWindows }, async () => {
@@ -348,12 +455,16 @@ test('the routes are bounded POSTs with fixed refusals, and Automatic sees each 
   t.after(() => store.close());
   const at = await serve(plans), headers = { authorization: 'Bearer fixture-only' }, dir = everything();
   const post = async (base: string, route: string, body: unknown, init: RequestInit = {}) => { const answer = await fetch(`${base}${route}`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body), ...init }); return [answer.status, await answer.json()] as [number, any]; };
-  assert.equal(projectPlansEnabled(await (await fetch(`${at}/health`, { headers })).json()), true);
+  const health = await (await fetch(`${at}/health`, { headers })).json();
+  assert.deepEqual([projectPlansEnabled(health), superpowersElsewhereEnabled(health)], [true, true]);
   const [status, listed] = await post(at, PROJECT_PLAN_ROUTES.list, { directory: dir });
   assert.deepEqual([status, parseProjectPlanListReply(listed)?.plans.length], [200, 10]);
   const id = { tool: 'omo', path: '.omo/plans/billing.md' }, [, one] = await post(at, PROJECT_PLAN_ROUTES.plan, { directory: dir, id });
   assert.equal((await post(at, PROJECT_PLAN_ROUTES.document, { directory: dir, id, document: one.plan.documents[0].id }))[1].page.path, id.path);
   assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.plan, { directory: dir, id: { tool: 'omo', path: '../a.md' } }), [400, { error: 'invalid' }]);
+  writeFileSync(path.join(dir, 'PLAN.md'), headed('Root'));
+  assert.deepEqual([(await post(at, PROJECT_PLAN_ROUTES.list, { directory: dir }))[1].plans.length, (await post(at, PROJECT_PLAN_ROUTES.list, { directory: dir, elsewhere: true }))[1].plans.length], [10, 11]);
+  assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, { directory: dir, elsewhere: false }), [400, { error: 'invalid' }]);
   assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, '{'), [400, { error: 'invalid' }]);
   assert.deepEqual(await post(at, `${PROJECT_PLAN_ROUTES.list}?directory=x`, { directory: dir }), [400, { error: 'invalid' }]);
   assert.deepEqual(await post(at, PROJECT_PLAN_ROUTES.list, undefined, { method: 'GET', body: undefined }), [405, { error: 'wrong-method' }]);
@@ -361,7 +472,8 @@ test('the routes are bounded POSTs with fixed refusals, and Automatic sees each 
   assert.deepEqual(await post(at, '/v1/planning-tools', { directories: [dir, scratch], tools: FILE_PLAN_TOOLS }), [200, { used: Object.fromEntries(FILE_PLAN_TOOLS.map(tool => [tool, [0]])) }]);
   // Without the reading there is no route and no flag.
   const without = await serve();
-  assert.equal(projectPlansEnabled(await (await fetch(`${without}/health`, { headers })).json()), false);
+  const less = await (await fetch(`${without}/health`, { headers })).json();
+  assert.deepEqual([projectPlansEnabled(less), superpowersElsewhereEnabled(less)], [false, false]);
   assert.notEqual((await post(without, PROJECT_PLAN_ROUTES.list, { directory: dir }))[0], 200);
 });
 

@@ -41,7 +41,7 @@ import { BEADS_FLAG_REVISION, BEADS_HEALTH_FLAG, BEADS_ROUTES, parseBeadsGraphRe
 import type { BeadsService } from './beads-read.ts';
 import { PLANNING_TOOLS_FLAG_REVISION, PLANNING_TOOLS_HEALTH_FLAG, PLANNING_TOOLS_ROUTE, parsePlanningToolsRequest } from '../shared/planning-tools.ts';
 import type { PlanningToolsCheck } from './planning-tools.ts';
-import { PROJECT_PLANS_FLAG_REVISION, PROJECT_PLANS_HEALTH_FLAG, PROJECT_PLAN_ROUTES, parseProjectPlanDocumentRequest, parseProjectPlanListRequest, parseProjectPlanRequest } from '../shared/project-plans.ts';
+import { PROJECT_PLANS_FLAG_REVISION, PROJECT_PLANS_HEALTH_FLAG, PROJECT_PLAN_ROUTES, SUPERPOWERS_ELSEWHERE_FLAG_REVISION, SUPERPOWERS_ELSEWHERE_HEALTH_FLAG, parseProjectPlanDocumentRequest, parseProjectPlanListRequest, parseProjectPlanRequest } from '../shared/project-plans.ts';
 import type { ProjectPlans } from './project-plans.ts';
 
 // Both step envelopes and compatibility routes retain the same setup refusals.
@@ -300,7 +300,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,planToday:PLAN_TODAY,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,planToday:PLAN_TODAY,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION,[SUPERPOWERS_ELSEWHERE_HEALTH_FLAG]:SUPERPOWERS_ELSEWHERE_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {

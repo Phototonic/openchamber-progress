@@ -530,6 +530,17 @@ test('a tool that failed says so, and the plans of the others stay', async () =>
   assert.equal(g.root.hooks('tool-plans-failed').length, 1, 'which of the five tools are used is not known, so none is named');
 });
 
+test('the list asks for the other places of Superpowers only where the service knows them, and shows a plan from one like any other', async () => {
+  const asked = async (health: Record<string, number>, uses: Record<string, boolean | null> = {}) => { const f = fixture({ health: { projectPlans: 1, ...health }, uses }); await f.open(); return f.state.asked.filter(at => at.path === PROJECT_PLAN_ROUTES.list).map(at => at.body.elsewhere); };
+  assert.deepEqual([await asked({}), await asked({ superpowersElsewhere: 1 }), await asked({ superpowersElsewhere: 1 }, { superpowers: false })], [[undefined], [true], [undefined]]);
+  const f = fixture({ health: { projectPlans: 1, superpowersElsewhere: 1 }, uses: { superpowers: true, omo: false, gsd: false, slim: false, speckit: false } });
+  f.state.files = filePlansWorld([filePlanOf('superpowers', 'docs/plan.md', 'Import notes', [item('1', 'Read a file')]), filePlanOf('superpowers', 'PLAN.md', 'Print notes', [item('1', 'Choose a page')])], { gaps: [{ reason: 'bound-reached', file: 'plans' }] });
+  await f.open();
+  assert.deepEqual([f.titles().toSorted(), f.tools()], [['Import notes', 'Print notes'], ['superpowers']]);
+  await f.pick('Import notes');
+  assert.equal(text(f.root.hook('tool-plan-name')), 'Import notes');
+});
+
 test('what was not read marks the ⓘ, in its name and first in what it holds; without a card it is said in the list', async () => {
   const options = { uses: { beads: false, openspec: false, gsd: false, slim: false, speckit: false } }, gaps = [
     { reason: 'bound-reached', file: 'docs/plans' }, { reason: 'file-linked', file: '.omo/plans/linked.md' }, { reason: 'file-unreadable', file: '.omo/plans/locked.md' }] as const;
@@ -550,6 +561,11 @@ test('what was not read marks the ⓘ, in its name and first in what it holds; w
   assert.match(g.root.hooks('tool-plans-empty').map(text).join(' '), /The list may be incomplete\./);
   assert.equal(g.root.hook('tool-plans-none'), null, 'nobody says that there is none');
   assert.doesNotMatch(text(g.root.hook('tool-plans-list')), /No Superpowers plans/);
+  // A feature of Spec Kit called `plans` lies where Superpowers plans may lie too: its file is told with it, also when those are hidden.
+  const h = fixture({ uses: { speckit: true, superpowers: false, beads: false, openspec: false, gsd: false, slim: false, omo: false } });
+  h.state.files = filePlansWorld([filePlanOf('speckit', 'specs/plans', 'Plans', [item('T001', 'Sort by date')])], { gaps: [{ reason: 'file-not-text', file: 'specs/plans/tasks.md' }] });
+  await h.open();
+  assert.match(text(h.root.hook('tool-plans-corner-about')), /Files not read: 1\..*specs\/plans\/tasks\.md/);
 });
 
 test('Refresh reads every tool once, stays painted, and says once that it is done', async () => {

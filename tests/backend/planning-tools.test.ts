@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPlanningToolsCheck, type PlanningToolsCheck } from '../../service/planning-tools.ts';
 import { createProgressServer } from '../../service/server.ts';
-import { PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, parsePlanningToolsRequest, planningToolsEnabled, type PlanningTool } from '../../shared/planning-tools.ts';
+import { PLANNING_TOOLS, PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, parsePlanningToolsRequest, planningToolsEnabled, type PlanningTool } from '../../shared/planning-tools.ts';
 import { Store } from '../../shared/store.ts';
 import { plantStore, snapshot, watchedDialect } from './beads-fixture.ts';
 
-// Which folders use OpenSpec or Beads. Every folder is synthetic, and neither tool is started.
+// Which folders use a planning tool. Every folder is synthetic, and no tool is started.
 
 const skipWindows = process.platform === 'win32' ? 'the case needs a POSIX file system' : false;
 const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), 'planning-tools-'));
@@ -37,6 +37,48 @@ test('each folder is judged by the name of the tool’s own folder, and nothing 
   assert.equal(dialect.touched.some(name => name.endsWith('.beads')), false, 'a tool that was not asked for is not looked for');
 });
 
+const PLAN = '# Search Implementation Plan\n> Use superpowers:executing-plans\n### Task 1: Index\n- [ ] one\n';
+/** A folder with these files. */
+const withFiles = (files: Record<string, string>): string => { const dir = folder(); for (const [name, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); writeFileSync(path.join(dir, name), text); } return dir; };
+
+test('Superpowers is used where its own folder is, or where a file in the older one names it; what is there is opened only then', { skip: skipWindows }, async () => {
+  const own = withFiles({ 'docs/superpowers/plans/a.md': PLAN, 'docs/plans/b.md': PLAN }), older = withFiles({ 'docs/plans/2026-01-01-notes.md': '# Mine', 'docs/plans/2025-01-01-search.md': PLAN, 'docs/plans/logo.txt': PLAN }), mine = withFiles({ 'docs/plans/2026-01-01-notes.md': '# Mine', 'README.md': PLAN });
+  const directories = [own, older, mine, folder(), older], dialect = watchedDialect(), check = createPlanningToolsCheck({ dialect }), tools = [...PLANNING_TOOLS];
+  assert.deepEqual((await check({ directories, tools }))!.used, { ...Object.fromEntries(tools.map(tool => [tool, []])), superpowers: [0, 1, 4] });
+  assert.deepEqual(dialect.opened.filter(file => !file.endsWith('.git')).toSorted(), [path.join(mine, 'docs/plans/2026-01-01-notes.md'), path.join(older, 'docs/plans/2025-01-01-search.md'), path.join(older, 'docs/plans/2026-01-01-notes.md')].toSorted());
+  dialect.opened.length = 0;
+  await check({ directories, tools: ['openspec', 'omo', 'gsd'], elsewhere: true });
+  assert.deepEqual(dialect.opened, [], 'for no other tool');
+});
+
+test('the other places of Superpowers count only for an interface that can show them', { skip: skipWindows }, async () => {
+  const places = ['plans/a.md', '.agents/plans/a.md', 'specs/plans/a.md', 'docs/plan.md', 'PLAN.md'], tools: PlanningTool[] = ['speckit', 'superpowers'];
+  // A name that is not a plan's, the same names without the header, and a linked folder.
+  const others = [withFiles({ 'docs/notes.md': PLAN, 'README.md': PLAN, 'src/plan.md': PLAN, 'package.json': '{}' }), withFiles(Object.fromEntries(places.map(name => [name, 'Written with superpowers:writing-plans']))), folder()];
+  symlinkSync(path.join(withFiles({ 'plans/a.md': PLAN }), 'plans'), path.join(others[2]!, 'plans'));
+  const directories = [...places.map(name => withFiles({ [name]: PLAN })), ...others], dialect = watchedDialect(), check = createPlanningToolsCheck({ dialect });
+  assert.deepEqual(await check({ directories, tools }), { used: { speckit: [], superpowers: [] } });
+  assert.deepEqual(dialect.opened, [], 'nor are they opened');
+  assert.deepEqual(await check({ directories, tools, elsewhere: true }), { used: { speckit: [], superpowers: [0, 1, 2, 3, 4] } });
+  assert.ok(!dialect.opened.some(file => /README|package|notes|src/.test(file)));
+});
+
+test('no more than forty beginnings of a folder are read', { skip: skipWindows }, async () => {
+  const dated = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, n) => [`docs/plans/2026-${String(n).padStart(2, '0')}.md`, '# Mine']));
+  const reached = withFiles({ ...dated(39), 'docs/plans/2025.md': PLAN }), beyond = withFiles({ ...dated(40), 'docs/plans/2025.md': PLAN }), next = withFiles({ ...dated(41), 'PLAN.md': PLAN });
+  assert.deepEqual(await createPlanningToolsCheck()({ directories: [reached, beyond, next], tools: ['superpowers'], elsewhere: true }), { used: { superpowers: [0, 2] } });
+});
+
+test('a file that does not open keeps back neither another tool nor another folder', { skip: skipWindows }, async () => {
+  const stuck = Array.from({ length: 7 }, () => withFiles({ 'docs/plans/stuck.md': PLAN, 'openspec/x.md': '' })), rest = Array.from({ length: 9 }, () => withFiles({ 'docs/plans/a.md': PLAN, '.planning/STATE.md': '' }));
+  const dialect = watchedDialect({ open: (file, real) => file.endsWith('stuck.md') ? new Promise(() => {}) : real() }), directories = [...stuck, ...rest], places = rest.map((_, n) => n + stuck.length), started = performance.now();
+  assert.deepEqual(await createPlanningToolsCheck({ dialect })({ directories, tools: ['openspec', 'superpowers', 'gsd'] }), { used: { openspec: stuck.map((_, n) => n), superpowers: places, gsd: places } });
+  const ms = performance.now() - started;
+  assert.ok(ms < 2_000, `${Math.round(ms)} ms: well within the three seconds of the request`);
+  const first = dialect.touched.indexOf(dialect.opened[0]!);
+  assert.ok(dialect.touched.findLastIndex(file => file.endsWith('.planning')) < first, 'after the names of all other tools');
+});
+
 test('a linked worktree uses the Beads of its main checkout, as the Beads read does', { skip: skipWindows }, async () => {
   const main = folder(), tree = path.join(scratch, 'tree');
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.invalid', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: main, stdio: 'ignore' });
@@ -56,7 +98,8 @@ test('a file system that does not answer ends the check in time', async () => {
 test('requests and replies are strict', () => {
   const good = { directories: ['/workspace/one', '/workspace/two'], tools: ['beads'] as PlanningTool[] };
   assert.deepEqual(parsePlanningToolsRequest(good), good);
-  for (const bad of [null, [], 'x', {}, { ...good, extra: 1 }, { ...good, directories: [] }, { ...good, directories: ['relative'] }, { ...good, directories: ['/a\0'] }, { ...good, directories: [1] },
+  assert.deepEqual(parsePlanningToolsRequest({ ...good, elsewhere: true }), { ...good, elsewhere: true });
+  for (const bad of [null, [], 'x', {}, { ...good, extra: 1 }, { ...good, elsewhere: false }, { ...good, elsewhere: 1 }, { ...good, directories: [] }, { ...good, directories: ['relative'] }, { ...good, directories: ['/a\0'] }, { ...good, directories: [1] },
     { ...good, directories: Array(65).fill('/a') }, { ...good, directories: [`/${'x'.repeat(5000)}`] }, { ...good, tools: [] }, { ...good, tools: ['git'] }, { ...good, tools: ['beads', 'beads'] }]) assert.equal(parsePlanningToolsRequest(bad), null, JSON.stringify(bad)?.slice(0, 80));
   assert.deepEqual(parsePlanningToolsReply({ used: { beads: [1] }, later: true }, good), { used: { beads: [1] } });
   for (const bad of [null, {}, { used: {} }, { used: { beads: [2] } }, { used: { beads: [-1] } }, { used: { beads: [1, 0] } }, { used: { beads: [0, 0] } }, { used: { beads: ['0'] } }, { used: { beads: [], openspec: [] } }]) assert.equal(parsePlanningToolsReply(bad, good), null, JSON.stringify(bad));

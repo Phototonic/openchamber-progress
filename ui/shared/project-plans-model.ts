@@ -1,6 +1,6 @@
 // What the plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD are said to mean on screen. The files are not
 // reports: a task is done or not done, never ready or in progress, and an order, group, wave or mark is never a prerequisite.
-import { PLAN_PLACES, type ProjectPlanDocument, type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
+import { PLAN_PLACES, SUPERPOWERS_ELSEWHERE, type ProjectPlanDocument, type ProjectPlanGap, type ProjectPlanItem, type ProjectPlanReading, type ProjectPlanSummary, type ProjectPlanTool } from '../../shared/project-plans.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { labelFor } from './openspec.ts';
 import type { MarkStatus } from './primitives.ts';
@@ -38,11 +38,14 @@ export function planWord(plan: ProjectPlanSummary, locale: InterfaceLanguage): s
 export const wordShown = (plan: ProjectPlanSummary): boolean => plan.verification === 'gaps' || plan.verification === 'person' || plan.work === 'abandoned' || (!isFinished(plan) && plan.work === 'paused') || (plan.work === 'completed' && plan.counts.done < plan.counts.total) || (!plan.current && plan.counts.stopped > 0) || (!plan.current && isUntracked(plan));
 export const wordStatus = (plan: ProjectPlanSummary): string => plan.verification === 'gaps' || plan.verification === 'person' ? 'blocked' : 'idle';
 
-/** The tool whose folder holds this file, or null: a cause without a file speaks for none. */
-export function toolOfFile(file: string | null): ProjectPlanTool | null {
+/** The tool whose folder holds this file, or null: a cause without a file speaks for none. `plans` are those of the same reply. */
+export function toolOfFile(file: string | null, plans: readonly Pick<ProjectPlanSummary, 'id'>[] = []): ProjectPlanTool | null {
   if (file === null) return null;
   const under = (folder: string) => file === folder || file.startsWith(`${folder}/`);
-  const place = PLAN_PLACES.find(at => under(at.folder));
+  // A feature of Spec Kit may be called `plans`: then the folder and the files each feature has are its own.
+  if (/^specs\/plans(?:\/(?:spec|plan|tasks)\.md)?$/.test(file) && plans.some(({ id }) => id.tool === 'speckit' && id.path === 'specs/plans') && !plans.some(({ id }) => id.tool === 'superpowers' && id.path === file)) return 'speckit';
+  // Otherwise `specs/plans` is a place of Superpowers in the folder of another tool. `docs` and the project folder, where only names count, belong to nobody.
+  const place = [...SUPERPOWERS_ELSEWHERE.filter(at => !at.named), ...PLAN_PLACES].find(at => under(at.folder));
   if (place) return place.tool;
   return under('.specify') ? 'speckit' : under('.superpowers') ? 'superpowers' : under('.omo') || under('.sisyphus') ? 'omo' : under('.slim') ? 'slim' : under('.planning') ? 'gsd' : null;
 }

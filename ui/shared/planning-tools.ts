@@ -2,7 +2,7 @@
 // the folders this frame may read. Nothing is looked for on behalf of a tool that is always shown or hidden.
 import { LIMITS } from '../../shared/progress.ts';
 import { PLANNING_TOOLS, PLANNING_TOOLS_LIMITS, isPlanningDirectory, planningToolsEnabled, type PlanningTool } from '../../shared/planning-tools.ts';
-import { projectPlansEnabled } from '../../shared/project-plans.ts';
+import { projectPlansEnabled, superpowersElsewhereEnabled } from '../../shared/project-plans.ts';
 import { DeviceChoice, type DeviceStorage, type DeviceStorageValue } from './device-choice.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { directoryKey } from './path.ts';
@@ -45,7 +45,7 @@ export interface PlanningToolsHooks {
   storage: DeviceStorage;
   /** A proxy whose requests are refused once `current` is false. */
   service(current: () => boolean): ServiceHost;
-  health(): { readonly planningTools?: unknown; readonly projectPlans?: unknown } | null;
+  health(): { readonly planningTools?: unknown; readonly projectPlans?: unknown; readonly superpowersElsewhere?: unknown } | null;
   /** The account and the folders a reading may be opened for, in the host's order; null while the host has not listed them. */
   context(): { account: string | null; folders: readonly string[] | null };
   changed(): void;
@@ -165,11 +165,13 @@ export class PlanningTools {
   private async look(folders: readonly string[], tools: PlanningTool[], current: () => boolean): Promise<Map<string, Seen> | null> {
     const host = this.hooks.service(current), answer = new Map<string, Seen>();
     const at = this.now(), encoder = new TextEncoder();
+    // A service that does not know the key refuses the request.
+    const elsewhere = tools.includes('superpowers') && superpowersElsewhereEnabled(this.hooks.health()) ? { elsewhere: true as const } : {};
     const rest = [...folders];
     for (let n = 0; rest.length && n < MAX_REQUESTS; n++) {
       const directories = rest.splice(0, PLANNING_TOOLS_LIMITS.directories);
-      while (directories.length > 1 && encoder.encode(JSON.stringify({ directories, tools })).length > LIMITS.requestBytes) rest.unshift(directories.pop()!);
-      const reply = await readPlanningTools(host, { directories, tools });
+      while (directories.length > 1 && encoder.encode(JSON.stringify({ directories, tools, ...elsewhere })).length > LIMITS.requestBytes) rest.unshift(directories.pop()!);
+      const reply = await readPlanningTools(host, { directories, tools, ...elsewhere });
       if (!reply) return null;
       for (const tool of tools) directories.forEach((folder, place) => answer.set(this.key(tool, folder), { used: reply.used[tool]!.includes(place), at, looked: true }));
     }

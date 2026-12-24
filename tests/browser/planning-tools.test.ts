@@ -1,14 +1,19 @@
 // Which planning tools the menus offer, without a browser: the reader's choice, what is asked of the service and when.
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { PLANNING_TOOLS_ROUTE, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
+import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
+import { PLANNING_TOOLS_ROUTE, parsePlanningToolsRequest, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
+import { parseHealth } from '../../ui/shared/adapter.ts';
 import { PLANNING_TOOLS, PlanningTools, TOOL_NAMES, toolRecord, TOOLS_AGE_MS, TOOLS_BY_NAME } from '../../ui/shared/planning-tools.ts';
 import { ToolPlansRow } from '../../ui/shared/progress-shell.ts';
 import type { ViewContext } from '../../ui/shared/view-context.ts';
 
 const ONE = '/workspace/one', TWO = '/workspace/two';
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-function fixture(options: { uses?: Record<string, string[]>; stored?: Record<string, unknown>; storage?: boolean; health?: object | null } = {}) {
+function fixture(options: { uses?: Record<string, string[]>; stored?: Record<string, unknown>; storage?: boolean; health?: object | null; answer?: (body: unknown) => Promise<unknown> } = {}) {
   const state = {
     account: 'a' as string | null, folders: [ONE, TWO] as string[] | null, health: options.health === undefined ? { planningTools: 1 } : options.health, now: 0, changed: 0, fails: false,
     uses: options.uses ?? {}, stored: new Map(Object.entries(options.stored ?? {})), asked: [] as PlanningToolsRequest[], held: null as Promise<void> | null, writeFails: false,
@@ -23,6 +28,7 @@ function fixture(options: { uses?: Record<string, string[]>; stored?: Record<str
       const request: PlanningToolsRequest = JSON.parse(q.body!);
       state.asked.push(request);
       if (state.held) await state.held;
+      if (options.answer) return { status: 200, body: JSON.stringify(await options.answer(request)) };
       if (state.fails) return { status: 503, body: '{"error":"unavailable"}' };
       return { status: 200, body: JSON.stringify({ used: Object.fromEntries(request.tools.map(tool => [tool, request.directories.flatMap((folder, n) => state.uses[folder]?.includes(tool) ? [n] : [])])) }) };
     } }),
@@ -74,6 +80,33 @@ test('a service that reads plan files is asked about all seven tools, an older o
   assert.equal(f.tools.startingFolder(['beads'], ONE), ONE);
   f.tools.recheck(); await settle();
   assert.equal(f.state.asked.length, 2, 'a Refresh looks again whatever the age of the answers');
+});
+
+test('the other places of Superpowers are asked for only where the service knows them and Superpowers is looked for', async () => {
+  const asked = async (health: object, stored: Record<string, unknown> = {}) => { const f = fixture({ health, stored }); await f.ready(); return f.state.asked.map(({ elsewhere, tools }) => [elsewhere, tools.includes('superpowers')]); };
+  const able = { planningTools: 1, projectPlans: 1, superpowersElsewhere: 1 };
+  assert.deepEqual(await asked(able), [[true, true]]);
+  for (const superpowersElsewhere of [undefined, true, 2]) assert.deepEqual(await asked({ ...able, superpowersElsewhere }), [[undefined, true]]);
+  assert.deepEqual(await asked(able, { [toolRecord('superpowers')]: { v: 1, choice: 'show' } }), [[undefined, false]]);
+  assert.deepEqual(await asked({ planningTools: 1, superpowersElsewhere: 1 }), [[undefined, false]]);
+  const health = (extra: object) => parseHealth(JSON.stringify({ ok: true, ready: true, protocolVersion: 2, schemaVersion: 2, projectPlans: 1, ...extra })).superpowersElsewhere;
+  assert.deepEqual([{}, { superpowersElsewhere: 1 }, { superpowersElsewhere: 2 }, { superpowersElsewhere: 1, ready: false }, { superpowersElsewhere: 1, projectPlans: 0 }].map(health), [undefined, 1, undefined, undefined, undefined]);
+});
+
+test('Automatic offers Superpowers in a project whose plans lie only in the older or in another usual folder', { skip: process.platform === 'win32' }, async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'planning-tools-page-')), check = createPlanningToolsCheck();
+  try {
+    const offered = async (name: string, text: string, health: object) => {
+      const file = join(root, `${readdirSync(root).length}`, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text);
+      const f = fixture({ health, answer: async body => { const request = parsePlanningToolsRequest(body); assert.ok(request); return check(request); } });
+      f.state.folders = [join(root, `${readdirSync(root).length - 1}`)];
+      await f.ready(); for (let n = 0; n < 200 && f.tools.uses('superpowers', f.state.folders[0]!) === null; n++) await new Promise(resolve => setTimeout(resolve, 10));
+      return PLANNING_TOOLS.filter(tool => f.tools.offered(tool));
+    };
+    const plan = '# Search Implementation Plan\n> Use superpowers:executing-plans\n', before = { planningTools: 1, projectPlans: 1 }, now = { ...before, superpowersElsewhere: 1 };
+    assert.deepEqual([await offered('docs/plans/a.md', plan, before), await offered('docs/plans/a.md', plan, now), await offered('docs/plans/a.md', '# Mine\n', now)], [['superpowers'], ['superpowers'], []]);
+    assert.deepEqual([await offered('docs/plan.md', plan, now), await offered('docs/plan.md', plan, before), await offered('docs/notes.md', plan, now)], [['superpowers'], [], []]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('a tool that one more folder begins to use is told, although another folder already used it', async () => {

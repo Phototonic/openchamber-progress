@@ -864,6 +864,7 @@ async function service() {
     '.specify/feature.json': '{"feature_directory":"specs/002-share"}',
     'specs/002-share/spec.md': '# Share an album\n', 'specs/002-share/tasks.md': '# Tasks: Share an album\n\n## Phase 1: Setup\n- [x] T001 Create the module\n\n## Phase 2: User Story 1\n- [ ] T002 [P] [US1] Write the model in src/links.ts (depends on T001)\n- [ ] T003 [US1] Serve it (depends on T002)\n',
     'docs/superpowers/plans/2027-01-01-search.md': '# Search Implementation Plan\n> Use superpowers:executing-plans\n\n**Goal:** Find notes.\n\n### Task 1: Index\n- [x] **Step 1**\n\n### Task 2: Query\n- [ ] **Step 1**\n- [ ] **Step 2**\n',
+    'docs/plan.md': '# Import notes Implementation Plan\n> Use superpowers:executing-plans\n\n**Goal:** Bring notes along.\n\n### Task 1: Read a file\n- [x] **Step 1**\n\n### Task 2: Keep the dates\n- [ ] **Step 1**\n\n### Task 3: Say what was left out\n- [ ] **Step 1**\n',
     '.omo/plans/billing.md': '# Billing\n## TODOs\n- [x] 1. Model an invoice\n- [ ] 2. Mail it\n  Blocked by: 1\n- [ ] 3. Remind\n  Blocked by: 2\n',
     '.slim/plans/sync.md': '# Sync\n| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | Store | none |\n| U2 | Queue | U1 |\n',
     '.planning/ROADMAP.md': '### Phase 1: Base\n**Goal**: It runs\n', '.planning/STATE.md': 'Phase: 1 of 1\n',
@@ -877,17 +878,17 @@ async function service() {
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`, headers = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
     const health = await (await fetch(`${base}/health`, { headers })).json() as Record<string, unknown>;
-    assert.deepEqual([health.projectPlans, health.planningTools], [1, 1], page.phase);
+    assert.deepEqual([health.projectPlans, health.planningTools, health.superpowersElsewhere], [1, 1, 1], page.phase);
     // The page's synthetic project stands for the folder: only its path is exchanged on the way in.
     const real = { answer: async (path: string, body: string) => { const r = await fetch(`${base}${path}`, { method: 'POST', headers, body: body.replaceAll(js(PROJECT), js(folder)).replaceAll(js(TREE), js(join(scratch, 'nothing'))) }); return { status: r.status, body: await r.text() }; } };
     for (const at of [RAIL, BOARD]) {
       say(`service ${at.placement}`);
       everything(); state.world = null; state.openspec = null; state.files = real; state.tools = real;
-      state.health = { projectPlans: health.projectPlans, planningTools: health.planningTools } as typeof state.health;
+      state.health = { projectPlans: health.projectPlans, planningTools: health.planningTools, superpowersElsewhere: health.superpowersElsewhere } as typeof state.health;
       await page.fresh(at); await page.openEntry();
       assert.deepEqual(await listedTools(), TOOLS_BY_NAME.filter(tool => tool !== 'beads' && tool !== 'openspec'), `${page.phase}: all five are found and read`);
       const rows = await page.texts(hook('tool-plans-row'));
-      for (const [tool, title, items, arrows] of [['speckit', 'Share an album', 3, 2], ['superpowers', 'Search', 2, 0], ['omo', 'Billing', 3, 2], ['slim', 'Sync', 2, 1], ['gsd', 'Phase 1: Base', 2, 1]] as const) {
+      for (const [tool, title, items, arrows] of [['speckit', 'Share an album', 3, 2], ['superpowers', 'Search', 2, 0], ['superpowers', 'Import notes', 3, 0], ['omo', 'Billing', 3, 2], ['slim', 'Sync', 2, 1], ['gsd', 'Phase 1: Base', 2, 1]] as const) {
         assert.ok(rows.some(text => text.startsWith(title)), `${page.phase}: ${title} in ${JSON.stringify(rows)}`);
         await page.openPlan(tool, title);
         await page.exists('.ap-map-card');
@@ -898,7 +899,7 @@ async function service() {
         await page.view('document', 'tool-plan'); await page.exists('[data-testid="document-text"],[data-testid="tool-document-sheet"]');
         if (await page.present(button('tool-document-mode-text'))) await page.click(button('tool-document-mode-text'));
         await page.wait(`(d.querySelector('[data-testid="document-text"]')?.textContent??'').length>5`, 'its document is read');
-        await page.shot(`service-${at.placement}-${tool}`);
+        await page.shot(`service-${at.placement}-${tool}${title === 'Import notes' ? '-elsewhere' : ''}`);
         await toList();
       }
       done('list, plan and document of all five tools');
