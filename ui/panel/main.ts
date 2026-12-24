@@ -38,6 +38,7 @@ import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
+import { RailDot, watchShown } from '../shared/rail-dot.ts';
 
 const messages = {
   en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
@@ -83,6 +84,9 @@ const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'), vc =>
 const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;
+// The mark on the closed panel's icon. Only this frame writes it: the host keeps one number for the whole extension.
+const railDot = new RailDot({ setBadge: count => frame!.host.setBadge(count) });
+const unwatchShown = watchShown(railDot);
 const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copyText: text => frame!.copyText(text) });
 /** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
 function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
@@ -337,13 +341,17 @@ startView<Ui>({
     if (vc.mentionReading?.state === 'ready') return { plan: vc.mentionReading.value.plan.key, scope: 'mention' };
     const p = current(vc); return p && vc.session ? { plan: p.key, scope: `rail:${vc.session.id}` } : null;
   },
-  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
-  get refreshed() { return railMap.refreshed; },
+  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller), while a map is shown.
+  // The mark on the closed panel's icon is decided from the same reading.
+  get refreshed() {
+    const map = railMap.refreshed;
+    return (vc: ViewContext<Ui>) => { map?.(vc); railDot.update(JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]), vc.inbox); };
+  },
   retire: (reason) => {
     // Cache invalidation also runs on a refresh within the same reading. The
     // footer's reading key and context guard, not that reset, own its actions.
     if (reason !== 'reset') retireFooter();
-    if (reason === 'hidden') shell.replay.retire(); else { viewChoice.reset(); shell.reset(reason === 'reset'); if (reason === 'dispose') shell.replay.leave(); }
+    if (reason === 'hidden') shell.replay.retire(); else { viewChoice.reset(); shell.reset(reason === 'reset'); if (reason === 'dispose') { shell.replay.leave(); unwatchShown(); } }
     reporting.retire();
     railMap.retire(reason);
   },

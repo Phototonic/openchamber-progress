@@ -32,6 +32,17 @@ Three kinds, each with its own label and way in. The rules for reported tasks ar
 
 ![The Needs you sheet opened from the rail's footer bar over the plan in dark theme: the longest known wait, the This session and All plans switch, and an opened item with a typed answer, the line You press Send in the chat and the Add to chat button (synthetic example)](../images/needs-you-dark.png)
 
+## Mark on the closed panel's icon
+
+While the side panel is closed, OpenChamber draws its own small dot on the **Agent progress** icon when an agent newly asks for something. The tooltip adds the host's words, for example **2 items**. There is no sound, pop-up or setting. `rail-dot.ts` decides; what the host does with the number is in [Compatibility](../compatibility.md#mark-on-the-side-panels-icon).
+
+- **What counts.** Reported decisions and reviews that were not there when the panel was last shown, in every plan of the verified source, as on the board's button. New blocker details make an item new again; another report of its plan does not. Items hidden on this device do not count. [Waits OpenChamber shows](#waits-openchamber-shows) never do.
+- **When it goes.** On opening the panel, or by itself with the next reading after the items are answered, archived or hidden. What waits while the panel is shown is seen, so it never makes a dot later.
+- **From which reading.** The one the panel's frame makes anyway, with no request, timer or stored value more. Only a settled list counts: while it is still being continued or checked, or after a failure, the dot stays as it is. The first settled reading is the baseline. Another account or store starts over.
+- **One writer.** The host keeps one number for the whole extension, so only the side panel's frame sets it, never the board or Work Status.
+
+**No dot does not mean that nothing waits.** It needs a side panel that was opened once in this folder since the app loaded, and a selected session, because without one the panel reads no list. An item that arrives between closing the panel and its first reading after a quick look is part of the new baseline. A list too long to be read to its end makes no dot. A panel that is only covered by another tab counts as shown, because the frame cannot tell the two apart: it makes no dot, and opening another tab in the closed panel's place takes a dot away. The [sidebar marks](plan-header.md#sidebar-marks) need no open panel.
+
 ## Answering
 
 The person types an answer in the opened item and presses its one button. The chat of the session that asked opens with the answer in its message box, **unsent**. The person presses Send there. Agent Progress sends nothing, changes no task and removes no item: the item stays until the agent reports. "Added" is therefore never worded as sent or answered. `needs-you-reply.ts` holds the text and decides, `reply-box.ts` is the box, and a task has at most one box on screen: this one, or the one in [the map's details](map.md#selected-task-details) while this item is closed. Both hold the same words. Waits that OpenChamber shows have no box.

@@ -237,11 +237,40 @@ An opened item SHALL offer Hide where device storage is supported. Hidden items 
 
 ### Requirement: Automatic inbox continuation adds no polling
 
-Continuation MAY run automatically within the existing per-window bounds, at most one window per existing refresh cycle and a fixed number per traversal. Refresh SHALL add no polling loop, per-task polling, notification or inference.
+Continuation MAY run automatically within the existing per-window bounds, at most one window per existing refresh cycle and a fixed number per traversal. Refresh SHALL add no polling loop, per-task polling, inference or notification; the silent mark for new items on a closed panel's icon is not one.
 
 #### Scenario: Refresh of an incomplete inbox
 - **WHEN** a refresh runs while the inbox is incomplete
 - **THEN** it starts no polling loop, per-task polling, notification or inference beyond the bounded continuation
+
+### Requirement: A closed panel's icon marks new items silently
+
+While the side panel is closed, its frame SHALL give the host, for the panel's icon, only the number of Needs you items new since the panel was last shown. This silent mark SHALL come from readings already made, without another request, timer, permission or stored value. The first settled reading is the baseline; an unsettled or failed one MUST NOT change the mark. Items hidden on this device MUST NOT count. The board and Work Status MUST NOT write it.
+
+#### Scenario: A plan newly asks
+- **WHEN** the panel was shown and is closed, and a later settled reading holds two items it did not hold then
+- **THEN** the host is given the number 2 once, with no sound, message or focus change
+- **AND** new blocker details of an item seen before count as new, while an unrelated report of its plan does not
+
+#### Scenario: Items leave
+- **WHEN** one of the two marked items is resolved, archived or hidden on this device
+- **THEN** the next settled reading lowers the number to 1, and no number remains when the last one leaves
+
+#### Scenario: Panel shown again
+- **WHEN** the panel is shown again, or its account or verified source changes
+- **THEN** the mark is cleared and the next settled reading is the new baseline
+
+#### Scenario: Nothing to compare with
+- **WHEN** the panel has not been opened, or its list is not settled
+- **THEN** no item is taken for new and no surface says that nothing waits
+
+#### Scenario: Behind another tab
+- **WHEN** the panel is only covered by another tab, which its frame cannot tell from being shown
+- **THEN** it counts as shown and new items make no mark
+
+#### Scenario: Observed waits
+- **WHEN** only a wait that OpenChamber itself shows appears while the panel is closed
+- **THEN** the mark does not change
 
 ### Requirement: Board attention is global and rail attention is session-first
 

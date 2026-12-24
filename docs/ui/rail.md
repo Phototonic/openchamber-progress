@@ -10,6 +10,7 @@
 - The service includes plans the session takes part in; the chooser marks another owner's plan with **helping**. A fork without recorded membership inherits nothing.
 - Without a visible manual choice the rail uses the [Automatic rule](work-status.md#which-plan). An automatic choice is never saved. A manual choice is saved per session (`rail-plan:<sessionId>`). The frame also remembers recent choices by source-qualified key, until account, store or source changes. A plan observed to be removed clears its saved choice. A late preference reply never overrides a newer choice and waits while the picker is open. The rail and Work Status do not change each other's choice.
 - Nothing on the rail opens or synchronises with the board; the host has no page opener. The panel ID stays `agent-progress-probe`.
+- While the rail is closed, its icon can carry the host's dot for [items that newly need the person](needs-you.md#mark-on-the-closed-panels-icon). The rail draws nothing for it.
 - A new reading below 320 px starts on List. Later resizes do not change the view.
 
 ## Order and panels
