@@ -48,7 +48,7 @@ const light = { background: '#fafafa', elevated: '#fff', foreground: '#202124', 
 const dark = { ...light, background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', border: '#414650', hover: '#343944', mutedSurface: '#24272e', elevatedForeground: '#e6e8ee', primary: '#83aff7', warningText: '#e8c372', focus: '#90b8ff' };
 const html = `<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font:14px system-ui}iframe{display:block;width:100%;height:844px;border:0}section{width:600px;display:none}</style><script>
 const frames=['panel','page','status'],frame=f=>document.querySelector('iframe[data-frame="'+f+'"]'),send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
-window.frame=frame;window.qa={session:${js(S.M)},locale:'en',dark:false,phone:false,storage:new Map(),requests:[],messages:[],storageSupported:true,holdStorage:false,pendingStorage:[],keyboard:0,composed:[],toasts:[],copied:[],dirty:[],lists:[]};
+window.frame=frame;window.qa={session:${js(S.M)},locale:'en',dark:false,phone:false,storage:new Map(),requests:[],messages:[],storageSupported:true,holdStorage:false,pendingStorage:[],keyboard:0,composed:[],toasts:[],copied:[],dirty:[],lists:[],badges:[]};
 const project=${js(project)},sessions=${js(sessions)},light=${js(light)},dark=${js(dark)};
 const ready=f=>send(f,{type:'ready',payload:{theme:{mode:qa.dark?'dark':'light',tokens:qa.dark?dark:light},locale:qa.locale,directory:project.directory,session:{id:qa.session},surface:f,connection:{connected:true,account:'example-account'},settings:{},features:{deviceStorage:qa.storageSupported,pageDirtyGuard:true},item:null,...(qa.phone?{device:{formFactor:'phone',pointer:'coarse',insets:{top:0,right:0,bottom:0,left:0},keyboard:qa.keyboard}}:{})}});
 qa.ready=()=>frames.forEach(ready);qa.show=(f,width)=>{for(const n of document.querySelectorAll('section')){n.style.display=n.dataset.frame===f?'block':'none';n.style.width=width+'px'}};qa.tall=height=>{for(const n of document.querySelectorAll('iframe'))n.style.height=height+'px'};
@@ -65,6 +65,7 @@ else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+
 else if(m.type==='service-request'){qa.requests.push({frame:f,method:m.payload.method,path:m.payload.path,cursor:!!m.payload.query?.cursor,cursorToken:m.payload.query?.cursor});const r=await fetch('/service?frame='+f,{method:'POST',body:JSON.stringify(m.payload)});result(await r.json())}
 else if(m.type==='compose'){qa.composed.push({f,session:qa.session,...m.payload});result()}
 else if(m.type==='toast'){qa.toasts.push({f,...m.payload});result()}
+else if(m.type==='badge'){qa.badges.push({f,count:m.payload.count});result()}
 else if(m.type==='page-dirty'){qa.dirty.push(m.payload);if(m.id)result()}
 else if(m.type==='clipboard-write'){if(qa.refuseCopy)send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic clipboard refusal'});else{qa.copied.push(m.payload.text);result()}}
 else if(m.type==='open-session'){result();openChat(m.payload.sessionId)}
@@ -332,6 +333,46 @@ async function verifyUnpressedRecovery() {
     await clears('panel', saved);
     check(`unpressed-recovery-leaves-focus-on-${away}`, await guest<boolean>('panel', `return ${away === 'control' ? focusAt(elsewhere) : 'd.activeElement===d.body'} && !${notice}`));
   }
+}
+
+/** The host keeps the frame of a closed or covered panel running: the ways it is laid out then, and the mark for what is new. */
+async function verifyRailDot() {
+  // Closed without room, closed as in OpenChamber 2.10.2 beside Work Status, closed as in 2.11, and behind another tab, which cannot be told from open.
+  const layouts = [
+    ['width-0', `section.style.cssText='display:block;position:absolute;right:0;width:0;overflow:clip'`, true],
+    ['cut-off', `section.style.cssText='display:block;width:310px;overflow:clip;opacity:0';section.inert=true`, true],
+    ['content-hidden', `section.style.contentVisibility='hidden'`, true],
+    ['covered', `section.style.opacity='0';section.style.pointerEvents='none';section.inert=true`, false],
+  ] as const;
+  // The refresh, and the changed plan for the view behind it.
+  const ordinary = ['GET /health', 'GET /v1/plan', 'GET /v1/plans'];
+  let since = 0;
+  const badges = () => evaluate<{ f: string; count: number | null }[]>(`qa.badges.slice(${since})`);
+  const heard = (n: number) => evaluate<boolean>(`(async()=>{const end=performance.now()+12000;while(performance.now()<end){if(qa.badges.length>=${since + n})return true;await new Promise(r=>setTimeout(r,50))}return false})()`);
+  await evaluate(`qa.show('panel',600);true`);
+  await reads('panel');
+  for (const [name, layout, closed] of layouts) {
+    // Focus stays in the panel's document: the repaint for the new item gives it back to its control.
+    await tabTo('panel', '[data-testid="needs-you-toggle"]');
+    since = await evaluate<number>('qa.badges.length');
+    await evaluate(`(()=>{const node=frame('panel'),section=node.parentElement;node.blur();node.style.width='600px';${layout}})();true`);
+    await reads('panel');
+    check(`rail-dot-${name}-nothing-new`, (await badges()).length === 0, await badges());
+    const from = await evaluate<number>('qa.requests.length');
+    real.ask(`A new question while the panel is away (${name})`, 'Pick one');
+    if (closed) check(`rail-dot-${name}-marks-new-item`, await heard(1), await badges());
+    await reads('panel');
+    const once = await badges();
+    check(`rail-dot-${name}-${closed ? 'says-it-once' : 'counts-as-shown'}`, closed ? once.length === 1 && once[0].f === 'panel' && once[0].count === 1 : once.length === 0, once);
+    const asked = await evaluate<string[]>(`[...new Set(qa.requests.slice(${from}).filter(q=>q.frame==='panel').map(q=>q.method+' '+q.path))]`);
+    check(`rail-dot-${name}-asks-nothing-more`, asked.every(path => ordinary.includes(path)), asked);
+    await evaluate(`(()=>{const node=frame('panel');node.style.width='';node.parentElement.inert=false;node.parentElement.removeAttribute('style');qa.show('panel',600)})();true`);
+    if (closed) check(`rail-dot-${name}-reopening-clears`, await heard(2) && (await badges()).at(-1)!.count === null, await badges());
+    await reads('panel');
+    check(`rail-dot-${name}-open-panel-stays-silent`, (await badges()).length === (closed ? 2 : 0), await badges());
+  }
+  real.resolvePlan('plan-alpha', false);
+  await reads('panel');
 }
 
 async function verifyStaleControlContrast() {
@@ -961,6 +1002,7 @@ try {
   await click('panel', '[data-testid="needs-you-other-plans"] button'); await wait('panel', count(3));
   check('quiet-link-explicitly-widens', true);
   await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2));
+  await verifyRailDot();
   await verifyRailRetries();
   await verifyUnpressedRecovery();
   failFirstContinuation.add('panel'); failFirstContinuation.add('page');
@@ -1142,6 +1184,9 @@ try {
   }
   check('membership-read-does-not-rewrite-store', membership.unchanged());
   await stateWords();
+  // One number per extension: a second writer would overwrite the panel's.
+  const others = await evaluate<{ f: string }[]>(`qa.badges.filter(b=>b.f!=='panel')`);
+  check('only-the-panel-marks-the-icon', others.length === 0, others);
   check('no-browser-errors', c.errors.length === 0, c.errors);
 } catch (error) { if (error !== mapDone) { failure = String(error); await shot('failure'); } else if (c.errors.length) failure = c.errors.join('\n'); }
 finally {

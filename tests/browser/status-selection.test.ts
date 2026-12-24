@@ -86,7 +86,7 @@ test('rail restores a saved pick even if it already arrived before list identity
   const rail = railSpec();
   let ui: { selected: string | null } = { selected: null };
   const context = (identity: string) => ({
-    identity, session: { id: S.M },
+    ctx: {}, identity, session: { id: S.M },
     ui, // Snapshot, just as in the view runtime.
     setUi: (patch: Partial<typeof ui>) => { ui = { ...ui, ...patch }; },
     storage: { get: async () => acceptance.key },
