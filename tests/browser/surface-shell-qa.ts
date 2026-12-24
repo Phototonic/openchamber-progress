@@ -12,9 +12,10 @@ import { managedCopy } from '../../ui/shared/managed-copy.ts';
 import { setupStatusTail } from '../../ui/shared/setup.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { S } from './fixtures.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 import { startPhoneShell } from './phone-layout-shell.ts';
 import { startDigestShell } from './change-digests-shell.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -107,7 +108,7 @@ try {
     const opens = () => evaluate<{ surface: string; url: string }[]>('qa.opens');
     const noOverflow = (surface: string) => guest<boolean>(surface, 'return d.documentElement.scrollWidth<=d.documentElement.clientWidth');
 
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture!.port}/` });
+    await openPage(c, `http://127.0.0.1:${fixture!.port}/`);
     await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
     await setLinks(owner);
     const projects = { kind: 'projects', state: 'ready', projects: [{ id: 'alpha', name: 'Alpha', directory: '/fixture/Alpha' }] };
@@ -376,7 +377,7 @@ try {
   if (linkedOnly) await linkedWork();
   // Focused iteration mode; the ordinary invocation still runs the full shell matrix.
   if (!process.argv.includes('--review-only') && !linkedOnly) {
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await wait('panel', `!!d.querySelector('[data-testid="more-trigger"]')`);
   // Only fixture chrome changes here, never guest styles or control state.
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context(${js(fixture.session)});true`);
@@ -458,14 +459,14 @@ try {
     if (locale === 'en' && ((surface === 'panel' && size === 390 && theme === 'light') ||
         (surface === 'page' && size === 1280 && theme === 'dark'))) await shot(`${id}-header`, 230);
     if (size === 390 && locale === 'en' && theme === 'light') {
-      await guest(surface, `w.layoutCopies=0;Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{w.layoutCopies++}}});return true`);
+      await evaluate('hostClipboard.copied=[];true');
       for (const mode of ['progress', 'handoff']) {
         await click(surface, '[data-testid="more-trigger"]');
         await click(surface, `[data-testid="more-summary-${mode}"]`);
         await wait(surface, `!!d.querySelector('[data-testid="summary-text"]')?.value&&d.querySelector('[data-testid="summary-preview"]')?.getAttribute('role')==='dialog'`);
         await click(surface, '[data-testid="summary-close"]');
         await wait(surface, `!d.querySelector('[data-testid="summary-preview"]')&&d.activeElement===d.querySelector('[data-testid="more-trigger"]')`);
-        check(`${surface}-summary-${mode}-opens-and-closes-without-copy`, await guest(surface, 'return w.layoutCopies===0'));
+        check(`${surface}-summary-${mode}-opens-and-closes-without-copy`, await evaluate('hostClipboard.copied.length===0'));
       }
     }
     await click(surface, '[data-testid="more-trigger"]');
@@ -675,7 +676,7 @@ try {
   if (!linkedOnly) {
   // Map order uses the real service fixture; no R/N/M behaviour is substituted here.
   maps = await startPhoneShell({ source: process.argv.includes('--source') });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${maps.port}/` });
+  await openPage(c, `http://127.0.0.1:${maps.port}/`);
   for (const surface of ['panel', 'page']) for (const size of [390, 1280]) {
     await viewport(size);
     await evaluate(`qa.show(${js(surface)},${size},844);true`);
@@ -755,7 +756,7 @@ try {
   await shot('page-empty-archived-inbox');
   digest = await startDigestShell(false, true);
   await viewport(1280);
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${digest.port}/` });
+  await openPage(c, `http://127.0.0.1:${digest.port}/`);
   await evaluate(`(async()=>{while(!window.qa)await new Promise(requestAnimationFrame);qa.show(['page'],1280);for(const s of document.querySelectorAll('section[data-frame]')){s.style.margin='0';s.querySelector('h1').hidden=true;s.querySelector('iframe').style.height='844px'}return true})()`);
   await wait('page', `!!d.querySelector('[data-testid="plan-row-P-digest"]')`);
   const hub = '[data-testid="needs-you-toggle"]';
@@ -826,9 +827,10 @@ try {
   await evaluate(`qa.holds.push({frame:'page',path:'/v1/plan',plan:'P-digest',tag:'layout-detail'})`);
   await click('page', '[data-testid="plan-row-P-digest"]');
   await wait('page', `qa.held.some(h=>h.tag==='layout-detail') && !!d.querySelector(${js(historyButton)})`);
-  await click('page', '[data-testid="plan-view-document"] button');
-  await wait('page', `d.activeElement?.dataset.testid==='document-heading'`);
-  await key('Escape'); await key('Tab'); await key('Enter');
+  await click('page', '[data-testid="plan-view-list"] button');
+  await wait('page', `d.activeElement?.closest('[data-testid]')?.dataset.testid==='plan-view-list'`);
+  await key('Tab'); await key('Enter');
+  await wait('page', FULL_HISTORY);
   await wait('page', `!!d.querySelector(${js(refresh)})&&d.querySelector(${js(historyButton)}).getAttribute('aria-pressed')==='true'`);
   const point = () => guest<{ top: number; x: number; y: number }>('page', `const n=d.querySelector(${js(refresh)}),r=n.getBoundingClientRect();return {top:r.top,x:r.x+r.width/2,y:r.y+r.height/2}`);
   const before = await point();
@@ -848,12 +850,12 @@ try {
   await wait('panel', `!!d.querySelector('[data-testid="plan-selector"] button')`);
   await click('panel', '[data-testid="plan-selector"] button');
   await click('panel', '[role="option"][id$="/P-digest"]');
-  await click('panel', '[data-testid="plan-view-document"] button');
-  await wait('panel', `d.activeElement?.dataset.testid==='document-heading'`);
+  await click('panel', '[data-testid="plan-view-list"] button');
+  await wait('panel', `d.activeElement?.closest('[data-testid]')?.dataset.testid==='plan-view-list'`);
   // The rail's separate return summary legitimately lists device seen points on its own cadence (docs/ui/document-history.md, Since you last looked);
-  // only what the History visit itself reads is judged, so mark the logs before leaving Document.
+  // only what the History visit itself reads is judged, so mark the logs before leaving List.
   const railMark = await evaluate<{ requests: number; storage: number }>(`({requests:qa.requests.length,storage:qa.storageLog.length})`);
-  await key('Escape'); await key('Tab'); await key('Enter');
+  await key('Tab'); await key('Enter'); await wait('panel', FULL_HISTORY);
   await wait('panel', `!!d.querySelector('[data-testid="history-P-digest"] [data-testid^="revision-"]')`);
   const railHistory = await evaluate<{ requestedHistory: boolean; digestRequests: unknown[]; panelStorage: unknown[]; checkpointWrites: unknown[] }>(`(()=>{const rq=qa.requests.slice(${railMark.requests}),st=qa.storageLog.slice(${railMark.storage});return {requestedHistory:rq.some(q=>q.frame==='panel'&&q.path==='/v1/history'&&q.query.plan==='P-digest'),digestRequests:rq.filter(q=>q.frame==='panel'&&q.path==='/v1/change-digest').map(q=>({path:q.path,query:q.query})),panelStorage:st.filter(q=>q.frame==='panel'&&(q.op==='keys'||q.key?.startsWith('rv1.'))).map(q=>({op:q.op,key:q.key,scope:q.scope})),checkpointWrites:qa.storageLog.filter(q=>q.op==='set'&&q.key?.startsWith('rv1.')).map(q=>({frame:q.frame,key:q.key,scope:q.scope}))}})()`);
   check('rail-history-selected-revisions-no-digest-or-checkpoint', railHistory.requestedHistory && railHistory.digestRequests.length === 0 && railHistory.panelStorage.length === 0 && railHistory.checkpointWrites.length === 0, railHistory);

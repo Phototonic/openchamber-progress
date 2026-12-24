@@ -19,6 +19,7 @@ import { createGuestAssets } from './source-guests.ts';
 import { HEALTH, S, SRC, envelope, planPage, plansPage, summary } from './fixtures.ts';
 import { makeFixture } from '../backend/subagent-test-support.ts';
 import { createProgressServer } from '../../service/server.ts';
+import { openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -206,7 +207,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/` });
+  await openPage(c, `${origin}/`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

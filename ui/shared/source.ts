@@ -24,6 +24,7 @@ import {
 import { OPENSPEC_LIMITS, OPENSPEC_ROUTES, TEXT_CAPS, type ChangeReply, type ChangeRequest, type ChangesReply, type ChangesRequest, type Completeness, type DocumentRequest, type EvidenceReply, type EvidenceRequest } from '../../shared/openspec.ts';
 import { beadsGraphBody, beadsReply, beadsRootsBody } from './adapter.ts';
 import { PLANNING_TOOLS_ROUTE, parsePlanningToolsReply, type PlanningToolsReply, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES, parseProjectPlanDocumentReply, parseProjectPlanDocumentRequest, parseProjectPlanListReply, parseProjectPlanListRequest, parseProjectPlanReply, parseProjectPlanRequest, projectPlansEnabled, type ProjectPlanDocumentRequest, type ProjectPlanGapReason, type ProjectPlanListReply, type ProjectPlanListRequest, type ProjectPlanReply, type ProjectPlanRequest, type ProjectPlanRoute } from '../../shared/project-plans.ts';
 import { BEADS_ROUTES, beadsEnabled, parseBeadsGraphReply, parseBeadsRootsReply, type BeadsGraphReply, type BeadsGraphRequest, type BeadsRootsReply, type BeadsRootsRequest } from '../../shared/beads.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
 import { PLAN_TIMELINE_ROUTE, type TimelinePage, type TimelineRequest } from '../../shared/plan-timeline.ts';
@@ -874,10 +875,12 @@ export interface OpenSpecDocumentText {
 export async function readOpenSpecDocumentText(host: ServiceHost, health: { readonly openspecChanges?: unknown } | null | undefined, request: Omit<DocumentRequest, 'cursor'>): Promise<OpenSpecChecked<OpenSpecDocumentText>> {
   let cursor: string | undefined;
   const seen = new Set<string>();
-  let text = '', shortened = false, path = '';
+  let text = '', shortened = false, path = '', again = false;
   for (let pages = 0; pages < MAX_OPENSPEC_DOCUMENT_PAGES; pages++) {
     const page = await readOpenSpecDocumentPage(host, health, { ...request, ...(cursor !== undefined ? { cursor } : {}) });
     if (!page.ok) return page;
+    // The file changed while its pages were read: once more from its start, as it is now.
+    if (page.reply.completeness && cursor !== undefined && !again) { again = true; cursor = undefined; text = ''; shortened = false; pages = -1; seen.clear(); continue; }
     if (page.reply.completeness) return { ok: true, reply: { id: page.reply.id, path: page.reply.path, text: '', shortened: false, complete: false, notRead: page.reply.completeness } };
     if (pages > 0 && page.reply.path !== path) return { ok: false, reason: 'malformed', failure: classify(new ContractError('The OpenSpec document changed between pages.')), status: null };
     path = page.reply.path; text += page.reply.text; shortened ||= page.reply.shortened;
@@ -907,8 +910,11 @@ export type BeadsFailureReason =
 export type BeadsRead<T> = { ok: true; reply: T } | { ok: false; reason: BeadsFailureReason };
 type BeadsHealth = { readonly beadsIssues?: unknown } | null | undefined;
 
-async function beadsCall<T>(host: ServiceHost, health: BeadsHealth, path: string, build: () => string, parse: (body: string) => T): Promise<BeadsRead<T>> {
-  if (!beadsEnabled(health)) return { ok: false, reason: 'unsupported' };
+const beadsCall = <T>(host: ServiceHost, health: BeadsHealth, path: string, build: () => string, parse: (body: string) => T): Promise<BeadsRead<T>> =>
+  planCall(host, beadsEnabled(health), path, build, parse);
+/** One read of another tool's plans, Beads issues and plan files alike: every way it can fail has its word. */
+async function planCall<T>(host: ServiceHost, enabled: boolean, path: string, build: () => string, parse: (body: string) => T): Promise<BeadsRead<T>> {
+  if (!enabled) return { ok: false, reason: 'unsupported' };
   const retired = () => host.isReadCurrent?.() === false;
   if (retired()) return { ok: false, reason: 'retired' };
   try {
@@ -930,3 +936,54 @@ export const readBeadsRoots = (host: ServiceHost, health: BeadsHealth, request: 
   beadsCall(host, health, BEADS_ROUTES.roots, () => beadsRootsBody(request), body => beadsReply(parseBeadsRootsReply(body)));
 export const readBeadsGraph = (host: ServiceHost, health: BeadsHealth, request: BeadsGraphRequest): Promise<BeadsRead<BeadsGraphReply>> =>
   beadsCall(host, health, BEADS_ROUTES.graph, () => beadsGraphBody(request), body => beadsReply(parseBeadsGraphReply(body, request)));
+
+
+// ---------------------------------------------------------------------------------------------
+// Plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD (shared/project-plans.ts): three authenticated POST
+// reads under the same rules. The contract's own strict parsers read the replies.
+// ---------------------------------------------------------------------------------------------
+
+export type PlanReadFailure = BeadsFailureReason;
+export type PlanRead<T> = BeadsRead<T>;
+type FilePlansHealth = { readonly projectPlans?: unknown } | null | undefined;
+
+function filePlanCall<Q, T>(host: ServiceHost, health: FilePlansHealth, route: ProjectPlanRoute, request: Q, valid: (body: unknown) => Q | null, parse: (value: unknown, request: Q) => T | null): Promise<PlanRead<T>> {
+  return planCall(host, projectPlansEnabled(health), PROJECT_PLAN_ROUTES[route], () => {
+    const body = valid(request);
+    if (!body) throw new ContractError('A project plan request is unusable.');
+    return JSON.stringify(body);
+  }, body => {
+    const reply = parse(JSON.parse(body), request);
+    if (!reply) throw new ContractError('The project plan reply is unreadable.');
+    return reply;
+  });
+}
+export const readProjectPlans = (host: ServiceHost, health: FilePlansHealth, request: ProjectPlanListRequest): Promise<PlanRead<ProjectPlanListReply>> =>
+  filePlanCall(host, health, 'list', request, parseProjectPlanListRequest, parseProjectPlanListReply);
+export const readProjectPlan = (host: ServiceHost, health: FilePlansHealth, request: ProjectPlanRequest): Promise<PlanRead<ProjectPlanReply>> =>
+  filePlanCall(host, health, 'plan', request, parseProjectPlanRequest, parseProjectPlanReply);
+
+/** A page holds less than a document may, and a page may end early at a character's edge. */
+const MAX_PLAN_DOCUMENT_PAGES = Math.ceil(PROJECT_PLAN_LIMITS.documentBytes / TEXT_CAPS.documentPage) * 2;
+/** `text` is null for a document that was not read: `reason` says why, or null when the plan has it no more. */
+export interface ProjectPlanDocumentText { path: string | null; text: string | null; /** All of it was read. */ complete: boolean; reason: ProjectPlanGapReason | null }
+/** Reads one document to its end, page after page, or as far as it goes. */
+export async function readProjectPlanDocument(host: ServiceHost, health: FilePlansHealth, request: Omit<ProjectPlanDocumentRequest, 'cursor'>): Promise<PlanRead<ProjectPlanDocumentText>> {
+  let text = '', path: string | null = null, cursor: string | null = null, again = false;
+  const seen = new Set<string>();
+  for (let pages = 0; pages < MAX_PLAN_DOCUMENT_PAGES; pages++) {
+    const read: PlanRead<{ page: { path: string; text: string; next: string | null } | null; reason: ProjectPlanGapReason | null }> =
+      await filePlanCall(host, health, 'document', { ...request, cursor }, parseProjectPlanDocumentRequest, parseProjectPlanDocumentReply);
+    if (!read.ok) return read;
+    const page: { path: string; text: string; next: string | null } | null = read.reply.page, { reason } = read.reply;
+    // The file changed while its pages were read: once more from its start, as it is now.
+    if (!page && cursor !== null && !again) { again = true; cursor = null; text = ''; path = null; pages = -1; seen.clear(); continue; }
+    if (!page) return { ok: true, reply: { path, text: path === null ? null : text, complete: false, reason } };
+    // The file was replaced by another between two pages, or the pages go in a circle.
+    if ((path !== null && page.path !== path) || (page.next !== null && seen.has(page.next))) return { ok: false, reason: 'malformed' };
+    path = page.path; text += page.text;
+    if (page.next === null) return { ok: true, reply: { path, text, complete: reason === null, reason } };
+    seen.add(page.next); cursor = page.next;
+  }
+  return { ok: true, reply: { path, text, complete: false, reason: 'bound-reached' } };
+}

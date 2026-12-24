@@ -6,6 +6,7 @@
 import { createServer } from 'node:http';
 import { HEALTH, envelope, summary, docRef, setupRead, at } from './fixtures.ts';
 import type { Item } from '../../shared/progress.ts';
+import { GUEST_PERMISSIONS, HOST_CLIPBOARD } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 
 const port = Number(process.argv[2] ?? 47873);
@@ -46,6 +47,7 @@ const sessions = {
   'proj-beta': [s('Beta-root', null, 'Research helper', 'running', { projectId: 'proj-beta', directory: '/fixture/Beta' })],
 };
 const script = `
+${HOST_CLIPBOARD}
 const T=Date.now(),min=60000;
 const plans=${JSON.stringify([alphaPlan, manyPlan, foreign])},items=${JSON.stringify(items)},contributions=${JSON.stringify(contributions)},links=${JSON.stringify(links)},base=${JSON.stringify(envelope())},theme=${JSON.stringify(theme)};
 const surfaces=['panel','status','page'],frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
@@ -145,6 +147,7 @@ qa.storage=storage;
 const participants={A:['plan-alpha'],C1:['plan-alpha'],N1:['plan-alpha'],C2:['plan-alpha'],M:['plan-many']};
 addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!f||m.channel!=='openchamber.sdk')return;const s=f.dataset.surface;
  const result=payload=>send(s,{type:'result',id:m.id,ok:true,payload});
+ if(hostClipboard.answer(m,reply=>send(s,reply)))return;
  if(m.type==='hello')ready(s);
  else if(m.type==='storage'){const q=m.payload;if(qa.storageError&&q.op==='set'){send(s,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic write failure'});return;}if(q.op==='set')storage.set(q.key,q.value);if(q.op==='delete')storage.delete(q.key);result({storage:true,op:q.op,found:storage.has(q.key),value:storage.get(q.key)});}
  else if(m.type==='workspace-subscribe'){qa.subs.set(s+'|'+m.payload.subscriptionId,{surface:s,id:m.payload.subscriptionId,query:m.payload.query});result();send(s,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}});}
@@ -178,7 +181,7 @@ const server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Sub-agent activity fixture</title><style>body{margin:0;background:#fafafa;color:#202124;font:14px system-ui}section{margin:16px;width:360px}h1{font-size:14px;margin:0 0 10px}iframe{width:100%;height:900px;border:0;display:block}section[data-surface=status] iframe{height:240px}section:not([data-surface=panel]){display:none}</style></head><body><script>${script}</script>${['panel', 'status', 'page'].map(x => `<section data-surface="${x}"><h1>Agent progress · ${x}</h1><iframe data-surface="${x}" title="${x}" src="/ui/${x}/index.html"></iframe></section>`).join('')}</body></html>`);
   } else if (/^\/ui\/(panel|status|page)\/(index\.html|main\.js)$/.test(pathname)) {
-    res.setHeader('content-type', pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(assets.read(pathname));
+    res.setHeader('content-type', pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); res.end(assets.read(pathname));
   } else { res.statusCode = pathname === '/favicon.ico' ? 204 : 404; res.end(); }
 });
 server.listen(port, '127.0.0.1', () => console.log(`Synthetic sub-agent activity fixture ready on loopback port ${(server.address() as { port: number }).port}`));

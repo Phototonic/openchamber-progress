@@ -165,10 +165,10 @@ export async function verifyIncompleteCounts(h: Harness) {
     const total = await evaluate<number>(`qa.runs.A.history.push({...qa.runs.A.history[0],id:'review-${surface}',childSessionId:'review-${surface}'});qa.lose();qa.bump();qa.runs.A.history.length`);
     await wait(surface, `d.querySelector('[data-testid="incomplete-counts-details"]')?.textContent.includes('historical-sessions=${total}')&&d.querySelector('[data-testid="incomplete-counts-details"]')?.textContent.includes('recording-gap')`, 'live troubleshooting count facts');
     check(`${surface}: Advanced details refresh without painting an indicator`, await guest(surface, `return !d.querySelector('${note}')&&d.querySelector('[data-testid="advanced-details"]').open`));
-    await guest(surface, `Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async text=>{w.reviewSupport=text}}});return true`);
+    await evaluate('hostClipboard.copied=[];true');
     await click(surface, '[data-testid="reporting-support-copy"] button');
-    await wait(surface, `d.defaultView.reviewSupport?.includes('historical-sessions=${total}')`);
-    check(`${surface}: copied support uses the updated reason and totals`, await guest(surface, `return w.reviewSupport.includes('recording-gap')`));
+    await wait(surface, `hostClipboard.copied.at(-1)?.includes('historical-sessions=${total}')`);
+    check(`${surface}: copied support uses the updated reason and totals`, await evaluate(`hostClipboard.copied.at(-1).includes('recording-gap')`));
     await click(surface, '[data-testid="surface-panel-back"] button');
   }
   await evaluate(`qa.clean();qa.context('A');true`);

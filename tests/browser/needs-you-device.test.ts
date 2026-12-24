@@ -5,7 +5,7 @@ import type { LanguageStorageValue } from '../../ui/shared/language.ts';
 import { parseNeedsYouWindow } from '../../ui/shared/adapter.ts';
 import { INBOX_MEMBERSHIP, INBOX_LEGACY } from '../fixtures/attention-contracts.ts';
 import { scopeInbox, InboxController } from '../../ui/shared/inbox.ts';
-import { replyFrame } from '../../ui/shared/inbox-view.ts';
+import { replyFrame } from '../../ui/shared/needs-you-reply.ts';
 
 function fixture(initial?: LanguageStorageValue) {
   let value = initial, sets = 0, gets = 0, fail = false;

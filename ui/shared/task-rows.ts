@@ -3,8 +3,8 @@ import type { ReadingView } from './view-context.ts';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { prerequisiteKey } from './dependency-derivation.ts';
 import { absoluteTime } from './format.ts';
-import { coverageFor, liveLabel } from './live.ts';
-import { latestFact, latestRowLine } from './latest-call.ts';
+import { coverageFor, findSession, liveLabel } from './live.ts';
+import { latestFact } from './latest-call.ts';
 import { assignment, blockedWait, reportsFor, type Prerequisite } from './readiness.ts';
 import { ALL_PARTICIPANTS, elapsedAt, relationsOf, statusLabel, type BlockerCategory, type ItemNode, type ItemView, type PlanDetail, type PlanView, type ProgressState, type Relation, type TaskProjection, type IntentRefusal } from './model.ts';
 import { icon, statusMark, warningLine } from './primitives.ts';
@@ -124,7 +124,7 @@ function prerequisiteRow(plan: PlanView, p: Prerequisite, env: Env) {
     li.dataset.depState = p.status ?? 'unknown';
     li.append(el(env.hideIdentifiers ? 'span' : 'code', 'ap-ready-ref', externalTaskLabel(env, plan.sourceId, p.plan, p.id)), el('span', p.status ? 'ap-muted' : 'ap-doc-warn', p.status ? statusLabel(p.status, locale) : say('Unknown', locale)));
   }
-  else if (p.kind === 'task') li.append(quietGlyph(p.status, locale), navLink(plan, p.id, p.title, say('Show prerequisite: {title}', locale, { title: p.title })), el('span', 'ap-muted', statusLabel(p.status, locale)));
+  else if (p.kind === 'task') li.append(quietGlyph(p.status, locale), navLink(plan, p.id, p.title, say('Show prerequisite: {title}', locale, { title: p.title })), el('span', 'ap-sr', statusLabel(p.status, locale)));
   else if (p.kind === 'not-task') li.append(el('span', 'ap-ready-ref', p.title), el('span', 'ap-doc-warn', say('A group, not a task: it can’t count as done', locale)));
   else {
     if (!env.hideIdentifiers) li.append(el('code', 'ap-ready-ref', p.id));
@@ -177,23 +177,73 @@ function blockedWaitLabel(item: ItemView, detail: PlanDetail, env: Env, hook = t
 
 export const STATE_WORD: Record<ProgressState, CopyKey> = { working: 'In progress', blocked: 'Blocked', ready: 'Ready to start', waiting: 'Waiting on prerequisites', pending: 'Pending', done: 'Done', skipped: 'Skipped' };
 
-/** The right-hand line of a collapsed row: elapsed, reported wait, readiness word. */
+/** A task's reported time as its row shows it: worked for a done or working task, waited for a blocked one. Null: not known. */
+function reportedTime(item: ItemView, detail: PlanDetail, env: Env): number | null {
+  if (item.kind !== 'task') return null;
+  if (item.status === 'done') return detail.reportedDurations?.doneMs.get(item.id) ?? null;
+  if (item.status === 'working') { const a = detail.timing?.[item.id]; return a ? elapsedAt(a, env.mono) : null; }
+  if (item.status !== 'blocked') return null;
+  const wait = blockedWait(detail, item);
+  return wait.kind === 'unknown' || wait.kind === 'unavailable' ? null : elapsedAt(wait.anchor, env.mono);
+}
+/** What a full bar stands for: the longest time worked, so that a long wait does not flatten every other row. Below a minute there is nothing to compare. */
+export function longestTime(detail: PlanDetail, env: Env): number {
+  const of = (blocked: boolean) => detail.items.reduce((most, i) => (i.status === 'blocked') === blocked ? Math.max(most, reportedTime(i, detail, env) ?? 0) : most, 0);
+  const most = of(false) || of(true);
+  return most < 60_000 ? 0 : most;
+}
+
+/** The row's drawing of its time; the words beside it say the same. */
+function timeBar(p: Paint, item: ItemView) {
+  const bar = el('span', 'ap-trow-bar'), ms = reportedTime(item, p.detail, p.env);
+  bar.setAttribute('aria-hidden', 'true');
+  if (ms !== null && p.longest) { const fill = el('i'); fill.dataset.k = item.status; fill.style.width = `${Math.max(2, Math.min(100, Math.round(ms / p.longest * 1000) / 10))}%`; bar.append(fill); }
+  return bar;
+}
+
+/** The right-hand words of a collapsed row: its reported time, or its state where there is no time to give. */
 function rowMeta(p: Paint, row: ProgressRow) {
-  const { item } = row;
-  const meta = el('span', 'ap-trow-meta');
-  if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) meta.append(e); }
-  else if (item.status === 'blocked' && p.proj.guidance) meta.append(categoryTag(item, p.env.locale), blockedWaitLabel(item, p.detail, p.env, false));
-  else if (item.status === 'done') { const d = doneSpanLabel(item, p.detail, p.env.locale); if (d) meta.append(d); }
-  else if (row.state === 'ready') { const w = el('span', 'ap-trow-ready', say('Ready', p.env.locale)); w.setAttribute('aria-hidden', 'true'); meta.append(w); }
+  const { item } = row, { locale } = p.env, meta = el('span', 'ap-trow-meta');
+  /** The mark names the state for assistive technology, so the word is for the eye. */
+  const word = (text: string, className = 'ap-muted') => { const w = el('span', className, text); w.setAttribute('aria-hidden', 'true'); return w; };
+  if (item.status === 'working') meta.append(elapsedLabel(p.plan, item, p.detail, p.env) ?? word(say(STATE_WORD.working, locale)));
+  else if (item.status === 'blocked') {
+    const wait = p.proj.guidance && reportedTime(item, p.detail, p.env) !== null ? blockedWaitLabel(item, p.detail, p.env, false) : word(say(STATE_WORD.blocked, locale));
+    // When it began, and what the time counts, is said in the opened facts.
+    wait.removeAttribute('title'); wait.dataset.untitled = '';
+    meta.append(wait);
+  }
+  else if (item.status === 'done') {
+    const span = doneSpanLabel(item, p.detail, locale);
+    if (span && span.dataset.kind === 'unknown') {
+      span.replaceChildren(word(say(STATE_WORD.done, locale), ''), el('span', 'ap-sr', say('time unknown', locale)));
+      span.removeAttribute('title');
+    }
+    meta.append(span ?? word(say(STATE_WORD.done, locale)));
+  }
+  else if (row.state === 'ready') meta.append(word(say('Ready', locale), 'ap-trow-ready'));
   else if (row.state === 'waiting') {
     const facts = p.dependencyTasks?.get(item.id)?.prerequisites ?? [];
     const open = new Set(facts.filter(f => f.kind !== 'task' || f.status !== 'done').map(prerequisiteKey)).size;
-    if (open) meta.append(el('span', 'ap-muted', say('Waits on {n}', p.env.locale, { n: open })));
+    meta.append(open ? el('span', 'ap-muted', say('Waits for {n}', locale, { n: open })) : word(say(STATE_WORD.pending, locale)));
   }
-  const child = childRowFact(p, item.id);
-  if (child) meta.append(testid(el('span', 'ap-child-progress', `${child.label}: ${child.value}`), `list-child-plan-${item.id}`));
-  if (item.status === 'blocked' && item.reportedBlocker?.state === 'invalid') meta.append(testid(warningLine(say('Reported details couldn’t be read', p.env.locale), 'warning', 'span'), `task-blocker-warning-${item.id}`));
-  return meta.childNodes.length ? meta : null;
+  else meta.append(word(statusLabel(item.status, locale)));
+  return meta;
+}
+
+/** Whoever the task is assigned to, as a letter; the name is its tooltip and spoken. A recorded assignment only, never a link. */
+function assigneeBadge(p: Paint, item: ItemView) {
+  if (!item.assigneeSessionId) return null;
+  const line = p.assignmentLines.get(item.id), agent = line?.agent ?? (p.trusted ? findSession(item.assigneeSessionId, p.env.live)?.agent : null) ?? '';
+  const name = agent || p.label(item.assigneeSessionId), badge = testid(el('span', 'ap-trow-who'), `assignee-badge-${item.id}`);
+  // A session without a known agent has no letter that would tell it from the next one.
+  const letter = agent.trim() ? el('span', '', [...agent.trim()][0].toLocaleUpperCase(p.env.locale)) : icon('person');
+  letter.setAttribute('aria-hidden', 'true');
+  let sum = 0; for (const c of agent) sum = (sum * 31 + c.codePointAt(0)!) % 5;
+  badge.dataset.tone = String(sum);
+  badge.title = line?.text ?? `${say('Assignee', p.env.locale)}: ${name}`;
+  badge.append(letter, el('span', 'ap-sr', badge.title));
+  return badge;
 }
 
 function childRowFact(p: Paint, id: string) {
@@ -221,7 +271,8 @@ function prerequisitesOf(p: Paint, item: ItemView): Prerequisite[] {
 function rowFacts(p: Paint, row: ProgressRow) {
   const { item } = row;
   const locale = p.env.locale;
-  const dl = testid(el('dl', 'ap-rfacts'), `task-facts-${item.id}`);
+  const dl = testid(el('dl', 'ap-rfacts'), `task-facts-${item.id}`), report = el('dl', 'ap-rfacts');
+  let into = dl;
   const text: [string, string][] = [];
   const add = (term: string | Node, value: Node | string, plain: string, id?: string) => {
     const pair = el('div');
@@ -231,7 +282,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
     if (id) testid(dd, id);
     dd.append(value);
     pair.append(dt, dd);
-    dl.append(pair);
+    into.append(pair);
     // A term with an ⓘ copies as its own word, never the explanation's text.
     text.push([typeof term === 'string' ? term : (term as HTMLElement).dataset?.term ?? '', plain]);
     return dd;
@@ -252,9 +303,8 @@ function rowFacts(p: Paint, row: ProgressRow) {
       unknown(add(say('Next step', locale), reported?.nextAction ?? say('Unknown', locale), reported?.nextAction ?? say('Unknown', locale), `needs-you-next-${item.id}`), !reported?.nextAction);
     }
     const wait = blockedWaitLabel(item, p.detail, p.env);
-    add(say('Reported wait', locale), wait, wait.textContent ?? '', `needs-you-wait-${item.id}`);
+    add(say('Reported wait', locale), wait, wait.textContent ?? '', `needs-you-wait-${item.id}`).append(' · ', categoryTag(item, locale));
   }
-  if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) { testid(e, `task-elapsed-${item.id}`); add(say('Reported working', locale), e, e.textContent ?? ''); } }
   const intent = p.intent?.tasks.get(item.id);
   if (intent) {
     const lines = intent.state === 'waiting' ? [say(intent.label ? 'Waiting for a matching dispatch. This handoff has not assigned a sub-agent.' : 'Waiting for the next sub-agent the coordinator starts. No work has started, and no sub-agent is assigned yet.', locale)]
@@ -271,7 +321,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
   needsTerm.append(say('Needs first', locale), info(`${p.plan.key}|needs|${item.id}`, say('About prerequisites of {title}', locale, { title: item.title }), [say('Only prerequisites an agent recorded are listed. Others may not be recorded, so “No prerequisites recorded” doesn’t mean there are none.', locale), say('A blocked task doesn’t mean anyone must act; it stays blocked until an agent reports otherwise.', locale)]));
   if (!prereqs.length) {
     const label = p.detail.relations === null || p.detail.relations?.coverage === 'partial' ? say('Prerequisite task unavailable', locale) : say('No prerequisites recorded', locale);
-    add(needsTerm, el('span', 'ap-ready-none', label), label);
+    into = report; add(needsTerm, el('span', 'ap-ready-none', label), label); into = dl;
   }
   else {
     const ul = el('ul', 'ap-ready-deps');
@@ -288,7 +338,7 @@ function rowFacts(p: Paint, row: ProgressRow) {
   if (unlocks.length || external.length) {
     const ul = el('ul', 'ap-ready-deps');
     ul.setAttribute('aria-label', say('Tasks {title} would unlock', locale, { title: item.title }));
-    for (const u of unlocks) { const li = el('li', 'ap-ready-dep'); li.append(quietGlyph(u.status, locale), navLink(p.plan, u.id, u.title, say('Show task: {title}', locale, { title: u.title })), el('span', 'ap-muted', statusLabel(u.status, locale))); ul.append(li); }
+    for (const u of unlocks) { const li = el('li', 'ap-ready-dep'); li.append(quietGlyph(u.status, locale), navLink(p.plan, u.id, u.title, say('Show task: {title}', locale, { title: u.title })), el('span', 'ap-sr', statusLabel(u.status, locale))); ul.append(li); }
     for (const key of external) ul.append(testid(el('li', 'ap-ready-dep', key), `external-unlock-${item.id}`));
     const term = el('span', 'ap-rfacts-term');
     term.dataset.term = say('Unlocks', locale);
@@ -329,6 +379,8 @@ function rowFacts(p: Paint, row: ProgressRow) {
     const running = p.assignmentLines.get(item.id)?.running;
     if (running) dl.append(latestFact(running, p.env));
   }
+  into = report;
+  if (item.status === 'working') { const e = elapsedLabel(p.plan, item, p.detail, p.env); if (e) { testid(e, `task-elapsed-${item.id}`); add(say('Reported working', locale), e, e.textContent ?? ''); } }
   // Provenance: blocker-detail authorship and each distinct task report, joined only when the
   // recorded tuples (mode, reporter, attributed session) are the same, never by name alone.
   const lines: { parts: ReportParts; report?: string; blocker?: string }[] = [];
@@ -360,10 +412,13 @@ function rowFacts(p: Paint, row: ProgressRow) {
       holder.append(s);
       return s.textContent;
     });
+    // Whose words a blocker's reason and next step are belongs beside them.
+    if (b) into = dl;
     add(say(!plain ? 'Reported' : unknownMode ? 'Last reported by' : 'Reported by', locale), holder, copy.join('; '));
+    into = report;
   }
   if (p.who && p.who.filter.kind !== 'all' && row.visibility === 'match') add(say('Participant', locale), reasonsLine(item, p.who, locale), relationsOf(p.who.index, item.id, p.who.filter).map((r) => say(RELATION_TEXT[r], locale)).join('; ') || say('No participant recorded', locale));
-  return { dl, text };
+  return { dl, report, text };
 }
 
 const REFUSAL_COPY: Record<IntentRefusal, CopyKey> = {
@@ -404,19 +459,20 @@ export function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null
   details.open = !!children;
   const summary = el('summary', 'ap-trow-line');
   const mark = statusMark(row.state ?? item.status, { className: 'ap-glyph', locale: p.env.locale });
-  summary.append(mark, el('span', 'ap-trow-title', item.title));
-  if (row.visibility === 'retained') summary.append(el('span', 'ap-context', say('kept in view', p.env.locale)));
-  else if (row.visibility === 'context') summary.append(el('span', 'ap-context', say('shown for context', p.env.locale)));
+  const main = el('span', 'ap-trow-main');
+  main.append(el('span', 'ap-trow-title', item.title));
+  summary.append(mark, main);
+  if (row.visibility === 'retained') main.append(el('span', 'ap-context', say('kept in view', p.env.locale)));
+  else if (row.visibility === 'context') main.append(el('span', 'ap-context', say('shown for context', p.env.locale)));
   // The whole line is the control (a native summary: pointer, Enter and Space), so it has no chevron.
-  const meta = rowMeta(p, row);
-  if (meta) { const end = el('span', 'ap-trow-end'); end.append(meta); summary.append(end); }
-  const assigned = p.assignmentLines.get(item.id);
-  if (assigned) {
-    summary.append(el('span', 'ap-trow-assignment ap-muted', assigned.text));
-    if (assigned.running) summary.append(latestRowLine(assigned.running, p.env));
-  }
   const note = intentNote(p, item.id);
-  if (note) summary.append(note);
+  if (note) main.append(note);
+  const child = childRowFact(p, item.id);
+  if (child) main.append(testid(el('span', 'ap-child-progress', `${child.label}: ${child.value}`), `list-child-plan-${item.id}`));
+  if (item.status === 'blocked' && item.reportedBlocker?.state === 'invalid') main.append(testid(warningLine(say('Reported details couldn’t be read', p.env.locale), 'warning', 'span'), `task-blocker-warning-${item.id}`));
+  const badge = assigneeBadge(p, item);
+  summary.append(timeBar(p, item), rowMeta(p, row));
+  if (badge) summary.append(badge);
   // The facts exist only while the row is open: a collapsed row (and its focused canonical `li`)
   // reads as its line alone (status, title, time/wait/readiness word), never the expanded facts or
   // their ⓘ explanations. Built fresh on open (this paint's controls), removed on close.
@@ -424,9 +480,16 @@ export function taskRow(p: Paint, row: ProgressRow, children: HTMLElement | null
   const fill = () => {
     if (!details.open) { disposeInfoWithin(body); body.replaceChildren(); return; }
     if (body.childNodes.length) return;
-    const { dl, text } = rowFacts(p, row);
-    body.append(dl);
-    if (p.taskHistory) button(body, `task-history-${item.id}`, { en: 'Task report history', ru: 'История отчётов по задаче', 'zh-CN': '任务报告历史' }[p.env.locale], () => p.taskHistory!(item.id), 'ghost');
+    const { dl, report } = rowFacts(p, row);
+    if (dl.childNodes.length) body.append(dl);
+    // Who said so, what is not recorded and exact times: the same for most tasks, so they wait for a reader who asks.
+    if (!report.childNodes.length && !p.taskHistory) return;
+    const more = testid(el('details', 'ap-trow-report'), `task-report-${item.id}`), title = el('summary', '', { en: 'About this report', ru: 'Об этом отчёте', 'zh-CN': '关于此报告' }[p.env.locale]);
+    title.prepend(icon('chevron-down'));
+    more.append(title);
+    if (report.childNodes.length) more.append(report);
+    if (p.taskHistory) button(more, `task-history-${item.id}`, { en: 'Task report history', ru: 'История отчётов по задаче', 'zh-CN': '任务报告历史' }[p.env.locale], () => p.taskHistory!(item.id), 'ghost');
+    body.append(more);
   };
   details.addEventListener('toggle', fill);
   fill();

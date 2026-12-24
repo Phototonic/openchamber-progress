@@ -11,7 +11,7 @@
 ## Rows
 
 1. Title and position, with a plus for a partial total. The title takes two lines at most; its full text is in the tooltip and the picker's name.
-2. [State word](plan-header.md#plan-status-word), whole-plan count and bar. The fraction never breaks across lines.
+2. [State word](plan-header.md#plan-status-word), whole-plan count and [bar](plan-header.md#progress-bar), here without buttons. The fraction never breaks across lines.
 3. Activity (`status-activity`), only when nonzero: running sub-agents, and the **session's** [Needs you](needs-you.md) count, which holds its reported tasks and its sub-agents that wait. It holds no workflow runs, because this card reads none. That count can be positive while the featured plan is In progress. Working tasks never become running agents.
 4. Only when needed: the last report's age for an active plan older than one hour, or **Recording is off**.
 5. **Open progress**, which opens the rail (`openSurface`). It selects nothing there. The Needs you count does the same: it passes no task and expands nothing.
@@ -45,6 +45,6 @@ total tasks of the plan the card shows, and when they were read (`folded-summary
 ## Height and refresh
 
 - The one-hour and seven-day limits are checked on the ordinary refresh, without another timer or request.
-- `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing.
+- `setHeight` follows the content. A dropped request is retried at most three times with growing waits. A host clamp (480 px) counts as applied. A hidden frame sends nothing. A card painted while its frame had no size, as in a closed section, asks as soon as the frame has one again.
 - The section copies the look of the host's own Work Status rows, in one CSS block in `style.ts`: 26 px rows, 13 px regular text, 11 px notes, a 4 px bar and small pill buttons. Colours are host tokens. Sizes are `rem`, because the host sets the frame's `rem` to its own 14 px text step, so they follow the reader's interface size. Older hosts draw plain sections and newer ones draw cards; one look serves both, with no version check and no background of our own.
 - Everything wraps at 190 px without horizontal overflow. The host owns the side gutters and scrolling, so the frame adds no inset or scrollbar gutter.

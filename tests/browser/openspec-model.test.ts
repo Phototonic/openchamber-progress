@@ -374,12 +374,20 @@ test('document choices are ordered by kind, with spec deltas by capability and c
     d('4', 'tasks.md', 'tasks', null, null), d('3', 'specs/zeta/spec.md', 'spec', 'zeta', null), d('2', 'design.md', 'design', null, null, 'not-written'),
     d('5', 'specs/alpha‮/spec.md', 'spec', 'alpha‮', null, 'not-read', 'file-oversized'), d('1', 'proposal.md', 'proposal', null, null), d('6', 'notes.md', 'artifact', null, 'research-notes'),
   ]);
-  assert.deepEqual(choices.map(c => c.id), ['1', '2', '5', '3', '4', '6']);
-  assert.deepEqual(choices.map(c => c.selectable), [true, false, false, true, true, true]);
-  assert.equal(choices[2]!.name.text, 'alpha');
-  assert.equal(choices[2]!.reason, 'file-oversized');
+  assert.deepEqual(choices.map(c => c.id), ['1', '5', '3', '2', '4', '6']);
+  assert.deepEqual(choices.map(c => c.selectable), [true, false, true, false, true, true]);
+  assert.equal(choices[1]!.name.text, 'alpha');
+  assert.equal(choices[1]!.reason, 'file-oversized');
   assert.equal(choices[5]!.name.text, 'research-notes');
   assert.equal(choices[0]!.name.text, 'proposal.md');
+});
+
+test('what the schema asks for and has no file is a choice at its place, as it is a card of the map', () => {
+  const documents = [{ id: '1', path: 'proposal.md', kind: 'proposal', capability: null, artifact: null, state: 'listed' }, { id: '2', path: 'tasks.md', kind: 'tasks', capability: null, artifact: null, state: 'not-written' }] satisfies DocumentEntry[];
+  const a = (id: string, status: 'ready' | 'done' | 'blocked' | 'skipped') => ({ id, requires: [], status, missing: [] });
+  const choices = documentChoices(documents, [a('proposal', 'done'), a('design', 'ready'), a('specs', 'ready'), a('tasks', 'blocked')]);
+  assert.deepEqual(choices.map(c => [c.artifact, c.state, c.selectable]), [['proposal', 'listed', true], ['specs', 'not-written', false], ['design', 'not-written', false], ['tasks', 'not-written', false]]);
+  assert.deepEqual(documentChoices(documents, [a('proposal', 'done'), a('design', 'skipped'), a('specs', 'done'), a('tasks', 'blocked')]).map(c => c.artifact), ['proposal', 'tasks'], 'skipped or written: nothing is made up');
 });
 
 // --- evidence ---------------------------------------------------------------------------------

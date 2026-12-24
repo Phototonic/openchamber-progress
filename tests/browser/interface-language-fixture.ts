@@ -1,6 +1,7 @@
 // Synthetic SDK host only: current tracked guests, no backend/profile/model/network dependency.
 import { createServer } from 'node:http';
 import { HEALTH, HEALTH_UNCONFIGURED, P1, P1_ITEMS, S, DOCUMENT_TEXT, envelope, planPage, plansPage, setupRead } from './fixtures.ts';
+import { GUEST_PERMISSIONS, HOST_CLIPBOARD } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 
 export const LANGUAGE_KEY = 'interface-language.v1';
@@ -40,7 +41,8 @@ const surfaces=['panel','status','page'];
 const theme=${JSON.stringify(theme)};
 window.frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
 const send=(s,m)=>frame(s).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},location.origin);
-window.qa={mode:'plan',space:'primary',maps:new Map(),instance:new Map(),holds:[],held:[],faults:[],requests:[],responses:[],storageLog:[],messages:[],clipboard:[],toasts:[],subscriptions:[],opens:[],refuseOpens:0,knowledgeSubs:[],knowledgeLists:[],planOpens:[],refusePlan:null,
+${HOST_CLIPBOARD}
+window.qa={mode:'plan',space:'primary',maps:new Map(),instance:new Map(),holds:[],held:[],faults:[],requests:[],responses:[],storageLog:[],messages:[],toasts:[],subscriptions:[],opens:[],refuseOpens:0,knowledgeSubs:[],knowledgeLists:[],planOpens:[],refusePlan:null,
  ctx:{locale:'en',features:{deviceStorage:true},directory:'/fixture/Alpha',session:null,connection:{connected:true,account:'fixture'}},
  ready(s,patch={}){Object.assign(this.ctx,patch);for(const n of s?[s]:surfaces)send(n,{type:'ready',payload:{theme,...this.ctx,surface:n,settings:{},item:null}})},
  dark(){theme.mode='dark';Object.assign(theme.tokens,{background:'#191b20',elevated:'#24272e',foreground:'#e6e8ee',muted:'#a4a9b4',subtle:'#9298a4',border:'#414650',hover:'#343944',selection:'#293d60',focus:'#90b8ff',primary:'#83aff7',mutedSurface:'#24272e',elevatedForeground:'#e6e8ee',active:'#3b4350',selectionForeground:'#e0ebff',primaryText:'#a6c7ff',successText:'#86dca3',warningText:'#e8c372',errorText:'#ff9e9e',infoText:'#a6c7ff',success:'#6fc58c',warning:'#d9b367',error:'#ee8989',info:'#83aff7'});this.ready()},
@@ -66,6 +68,7 @@ addEventListener('message',async e=>{
  if(m.type==='hello'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s);qa.knowledgeSubs=qa.knowledgeSubs.filter(x=>x.surface!==s);qa.ready(s);return}
  if(m.type==='workspace-unsubscribe')qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);
  if(m.type==='workspace-subscribe'){qa.subscriptions=qa.subscriptions.filter(x=>x.surface!==s||x.id!==q.subscriptionId);qa.subscriptions.push({surface:s,id:q.subscriptionId,query:structuredClone(q.query)});result();send(s,{type:'workspace',payload:{subscriptionId:q.subscriptionId,snapshot:qa.workspace?qa.workspace(q.query):q.query.kind==='projects'?{kind:'projects',state:'ready',projects:[]}:{kind:q.query.kind,state:'ready',projectId:q.query.projectId,sessions:[],worktrees:[],coverage:[]}}});return}
+ if(hostClipboard.answer(m,reply=>send(s,reply)))return;
  if(qa.answer?.(s,m,{result,reject,send:message=>send(s,message)}))return;
  if(m.type==='storage'){
   const space=qa.space,device=q.scope==='device';
@@ -121,7 +124,7 @@ export async function startLanguageFixture(options: { source?: boolean; service?
       if (path === '/') { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html); }
       else if (/^\/ui\/(panel|status|page)\/(index\.html|main\.js)$/.test(path)) {
         const js = path.endsWith('.js');
-        res.setHeader('content-type', js ? 'text/javascript' : 'text/html; charset=utf-8');
+        res.setHeader('content-type', js ? 'text/javascript' : 'text/html; charset=utf-8'); res.setHeader(...GUEST_PERMISSIONS);
         const content = assets.read(path)!.toString();
         res.end(js ? content : content.replace('<head>', `<head>${clock}`));
       } else if (path === '/service' && req.method === 'POST') {

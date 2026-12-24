@@ -51,6 +51,13 @@ export function capText(value: string, cap: number): CappedText {
   return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
 }
 
+/** The text without the `marks` at its end. A pattern such as `/[-.]+$/` would start again at every mark of a long run elsewhere. */
+export function trimTail(text: string, marks: string): string {
+  let end = text.length;
+  while (end > 0 && marks.includes(text[end - 1]!)) end--;
+  return end === text.length ? text : text.slice(0, end);
+}
+
 const UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
 /** Replace unsafe display characters before capping; cleaning and cutting are independent losses. */

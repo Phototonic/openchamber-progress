@@ -6,6 +6,7 @@ import { EMPTY_LIVE, sessionLabel, type LiveSnapshot, type SessionLabel, type Se
 import { elapsedAt, type ItemView, type PlanDetail, type PlanView } from './model.ts';
 import { statusMark } from './primitives.ts';
 import type { DeviceView } from './model.ts';
+import type { Replies } from './needs-you-reply.ts';
 import { quietDays, quietLabel } from './quiet-plans.ts';
 import type { ChildNeedsYou } from './child-plan-progress.ts';
 import { say } from './view-copy.ts';
@@ -42,6 +43,8 @@ export interface Env {
   /** What a proven running session's latest tool call is right now, not as of this paint (latest-call.ts). Absent: no line. */
   latestCall?: (source: SessionSource) => SessionTool | null;
   openSession?: (sessionId: string) => void;
+  /** Answers typed in Needs you; absent where the frame offers none. */
+  reply?: Replies;
   openDocumentUrl?: (url: string) => void;
   /** For explicit activation of an admitted live session link. */
   openLinkedWorkUrl?: (url: string) => void;
@@ -121,6 +124,7 @@ export function refreshLabels(root: ParentNode, locale: string, now = Date.now()
   for (const t of root.querySelectorAll<HTMLTimeElement>('time[data-elapsed]')) {
     const text = elapsedLabelText(t.dataset.kind, Number(t.dataset.elapsed) + Math.max(0, mono - Number(t.dataset.received)), locale);
     if (t.textContent !== text) t.textContent = text;
+    if (t.dataset.untitled !== undefined) continue;
     const at = absoluteTime(t.dateTime, locale);
     t.title = say(t.dataset.blockedTime !== undefined
       ? t.dataset.kind === 'exact' ? 'Reported blocked at {at}. Counts reported status, not activity.' : 'Already reported blocked at {at}; the start is earlier and unknown.'

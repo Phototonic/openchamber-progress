@@ -5,12 +5,24 @@ The header is shared by the rail and board. The [status word](#plan-status-word)
 ## Header line
 
 - The title appears once: in the chooser, or as text when there is one plan. A long title is shortened visually and keeps its full text. `plan-title` stays as a focus target. The rail chooser's name includes the position.
-- The DOM order is state word, count, linked-work chips, so the label is read just before the count. The whole-plan count is the header's only fraction; there is no counts line under the bar.
+- On the rail the state word, the chips and the switch stand beside the name while all of it fits; what does not fit goes on the next line, close under it, so that the map gets the height. More keeps its corner. Meta line and turn note take whole lines under them.
+- The DOM order is state word, linked-work chips, then the [progress line](#progress-bar), which leads with the count. The whole-plan count is the header's only fraction; there is no counts line under the bar.
 - The meta line holds location (board), a quiet or stale age, a closed plan's reported span and source warnings. Only an active plan with a report older than one hour shows an age. Items wrap whole. Separators are decoration and never start or end a line or enter a control's name.
-- **Plan | OpenSpec** ends the state line when the plan [follows an OpenSpec change](openspec.md#from-a-plan).
+- **Plan | OpenSpec** ends the state line when the plan [follows an OpenSpec change](openspec.md#from-a-plan); on the rail it is **Plan | Project plans** for any other plan while Project plans is offered. The board has that switch over its plan list.
 - **From plan: …** is the last item (see [below](#from-plan)).
 - The header keeps its height while detail loads; a failed read releases the reserved line.
-- **Under a panel with its own subject** (OpenSpec changes, Beads issues, Setup, Troubleshooting; on the rail and the board) only the title, muted, the chooser, More and **Plan | OpenSpec** are left. State word, count, bar, chips, meta line, turn note and a closed plan's Archive and Delete are absent: two scores of different things would stand over each other, and two actions named Archive. The panel's name is the main heading. An open delete confirmation stays. Leaving the panel brings all of it back. Sessions is about the plan, so there the header stays whole.
+- **Under a panel with its own subject** (Setup, Troubleshooting; on the rail and the board) only the title, muted, the chooser, More and the switch are left. State word, count, bar, chips, meta line, turn note and a closed plan's Archive and Delete in More are absent: two scores of different things would stand over each other, and two actions named Archive. The panel's name is the main heading. An open delete confirmation stays. Leaving the panel brings all of it back. Sessions is about the plan, so there the header stays whole. [Project plans](project-plans.md#entry-and-leaving) on the rail has the switch in the title's place.
+
+## Progress bar
+
+`progress-bar.ts` draws the plan's counts on the rail, the board, the board's plan list and Work Status, and those of [Project plans](project-plans.md) on their cards and heads. The count stands before it: done over total, large on the rail and board.
+
+- **One block per task**, sorted by state: done, in progress, blocked, the rest, and skipped last, outlined and never counted as done. When blocks would be too narrow to tell apart, one part per state takes their place, in proportion. The width decides, not the number of tasks.
+- **Buttons.** With complete task rows, blocks wide enough to press choose their task: on Map it is selected, elsewhere it is revealed in List. The bar is one Tab stop; the arrow keys, Home and End move inside it. A press just above or below a block counts as that block. Under a finger that makes a block at least 24 px wide and 44 px high. With counts only, narrow blocks, or in the plan list and Work Status, the bar is a drawing.
+- **Words.** The bar's name says every count, whatever is drawn, and each button names its task and state. List holds the same tasks as text. Forced colours keep the states apart by fill and outline.
+- On a rail up to 480 px high and at least 600 px wide (a phone on its side) the bar and its count are smaller, so that the map keeps the height.
+- Blocks in progress shimmer only under the [reported-work gate](tasks.md#reported-in-progress-motion).
+- While the map shows [an earlier moment](document-history.md#replay), the count, the bar and the state word show that moment too, without motion.
 
 ## From plan
 

@@ -41,6 +41,13 @@ export async function progressRetirementQa(d: Driver) {
     await ui.list(surface,{id:plan,source:'source-alpha'});
     await d.wait(surface, `d.querySelector('article[data-source="source-alpha"][data-testid="plan-${plan}"] .ap-tasks[data-complete]')`);
   };
+  /** The facts about the report, which hold the ⓘ, stand in a fold of the open row. */
+  const openReport = async (surface: string) => {
+    const fold = '[data-testid="task-report-T-csv"]';
+    await d.wait(surface, `d.querySelector('${fold}')`, 'the fold about the report');
+    if (!await d.guest(surface, `return d.querySelector('${fold}').open`)) await d.click(surface, `${fold} > summary`);
+    await d.wait(surface, `d.querySelector('${fold}')?.open`, 'the fold about the report opened');
+  };
   const switchStore = async (surface: string, index: number) => {
     const expected = d.stores[index];
     const mark = await d.evaluate<number>('qa.replies.length');
@@ -64,7 +71,7 @@ export async function progressRetirementQa(d: Driver) {
       for (const boundary of ['plan', 'session', 'store']) {
         await select(surface, 'P-export');
         panelSurvivedSelect = false;
-        if (kind === 'info') { await ui.expand(surface, 'T-csv'); await d.click(surface, 'li[data-testid="item-T-csv"] [data-info] [data-testid="info-trigger"]'); }
+        if (kind === 'info') { await ui.expand(surface, 'T-csv'); await openReport(surface); await d.click(surface, 'li[data-testid="item-T-csv"] [data-info] [data-testid="info-trigger"]'); }
         else if (kind === 'sessions') {
           await d.wait(surface, `d.querySelector('[data-testid="more-trigger"]')`, 'More available');
           await d.click(surface, '[data-testid="more-trigger"]');
@@ -114,7 +121,7 @@ export async function progressRetirementQa(d: Driver) {
           await select(surface, 'P-export');
         }
         // A retired reading starts collapsed: open the row again so a surviving explanation could show.
-        if (kind === 'info') await ui.expand(surface, 'T-csv');
+        if (kind === 'info') { await ui.expand(surface, 'T-csv'); await openReport(surface); }
         d.check(`reading:${surface}:${kind}:${boundary}:no-resurrection`, !(kind === 'sessions' && panelSurvivedSelect) && await d.guest(surface, `return !d.querySelector('${selector}')`), { panelSurvivedSelect });
         // The retired filter reading is back on its default choice, not merely collapsed.
         if (kind === 'filter') d.check(`reading:${surface}:${kind}:${boundary}:back-to-show-all`, await d.guest(surface, `return d.querySelector('[data-testid="list-filter-unfinished"]')?.getAttribute('aria-pressed')==='false'`));

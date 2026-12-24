@@ -9,6 +9,7 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import type { BlockerItemInput, Request } from '../../shared/progress.ts';
+import { digest } from '../../shared/store.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { createGuestAssets } from './source-guests.ts';
@@ -42,7 +43,7 @@ export function phoneFixture(documentation = false) {
   const f = productionFixture();
   const c2 = { ...f.child, sessionId: 'C2' };
   let oid = 0;
-  const apply = (r: Partial<Request>, actor = f.actor, child?: typeof f.child) => f.store.apply({ plan: 'P-phone', oid: `phone-${oid++}`, rev: f.store.get(actor.sourceId, r.plan ?? 'P-phone')?.revision ?? 0, ...r }, actor, undefined, child);
+  const apply = (r: Partial<Request>, actor = f.actor, child?: typeof f.child, capture?: Parameters<typeof f.store.apply>[2]) => f.store.apply({ plan: 'P-phone', oid: `phone-${oid++}`, rev: f.store.get(actor.sourceId, r.plan ?? 'P-phone')?.revision ?? 0, ...r }, actor, capture, child);
   apply({ op: 'start', plan: 'P-second', title: 'Второй план: проверка длинных русских подписей', items: [{ id: 'r1', title: 'Проверить перенос строк', kind: 'task', status: 'working' }, { id: 'r2', title: 'Сверить переводы', kind: 'task', status: 'pending', dependencies: ['r1'] }] });
   apply({ op: 'start', plan: 'P-done', title: 'Finished warm-up plan', items: [{ id: 'd1', title: 'Warm up', kind: 'task', status: 'done' }] });
   apply({ op: 'finish', plan: 'P-done', outcome: 'finished' });
@@ -61,6 +62,11 @@ export function phoneFixture(documentation = false) {
   apply({ op: 'link', child: 'C2', assign: ['task-f'] }, f.actor, c2);
   apply({ op: 'change', changes: [{ id: 'task-b', status: 'working' }] }, f.child);
   apply({ op: 'change', changes: [{ id: 'task-f', status: 'blocked', blocker: { category: 'review', reason: 'Нужен отзыв владельца о макете', nextAction: 'Проверить на телефоне' } }] }, c2);
+  // Both open plans have a recorded document, so that all four views are offered.
+  for (const plan of ['P-second', 'P-phone']) {
+    const text = '# Example plan\n\n- [x] First step\n- [ ] Second step\n';
+    apply({ op: 'bind', plan, source: '/fixture/plan.md', confirm: false }, f.actor, undefined, { state: 'captured', path: '/fixture/plan.md', canonicalPath: '/fixture/plan.md', text, hash: digest(text), checkedAt: new Date().toISOString() });
+  }
   f.store.bindReads(f.source.id, true);
   return { ...f, apply };
 }

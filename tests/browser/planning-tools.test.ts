@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PLANNING_TOOLS_ROUTE, type PlanningToolsRequest } from '../../shared/planning-tools.ts';
-import { PlanningTools, toolRecord, TOOLS_AGE_MS } from '../../ui/shared/planning-tools.ts';
-import { ToolRows } from '../../ui/shared/progress-shell.ts';
+import { PLANNING_TOOLS, PlanningTools, TOOL_NAMES, toolRecord, TOOLS_AGE_MS, TOOLS_BY_NAME } from '../../ui/shared/planning-tools.ts';
+import { ToolPlansRow } from '../../ui/shared/progress-shell.ts';
 import type { ViewContext } from '../../ui/shared/view-context.ts';
 
 const ONE = '/workspace/one', TWO = '/workspace/two';
@@ -59,10 +59,33 @@ test('always show and hide need no look, and only the automatic tool is looked f
   assert.equal(f.tools.status('en'), 'Saved.');
 });
 
-test('an open reading keeps its row until it is left', async () => {
-  const f = fixture({ stored: { [toolRecord('beads')]: { v: 1, choice: 'hide' } } });
+test('the tools are in the order of their names, whatever the language and the order they were added in', () => {
+  assert.deepEqual(TOOLS_BY_NAME.map(tool => TOOL_NAMES[tool]), ['Beads', 'GSD', 'Oh My OpenAgent', 'OmO-Slim', 'OpenSpec', 'Spec Kit', 'Superpowers']);
+  assert.deepEqual(TOOLS_BY_NAME.toSorted(), [...PLANNING_TOOLS].toSorted());
+});
+
+test('a service that reads plan files is asked about all seven tools, an older one only about the two it knows', async () => {
+  const f = fixture({ health: { planningTools: 1, projectPlans: 1 }, uses: { [TWO]: ['gsd'] } });
   await f.ready();
-  assert.deepEqual([f.tools.offered('beads', true), f.tools.offered('beads')], [true, false]);
+  assert.deepEqual(f.state.asked, [{ directories: [ONE, TWO], tools: [...PLANNING_TOOLS] }]);
+  assert.deepEqual(PLANNING_TOOLS.filter(tool => f.tools.offered(tool)), ['gsd']);
+  assert.deepEqual([f.tools.uses('gsd', ONE), f.tools.uses('gsd', TWO), f.tools.uses('gsd', '/workspace/other')], [false, true, null]);
+  assert.equal(f.tools.startingFolder(['beads', 'gsd'], ONE), TWO, 'where any of them is used');
+  assert.equal(f.tools.startingFolder(['beads'], ONE), ONE);
+  f.tools.recheck(); await settle();
+  assert.equal(f.state.asked.length, 2, 'a Refresh looks again whatever the age of the answers');
+});
+
+test('a tool that one more folder begins to use is told, although another folder already used it', async () => {
+  const f = fixture({ uses: { [ONE]: ['beads'] } });
+  await f.ready();
+  assert.equal(f.tools.uses('beads', TWO), false);
+  let before = f.state.changed;
+  f.tools.recheck(); await settle();
+  assert.equal(f.state.changed, before, 'a look that finds nothing new repaints nothing');
+  f.state.uses = { [ONE]: ['beads'], [TWO]: ['beads'] }; before = f.state.changed;
+  f.tools.recheck(); await settle();
+  assert.deepEqual([f.tools.uses('beads', TWO), f.state.changed], [true, before + 1]);
 });
 
 test('a service that cannot say, or a look that fails, hides nothing; what was seen stays', async () => {
@@ -100,14 +123,14 @@ test('another folder or account is judged on its own, and a late answer for the 
   release(); await settle();
   f.state.folders = [TWO]; f.tools.observe(); await settle();
   assert.deepEqual(f.offered(), [false, false]);
-  assert.equal(f.tools.startingFolder('beads', TWO), TWO);
+  assert.equal(f.tools.startingFolder(['beads'], TWO), TWO);
 });
 
 test('the board starts in a folder that uses the tool', async () => {
   const f = fixture({ uses: { [TWO]: ['beads'] } });
-  assert.equal(f.tools.startingFolder('beads', ONE), ONE, 'not known yet');
+  assert.equal(f.tools.startingFolder(['beads'], ONE), ONE, 'not known yet');
   await f.ready();
-  assert.deepEqual([f.tools.startingFolder('beads', ONE), f.tools.startingFolder('beads', TWO), f.tools.startingFolder('openspec', ONE), f.tools.startingFolder('beads', null)], [TWO, TWO, ONE, TWO]);
+  assert.deepEqual([f.tools.startingFolder(['beads'], ONE), f.tools.startingFolder(['beads'], TWO), f.tools.startingFolder(['openspec'], ONE), f.tools.startingFolder(['beads'], null)], [TWO, TWO, ONE, TWO]);
 });
 
 test('many folders take several requests, and no more than four', async () => {
@@ -135,17 +158,18 @@ test('without device storage the choices are automatic and fixed; a bad record o
   assert.deepEqual([full.offered()[1], full.tools.choice('beads').value, full.tools.status('en')], [true, 'auto', 'Couldn’t save this choice. Keeping the previous one.']);
 });
 
-test('a row that is decided while its menu is open waits until the menu is closed', () => {
-  const rows = new ToolRows(); let used = false, painted = 0;
-  const reading = { available: true, checked: false };
-  const vc = { beads: reading, planningTools: { offered: () => used }, invalidate: () => { painted++; } } as unknown as ViewContext<unknown>;
-  assert.equal(rows.offered(vc, 'beads', false), false);
-  used = true;
-  assert.equal(rows.offered(vc, 'beads', true), false);
-  rows.closed(vc); rows.closed(vc);
-  assert.deepEqual([painted, rows.offered(vc, 'beads', false)], [1, true]);
-  used = false;
-  assert.equal(rows.offered(vc, 'beads', true), true);
-  reading.available = false;
-  assert.equal(rows.offered(vc, 'beads', true), false, 'a row that can no longer be opened goes at once');
+test('the row that is decided while its menu is open waits until the menu is closed', () => {
+  const row = new ToolPlansRow(); let painted = 0;
+  const toolPlans = { offered: false, checked: false }, vc = { toolPlans, invalidate: () => { painted++; } } as unknown as ViewContext<unknown>;
+  assert.equal(row.offered(vc, false), false);
+  toolPlans.offered = true;
+  assert.equal(row.offered(vc, true), false);
+  row.closed(vc); row.closed(vc);
+  assert.deepEqual([painted, row.offered(vc, false)], [1, true]);
+  toolPlans.offered = false;
+  assert.equal(row.offered(vc, true), true);
+  assert.equal(row.offered(vc, false), false);
+  toolPlans.checked = true;
+  assert.equal(row.offered(vc, false), true, 'an open list keeps its row until it is left');
+  assert.equal(new ToolPlansRow().offered({ toolPlans: null } as unknown as ViewContext<unknown>, false), false, 'Work Status has none');
 });

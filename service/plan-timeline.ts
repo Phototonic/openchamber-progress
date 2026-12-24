@@ -1,6 +1,7 @@
 /** One plan's recorded task states over time (docs/contracts.md, Plan timeline). Bounded, revision-pinned, never cached. */
 import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
+import { isNeedsYou } from '../shared/needs-you.ts';
 import { PLAN_TIMELINE, TIMELINE_LIMITS, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineSpan } from '../shared/plan-timeline.ts';
 import { identifier, LIMITS, requireProgress as need, validBlockerAnnotation, type Item, type Lifecycle, type Status } from '../shared/progress.ts';
 import type { Store } from '../shared/store.ts';
@@ -60,6 +61,8 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?`);
     const reports: TimelineReport[] = [];
     const tasks = new Map<string, { title: string; spans: TimelineSpan[]; seen: number; sent: boolean }>();
+    const kinds = new Map<string, ReturnType<Store['mainSessionKind']>>();
+    const kindOf = (session: string) => { let kind = kinds.get(session); if (!kind) kinds.set(session, kind = store.mainSessionKind(r.source, session)); return kind; };
     let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
     for (let revision = r.from; revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
       if (output > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
@@ -81,10 +84,11 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
         if (!task) tasks.set(item.id, task = { title: cut(item.title), spans: [], seen: 0, sent: false });
         task.seen++;
         const span = task.spans.at(-1), assignee = item.assigneeSessionId ?? null;
-        const reason = item.status === 'blocked' && validBlockerAnnotation(item.blocker, revision) ? item.blocker.reason : undefined;
-        if (joined && span && span[0] === revision + 1 && span[2] === item.status && span[3] === assignee && span[4] === reason) span[0] = revision;
+        const blocker = item.status === 'blocked' && validBlockerAnnotation(item.blocker, revision) ? item.blocker : null, reason = blocker?.reason;
+        const asks = !!blocker && !!p.owner && isNeedsYou(blocker.category, blocker.reporterSessionId, p.owner, kindOf(p.owner));
+        if (joined && span && span[0] === revision + 1 && span[2] === item.status && span[3] === assignee && (span[4] ?? undefined) === reason && !!span[5] === asks) span[0] = revision;
         else {
-          task.spans.push([revision, revision, item.status, assignee, ...(reason === undefined ? [] : [reason])] as TimelineSpan);
+          task.spans.push([revision, revision, item.status, assignee, ...(asks ? [reason ?? null, true] : reason === undefined ? [] : [reason])] as TimelineSpan);
           if (!task.sent && !idle(task.spans)) { task.sent = true; output += Buffer.byteLength(task.title) + item.id.length + 40; }
           if (task.sent) output += 40 + (assignee?.length ?? 0) + Buffer.byteLength(reason ?? '');
         }

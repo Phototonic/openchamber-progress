@@ -2,44 +2,27 @@
 // project's own state names, assignees) are put in by value and never translated.
 import { BEADS_LIMITS, BEADS_TESTED_RELEASES, withdrawsReadiness, type BeadsReason, type BeadsStore, type BeadsUnknownReason, type BeadsWait } from '../../shared/beads.ts';
 import { formatCount } from './format.ts';
-import { builtInStatus, nameOf, type BeadsGroup, type BeadsNode, type BeadsTree } from './beads.ts';
+import { builtInStatus, nameOf, needsPerson, type BeadsGroup, type BeadsNode, type BeadsTree } from './beads.ts';
 import type { InterfaceLanguage } from './i18n.ts';
+import { namesOf, psay, sentences } from './project-plans-copy.ts';
 import type { BeadsFailureReason } from './source.ts';
 
 const t = (en: string, ru: string, zh: string) => ({ en, ru, 'zh-CN': zh });
 export const beadsStrings = {
-  entry: t('Beads issues', 'Задачи Beads', 'Beads 事项'),
-  entryHint: t('Show the Beads issues of this project', 'Показать задачи Beads этого проекта', '显示此项目的 Beads 事项'),
-  allEpics: t('All epics', 'Все эпики', '所有史诗'),
-  backToPlans: t('Back to plans', 'К планам', '返回计划'),
-  choose: t('Choose an epic', 'Выберите эпик', '选择一个史诗'),
-  epics: t('Epics', 'Эпики', '史诗'),
-  finishedEpics: t('Finished epics', 'Завершённые эпики', '已完成的史诗'),
   noFinished: t('No finished epics.', 'Завершённых эпиков нет.', '没有已完成的史诗。'),
-  scopeLabel: t('Show Beads issues of', 'Показать задачи Beads для', '显示 Beads 事项来自'),
-  scopeProject: t('project folder', 'папка проекта', '项目文件夹'),
-  scopeWorktree: t('worktree', 'рабочее дерево', '工作树'),
-  projectLine: t('Project folder {name}', 'Папка проекта {name}', '项目文件夹 {name}'),
-  worktreeLine: t('Worktree {name}', 'Рабочее дерево {name}', '工作树 {name}'),
-  notKnownWorktree: t('OpenChamber does not list this folder, so its Beads issues are not read.', 'OpenChamber не знает эту папку, поэтому её задачи Beads не читаются.', 'OpenChamber 未列出此文件夹，因此不会读取其 Beads 事项。'),
-  worktreeGone: t('This folder is no longer listed by OpenChamber.', 'OpenChamber больше не показывает эту папку.', 'OpenChamber 已不再列出此文件夹。'),
-  chooserName: t('Epic {name}. Choose another epic', 'Эпик {name}. Выбрать другой эпик', '史诗 {name}。选择其他史诗'),
   readBy: t('Read by bd {v}', 'Прочитано командой bd {v}', '由 bd {v} 读取'),
-  fromMain: t('from the main checkout', 'из основной рабочей копии', '来自主检出目录'),
-  fromListed: t('from another project', 'из другого проекта', '来自另一个项目'),
-  refresh: t('Refresh', 'Обновить', '刷新'),
+  fromMain: t('Read from the main checkout.', 'Прочитано из основной рабочей копии.', '读取自主检出目录。'),
+  fromListed: t('Read from another project.', 'Прочитано из другого проекта.', '读取自另一个项目。'),
   refreshed: t('Beads issues read again', 'Задачи Beads прочитаны заново', '已重新读取 Beads 事项'),
-  justNow: t('just now', 'только что', '刚刚'),
-  minutesAgo: t('{n} min ago', '{n} мин назад', '{n} 分钟前'),
   countReady: t('{n} ready', 'готово к работе: {n}', '{n} 项可以开始'),
-  countDone: t('{d}/{t} done', 'выполнено {d}/{t}', '已完成 {d}/{t}'),
   noChildren: t('no issues yet', 'задач пока нет', '暂无事项'),
   noOpen: t('No open epics.', 'Открытых эпиков нет.', '没有未完成的史诗。'),
   none: t('This project does not use Beads.', 'В этом проекте Beads не используется.', '此项目未使用 Beads。'),
+  aboutEpic: t('About this epic', 'Об этом эпике', '关于此史诗'),
   // An opened epic
   rootGone: t('This epic is no longer in Beads. It was removed or its id was changed.', 'Этого эпика больше нет в Beads: его удалили или сменили его идентификатор.', 'Beads 中已没有此史诗：它已被删除，或其 ID 已更改。'),
   replaced: t('The Beads data of this project was replaced, so the list was read again.', 'Данные Beads этого проекта заменены, поэтому список прочитан заново.', '此项目的 Beads 数据已被替换，因此已重新读取列表。'),
-  selectedGone: t('The issue you had open is no longer in this epic.', 'Открытой вами задачи больше нет в этом эпике.', '您打开的事项已不在此史诗中。'),
+  selectedGone: t('The issue you had open is no longer in this epic.', 'Открытой вами задачи больше нет в этом эпике.', '你打开的事项已不在此史诗中。'),
   // Sections of List
   groupReady: t('Ready', 'Готово к работе', '可以开始'),
   groupProgress: t('In progress', 'В работе', '进行中'),
@@ -54,6 +37,7 @@ export const beadsStrings = {
   heldHooked: t('Taken by an agent', 'Взята агентом', '已由智能体领取'),
   heldPinned: t('Pinned', 'Закреплена', '已固定'),
   gateHuman: t('Needs a person', 'Нужен человек', '需要人工处理'),
+  personNote: t('Beads marks this one for a person.', 'В Beads отмечено, что здесь нужен человек.', 'Beads 标记此项需要人工处理。'),
   gateTimer: t('Timer until {date}', 'Таймер до {date}', '计时至 {date}'),
   gateTimerPlain: t('Timer', 'Таймер', '计时器'),
   gateOther: t('Waits for {what}', 'Ждёт: {what}', '等待 {what}'),
@@ -61,6 +45,7 @@ export const beadsStrings = {
   notTask: t('Not a task', 'Не задача', '非任务'),
   notListed: t('Not found in Beads', 'Нет в Beads', '在 Beads 中未找到'),
   otherProject: t('In another project', 'В другом проекте', '在其他项目中'),
+  cardReady: t('Ready', 'Готова', '可以开始'), cardOutside: t('Outside epic', 'Вне эпика', '史诗之外'), cardPerson: t('By a person', 'Человеку', '需人工'),
   outside: t('Outside this epic', 'Вне этого эпика', '此史诗之外'),
   // Waits. A wait for children is for the issues in an issue, which may itself be closed.
   waitBlocker: t('Waiting for {name}', 'Ждёт: {name}', '等待：{name}'),
@@ -77,14 +62,12 @@ export const beadsStrings = {
   // A wait an issue has from the one it belongs to: that one is held back, and this one with it. {wait} starts in lower case.
   parentWaits: t('Its parent {name} is {wait}', 'Её родительская задача «{name}» {wait}', '其上级 {name} {wait}'),
   aboveWaits: t('{name} above it is {wait}', 'Задача «{name}» выше по уровню {wait}', '其上级 {name} {wait}'),
-  parentWaitsShort: t('Its parent is {wait}', 'Её родительская задача {wait}', '其上级{wait}'),
   holdsParent: t('holds back its parent {name}', 'держит её родительскую задачу «{name}»', '使其上级 {name} 无法开始'),
   holdsAbove: t('holds back {name} above it', 'держит задачу «{name}» выше по уровню', '使其上级 {name} 无法开始'),
   inheritedFrom: t('This comes from {name}, which it belongs to', 'Причина в задаче, куда она входит: {name}', '这源自其上级 {name}'),
   andMore: t('and {n} more', 'и ещё {n}', '另有 {n} 项'),
   // Lines and details
   releasesLine: t('Finishing this releases {list}', 'Освободит: {list}', '完成后可释放：{list}'),
-  releasesCount: t('Releases {n}', 'Освободит: {n}', '可释放 {n} 项'),
   inParent: t('In {name}', 'Входит в: {name}', '属于 {name}'),
   sectionWaiting: t('Waiting for', 'Ждёт', '等待'),
   sectionReleases: t('Finishing this releases', 'Освободит', '完成后可释放'),
@@ -115,7 +98,6 @@ export const beadsStrings = {
   assignee: t('Beads: {name}', 'Beads: {name}', 'Beads：{name}'),
   why: t('Why', 'Почему', '原因'),
   // The draft of a ready issue. {id} is the only thing put in, and only when `draftId` admits it.
-  draftPrompt: t('Draft prompt', 'Черновик запроса', '起草提示词'),
   draftText: t('First read the Beads issue {id} with `bd show {id}`, then work on it.', 'Сначала прочитай задачу Beads {id} командой `bd show {id}`, затем выполни её.', '请先用 `bd show {id}` 阅读 Beads 事项 {id}，然后处理该事项。'),
   noDraftId: t('No draft for this issue: its id is too long or has characters a draft cannot carry.', 'Черновик для этой задачи недоступен: её идентификатор слишком длинный или содержит недопустимые символы.', '此事项不提供草稿：其 ID 过长或包含草稿无法使用的字符。'),
   epicView: t('Epic view', 'Вид эпика', '史诗视图'),
@@ -149,15 +131,6 @@ export function looseText(n: number, locale: InterfaceLanguage): string {
   const count = issueCount(n, locale);
   return locale === 'zh-CN' ? `另有 ${count}不属于任何史诗。` : locale === 'ru' ? `Вне эпиков: ${count}.` : `${count} outside any epic.`;
 }
-export const listOf = (parts: readonly string[], locale: InterfaceLanguage) => parts.join(locale === 'zh-CN' ? '，' : ', ');
-export const colon = (label: string, value: string, locale: InterfaceLanguage) => `${label}${locale === 'zh-CN' ? '：' : ': '}${value}`;
-/** Whole statements after one another, each closed once. */
-export const sentences = (parts: readonly string[], locale: InterfaceLanguage) => parts.filter(Boolean).map(part => /[.!?。！？…]$/u.test(part) ? part : `${part}${locale === 'zh-CN' ? '。' : '.'}`).join(locale === 'zh-CN' ? '' : ' ');
-/** At most `max` names, then how many more. */
-export function namesOf(names: readonly string[], locale: InterfaceLanguage, max = 2): string {
-  const rest = names.length - max;
-  return rest > 0 ? `${listOf(names.slice(0, max), locale)} ${bsay('andMore', locale, { n: rest })}` : listOf(names, locale);
-}
 export const dateText = (iso: string, locale: InterfaceLanguage): string => { try { return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
 
 // ---------------------------------------------------------------------------------------------
@@ -165,7 +138,7 @@ export const dateText = (iso: string, locale: InterfaceLanguage): string => { tr
 // ---------------------------------------------------------------------------------------------
 
 export const GROUP_KEY: Record<BeadsGroup, BeadsKey> = {
-  ready: 'groupReady', 'in-progress': 'groupProgress', waiting: 'groupWaiting', held: 'groupHeld', unknown: 'groupUnknown', other: 'groupOther', outside: 'groupOutside', done: 'groupDone',
+  person: 'gateHuman',  ready: 'groupReady', 'in-progress': 'groupProgress', waiting: 'groupWaiting', held: 'groupHeld', unknown: 'groupUnknown', other: 'groupOther', outside: 'groupOutside', done: 'groupDone',
 };
 
 /** One wait in one sentence, whoever has it. */
@@ -180,14 +153,14 @@ export function waitText(wait: BeadsWait, tree: BeadsTree, locale: InterfaceLang
   }
 }
 const inherited = (wait: BeadsWait): string | null => wait.kind === 'parent' ? null : wait.through;
-/** A wait as this issue has it. One that comes from an issue above says that this is the one held back; `short` leaves its name out. */
-export function heldText(node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage, short = false): string {
+/** A wait as this issue has it. One that comes from an issue above says that this is the one held back. */
+export function heldText(node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): string {
   const above = inherited(wait);
   if (above === null) return waitText(wait, tree, locale);
   // "Timer is over" is no state of the parent: it still waits for that timer.
   const own = wait.kind === 'gate' && wait.expired ? bsay('waitTimer', locale, { name: nameOf(tree, wait.issue) }) : waitText(wait, tree, locale);
   const text = own.charAt(0).toLocaleLowerCase(locale) + own.slice(1);
-  return bsay(short ? 'parentWaitsShort' : above === node.path.at(-1) ? 'parentWaits' : 'aboveWaits', locale, { name: nameOf(tree, above), wait: text });
+  return bsay(above === node.path.at(-1) ? 'parentWaits' : 'aboveWaits', locale, { name: nameOf(tree, above), wait: text });
 }
 /** Beside what is waited for: which issue above it holds back. */
 export const throughText = (node: BeadsNode, wait: BeadsWait, tree: BeadsTree, locale: InterfaceLanguage): string | null => {
@@ -196,7 +169,7 @@ export const throughText = (node: BeadsNode, wait: BeadsWait, tree: BeadsTree, l
 };
 
 /** The state in a few words. A waiting issue names the first thing it waits for. */
-export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage, short = false): string {
+export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {
   const { issue, readiness } = node;
   if (!issue || !readiness) return bsay(node.missing === 'other-project' ? 'otherProject' : 'notListed', locale);
   // A project's own state name is shown as bd has it.
@@ -206,7 +179,7 @@ export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLan
     case 'ready': return withOwn(bsay('groupReady', locale));
     case 'in-progress': return bsay('groupProgress', locale);
     case 'closed': return bsay('groupDone', locale);
-    case 'waiting': return heldText(node, readiness.waits[0]!, tree, locale, short);
+    case 'waiting': return heldText(node, readiness.waits[0]!, tree, locale);
     case 'unknown': return withOwn(bsay('groupUnknown', locale));
     case 'held': return own ?? bsay(status === 'blocked' ? 'heldBlocked' : status === 'hooked' ? 'heldHooked' : 'heldPinned', locale);
     case 'not-offered': {
@@ -217,6 +190,16 @@ export function stateWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLan
       return gate.awaits ? bsay('gateOther', locale, { what: gate.awaits.text }) : bsay('gatePlain', locale);
     }
   }
+}
+/** What a map's card says in its one line: an issue from elsewhere that it is, one that waits for how many things. What they are is in its name and details. */
+export function cardWord(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {
+  const state = node.readiness;
+  if (node.outside && !node.missing && state?.state !== 'not-offered') return bsay('cardOutside', locale);
+  if (needsPerson(node)) return bsay('cardPerson', locale);
+  if (state?.state === 'ready' && stateWord(node, tree, locale) === bsay('groupReady', locale)) return bsay('cardReady', locale);
+  if (state?.state !== 'waiting') return stateWord(node, tree, locale);
+  // An issue put off until later waits for no other.
+  return state.waits.length + state.waitsOmitted === 1 && state.waits[0]!.kind === 'deferred' && state.waits[0]!.through === null ? bsay('waitDeferredPlain', locale) : psay('cardWaits', locale, { n: state.waits.length + state.waitsOmitted });
 }
 /** Every wait in full, for accessible names; the first five, then how many more. */
 export function stateSentence(node: BeadsNode, tree: BeadsTree, locale: InterfaceLanguage): string {
@@ -276,7 +259,7 @@ const TEXT = {
   notCreated: t('Beads is not set up in this copy of the project yet. Set it up with bd, then refresh.', 'В этой копии проекта Beads ещё не настроен. Настройте его командой bd и обновите.', '此项目副本尚未设置 Beads。请用 bd 完成设置后刷新。'),
   unusable: t('This project’s Beads data could not be read.', 'Не удалось прочитать данные Beads этого проекта.', '无法读取此项目的 Beads 数据。'),
   copy: t('Beads could not be prepared for reading. Check free disk space, then refresh.', 'Не удалось подготовить данные Beads к чтению. Проверьте свободное место на диске и обновите.', '无法准备读取 Beads。请检查可用磁盘空间后刷新。'),
-  migrate: t('This project’s Beads data was made by another bd version. Bring it up to date with your own bd, then refresh.', 'Данные Beads этого проекта созданы другой версией bd. Обновите их своим bd и прочитайте снова.', '此项目的 Beads 数据由其他版本的 bd 创建。请先用您的 bd 更新数据，然后刷新。'),
+  migrate: t('This project’s Beads data was made by another bd version. Bring it up to date with your own bd, then refresh.', 'Данные Beads этого проекта созданы другой версией bd. Обновите их своим bd и прочитайте снова.', '此项目的 Beads 数据由其他版本的 bd 创建。请先用你的 bd 更新数据，然后刷新。'),
   answer: t('bd did not give a usable answer. Refresh to try again.', 'bd не дал пригодного ответа. Обновите, чтобы повторить.', 'bd 未给出可用的结果。请刷新重试。'),
   slow: t('Reading Beads took too long. Refresh to try again.', 'Чтение Beads заняло слишком много времени. Обновите, чтобы повторить.', '读取 Beads 用时过长。请刷新重试。'),
   tooManyIssues: t('This project has more than {n} Beads issues, too many to show here.', 'В этом проекте больше {n} задач Beads: слишком много, чтобы показать их здесь.', '此项目的 Beads 事项超过 {n} 个，无法在此显示。'),
@@ -338,8 +321,3 @@ const FAILED = {
   failed: t('Beads issues could not be read.', 'Не удалось прочитать задачи Beads.', '无法读取 Beads 事项。'),
 } satisfies Record<string, Words>;
 export const failureText = (reason: BeadsFailureReason, locale: InterfaceLanguage): string => FAILED[reason === 'busy' ? 'busy' : 'failed'][locale];
-
-export function ageText(at: number, locale: InterfaceLanguage, now = Date.now()): string {
-  const minutes = Math.floor((now - at) / 60_000);
-  return minutes < 1 ? bsay('justNow', locale) : bsay('minutesAgo', locale, { n: minutes });
-}

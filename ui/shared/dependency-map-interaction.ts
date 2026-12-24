@@ -83,21 +83,9 @@ export const MAP_ZOOM = Object.freeze({ min: 0.0001, max: 2, threshold: 0.7, rea
  * text is too small to read at arm's length.
  */
 export const MAP_TOUCH = Object.freeze({ slop: 10, pinchMin: 0.1, readable: 1 });
-/**
- * The wide board's selection panel: over the canvas's right edge while a task is selected, once the
- * board's map is at least `minMap` px wide. `width` is capped at `share` of the canvas; `margin` is
- * its distance from the canvas edges. The rail never has one (its inspector stays stacked).
- */
-export const MAP_PANEL = Object.freeze({ minMap: 760, width: 340, share: 0.42, margin: 8 });
-/** The panel width for this frame and measured map/canvas width, or 0 for the stacked inspector. */
-export function mapPanelWidth(frame: 'board' | 'rail', mapWidth: number, canvasWidth: number): number {
-  return frame === 'board' && mapWidth >= MAP_PANEL.minMap && canvasWidth > 0 ? Math.round(Math.min(MAP_PANEL.width, canvasWidth * MAP_PANEL.share)) : 0;
-}
-export interface MapViewport {
-  width: number; height: number;
-  /** CSS px of the canvas's right edge covered by the selection panel while a task is selected (0/absent: none). */
-  cover?: number;
-}
+/** `foot`: how much of the height below stays free of a framed plan, because something will soon take it. */
+export interface MapViewport { width: number; height: number; foot?: number }
+const aboveFoot = ({ width, height, foot = 0 }: MapViewport): MapViewport => ({ width, height: height - foot });
 export interface MapPoint { x: number; y: number }
 export interface MapInteractionInput {
   /** Use mapReadingKey(claim), including authority/scope/cleanup; never just a plan ID. */
@@ -122,6 +110,10 @@ export interface MapInteractionInput {
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
   readable?: number;
+  /** Lowest zoom at which the opening view may show the whole plan instead of the current work. */
+  overview?: number;
+  /** A plan that is not shown whole opens on whole cards, even where that means a smaller zoom or another place than its middle. */
+  wholeCards?: boolean;
 }
 export interface MapInteractionState {
   readonly identity: string | null;
@@ -155,7 +147,7 @@ export type MapInteractionEvent =
   | { type: 'relation'; id: string }
   | { type: 'key'; key: string; canvas: boolean; modified?: boolean; editable?: boolean }
   | { type: 'fit' | 'current' | 'follow' }
-  /** The selection panel's close control: the same clear-selection action as a background click. */
+  /** The details' close control: the same clear-selection action as a background click. */
   | { type: 'clear' }
   | { type: 'zoom'; factor: number; point?: MapPoint }
   | { type: 'pan'; x: number; y: number }
@@ -193,9 +185,8 @@ export function fitProjection(layout: MapLayout, ids: readonly string[], viewpor
 /**
  * The current-work frame: `target` (a card or a group) at `zoom`, held to the plan's own content so the
  * view never shows empty canvas beyond it. On an axis where the content with its framing margin fits the
- * room, all of it is centred. On an axis where it does not, the target is centred horizontally and its
- * first row starts at the top margin vertically, then the view is clamped so the content's edge meets
- * the margin rather than leaving a band. `shown` is the visible cards, the same set Fit uses.
+ * room, all of it is centred. On an axis where it does not, the target is centred, clear of the edge fade, and then
+ * the view is clamped so the content's edge meets the margin rather than leaving a band. `shown` is the visible cards, the same set Fit uses.
  */
 export function clampedFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, inset = 16): Transform {
   const bounds = (ids: readonly string[]) => {
@@ -216,9 +207,92 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
   return {
     zoom,
     x: place(room.width, content.left, content.right, room.width / 2 - ((card.left + card.right) / 2) * zoom),
-    y: place(room.height, content.top, content.bottom, inset - card.top * zoom),
+    y: place(room.height, content.top, content.bottom, room.height / 2 - ((card.top + card.bottom) / 2) * zoom),
   };
 }
+/**
+ * The current-work frame with room round the cards: where a card would end just inside an edge or lose only a sliver to it, the
+ * view moves by the little that frees it, or else is drawn up to 15% smaller (never under `least`). The target stays whole.
+ */
+export function openingFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, least = zoom, inset = 16): Transform {
+  const slots = shown.flatMap(id => layout.positions.get(id) ?? []), aim = target.flatMap(id => layout.positions.get(id) ?? []);
+  const axes = [['x', 'width', 'y', 'height'], ['y', 'height', 'x', 'width']] as const;
+  /** Moves `t` along one axis; returns how many cards still stand too near an edge. */
+  const settle = (t: Transform, [at, size, across, breadth]: (typeof axes)[number]) => {
+    const length = layout.metrics[size] * t.zoom, wide = layout.metrics[breadth] * t.zoom, end = room[size];
+    const starts = [...new Set(slots.filter(slot => { const start = t[across] + slot[across] * t.zoom; return start + wide > 0 && start < room[breadth]; }).map(slot => t[at] + slot[at] * t.zoom))];
+    const close = (edge: number) => edge > -inset && edge < inset * .75;
+    const near = (by: number) => starts.filter(start => close(start + by) || close(end - start - length - by)).length;
+    const held = aim.map(slot => t[at] + slot[at] * t.zoom).filter(start => start >= inset - .5 && start + length <= end - inset + .5);
+    const edges = slots.map(slot => t[at] + slot[at] * t.zoom), first = Math.min(...edges), last = Math.max(...edges) + length;
+    // Never past the plan's own edge, and never at the cost of the cards this view is for.
+    const allowed = (by: number) => (by <= 0 || first + by <= inset + .5) && (by >= 0 || last + by >= end - inset - .5) && held.every(start => start + by >= inset - .5 && start + length + by <= end - inset + .5);
+    let best = 0, left = near(0);
+    if (left) for (const by of starts.flatMap(start => [...close(start) ? [inset - start] : [], ...close(end - start - length) ? [end - inset - length - start] : []]).sort((a, b) => Math.abs(a) - Math.abs(b))) {
+      const count = allowed(by) ? near(by) : Infinity;
+      if (count < left) { best = by; left = count; }
+    }
+    t[at] += best;
+    return left;
+  };
+  let chosen: Transform | null = null, fewest = Infinity;
+  for (const part of [1, .95, .9, .85]) {
+    if (part < 1 && zoom * part < least - .001) break;
+    const t = { ...clampedFrame(layout, shown, target, room, zoom * part, inset) }, left = settle(t, axes[0]) + settle(t, axes[1]);
+    if (left < fewest) { chosen = t; fewest = left; }
+    if (!left) break;
+  }
+  return chosen!;
+}
+/**
+ * A part of a plan that cannot be shown whole, without half cards: the zoom from `most` down to `least` and the place at which no
+ * card, or else the least of them, stands across the frame's edge. The first of `target` is always whole; then as many of the others and as many
+ * cards as can be. Only places near the target are weighed, so a very large plan costs no more than a look at each card.
+ */
+export function wholeCardsFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, most: number, least: number, inset = 16): Transform {
+  const slots = shown.flatMap(id => layout.positions.get(id) ?? []), aim = layout.positions.get(target[0] ?? '');
+  const first = clampedFrame(layout, shown, target.slice(0, 1), room, most, inset);
+  if (!aim || !slots.length) return first;
+  const wanted = new Set(target.flatMap(id => layout.positions.get(id) ?? [])), axes = [['x', 'width'], ['y', 'height']] as const;
+  let chosen = first, best: number[] | null = null;
+  for (let step = 0; step <= 20; step++) {
+    const zoom = most - (most - least) * step / 20, start = clampedFrame(layout, shown, target.slice(0, 1), room, zoom, inset);
+    if (step && most === least) break;
+    const places = axes.map(([at, size]) => {
+      const length = layout.metrics[size] * zoom, end = room[size], lines = [...new Set(slots.map(slot => slot[at] * zoom))];
+      const low = Math.min(...lines), high = Math.max(...lines) + length;
+      if (high - low + 2 * inset <= end) return [start[at]];
+      // Never far past the plan's own edge, and always with the wanted card whole.
+      const own = aim[at] * zoom, least = Math.max(end - inset * 2 - high, inset / 2 - own), greatest = Math.min(inset * 2 - low, end - inset / 2 - own - length);
+      // A card just inside an edge, or just past it.
+      const all = lines.flatMap(line => [inset - line, end - inset - length - line, -length - 2 - line, end + 2 - line]).map(place => Math.max(least, Math.min(greatest, place)));
+      return [start[at], ...[...new Set(all)].sort((a, b) => Math.abs(a - start[at]) - Math.abs(b - start[at])).slice(0, 28)];
+    });
+    const width = layout.metrics.width * zoom, height = layout.metrics.height * zoom;
+    for (const x of places[0]!) {
+      const across = slots.filter(slot => slot.x * zoom + x + width > 0 && slot.x * zoom + x < room.width);
+      for (const y of places[1]!) {
+        let cut = 0, whole = 0, near = 0;
+        for (const slot of across) {
+          const left = slot.x * zoom + x, top = slot.y * zoom + y;
+          if (top + height <= 0 || top >= room.height) continue;
+          const seen = (Math.min(left + width, room.width) - Math.max(left, 0)) / width * (Math.min(top + height, room.height) - Math.max(top, 0)) / height;
+          // A sliver at an edge is little beside a card cut in half.
+          // A whole card whose border lies in the edge fade looks a little cut as well.
+          if (Math.min(left, top, room.width - left - width, room.height - top - height) < inset / 2 - .5) cut += .03;
+          if (seen < .999) { cut += Math.min(seen, 1 - seen); continue; }
+          whole++; if (wanted.has(slot)) near++;
+        }
+        const score = [-Math.round(cut * 10), near, whole];
+        const at = best ? score.findIndex((n, i) => n !== best![i]) : 0;
+        if (at >= 0 && (!best || score[at]! > best[at]!)) { best = score; chosen = { zoom, x, y }; }
+      }
+    }
+  }
+  return chosen;
+}
+/** The smallest zoom a part of a plan opens at: with the whole out of reach, its text matters more than a few more cards. */
+const PART_LEAST = .85;
 /** CSS px of a card that panning and zooming keep in view on each axis (a smaller card stays whole). */
 export const MAP_REACH = 48;
 /**
@@ -241,34 +315,61 @@ export function outOfReach(layout: MapLayout, shown: readonly string[], t: Reado
   }
   return left && right || above && below ? null : shift;
 }
-/** CSS px over which cut-off content fades at a side edge (matches the stylesheet). */
+/** CSS px over which cut-off content fades at an edge (matches the stylesheet). */
 export const MAP_FADE = 36;
 /** CSS px a focus ring or selection outline extends past a card: 2 px outline plus 2 px offset, scaled by zoom. */
 export const MAP_FADE_RING = 4;
+export interface MapExtent { left: number; top: number; right: number; bottom: number }
 /**
- * Which side edges of a `frame`-sized view fade. A side fades only while content continues past it
- * (`content` is the shown cards' left and right slot extents). The right side never fades while the board's
- * selection panel covers it (`covered`). A side clears while a card in `keep` (the focused and the selected
- * card) is visible in the frame (vertical overlap) and its box, padded by the ring it draws, reaches that side's
- * strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
+ * Which edges of a `frame`-sized view fade: only while content continues past that edge (`content` is the shown cards'
+ * extent). An edge clears while a card in `keep` (the focused and the selected card) is visible in the frame and its box,
+ * padded by the ring it draws, reaches that edge's strip, so a focus ring or selection outline is never dimmed. Pure: no DOM.
  */
-export function mapFade(t: Readonly<Transform>, content: { left: number; right: number }, frame: { width: number; height: number }, covered: boolean, keep: readonly { x: number; y: number }[], card: { width: number; height: number }): { left: boolean; right: boolean } {
+export function mapFade(t: Readonly<Transform>, content: MapExtent, frame: { width: number; height: number }, keep: readonly { x: number; y: number }[], card: { width: number; height: number }): Record<keyof MapExtent, boolean> {
   const { width, height } = frame, pad = MAP_FADE_RING * Math.max(1, t.zoom);
-  let left = t.x + content.left * t.zoom < -.5, right = !covered && t.x + content.right * t.zoom > width + .5;
+  const fade = {
+    left: t.x + content.left * t.zoom < -.5, right: t.x + content.right * t.zoom > width + .5,
+    top: t.y + content.top * t.zoom < -.5, bottom: t.y + content.bottom * t.zoom > height + .5,
+  };
   for (const slot of keep) {
-    const top = t.y + slot.y * t.zoom, bottom = top + card.height * t.zoom;
-    if (bottom + pad <= 0 || top - pad >= height) continue;
-    const cl = t.x + slot.x * t.zoom, cr = cl + card.width * t.zoom;
-    if (cr + pad > 0 && cl - pad < MAP_FADE) left = false;
-    if (cl - pad < width && cr + pad > width - MAP_FADE) right = false;
+    const top = t.y + slot.y * t.zoom - pad, bottom = top + card.height * t.zoom + 2 * pad;
+    const left = t.x + slot.x * t.zoom - pad, right = left + card.width * t.zoom + 2 * pad;
+    if (bottom <= 0 || top >= height || right <= 0 || left >= width) continue;
+    if (left < MAP_FADE) fade.left = false;
+    if (right > width - MAP_FADE) fade.right = false;
+    if (top < MAP_FADE) fade.top = false;
+    if (bottom > height - MAP_FADE) fade.bottom = false;
   }
-  return { left, right };
+  return fade;
 }
-/** The part of the canvas left of the selection panel while `selected` is set (the whole canvas otherwise). */
-export function mapRoom(viewport: MapViewport, selected: string | null): MapViewport {
-  const cover = selected ? Math.max(0, viewport.cover ?? 0) : 0;
-  return cover ? { width: Math.max(1, viewport.width - cover), height: viewport.height } : { width: viewport.width, height: viewport.height };
+
+/** A card that is whole and this far inside the canvas is in view; one that is brought into view goes this far in, clear of the fade. */
+const IN_VIEW = 8, BROUGHT_IN = 44, LIFT_INSET = 12;
+/** A canvas that loses no more than this is only finding its height, and the plan is framed for it again. */
+const SETTLES = 2;
+/**
+ * The shift, without zooming, that brings these cards into view, or null when they are. The first is the one that matters: the
+ * others come along as far as they fit beside it. An axis on which they are in view already stays as it is.
+ */
+export function broughtIntoView(layout: MapLayout, ids: readonly string[], t: Readonly<Transform>, room: { width: number; height: number }): MapPoint | null {
+  const axes = [['x', 'width'], ['y', 'height']] as const, slots = ids.flatMap(id => layout.positions.get(id) ?? []);
+  if (!slots.length) return null;
+  const box = { x: { lo: Infinity, hi: -Infinity }, y: { lo: Infinity, hi: -Infinity } };
+  for (const slot of slots) {
+    const next = axes.map(([at, size]) => { const lo = t[at] + slot[at] * t.zoom; return { lo: Math.min(box[at].lo, lo), hi: Math.max(box[at].hi, lo + layout.metrics[size] * t.zoom) }; });
+    if (slot === slots[0] || axes.every(([, size], i) => next[i].hi - next[i].lo <= room[size] - 2 * IN_VIEW)) { box.x = next[0]; box.y = next[1]; }
+  }
+  const [x, y] = axes.map(([at, size]) => {
+    const { lo, hi } = box[at], spare = room[size] - (hi - lo);
+    if (lo >= IN_VIEW && hi <= room[size] - IN_VIEW) return 0;
+    const inset = Math.min(BROUGHT_IN, spare / 2);
+    return lo < inset ? inset - lo : room[size] - inset - hi;
+  });
+  return Math.abs(x) < 1 && Math.abs(y) < 1 ? null : { x, y };
 }
+
+/** What a reader does to the view or the selection. */
+const TAKES_OVER: ReadonlySet<string> = new Set(['select', 'relation', 'zoom', 'pan', 'fit', 'current', 'filters', 'follow', 'clear', 'pointer-down']);
 
 /** One instance per frame, outside the replaced root. Reconcile never announces ordinary polls. */
 export class DependencyMapInteraction {
@@ -285,6 +386,10 @@ export class DependencyMapInteraction {
   private ownsFocus = false;
   private focusedTask: string | null = null;
   private followed: string | null = null;
+  /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
+  private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
+  /** A replay moves the view: where the reader had it, to be put back. Any move or choice of theirs ends it, and the view is theirs. */
+  private tour: { home: Transform; framed: { by: 'fit' | 'current'; whole: boolean } | null; stale: boolean } | null = null;
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
@@ -312,8 +417,8 @@ export class DependencyMapInteraction {
     this.reset(); this.state = { ...this.state, identity };
   }
   reset() {
-    this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
-    this.followed = null;
+    this.tour = null; this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
+    this.followed = this.framed = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
@@ -331,12 +436,13 @@ export class DependencyMapInteraction {
   }
   leave(reveal = false) {
     const id = this.state.selected;
+    this.endTour();
     this.endDrag(); this.pending = null; this.ownsFocus = false; this.focusedTask = null;
     this.followed = null;
     this.state = { ...this.state, following: false, active: false, generation: this.state.generation + 1 };
     if (reveal) this.sink({ type: 'list', id });
   }
-  reconcile(next: MapInteractionInput) {
+  reconcile(next: MapInteractionInput, held = false) {
     this.identify(next.identity);
     const previous = this.input, oldOrder = previous?.layout.order ?? [];
     const { selected, roving } = this.state, oldSlot = selected ? previous?.layout.positions.get(selected) : undefined;
@@ -357,10 +463,22 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, roving: fallbackFor(roving) };
       removedRoving = true;
     }
-    const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || (previous.viewport.cover ?? 0) !== (next.viewport.cover ?? 0));
-    if (changed) {
+    if (this.tour && previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height)) this.tour.stale = true;
+    const changed = previous && (previous.layout !== next.layout || previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height);
+    if (changed && held) {
+      const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
+      if (slot) { this.viewport(anchorSelection(slot, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
+    } else if (changed && this.framed && this.state.active && next.viewport.width > 0 && next.viewport.height > 0
+      && (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height || this.framed.whole || previous.layout.direction !== next.layout.direction || previous.layout.compact !== next.layout.compact)) {
+      // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
+      const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && previous.viewport.height - next.viewport.height > SETTLES ? this.lifted(aboveFoot(next.viewport).height) : null;
+      if (calm) { const { framed } = this; this.viewport(calm); this.framed = framed; }
+      else if (this.framed.by === 'fit') this.fit(); else this.current();
+      const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
+      if (slot) { this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
+    } else if (changed) {
       const id = this.state.selected, slot = id ? next.layout.positions.get(id) : undefined;
-      if (slot) this.viewport(anchorSelection(oldSlot, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, id)));
+      if (slot) this.viewport(anchorSelection(oldSlot, slot, this.state.transform, next.layout.metrics, next.viewport));
       // Without selection the world point at the viewport centre stays put, including resize.
       else if (previous.viewport.width !== next.viewport.width || previous.viewport.height !== next.viewport.height) this.viewport({ ...this.state.transform, x: this.state.transform.x + (next.viewport.width - previous.viewport.width) / 2, y: this.state.transform.y + (next.viewport.height - previous.viewport.height) / 2 });
     }
@@ -371,31 +489,73 @@ export class DependencyMapInteraction {
       // move focus once, without implying selection.
       const fallback = fallbackFor(focusedOther), slot = fallback ? next.layout.positions.get(fallback) : undefined;
       if (fallback) this.state = { ...this.state, roving: fallback };
-      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, this.state.selected)));
+      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport));
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
     if (removedRoving && this.ownsFocus && this.state.active && this.focusedTask === roving) {
       const fallback = this.state.roving, slot = fallback ? next.layout.positions.get(fallback) : undefined;
-      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, mapRoom(next.viewport, this.state.selected)));
+      if (slot) this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport));
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
-    this.consumeTarget();
+    // Framed as it always opens, and then moved no further than a waiting target needs.
     if (this.state.active && !this.state.initialFramingDone && next.viewport.width > 0 && next.viewport.height > 0) {
       this.current(); this.state = { ...this.state, initialFramingDone: true };
     }
+    this.consumeTarget();
     this.followWorking();
     this.rove();
   }
+  /**
+   * The same plan in a canvas of another size: framing and selection follow as they do on a paint. False: nothing is shown to resize.
+   * `held`: the selected task's details, or the timeline of a plan that had none, came or went under the canvas. The cards stay where they are, and the selected one in view.
+   */
+  resize(viewport: MapViewport, held = false): boolean {
+    if (!this.input || !this.state.active || this.input.viewport.width <= 0 || viewport.width <= 0 || viewport.height <= 0) return false;
+    this.reconcile({ ...this.input, status: this.state.status, viewport }, held);
+    return true;
+  }
+  /** A replay begins to lead the view. One that leads already keeps the place it began from. */
+  beginTour() { if (this.state.active && this.input) this.tour ??= { home: this.state.transform, framed: this.framed, stale: false }; }
+  /** The reader has the view: it stays where it is. */
+  releaseTour() { this.tour = null; }
+  get touring(): boolean { return this.tour !== null; }
+  /** Which of these groups of cards the view has to move for, shown one after the other. */
+  movesFor(groups: readonly (readonly string[])[]): boolean[] {
+    let t = this.state.transform;
+    return groups.map(ids => { const next = this.tour && this.viewFor(ids, t); if (next) t = next; return !!next; });
+  }
+  /** The view, no larger or smaller, in which these cards can be seen; null when they are in view, hidden by a filter or gone. */
+  viewFor(ids: readonly string[], from: Transform = this.state.transform): Transform | null {
+    const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return null;
+    const visible = new Set(this.visible), by = broughtIntoView(i.layout, ids.filter(id => visible.has(id)), from, i.viewport);
+    return by && { ...from, x: from.x + by.x, y: from.y + by.y };
+  }
+  /** One step of the replay's view. False: the reader has it. */
+  steer(to: Transform): boolean { if (!this.tour) return false; this.viewport(to); return true; }
+  /** Where the tour goes back to: the reader's own place, or the same framing in a canvas that has changed since. */
+  get home(): Transform | null {
+    const { tour, state, framed } = this; if (!tour) return null;
+    if (!tour.stale || !tour.framed) return tour.home;
+    if (tour.framed.by === 'fit') this.fit(); else this.current();
+    const home = this.state.transform;
+    this.state = { ...this.state, transform: state.transform }; this.framed = framed;
+    return home;
+  }
+  /** Puts the view back at once. Without a tour it is the reader's and stays. */
+  endTour() {
+    const { home, tour } = this; if (!tour || !home) return;
+    this.viewport(home); this.framed = tour.framed; this.tour = null;
+  }
   private followWorking() {
     const input = this.input;
-    if (!this.state.following || !input || input.current === false || !input.guidance) return;
+    if (this.tour || !this.state.following || !input || input.current === false || !input.guidance) return;
     const visible = new Set(this.visible);
     const working = input.working.filter(id => visible.has(id));
     const target = this.followed && working.includes(this.followed) ? this.followed : working[0] ?? null;
     if (target && input.viewport.width > 0 && input.viewport.height > 0) {
-      const room = mapRoom(input.viewport, this.state.selected);
+      const room = input.viewport;
       this.viewport(fitProjection(input.layout, [target], room, 16, Math.max(this.state.transform.zoom, input.readable ?? MAP_ZOOM.readable)));
     }
     this.followed = target;
@@ -410,9 +570,16 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
   }
+  /** The whole plan in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
+  private lifted(height: number): Transform | null {
+    const { layout } = this.input!, t = this.state.transform, tops = this.visible.map(id => t.y + layout.positions.get(id)!.y * t.zoom);
+    const top = Math.min(...tops), bottom = Math.max(...tops) + layout.metrics.height * t.zoom, up = Math.max(0, bottom + LIFT_INSET - height);
+    return tops.length && top - up >= LIFT_INSET ? { ...t, y: t.y - up } : null;
+  }
   private viewport(transform: Transform) {
     const old = this.state.transform;
     if (old.x === transform.x && old.y === transform.y && old.zoom === transform.zoom) return;
+    this.framed = null;
     this.state = { ...this.state, transform }; this.sink({ type: 'viewport', transform: { ...transform } });
   }
   /**
@@ -421,7 +588,7 @@ export class DependencyMapInteraction {
    */
   private reachable(next: Transform): Transform {
     const i = this.input; if (!i || i.viewport.width <= 0 || i.viewport.height <= 0) return next;
-    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = mapRoom(i.viewport, this.state.selected);
+    const visible = this.visible, shown = visible.length ? visible : i.layout.order, room = i.viewport;
     const lost = outOfReach(i.layout, shown, next, room);
     if (!lost) return next;
     const old = this.state.transform, before = outOfReach(i.layout, shown, old, room), far = Math.hypot(lost.x, lost.y);
@@ -442,6 +609,7 @@ export class DependencyMapInteraction {
   }
   private select(id: string, focus: boolean, reveal = false) {
     const i = this.input; if (!i?.layout.positions.has(id)) return;
+    this.tour = null;
     if (reveal && !this.visible.includes(id)) {
       // Clear only the predicates hiding this target.
       const task = i.items.find(n => n.id === id)!;
@@ -454,7 +622,7 @@ export class DependencyMapInteraction {
     if (!this.visible.includes(id)) return;
     const changed = this.state.selected !== id;
     this.state = { ...this.state, selected: id, roving: id };
-    this.viewport(anchorSelection(undefined, i.layout.positions.get(id)!, this.state.transform, i.layout.metrics, mapRoom(i.viewport, id)));
+    this.viewport(anchorSelection(undefined, i.layout.positions.get(id)!, this.state.transform, i.layout.metrics, i.viewport));
     if (changed) {
       this.sink({ type: 'selection', id });
       const task = i.items.find(n => n.id === id)!;
@@ -473,10 +641,15 @@ export class DependencyMapInteraction {
     this.sink({ type: 'selection', id: null });
     this.announce({ kind: 'cleared' });
   }
+  private fit() {
+    const i = this.input; if (!i) return;
+    this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax));
+    this.framed = { by: 'fit', whole: true };
+  }
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
   private current(): boolean {
     const i = this.input; if (!i) return false;
-    const room = mapRoom(i.viewport, this.state.selected);
+    const room = aboveFoot(i.viewport);
     const visible = new Set(this.visible);
     const ordered = (ids: readonly string[]) => i.layout.order.filter(id => ids.includes(id) && visible.has(id));
     const working = i.guidance === false ? [] : ordered(i.working);
@@ -485,9 +658,17 @@ export class DependencyMapInteraction {
     const work = [...new Set([...working, ...needsYou])], workSet = new Set(work);
     const first = work[0] ?? ready[0];
     const readable = i.readable ?? MAP_ZOOM.readable;
-    const all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
+    let all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
+    // Whole is worth a narrower margin.
+    if (i.wholeCards && all.zoom < i.overview!) all = fitProjection(i.layout, this.visible, room, 8, i.framingMax);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
-    if (!first || all.zoom >= (readable >= 1 ? 1 : MAP_ZOOM.threshold)) { this.viewport(all); return !!first; }
+    if (!first || all.zoom >= (i.overview ?? (readable >= 1 ? 1 : MAP_ZOOM.threshold))) { this.viewport(all); this.framed = { by: 'current', whole: true }; return !!first; }
+    if (i.wholeCards) {
+      const most = Math.min(1, Math.max(MAP_ZOOM.min, (room.width - 32) / i.layout.metrics.width));
+      this.viewport(wholeCardsFrame(i.layout, this.visible, [first, ...work], room, most, Math.min(most, Math.max(i.overview ?? 0, PART_LEAST))));
+      this.framed = { by: 'current', whole: false };
+      return true;
+    }
     const neighbours = new Set(work.length ? work : [first]);
     for (const [a, b] of i.layout.edges) {
       if (workSet.has(a) && visible.has(b)) neighbours.add(b);
@@ -498,7 +679,8 @@ export class DependencyMapInteraction {
     // viewport may lower so that the whole card still fits.
     const grouped = group.zoom >= readable;
     const zoom = grouped ? group.zoom : Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
-    this.viewport(clampedFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom));
+    this.viewport(openingFrame(i.layout, this.visible, grouped ? [...neighbours] : [first], room, zoom, Math.min(zoom, i.overview ?? zoom)));
+    this.framed = { by: 'current', whole: false };
     return true;
   }
   private endDrag() {
@@ -517,6 +699,7 @@ export class DependencyMapInteraction {
     const i = this.input;
     const mapKey = e.type === 'key' && e.canvas && !e.modified && !e.editable &&
       ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape','[',']','f','F','+','-'].includes(e.key);
+    if (mapKey || TAKES_OVER.has(e.type)) this.tour = null;
     if (this.state.following && (mapKey || ['select','relation','zoom','pan','fit','current','filters','pointer-down'].includes(e.type))) {
       this.followed = null;
       this.state = { ...this.state, following: false };
@@ -533,9 +716,9 @@ export class DependencyMapInteraction {
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;
       case 'filters': this.filters(e.status ?? this.state.status, e.group === undefined ? this.state.group : e.group); this.announce({ kind: 'filters', count: this.visible.length }); break;
-      case 'fit': this.viewport(fitProjection(i.layout, this.visible, mapRoom(i.viewport, this.state.selected), i.framingInset ?? 16, i.framingMax)); this.announce({ kind: 'fit', count: this.visible.length }); break;
+      case 'fit': this.fit(); this.announce({ kind: 'fit', count: this.visible.length }); break;
       case 'current': this.announce(this.current() ? { kind: 'current' } : { kind: 'fit', count: this.visible.length }); break;
-      case 'zoom': { const room = mapRoom(i.viewport, this.state.selected); this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
+      case 'zoom': { const room = i.viewport; this.viewport(this.reachable(zoomAt(this.state.transform, e.factor, e.point ?? { x: room.width / 2, y: room.height / 2 }))); break; }
       case 'clear': this.pending = null; this.clearSelection(true); break;
       case 'pan': if (Number.isFinite(e.x) && Number.isFinite(e.y)) this.viewport(this.reachable({ ...this.state.transform, x: this.state.transform.x + e.x, y: this.state.transform.y + e.y })); break;
       case 'pointer-down': {
@@ -617,7 +800,8 @@ export class DependencyMapInteraction {
         // Navigate from the card that actually holds focus (pointer focus need not move roving or select).
         const focused = this.focusedTask && this.visible.includes(this.focusedTask) ? this.focusedTask : null;
         const from = focused ?? this.state.roving;
-        if (e.key === 'Escape') this.clearSelection(false);
+        // With nothing selected Escape is not the map's: it may lead out of the plan.
+        if (e.key === 'Escape') { if (!this.state.selected) return false; this.clearSelection(false); }
         else if (direction) { const id = from && neighbour(i.layout, from, new Set(this.visible), direction); if (id) this.select(id, true); }
         else if (e.key === '[' || e.key === ']') { const id = from && relations(i.layout, from, e.key === '[' ? 'upstream' : 'downstream')[0]; if (id) this.select(id, true, true); }
         else if (e.key.toLowerCase() === 'f') this.dispatch({ type: 'fit' });

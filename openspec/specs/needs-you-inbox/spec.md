@@ -131,25 +131,88 @@ The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL
 - **WHEN** a complete successful read finds nothing that needs the reader anywhere in the verified source
 - **THEN** the board's top-bar entry reads Needs you with no number and no badge, in every language
 
-### Requirement: Open session and Copy reply never resolve an item
+### Requirement: Answering or opening never resolves an item
 
-An opened item SHALL offer Open session, which asks the host to open the plan's main session, and Copy reply, which copies a short reply frame naming the task and plan. Neither action SHALL send a message, change a task, mark an item resolved or remove it. An item SHALL leave only when a later report changes it.
+An opened item SHALL offer one answer field and one button that names what it does. With text, the button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break and invisible format characters (except the joiners U+200C and U+200D) become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one and has finished focusing its message box. Where that message box cannot be filled safely, the text SHALL be copied for the reader instead. No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
 
-#### Scenario: Open session
-- **WHEN** the user chooses Open session for an item whose main session the host lists for the verified source
+#### Scenario: Open without text
+- **WHEN** the reader presses the button of an empty field for a session the host lists for the verified source
 - **THEN** the host is asked to open that session and nothing is sent, drafted or reported
 
-#### Scenario: Session cannot be opened
-- **WHEN** the main session is not listed by the host or the open gate does not hold
-- **THEN** Open session is not offered, one plain line says why, and Copy reply remains
+#### Scenario: Add an answer
+- **WHEN** the reader types an answer and adds it, with that session's chat elsewhere in the same folder or already visible
+- **THEN** the chat is visible with the answer in its message box after any earlier draft, unsent, and the rail's list closes
+- **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
+- **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
-#### Scenario: Copy reply
-- **WHEN** the user chooses Copy reply
-- **THEN** the clipboard receives the reply frame with the agent's task and plan titles unchanged, and the control confirms only after the clipboard accepts
-- **AND** on a clipboard failure the same text is shown for manual selection
+#### Scenario: A long request in the rail's sheet
+- **WHEN** the reader opens an item whose request is longer than the sheet, in a frame at least 560 CSS pixels high
+- **THEN** the answer field and its button are in view at once and the request scrolls behind them
+- **AND** the page behind the sheet does not become longer, and nothing of it shows between the sheet and the footer bar
+
+#### Scenario: Answer on the map
+- **WHEN** the reader selects a task on the map that is in Needs you, while its item there is closed
+- **THEN** its details show the same answer field and button beside the request, with the words typed for it on this surface, and no second button that opens the session
+- **AND** no field is shown there while the item is open in Needs you, or while the map shows an earlier moment, and the words are kept
+- **AND** on a phone with its keyboard up, one tap on the button is enough
+
+#### Scenario: Add from the board
+- **WHEN** the reader adds an answer on the board
+- **THEN** the board hands it to the side panel, which opens the chat and adds it once however often the host delivers it
+- **AND** when the side panel cannot be reached the answer is copied and the session opens, and the button says from then on that it copies
+- **AND** an inbox read that began before the answer arrived neither clears nor changes it
+
+#### Scenario: Edited after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader edits it on the same open board and adds it again
+- **THEN** the edited answer replaces the earlier text in the side panel, which never shows the earlier text as unsent
+- **AND** words the reader typed in the side panel itself are kept, once if they equal the board's
+
+#### Scenario: Another answer after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader opens the board again and adds another answer for the same task
+- **THEN** the new answer is added
+- **AND** the first one stays in the side panel as an unsent answer
+
+#### Scenario: Side panel without a chat
+- **WHEN** the side panel is in its own window, which has no chat, and the board hands it an answer
+- **THEN** nothing is added, a notice there says so and offers the answer to copy, and the row is marked
+
+#### Scenario: Side panel tied to another session
+- **WHEN** the side panel is still tied to one session after a reload of the app and the reader answers a request of another
+- **THEN** the tie ends and the answer reaches the chat of the session that asked
+
+#### Scenario: Reader stays on the board
+- **WHEN** the board holds another unsent answer and the reader chooses to stay when the host asks
+- **THEN** both texts stay, the pressed one is offered to add again, and one notice says that it is not in the chat
+- **AND** the board and the side panel say the same of it, also when the host reports a failure of the hand-over or the other text is cleared meanwhile
+
+#### Scenario: Another folder
+- **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session
+- **THEN** the button says that it copies and opens, and the session opens only after the copy succeeded
+
+#### Scenario: Copy refused
+- **WHEN** the clipboard refuses the answer
+- **THEN** no session opens, the text stays in the field and the reader is told
+
+#### Scenario: Session unavailable
+- **WHEN** the main session is not listed by the host or the source is not verified
+- **THEN** one plain line says so and the button only copies
+
+#### Scenario: Chat not visible in time
+- **WHEN** the host does not name the session as visible within five seconds, or refuses to open it
+- **THEN** nothing is added to any chat, not even later, and the text stays in the field with a line that says so
+
+#### Scenario: Request changed
+- **WHEN** the main session reports new details for an item that holds typed text
+- **THEN** the text stays, a line asks the reader to check it, and a press made before the new request was shown adds nothing
+
+#### Scenario: Item left while typing
+- **WHEN** a complete read no longer holds an item whose open field has text
+- **THEN** its row stays in place, uncounted, says that it no longer waits, which is announced once, and offers the text to copy until the reader closes it
+- **AND** focus on its field or button stays there
+- **AND** when the answer stands in the map's details and the task itself leaves the plan, a notice offers the text to copy before the box goes
 
 #### Scenario: After acting
-- **WHEN** the user has opened the session or copied a reply and no new report has arrived
+- **WHEN** the reader has opened the session, or added or copied an answer, and no new report has arrived
 - **THEN** the item is still listed and counted
 
 ### Requirement: Hide an item on this device until its reported state changes

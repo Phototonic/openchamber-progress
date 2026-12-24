@@ -5,6 +5,7 @@
 // the row and says it once through the frame's status line: added, not added with the same text to copy, or not known. It
 // never tries again by itself.
 import { button, el, PHONE_LAYOUT_HOOKS, testid } from './components.ts';
+import type { CopyResult } from './clipboard.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 
 /** What happened to a draft the reader asked for. The only host call the views can cause is compose in append mode. */
@@ -30,12 +31,14 @@ export const composeDraftStrings = {
 } as const;
 const say = (key: keyof typeof composeDraftStrings, locale: InterfaceLanguage) => composeDraftStrings[key][locale];
 
-/** What a row needs of its reading: the frame's status line and the one way to the host. */
-export interface DraftCalls { announce(text: string): void; composeDraft(text: string): Promise<DraftOutcome> }
+/** What a row needs of its reading: the frame's status line and the two ways to the host, a draft and, after a refusal, its copy. */
+export interface DraftCalls { announce(text: string): void; composeDraft(text: string): Promise<DraftOutcome>; copyText(text: string): Promise<CopyResult> }
 export interface DraftButton {
   id: string; label: string;
   /** Exactly what the host is given. */
   text: string;
+  /** The one main action of its view. */
+  main?: boolean;
   /** The id of a line that says more about this button. */
   describedBy?: string;
 }
@@ -47,7 +50,7 @@ interface Held {
   outcome: 'pending' | DraftOutcome;
   copy: 'idle' | 'pending' | 'copied' | 'failed';
   /** The frame's status line, and the language the draft was asked in: each outcome is said there once. */
-  announce: (text: string) => void; locale: InterfaceLanguage;
+  announce: (text: string) => void; copyText: DraftCalls['copyText']; locale: InterfaceLanguage;
 }
 interface Mounted { key: string; locale: InterfaceLanguage; box: HTMLElement; result: HTMLElement; buttons: HTMLButtonElement[] }
 
@@ -68,14 +71,15 @@ export class DraftRow {
   /** `prefix` starts the test ids. */
   constructor(prefix: string) { this.prefix = prefix; }
 
-  /** The row for `key` (what the drafts are about) into `box`, followed by its result. A result of another key is dropped. */
-  render(box: HTMLElement, key: string, locale: InterfaceLanguage, calls: DraftCalls, actions: readonly DraftButton[]): void {
+  /** The row for `key` (what the drafts are about) into `box`, followed by its result, or with the result in `under`. A result of another key is dropped. */
+  render(box: HTMLElement, key: string, locale: InterfaceLanguage, calls: DraftCalls, actions: readonly DraftButton[], under: HTMLElement = box): void {
     const hint = el('span', 'ap-sr', say('draftHint', locale));
     hint.id = draftElementId('hint');
     const row = testid(el('div', 'ap-row ap-draft-row'), `${this.prefix}-row`), buttons: HTMLButtonElement[] = [];
     for (const action of actions) {
-      const b = button(row, action.id, action.label, () => this.activate(calls, key, locale, action.text), 'outline').querySelector('button');
+      const b = button(row, action.id, action.label, () => this.activate(calls, key, locale, action.text), action.main ? 'default' : 'outline').querySelector('button');
       if (!b) continue;
+      b.dataset.size = 'sm';
       b.setAttribute('aria-describedby', [hint.id, action.describedBy].filter(Boolean).join(' '));
       b.title = say('draftHint', locale);
       buttons.push(b);
@@ -83,7 +87,8 @@ export class DraftRow {
     const result = testid(el('div', 'ap-draft-result'), `${this.prefix}-result`), held = this.heldFor(key);
     this.paintResult(result, held, locale);
     box.classList.add('ap-drafts');
-    box.append(row, hint, result);
+    box.append(row, hint);
+    under.append(result);
     this.mounted = { key, locale, box, result, buttons };
     if (held?.outcome === 'pending') setBusy(this.mounted, true);
   }
@@ -101,7 +106,7 @@ export class DraftRow {
   private activate(calls: DraftCalls, key: string, locale: InterfaceLanguage, text: string): void {
     // One draft at a time per row; an answer that is not known is never followed by another call on its own.
     if (this.heldFor(key)?.outcome === 'pending') return;
-    const h: Held = this.held = { key, text, outcome: 'pending', copy: 'idle', announce: calls.announce, locale };
+    const h: Held = this.held = { key, text, outcome: 'pending', copy: 'idle', announce: calls.announce, copyText: calls.copyText, locale };
     const m = this.live(h);
     if (m) { this.paintResult(m.result, h, m.locale); setBusy(m, true); }
     let answer: Promise<DraftOutcome>;
@@ -133,11 +138,7 @@ export class DraftRow {
         area?.focus(); area?.select();
       }
     };
-    try {
-      const clipboard = globalThis.navigator?.clipboard;
-      if (!clipboard?.writeText) { finish(false); return; }
-      void clipboard.writeText(h.text).then(() => finish(true), () => finish(false));
-    } catch { finish(false); }
+    void h.copyText(h.text).then(result => finish(result === 'copied'));
   }
 
   /** One visible notice, and with a refusal the same text and Copy. The notice node is kept so it changes in place. */

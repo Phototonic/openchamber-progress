@@ -824,15 +824,16 @@ async function listChanges(root: ConfinedRoot, options: { archived: boolean; cur
 // Documents
 // ---------------------------------------------------------------------------------------------
 
-const PAGE_CURSOR = /^p(\d{1,9})$/;
+/** Where the next page starts, and a mark of the text it is a page of. Releases before 2.0 gave the offset alone. */
+const PAGE_CURSOR = /^p(\d{1,9})(?:~([0-9a-f]{8}))?$/;
 
 async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity, id: string, cursor: string | null, options: ChangeReadOptions = {}): Promise<DocumentRead> {
   if (typeof id !== 'string' || !DOCUMENT_ID.test(id)) return { state: 'unknown' };
-  let offset = 0;
+  let offset = 0, marked: string | undefined;
   if (cursor !== null) {
     const match = typeof cursor === 'string' ? PAGE_CURSOR.exec(cursor) : null;
     if (!match) return { state: 'unknown' };
-    offset = Number(match[1]);
+    offset = Number(match[1]); marked = match[2];
   }
   // The listing is rebuilt on every call; an id is never decoded into a path.
   const facts = await readChangeFacts({ root, facts: null }, identity, options);
@@ -844,12 +845,16 @@ async function readDocumentDetailed(root: ConfinedRoot, identity: ChangeIdentity
   if (read.state === 'missing') return { state: 'unknown' };
   if (read.state === 'not-read') return { state: 'not-read', reason: read.reason };
   const text = read.text;
+  // The file changed since the page before: the offset stands for another place now, and a page from there would be put together
+  // with the earlier ones as if it were one text.
+  const mark = createHash('sha256').update(text).digest('hex').slice(0, 8);
+  if (marked !== undefined && marked !== mark) return { state: 'not-read', reason: 'file-unreadable' };
   const splitsPair = (i: number): boolean => i > 0 && i < text.length && text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff && text.charCodeAt(i - 1) >= 0xd800 && text.charCodeAt(i - 1) <= 0xdbff;
   let start = Math.min(offset, text.length);
   if (splitsPair(start)) start -= 1;
   let end = Math.min(text.length, start + TEXT_CAPS.documentPage);
   if (end < text.length && splitsPair(end)) end -= 1;
-  return { state: 'page', page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}` : null, shortened: false } };
+  return { state: 'page', page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}~${mark}` : null, shortened: false } };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { startCdpSession } from './cdp-session.ts';
 import { artifactDirectory } from './driver-options.ts';
+import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 const artifacts = artifactDirectory('session-context-qa.ts --chromium <path> --artifacts <dir>');
 const { port } = await startCdpSession('session-context-fixture.ts');
 const cdp = (...args: string[]) => execFileSync(process.execPath, ['tests/browser/cdp.ts', port, ...args], { encoding: 'utf8', timeout: 20_000 });
@@ -22,11 +23,7 @@ function button(s: string, id: string) {
     click(s, '[data-testid="board-filters-trigger"]');
     wait(s, `d.querySelector('[data-testid="${id}"] button')?.getClientRects().length>0`);
   }
-  if (id === 'cleanup-delete' && guest(s, `return !!d.querySelector('[data-testid="plan-actions"] button')`)) {
-    click(s, '[data-testid="plan-actions"] button');
-    wait(s, `d.querySelector('[role="menuitem"][id$="-cleanup-delete"]')`);
-    click(s, '[role="menuitem"][id$="-cleanup-delete"]');
-  } else click(s, `[data-testid="${id}"] button`);
+  if (id === 'cleanup-delete') { click(s, MORE); wait(s, rowReady(id)); click(s, moreRow(id)); } else click(s, `[data-testid="${id}"] button`);
 }
 function show(s: string, width = 360) { cdp('viewport', width > 500 ? '1200x850' : `${width + 32}x850`); evaluate(`qa.show('${s}',${width});true`); wait(s, `d.defaultView.innerWidth===${width}`); }
 function shot(s: string, name: string, height = 350) {
@@ -121,17 +118,17 @@ wait('status', `qa.held.some(x=>x.path==='/v1/plans')`);
 context('B'); sideState('empty-state'); evaluate('qa.release();true'); sideState('empty-state');
 show('page', 900); wait('page', `d.querySelector('[data-testid="plan-row-P-A"]')`);
 button('page', 'cleanup-archived'); wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]')`);
-click('page', '[data-testid="plan-view-history"] button'); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
+click('page', '[data-testid="plan-view-history"] button'); wait('page', FULL_HISTORY); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
 button('page', 'filter-session'); wait('page', `d.querySelector('[role="listbox"]')`); key('Home'); key('ArrowDown'); key('Enter');
-wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]') && d.querySelector('[data-testid="cleanup-restore"]') && !d.querySelector('[data-testid="revision-1"]')`);
+wait('page', `d.querySelector('[data-testid="plan-row-P-finished"]') && d.querySelector('[data-testid="plan-detail"] [data-testid="more-trigger"]') && !d.querySelector('[data-testid="revision-1"]')`);
 // A list filter resets the reading, so open History again. A host session change must keep it.
 button('page', 'board-filters-close'); wait('page', `d.querySelector('[data-testid="board-filters-trigger"]')?.getAttribute('aria-expanded')!=='true'`);
-click('page', '[data-testid="plan-view-history"] button'); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
+click('page', '[data-testid="plan-view-history"] button'); wait('page', FULL_HISTORY); wait('page', `d.querySelector('[data-testid="revision-1"]')`);
 context(null); context('A'); context('B'); wait('page', `d.querySelector('[data-testid="revision-1"]') && d.querySelector('[data-testid="plan-row-P-finished"]')`);
 const query = evaluate(`qa.requests.filter(q=>q.surface==='page'&&q.path==='/v1/plans').at(-1).query`);
 assert.equal(query.session, 'A'); assert.equal(query.archived, 'only'); shot('page', 'board-history', 700);
-// Restore and Delete sit below the task list, not in History.
-click('page', '[data-testid="plan-view-list"] button'); wait('page', `d.querySelector('[data-testid="cleanup-restore"]')`);
+// Restore and Delete are in More, whatever view is open.
+click('page', MORE); wait('page', rowReady('cleanup-restore')); key('Escape');
 button('page', 'cleanup-delete'); wait('page', `d.querySelector('[data-testid="cleanup-confirm"]')`);
 evaluate(`qa.store='store-2';true`); wait('page', `!d.querySelector('[data-testid="cleanup-confirm"]')`);
 assert.equal(evaluate(`qa.requests.filter(q=>q.method==='POST').length`), 0);

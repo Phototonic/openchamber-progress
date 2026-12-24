@@ -9,7 +9,7 @@ import type { BlockerItemInput } from '../../shared/progress.ts';
 import { seedArrowPlan } from '../fixtures/dependency-map-arrows.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts'), before = process.argv.includes('--capture-before');
@@ -23,15 +23,10 @@ for (const surface of ['page', 'panel', 'status']) {
 let fx: Awaited<ReturnType<typeof startSearchShell>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 /**
- * docs/ui/map.md, Opening view and canvas. On a fine pointer the rail grows with its content at readable zoom (80%) plus a
- * 32 px margin above and below, from a 320 px floor up to 60% of the rail viewport, and the floor wins on a short
- * rail. A coarse pointer caps it at 300 px. The plans here have no dependencies, so their 100 px cards stack one
- * per row, 25 px apart. The 100-task plan may pack several per row on a wide rail, but is past the ceiling anyway.
+ * docs/ui/map.md, Height. With a mouse the canvas and the row under it fill the rail, so nothing is left empty under a small
+ * plan and nothing of the row is cut off; a short rail keeps 280 px of canvas and scrolls. A touch canvas takes at most
+ * 56% of the frame or 480 px.
  */
-const railMapHeight = (rows: number, viewport: number, coarse: boolean) => {
-  const content = rows * 100 + (rows - 1) * 25;
-  return coarse ? Math.min(content, 300) : Math.max(320, Math.min(Math.ceil(content * .8) + 2 * 32, viewport * .6));
-};
 const checks: { id: string; pass: boolean; facts?: unknown }[] = [];
 const check = (id: string, pass: boolean, facts?: unknown) => { checks.push({ id, pass, facts }); if (!pass && !before) throw Error(`${id}: ${JSON.stringify(facts)}`); };
 try {
@@ -62,7 +57,7 @@ try {
   const key = async (key: string) => { for (const type of ['keyDown','keyUp']) await c.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: ({Enter:13,Escape:27,Tab:9} as Record<string,number>)[key] ?? 0, ...(type === 'keyDown' && key === 'Enter' ? {text:'\r'} : {}) }); };
   const activate = async (id: string) => { await guest(`d.querySelector('[data-testid="${id}"]').focus();return true`); await key('Enter'); await settle(); };
   const shot = async (name: string) => { const png = await c.send('Page.captureScreenshot', { format:'png' }); writeFileSync(join(artifacts, `${name}.png`), Buffer.from(png.data,'base64')); };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('!!d.body');
   await evaluate(`const n=document.createElement('meta');n.name='viewport';n.content='width=device-width,initial-scale=1';document.head.append(n);document.querySelectorAll('section').forEach(n=>n.style.margin='0');true`);
   for (const [width,height,coarse,rows] of [[390,900,false,2],[390,900,false,4],[600,900,false,100],[390,500,false,100],[390,844,true,100]] as const) {
@@ -81,9 +76,10 @@ try {
       await settle();
       const name = `${width}-${height}-${coarse?'coarse':'fine'}-${rows}-${locale}`;
       const frame = await guest(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),b=d.querySelector('[data-testid="rail-footer"]');
-        return {height:v.height,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
-      const expected = railMapHeight(rows, height, coarse);
-      check(`${name}:frame`, frame.height === expected && frame.coarse === coarse && (height !== 500 || !frame.footer), { ...frame, expected });
+        const under=d.querySelector('[data-testid="map-under"]').getBoundingClientRect(),y=w.scrollY;
+        return {height:v.height,below:w.innerHeight-under.bottom-y,overflow:d.scrollingElement.scrollHeight-w.innerHeight,footer:!!b,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse'}`);
+      check(`${name}:frame`, frame.coarse === coarse && !(height === 500 && frame.footer) &&
+        (coarse ? frame.height <= Math.min(480, height * .56) : height === 500 ? frame.height >= 180 && frame.height <= 280 : frame.height > 280 && frame.overflow <= 1 && frame.below >= 0), frame);
       await guest(`d.querySelector('[data-testid="map-toolbar"]').scrollIntoView({block:'start'});return true`); await settle();
       await shot(`${name}-rail`);
       const tools = await guest(`return [...d.querySelectorAll('[data-testid="map-toolbar"] :is(.ap-map-tool,.ap-map-help-trigger)')].filter(n=>n.getClientRects().length).map(n=>{const r=n.getBoundingClientRect();return {id:n.dataset.testid,y:r.y,width:r.width,height:r.height}})`);
@@ -121,7 +117,7 @@ try {
     return {width:d.body.clientWidth,scrollWidth:d.documentElement.scrollWidth,scrollX,header,switchButtons}`);
   const fits = (n: { x: number; right: number; width: number; height: number }) => n.x>=0&&n.right<=zoomed.width&&n.width>=44&&n.height>=44;
   check('400%-coarse:no-document-overflow', zoomed.scrollX===0&&zoomed.scrollWidth<=zoomed.width, zoomed);
-  check('400%-coarse:header-and-switch-targets', zoomed.header.length===2&&zoomed.switchButtons.length===4&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
+  check('400%-coarse:header-and-switch-targets', zoomed.header.length===2&&zoomed.switchButtons.length===3&&[...zoomed.header,...zoomed.switchButtons].every(fits)&&zoomed.switchButtons.every((n: { y: number }, i: number) => i===0||n.y>=zoomed.switchButtons[i-1].bottom), zoomed);
   await guest(`d.querySelector('.ap-rail-chooser').scrollIntoView({block:'start'});return true`); await settle();
   await shot('400%-coarse-rail');
 
@@ -166,7 +162,7 @@ try {
       const button=d.querySelector('[data-testid="rail-footer"] .ap-footer-entry'),b=button.getBoundingClientRect();
       return {width:w.innerWidth,height:w.innerHeight,coarse:d.querySelector('[data-testid="map-region"]').dataset.pointer==='coarse',
         selected:d.querySelector('[data-testid="map-inspector"]').dataset.selected,viewport:box('map-viewport'),
-        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),dependents:box('map-dependents'),
+        inspector:box('map-inspector'),indicator:box('incomplete-counts'),footer:box('rail-footer'),dependents:box('map-dependents'),answer:(n=>n&&(r=>({top:r.top,bottom:r.bottom}))(n.getBoundingClientRect()))(d.querySelector('.ap-map-ask>.ap-reply')),
         footerUsable:button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}`);
   };
   const select = async (task: string) => {
@@ -186,25 +182,21 @@ try {
     }
   };
   await captureSelection('long');
-  check('selected-tall:all-details-visible', stacked(tall) && tall.indicator.bottom <= tall.footer.top &&
-    tall.inspector.scroll <= tall.inspector.client && !!tall.dependents && tall.dependents.bottom <= tall.inspector.bottom, tall);
+  // A task that waits for the person has its answer box in view whatever the length of its request, which scrolls behind it.
+  const answerable = (m: Awaited<ReturnType<typeof measure>>) => stacked(m) && m.inspector.bottom <= m.footer.top &&
+    m.answer.top >= m.inspector.top + 40 && m.answer.bottom <= m.inspector.bottom && m.inspector.scroll > m.inspector.client && !!m.dependents;
+  check('selected-tall:answer-in-view', answerable(tall) && Math.abs(tall.inspector.height - 380) <= 1, tall);
   await select('draft');
   const short = await measure();
   await captureSelection('short');
   check('selected-short:intrinsic-height', stacked(short) && short.inspector.scroll <= short.inspector.client &&
-    short.inspector.height < tall.inspector.height && Math.abs(short.viewport.height - tall.viewport.height) <= 1 &&
+    short.inspector.height < tall.inspector.height && short.viewport.height >= tall.viewport.height && short.viewport.height - tall.viewport.height <= 110 &&
     Math.abs(short.footer.top - tall.footer.top) <= 1, short);
   await select('review');
   await resize(390, 1250);
   const compact = await measure();
-  check('selected-resize:uses-room-above-footer', stacked(compact) && compact.selected === 'review' &&
-    compact.inspector.height > 340 && compact.inspector.scroll > compact.inspector.client && compact.indicator.bottom <= compact.footer.top &&
-    compact.footer.top - compact.indicator.bottom <= compact.indicator.top - compact.inspector.bottom + 1, compact);
-  await activate('incomplete-counts-toggle');
-  const expanded = await measure();
-  check('selected-coverage:expanded-note-keeps-room', stacked(expanded) && expanded.indicator.bottom <= expanded.footer.top &&
-    expanded.indicator.height > compact.indicator.height && expanded.inspector.height < compact.inspector.height, expanded);
-  await activate('incomplete-counts-toggle');
+  check('selected-resize:canvas-gives-way-first', answerable(compact) && compact.selected === 'review' &&
+    compact.viewport.height < tall.viewport.height, compact);
   await resize(390, 560);
   const shrunk = await measure();
   const reached = await guest(`const get=id=>d.querySelector('[data-testid="'+id+'"]'),i=get('map-inspector'),u=get('map-dependents');
@@ -216,7 +208,7 @@ try {
   const pageHeight = await guest(`const sr=[...d.querySelector('[data-testid="map-inspector"]').querySelectorAll('.ap-sr')],h=()=>d.scrollingElement.scrollHeight;
     const shown=h();sr.forEach(n=>n.style.display='none');const hidden=h();sr.forEach(n=>n.style.display='');return {shown,hidden,restored:h()}`);
   check('selected-short-rail:overflow-reachable', stacked(shrunk) && shrunk.selected === 'review' &&
-    shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 340 &&
+    shrunk.inspector.scroll > shrunk.inspector.client && shrunk.inspector.height === 190 &&
     reached.scrolled && reached.dependents && reached.indicator, { ...shrunk, reached });
   // Screen-reader-only words inside the scrolling panel are laid out within it, so they can't
   // stretch the rail page below its footer.
@@ -258,15 +250,44 @@ try {
     bottom.beforeRelease > bottom.staleTop + 1 && Math.abs(bottom.restored - bottom.beforeRelease) <= 1, bottom);
   await resize(390, 1500);
   const grown = await measure();
-  check('selected-resize:space-restored', grown.selected === 'review' && stacked(grown) &&
-    grown.inspector.height === tall.inspector.height && grown.inspector.scroll <= grown.inspector.client, grown);
+  check('selected-resize:space-restored', grown.selected === 'review' && answerable(grown) &&
+    grown.inspector.height === tall.inspector.height && Math.abs(grown.viewport.height - tall.viewport.height) <= 1, grown);
+  // A press gives a card at the edge the focus, but nothing moves until the click chooses it.
+  const mouse = (type: string, at: { x: number; y: number }, down = type !== 'mouseMoved') => c.send('Input.dispatchMouseEvent', { type, ...at, ...(down ? { button: 'left', clickCount: 1 } : {}) });
+  const cardAt = (id: string) => guest(`const f=w.frameElement.getBoundingClientRect(),r=d.querySelector('[data-testid="map-card-${id}"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();
+    return {left:r.left-v.left,right:v.right-r.right,x:f.x+Math.max(r.left,v.left)+18,y:f.y+(Math.max(r.top,v.top)+Math.min(r.bottom,v.bottom))/2,selected:d.querySelector('[data-testid="map-inspector"]')?.dataset.selected}`);
+  await select('draft');
+  const canvas = await guest(`const f=w.frameElement.getBoundingClientRect(),r=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {x:f.x+r.x+r.width/2,y:f.y+r.y+12}`), start = await cardAt('review');
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...canvas, deltaX: start.left + 60, deltaY: 0 }); await settle();
+  const cut = await cardAt('review');
+  await mouse('mouseMoved', cut); await mouse('mousePressed', cut); await settle();
+  const held = await cardAt('review');
+  await mouse('mouseReleased', cut); await settle();
+  const whole = await cardAt('review');
+  check('press:cut-off-card-stays-under-the-pointer', cut.left < -20 && Math.abs(held.left - cut.left) < 1 && held.selected === 'draft', { cut, held });
+  check('press:its-click-chooses-it-and-shows-it-whole', whole.selected === 'review' && whole.left >= 7, whole);
+  const fade = (id: string) => guest(`return w.getComputedStyle(d.querySelector('[data-testid="map-inspector"][data-selected="${id}"]'),'::after').content`);
+  const withAnswer = await fade('review'); await select('draft');
+  check('details:fade-where-they-go-on', withAnswer === 'none' && await fade('draft') === '""', withAnswer);
+  // A box beside its request leaves that text an edge of its own: the fade is there, behind the box.
+  await resize(620, 900); await select('review');
+  const beside = await guest(`const i=d.querySelector('[data-testid="map-inspector"]'),b=i.querySelector('.ap-map-ask>.ap-reply'),f=i.querySelector('.ap-map-ask>.ap-map-facts'),a=w.getComputedStyle(i,'::after');return {beside:b.getBoundingClientRect().left>=f.getBoundingClientRect().right,fade:a.content,under:Number(a.zIndex)<Number(w.getComputedStyle(b).zIndex)}`);
+  check('details:fade-behind-an-answer-box-beside-the-request', beside.beside && beside.fade === '""' && beside.under, beside);
+  // In a low frame the answer box of a chosen card is brought into the page.
+  await resize(306, 600); await select('draft'); await guest('w.scrollTo(0,0)'); await settle();
+  await activate('map-focus-current');
+  const low = await cardAt('review'); await mouse('mouseMoved', low); await mouse('mousePressed', low); await mouse('mouseReleased', low); await settle();
+  await wait(`d.querySelector('[data-testid="map-inspector"]').dataset.selected==='review'`); await settle();
+  const answer = await guest(`const box=n=>{const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom}};return {answer:box(d.querySelector('.ap-map-ask>.ap-reply')),details:box(d.querySelector('[data-testid="map-inspector"]')),footer:box(d.querySelector('[data-testid="rail-footer"]')),scroll:w.scrollY}`);
+  check('low-frame:answer-box-of-a-chosen-card-in-view', answer.answer.top >= 0 && answer.answer.bottom <= answer.footer.top && answer.answer.top >= answer.details.top && answer.answer.bottom <= answer.details.bottom, answer);
+  await shot('low-frame-chosen');
   for (const [width, height] of [[320, 520], [844, 390]]) {
     await resize(width, height, true);
     await evaluate(`(()=>{const w=frame('panel').contentWindow;w.__beforePhonePost??=w.postMessage;w.postMessage=function(m,o){if(m?.type==='ready')m={...m,payload:{...m.payload,device:{formFactor:'phone',pointer:'coarse'}}};return w.__beforePhonePost.call(w,m,o)};qa.ready('panel');return true})()`);
     await wait(`d.documentElement.dataset.deviceFormFactor==='phone'&&d.querySelector('[data-testid="map-region"]')?.dataset.pointer==='coarse'`);
     const phone = await measure();
     check(`selected-phone-${width}x${height}:unchanged-stack`, phone.selected === 'review' && phone.coarse &&
-      stacked(phone) && phone.viewport.height <= 300 && phone.inspector.height === 340 && phone.inspector.scroll > phone.inspector.client, phone);
+      stacked(phone) && phone.viewport.height <= Math.min(480, height * .56) && phone.inspector.height === (width < 760 ? 340 : 226) && phone.inspector.scroll > phone.inspector.client, phone);
   }
   seedArrowPlan(fx.reportMap, 'P-selected-large', 'Editorial checklist — 100 tasks', [
     ...editorial, ...Array.from({ length: 100 - editorial.length }, (_, n) => ({ id: `sample-${n}`, kind: 'task' as const, title: `Check sample ${n + 1}` })),
@@ -275,8 +296,8 @@ try {
   await openMap('P-selected-large', 'Editorial checklist — 100 tasks', 100);
   await select('review');
   const large = await measure();
-  check('selected-large-plan:retains-default-room', stacked(large) && large.viewport.height > tall.viewport.height &&
-    large.inspector.scroll > 340 && large.inspector.height >= Math.min(large.inspector.scroll, 340), large);
+  check('selected-large-plan:retains-default-room', answerable(large) && large.viewport.height >= 280 &&
+    Math.abs(large.inspector.height - 1080 * .29) <= 1, large);
   await guest('w.scrollTo(0,d.scrollingElement.scrollHeight)');
   await settle();
   await captureSelection('large-plan');

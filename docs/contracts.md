@@ -9,7 +9,7 @@ extension stays off until it is approved again; see
 
 | Grant | What it is used for |
 | --- | --- |
-| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call; starting a session for [Continue in new session](ui/summaries-sessions.md#continue-in-new-session) and [Use steps in new session](ui/summaries-sessions.md#steps-again) |
+| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call; starting a session for [Continue in new session](ui/summaries-sessions.md#continue-in-new-session) and [Use steps in new session](ui/summaries-sessions.md#steps-again); opening the session that asked, to add [an answer](ui/needs-you.md#answering) to its message box |
 | `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
 | `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
 | `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |
@@ -1416,7 +1416,10 @@ turn the refusal into a version-check failure or a coverage gap.
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
-  page from the start. A document continuation is `p` plus an offset.
+  page from the start. A document continuation is `p` plus an offset, `~` and a
+  mark of the text it is a page of. When the file has changed since, the page is
+  not read (`file-unreadable`), so no text is put together from two versions; the
+  interface then reads the document once more from its start.
 
 ### Confinement
 
@@ -1845,13 +1848,20 @@ format in `service/project-plans-formats.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/project-plans/list` | `directory` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/list` | `directory`, optional `tools` | `{tools, plans, hidden, gaps}` |
 | `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
 | `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
+
+The `tools` of a list request are at least one of the five, each once: only their
+folders are looked at. Without it all five are. The interface asks for those that its
+settings offer and the folder may use, so a hidden tool's files are never opened.
 
 An `id` is `{tool, path}`. The path is below the project folder and must have the
 form of that tool's plans, so a request can name no other file. A document is
 asked for by an id from the plan's own listing, which is made again for each page.
+Its `cursor` carries a mark of the text. When the file has changed since the page
+before, the reply has no page and the reason `file-unreadable`, and the interface
+reads the document once more from its start.
 
 | Tool | Plans | Items | Beside them |
 | --- | --- | --- | --- |
@@ -1879,11 +1889,19 @@ asked for by an id from the plan's own listing, which is made again for each pag
   process is started, nothing is written or kept, and no absolute path is in a
   reply. A path a tool wrote down counts only when it lies in this folder.
 - **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
-  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead;
-  1,000 items of a plan, whose counts are still of all; 1,500 files and 48 MiB for one
+  the rest; entries that may not be plans, as in `docs/plans`, make a gap instead,
+  and so does a file there that cannot be read;
+  1,000 items of a plan and 60 plan files of a GSD phase, whose counts are still of all; 1,500 files and 48 MiB for one
   request; four requests at once; 512 KiB for a reply, which loses details first,
   then steps, then items. Whatever was left out makes `complete` false or stands in
   `gaps`.
+- **Hostile text.** The files are parsed on the service's own thread, which no
+  deadline can interrupt. The work on a file therefore grows with its length alone,
+  whatever it holds, here and in the OpenSpec and Beads readers. A path a tool wrote
+  down that is longer than 4,096 characters names nothing and is not resolved, and in
+  an OmO-Slim table a first cell of more than 256 is no id that another row can name.
+- **One plan never takes another with it.** A plan that cannot be made out, for
+  whatever reason, is a `file-unreadable` gap; the list still has all the others.
 - Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
   `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
 
@@ -2391,10 +2409,14 @@ expanded value per rail/board and one incomplete-indicator dismissal identity
 per rail/board. Failed/malformed reads are not repaired; failed writes are never
 confirmed. Other frames converge through existing refreshes. Shared browser
 profiles/installations share preferences, not isolated authenticated-user state.
-Open session uses the existing verified-source/host-listed-session gate; Copy
-reply copies literal task/plan titles in a localized reply frame, with selectable
-fallback on failure. Neither sends a message, drafts one, changes a task or
-removes an item.
+An answer typed in an item goes, only on the person's press, into the message
+box of the session that asked, as an unsent draft with a localized first line
+that names task and plan. It is added once, only after the host names that
+session as the visible one and this frame lists it. Where that box cannot be filled safely (another
+folder, a sub-agent session, a tied rail, a session that is not listed) the text
+is copied for the person instead. Nothing is sent, no task changes, no item is
+removed, and the text is never stored or passed to the service. An empty answer
+only opens a session that the verified source and the host list.
 
 ## Plan graph revision 1 (additive v2 read)
 
@@ -4302,7 +4324,7 @@ Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when e
 **Reply.** One reply walks from `from` down towards `after` and stops after 128 revisions, 8 MiB of snapshot text or about 256 KiB of output, whichever comes first, but never before its second revision. `oldest` is the last revision it looked at. `next` is the `from` of the next reply, or null once `after` was reached. Neighbouring replies share one revision, so a change between them is never lost.
 
 - `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
-- `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason.
+- `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?, needsYou?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason. `needsYou` is only ever `true`: these reports blocked the task on a `decision` or `review`, the plan's own session reported it, and that session is a top-level one, the rule of [Needs you](ui/needs-you.md). `reason` is then null if none was given.
 - `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
 
 The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

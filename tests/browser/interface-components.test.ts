@@ -6,14 +6,11 @@ import * as model from '../../ui/shared/model.ts';
 import * as live from '../../ui/shared/live.ts';
 
 function fixture() {
-  const writes: string[] = [], selects: any[] = [];
-  let resolve!: () => void;
-  const held = new Promise<void>(done => { resolve = done; });
+  const selects: any[] = [];
   const { page, internals } = loadUi('ui/shared/plan-detail.ts', {
-    globals: { navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held; } } } },
     stubs: { '@openchamber/sdk/ui': real => ({ mountSelect(root: FakeElement, options: unknown) { selects.push(options); return real.mountSelect(root, options); } }) },
   });
-  return { page, components: internals, primitives: internals, resolve, writes, selects };
+  return { page, components: internals, primitives: internals, selects };
 }
 
 test('actual DOM helpers localize status, failures and elapsed ticker without exposing raw errors', () => {

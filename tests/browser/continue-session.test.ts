@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createContinueSession } from '../../ui/shared/continue-session.ts';
+import { composeWhenVisible, createContinueSession } from '../../ui/shared/continue-session.ts';
 
 function fixture(options: { start?: () => Promise<any>; follows?: string | null; compose?: () => Promise<void>; unlink?: () => Promise<void> } = {}) {
   const calls: any[] = [], state = { visible: 'old' as string | null, account: 'a', changes: 0 };
@@ -84,4 +84,24 @@ test('the steps of a closed plan go the same way, under their own name and with 
   assert.deepEqual(f.names(), ['start', 'compose', 'toast', 'unlink']);
   assert.equal(f.calls[0][1].id, 'Again:'); assert.equal(f.calls[1][2].text, 'STEPS');
   assert.match(f.calls[2][2], /without the steps.*Copy steps/);
+});
+
+test('the shared last step writes once into the named chat, or says that nothing was written', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0; t.mock.method(performance, 'now', () => now);
+  const run = async (visible: (ms: number) => string | null, current: (ms: number) => boolean = () => true, compose = async () => {}) => {
+    const drafts: unknown[] = [], start = now;
+    const done = composeWhenVisible({ host: { compose: async (request: unknown) => { drafts.push(request); await compose(); } } as any, visibleSession: () => visible(now - start) }, 'S', 'TEXT', () => current(now - start));
+    for (let i = 0; i < 110; i++) { await Promise.resolve(); now += 50; t.mock.timers.tick(50); }
+    return [await done, drafts];
+  };
+  const draft = [{ text: 'TEXT', mode: 'append' }];
+  assert.deepEqual(await run(() => 'S'), ['added', draft]);
+  assert.deepEqual(await run(ms => ms > 300 ? 'S' : 'other'), ['added', draft]);
+  assert.deepEqual(await run(() => 'other'), ['refused', []]);
+  // OpenChamber selects the text of a message box shortly after its chat opens: a draft added before that would be selected with it.
+  assert.deepEqual(await run(() => 'S', ms => ms < 200), ['refused', []], 'it waits a moment first');
+  assert.deepEqual(await run(ms => ms < 200 ? 'S' : 'other'), ['refused', []], 'and looks again after that');
+  assert.deepEqual(await run(ms => ms > 300 ? 'S' : 'other', ms => ms < 200), ['refused', []]);
+  assert.deepEqual(await run(() => 'S', undefined, async () => { throw Object.assign(new Error(), { code: 'HOST_TIMEOUT' }); }), ['uncertain', draft]);
 });

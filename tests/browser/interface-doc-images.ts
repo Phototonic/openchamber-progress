@@ -2,8 +2,8 @@
 // Output names and where the guide and README use them: rail-list (README rail), rail (session-selected), rail-needs-you
 // (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (map-arrows.gif).
 // OpenSpec phase (the same plan on a service that advertises OpenSpec reading, the fixture corpus read through the stand-in
-// command): rail-more-openspec (rail-more-menu-openspec), board-plans-menu (board-plans-menu-openspec), rail-openspec-stage
-// (openspec-stage-board-rail), rail-openspec-list (openspec-change-list-rail), board-openspec-map (openspec-change-map-board).
+// command): rail-more (rail-more-menu-project-plans), board-plans-menu (board-plans-menu-project-plans), rail-openspec-list
+// (openspec-change-list-rail), board-openspec-map (openspec-change-map-board).
 // Build first; no live profile, host or model. Outputs are reviewed before copying into docs/images.
 // Usage: node --experimental-strip-types tests/browser/interface-doc-images.ts --chromium <binary> --artifacts <directory>
 // Run it with node: the stand-in command is a Node script found through this runtime's folder. Linux and macOS only.
@@ -78,7 +78,8 @@ try {
   if (!await evaluate(`(async()=>{const end=performance.now()+10000;while(performance.now()<end){if(window.qa)return true;await new Promise(r=>setTimeout(r,25))}return false})()`)) throw new Error('Documentation shell did not load');
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="surface-header"]')`);
-  await evaluate(`qa.theme('dark')`);
+  // The page around the frame shows through its scroll gutter.
+  await evaluate(`qa.theme('dark');document.documentElement.style.background=document.body.style.background='#191b20';true`);
   for (const language of ['ru', 'zh-CN', 'en']) {
     await evaluate(`qa.setLocale(${js(language)})`);
     for (const surface of ['panel', 'page']) {
@@ -102,17 +103,23 @@ try {
   await show('panel', 390, 844);
   await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
   await shot('panel', 'rail');
-  // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
-  await click('panel', '[data-testid="needs-you-toggle"]');
-  await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
-  await shot('panel', 'rail-needs-you');
-  await click('panel', '[data-testid="needs-you-toggle"]');
-  await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')`);
   await click('panel', '[data-testid="plan-view-list"] button');
   await wait('panel', `!!d.querySelector('[data-testid="item-toggle-task-b"]')`);
   await shot('panel', 'rail-list');
   await click('panel', '[data-testid="plan-view-map"] button');
   await wait('panel', `!!d.querySelector('[data-testid="map-card-task-b"]')`);
+  // The footer bar's Needs you entry opens its sheet over the plan; a second press closes it.
+  await click('panel', '[data-testid="needs-you-toggle"]');
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-sheet"]')&&!!d.querySelector('[data-testid="needs-you-row"]')`);
+  // One item opened, with an answer that waits to be added.
+  await click('panel', '[data-testid="needs-you-row"] .ap-inbox-open');
+  await wait('panel', `!!d.querySelector('[data-testid="needs-you-reply-field"]')`);
+  await click('panel', '[data-testid="needs-you-reply-field"]');
+  await c.send('Input.insertText', { text: 'Thursday, please. The texts are ready then.' });
+  await wait('panel', `d.querySelector('[data-testid="needs-you-open-session"] button')?.textContent==='Add to chat'`);
+  await shot('panel', 'rail-needs-you');
+  await click('panel', '[data-testid="needs-you-toggle"]');
+  await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')`);
   await click('panel', '[data-testid="map-help-trigger"]');
   await wait('panel', `d.querySelector('[data-testid="map-help"]').open`);
   await shot('panel', 'rail-help');
@@ -183,7 +190,9 @@ try {
     { id: 'c', title: 'Report errors', kind: 'task', status: 'pending' },
   ] } as never, { ...f.actor, directory: studio.realRoot }, { state: 'captured', path: recorded, canonicalPath: recorded, text: 'plan', hash: digest('plan'), checkedAt: '2026-01-01T00:00:00.000Z' });
   // The studio plan is reported last, so it stays the current plan of the rail and the board.
-  f.apply({ op: 'change', changes: [{ id: 'task-b', status: 'working' }] }, f.child);
+  // It has a document, so every report brings its reading.
+  const text = '# Example plan\n\n- [x] First step\n- [ ] Second step\n';
+  f.apply({ op: 'change', changes: [{ id: 'task-b', status: 'working' }] }, f.child, undefined, { state: 'captured', path: '/fixture/plan.md', canonicalPath: '/fixture/plan.md', text, hash: digest(text), checkedAt: new Date().toISOString() });
   openspecService = createProgressServer(f.store, 'fixture-only', undefined, undefined, undefined, undefined, { reader, files: createFileRoute(), command: openspecCommand, evidence: createEvidenceLookup({ store: () => f.store }) });
   openspecService.listen(0, '127.0.0.1'); await once(openspecService, 'listening');
   const base = `http://127.0.0.1:${(openspecService.address() as { port: number }).port}`;
@@ -245,14 +254,14 @@ try {
     }
     throw new Error(`${selector} did not respond`);
   };
-  const stageRead = `${has('openspec-change-row')}&&!d.querySelector('[data-testid="openspec-stage-refresh"][aria-busy="true"]')`;
+  const stageRead = `${has('tool-plans-row')}&&!d.querySelector('[data-testid="tool-plans-refresh"][aria-busy="true"]')`;
   const changeRead = (name: string) => `(d.querySelector(${js(hook('openspec-change-name'))})?.innerText||'').startsWith(${js(name)})&&!${has('openspec-change-loading')}&&${has('openspec-drafts-change')}`;
   // No draft was asked for: a press that lands on Apply or Archive while the header settles would add one.
   const noDraft = `!d.querySelector('[data-testid="openspec-draft-result"]:not([data-state="none"])')`;
   /** The change header paints in steps (the drafts row follows the read), so a press waits until its layout holds still. */
   const still = (surface: string) => guest(surface, `return (async()=>{let last='',same=0;const end=performance.now()+5000;while(performance.now()<end&&same<10){const r=d.querySelector('[data-testid="plan-view-map"]')?.getBoundingClientRect(),now=r?r.top+','+r.left:'';same=now&&now===last?same+1:0;last=now;await new Promise(q=>requestAnimationFrame(q))}return same>=10})()`);
   const openRow = async (surface: string, name: string) => {
-    await press(surface, `[data-testid="openspec-change-row"][aria-label^=${js(name)}]`, changeRead(name));
+    await press(surface, `[data-testid="tool-plans-row"][aria-label^=${js(name)}]`, changeRead(name));
     if (!await still(surface)) throw new Error(`${name}: the change header did not settle`);
   };
   const view = async (surface: string, name: string) => {
@@ -269,30 +278,30 @@ try {
     qa.knowledge=projectId=>({kind:'knowledge',projectId,state:'ready',plansTotal:0,todosTotal:0,complete:true,plans:[],todos:[]});
     qa.context('M');qa.dark();qa.ready(undefined,{locale:'en',directory:${js(studio.realRoot)}});return true})()`);
 
-  // Rail: More with the OpenSpec entry after Sessions, then the stage board and a change's List with the agents' lines.
+  // Rail: More with Project plans after Sessions, then a change's List with the agents' lines.
   await place('panel', 390, 844);
   await wait('panel', `${has('more-trigger')}&&!!d.querySelector('[data-testid="map-card-task-b"]')`);
-  await press('panel', hook('more-trigger'), has('more-openspec'));
-  await keep('panel', 'rail-more-openspec', has('more-openspec'), hook('more-popup'), { width: 390, height: 520 });
-  await press('panel', hook('more-openspec'), has('openspec-stage-board'));
+  await press('panel', hook('more-trigger'), has('more-tool-plans'));
+  await keep('panel', 'rail-more', has('more-tool-plans'), hook('more-popup'), { width: 390, height: 520 });
+  await press('panel', hook('more-tool-plans'), has('tool-plans-list'));
   await wait('panel', stageRead);
-  await keep('panel', 'rail-openspec-stage', stageRead, hook('surface-panel-openspec'), { width: 390, height: 540 });
   await openRow('panel', 'add-export');
   await view('panel', 'list');
   await wait('panel', `d.querySelectorAll('[data-testid="openspec-agent-line"]').length>=2`);
-  await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-openspec'), { width: 390, height: 680 });
+  await keep('panel', 'rail-openspec-list', has('openspec-list'), hook('surface-panel-tool-plans'), { width: 390, height: 520 });
 
-  // Board: the Plans menu with OpenChamber's own plans, which a host that offers them adds, and the entry last; then the stage board beside an open change's Map.
+  // Board: the switch above the plans and the Plans menu with OpenChamber's own plans, which a host that offers them adds; then the list beside an open change's Map.
   await place('page', 1280, 900);
   await wait('page', `${has('plans-trigger')}&&!!d.querySelector('[data-testid="map-card-task-b"]')`);
-  await press('page', hook('plans-trigger'), has('board-openspec'));
-  await keep('page', 'board-plans-menu', has('board-openspec'), '.ap-plan-list .ap-more-popup:not([hidden])', { width: 640, height: 360 });
-  await press('page', hook('board-openspec'), has('openspec-stage-board'));
+  await press('page', hook('plans-trigger'), has('board-project-plans'));
+  await keep('page', 'board-plans-menu', has('board-project-plans'), '.ap-plan-list .ap-more-popup:not([hidden])', { width: 640, height: 360 });
+  await press('page', hook('plans-trigger'), `!${has('board-project-plans')}||d.querySelector('.ap-plan-list .ap-more-popup').hidden`);
+  await press('page', `${hook('plans-switch-tool-plans')} button`, has('tool-plans-list'));
   await wait('page', stageRead);
   await openRow('page', 'add-export');
   await view('page', 'map');
-  await wait('page', `${has('map-card-apply')}&&${stageRead}`);
-  await keep('page', 'board-openspec-map', has('openspec-map'), hook('openspec-stage'), { width: 1280, height: 600 });
+  await wait('page', `!!d.querySelector('.ap-map-card[data-card="part"]')&&${stageRead}`);
+  await keep('page', 'board-openspec-map', has('openspec-map'), '.ap-tool-plans-board', { width: 1280, height: 900 });
   await guard('page', hook('openspec-change'), 'board-openspec-map change');
 
   if (c.errors.length) throw new Error('Documentation guest runtime error');

@@ -952,6 +952,31 @@ test('an id resolves only against the change it was listed for, and unknown, for
   assert.equal(await fileRoute.readDocument(bare, worktree('x'), notWritten.id, null), null);
 });
 
+test('a page of a document that changed since the page before is not read, and an offset without a mark still is', async () => {
+  const text = `${'line of text\n'.repeat(6000)}`, dir = project(changeFiles('one', { ...CORE, 'proposal.md': text })), root = await open(dir), id = (await fileRoute.readChange(root, worktree('one')))!.reading.documents[0]!.id;
+  const first = (await fileRoute.readDocument(root, worktree('one'), id, null))!;
+  assert.match(first.next!, /^p\d{1,9}~[0-9a-f]{8}$/);
+  assert.equal((await fileRoute.readDocument(root, worktree('one'), id, first.next))!.text, text.slice(first.text.length, first.text.length * 2));
+  writeFileSync(path.join(dir, 'openspec', 'changes', 'one', 'proposal.md'), `A new line.\n${text}`);
+  assert.deepEqual(await fileRoute.readDocumentDetailed(root, worktree('one'), id, first.next), { state: 'not-read', reason: 'file-unreadable' });
+  // The form of releases before the mark.
+  assert.equal((await fileRoute.readDocument(root, worktree('one'), id, 'p12'))!.text.startsWith('line of text\n'), true);
+});
+
+test('hostile task, metadata and configuration files are read in time that grows with their length alone', async () => {
+  const blanks = ' '.repeat(250_000);
+  for (const [name, text] of Object.entries({
+    blanks: `schema: a${blanks}b\n`, separator: `schema: a${blanks}\u2028#\n`, quote: `schema: "${'a'.repeat(250_000)}\n`, word: `schema: ${'a'.repeat(250_000)}!\n`, keys: 'a:\n'.repeat(80_000), marks: `# a${' #'.repeat(120_000)}x\n- [ ] a\n`,
+    slashes: `- [ ] a\n${'\\\n'.repeat(120_000)}`, digits: `${'1'.repeat(250_000)}. [ ] a\n`, boxes: '- [ ] a\n'.repeat(30_000), fences: '```\n'.repeat(60_000),
+  })) {
+    const root = await open(project({ 'config.yaml': text, ...changeFiles('one', { ...CORE, '.openspec.yaml': text, 'tasks.md': text }) })), started = performance.now();
+    assert.ok(await fileRoute.readChange(root, worktree('one')));
+    const parsed = parseTaskFile(text, 'tasks.md');
+    headingsAt(text, parsed.tasks.map(task => task.line));
+    assert.ok(performance.now() - started < 3000, `${name}: ${Math.round(performance.now() - started)} ms`);
+  }
+});
+
 test('no reply of the route carries an absolute path or a forbidden key', async () => {
   for (const set of ['basic', 'custom-schema', 'tasks-edge']) {
     const copy = fixture(set);

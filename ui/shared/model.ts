@@ -419,13 +419,17 @@ export interface ReadingState {
   historyMap?: HistoryMapVisit | null;
   taskHistory?: { cursor?: string; scope: string; item: string; result: TaskReportWindow | 'loading' | 'unavailable' } | null;
   preview?: { revision: number; token: string; selected: string[] } | null;
-  /** History shows its Timeline, and the Timeline read so far (timeline-reading.ts). */
+  /** The timeline read so far (timeline-reading.ts). */
   timeline?: import('./timeline-model.ts').TimelineVisit;
+  /** History's updates shown, and whether everything recorded is open below them (history-updates.ts). */
+  updatesShown?: number;
+  historyOpen?: boolean;
   revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */
   state?: ProgressState | null;
   order?: ProgressOrder;
+  /** The reader's own choice; without one a small plan shows its done and skipped tasks and a long one folds them. */
   doneOpen?: boolean;
   skippedOpen?: boolean;
 }

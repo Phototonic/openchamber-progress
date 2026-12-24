@@ -134,6 +134,32 @@ await w.run(async () => {
   await wait(`!${w.by(view)}&&d.activeElement?.dataset.testid==='plan-title'&&${w.by(hook('surface-header'))}.textContent.includes('Write the newsletter')`);
   w.checks.push('a task opens its plan with that task shown, for a listed, a quiet, a blocked and an archived plan');
 
+  w.phase('open a linked plan on its map');
+  const linked = 'Renew the library cards', steps = ['Collect the names', 'Print the cards', 'Pack the cards', 'Hand them out'];
+  f.start(new Date().toISOString(), 'P-linked', linked, steps.map((title, i) => ({ id: `T${i + 1}`, title, kind: 'task', status: i ? i === 1 ? 'working' : 'pending' : 'done', ...(i ? { dependencies: [`T${i}`] } : {}) })), gamma);
+  const card = (n: number) => `d.querySelector('[data-testid="map-card-T${n}"]')`;
+  const onMap = async (n: number) => {
+    await wait(`!!${task(steps[n - 1]!)}`); await w.guest(`${task(steps[n - 1]!)}.focus()`); await w.press('Enter');
+    await wait(`!${w.by(view)}&&${w.by(hook('surface-header'))}?.textContent.includes(${js(linked)})&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='T${n}'&&d.activeElement===${card(n)}`);
+    await w.settle();
+    assert.ok(await w.guest(`const c=${card(n)}.getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return c.top>=Math.max(0,v.top)&&c.bottom<=Math.min(w.innerHeight,v.bottom)&&c.left>=v.left&&c.right<=v.right`), 'the card is in view');
+    const off = await w.guest<number>(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),r=[...d.querySelectorAll('.ap-map-card')].map(n=>n.getBoundingClientRect());return Math.abs(Math.min(...r.map(n=>n.left))-v.left-(v.right-Math.max(...r.map(n=>n.right))))`);
+    assert.ok(off < 4, `the whole plan is framed as it always opens: ${off} px aside`);
+    assert.equal(await w.guest(`return d.querySelector('[data-testid="plan-view-map"] button').getAttribute('aria-pressed')`), 'true');
+  };
+  await openToday(); await onMap(2); await w.shot('today-task-on-map');
+  // The view that was left does not matter, nor a search in progress.
+  await w.click(`${hook('plan-view-list')} button`); await openToday(); await onMap(1);
+  await w.guest(`const i=d.querySelector('#ap-search-q');i.focus();i.value='library';i.dispatchEvent(new Event('input',{bubbles:true}))`); await w.press('Enter');
+  await wait(`!!${w.by(hook('search-results-heading'))}`); await openToday(); await onMap(2);
+  await openToday(); await opens('Draft the text', 'Write the newsletter');
+  for (const [name, options] of Object.entries({ narrow: { width: 700 }, phone: { width: 390, phone: true } })) {
+    w.phase(`open a linked plan on its map, ${name}`);
+    await w.open({ surface: 'page', books, ...options }); await openToday(); await onMap(2); await w.shot(`today-task-on-map-${name}`);
+  }
+  await w.open({ surface: 'page', width: 1280, books });
+  w.checks.push('a task of a plan with linked tasks opens on the Map, chosen and in view; the others open in the List');
+
   w.phase('another account');
   await openToday();
   await w.evaluate(`qa.ready('page',{connection:{connected:true,account:'someone-else'}});true`);

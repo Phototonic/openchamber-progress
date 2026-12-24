@@ -7,11 +7,12 @@ Give the rail and board a shared reading order, with the map first when applicab
 
 ### Requirement: Map-first plan reading order
 
-The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a bar with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
+The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a segmented bar led by the count and with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. Document SHALL be offered only when the plan has a linked document, one that could not be read included, or while it is the current view. The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
 
 #### Scenario: Plan with prerequisites
 - **WHEN** complete supported detail includes a task-to-task prerequisite in a new reading at least 320 CSS pixels wide
 - **THEN** Map opens under progress without an extra action
+- **AND** with a mouse the map takes the height that is left in the frame, with the selected task's details in one row under it
 
 #### Scenario: Plan without prerequisites
 - **WHEN** complete detail has no task-to-task prerequisite or the graph is unsupported
@@ -19,17 +20,17 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 
 #### Scenario: Very narrow frame
 - **WHEN** a new reading opens below 320 CSS pixels
-- **THEN** it starts on List; all four views remain reachable without whole-page horizontal scrolling
+- **THEN** it starts on List; every offered view remains reachable without whole-page horizontal scrolling
 
 #### Scenario: Wide board
 - **WHEN** a plan is selected
-- **THEN** the header shows its title, the state label, the whole-plan count and plan More on one line, with one compact metadata line beneath for location, session link, linked chips and the plan's source, age and span facts, which wrap as whole items
+- **THEN** the header shows its title, the state label and plan More on one line, with one compact metadata line beneath for location, session link, linked chips and the plan's source, age and span facts, which wrap as whole items, and then the whole-plan count leading the bar
 - **AND** when summaries are available, Copy update and Handoff note are entries of plan More; each opens its preview and only explicit Copy copies the displayed text
 - **AND** at 820 CSS pixels or wider the board's list is a left column with per-plan attention counts and this header belongs to the detail column
 
 #### Scenario: Plan actions on the rail
 - **WHEN** the rail shows a selectable plan
-- **THEN** its first line holds the plan chooser, which shows the selected plan's title, and one More trigger; no Settings gear, quiet switch or labelled summary button shares the header. The next line holds the state label, linked chips when present and the whole-plan count. The four view segments form one full-width group.
+- **THEN** its first line holds the plan chooser, which shows the selected plan's title, and one More trigger; no Settings gear, quiet switch or labelled summary button shares the header. The next line holds the state label and linked chips when present, and the whole-plan count leads the bar. The view segments form one full-width group.
 - **AND** the metadata facts a plan carries stay visible on the rail beside or beneath that line, wrapping as whole items: the quiet or stale update age, a closed plan's reported span, "From another OpenCode setup", "OpenCode install not connected" and the turn-observation note
 - **AND** the plan's literal title stays the surface's title heading and the focus target for a recovered read and the return-summary fallback; it is visually hidden when a chooser shows the title and is the visible title when there is a single plan
 - **AND** with a single plan the same line shows its title as text without a chooser; a long title shortens visibly while its full text stays in the accessible name, tooltip and options, and More provides at least a 44 × 44 CSS px touch target on coarse pointers
@@ -38,7 +39,17 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 #### Scenario: Counts without a counts line
 - **WHEN** task detail is loaded for the selected plan
 - **THEN** no counts line follows the bar; List group headings carry the per-state counts and the bar's accessible summary states all of them
-- **AND** on a non-archived plan the state label and the whole-plan count share one header line
+- **AND** the whole-plan count stands directly before the bar
+
+#### Scenario: One block per task
+- **WHEN** complete task detail is loaded and the blocks are wide enough to press
+- **THEN** the bar shows one block per task sorted by state, skipped apart and never as done; each block names its task and state and selects it on Map or reveals it in List, and the whole bar is one Tab stop with arrow keys
+- **AND** with counts only it is a drawing, and where blocks would be too narrow to tell apart it shows one proportional part per state, both with the same accessible summary
+
+#### Scenario: Plan without a document
+- **WHEN** the selected plan has no linked document
+- **THEN** no Document segment is offered
+- **AND** when its document is linked but could not be read, the segment is offered and the view states the failure
 
 #### Scenario: Board sub-agent line
 - **WHEN** the board's selected plan has sub-agent activity, records or notices
@@ -59,39 +70,49 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 - **AND** on the board its eligible pinned digest stays above Revisions, with explicit Refresh, Mark reviewed and View current task; opening History alone never acknowledges review
 - **AND** on the rail History shows recorded revisions without reading a digest or review point or offering review actions
 - **AND** on both surfaces the collapsed Activity section follows Revisions and stays a separate on-demand reading
+- **AND** when the service offers the plan timeline, its drawing and the short updates come first, and digest, Revisions and Activity stand under one control that is closed at first
+
+#### Scenario: Wind the map back
+- **WHEN** the reader moves the slider under the map, plays the replay or chooses an update in History
+- **THEN** map, count and bar show the plan as the last report at that moment had it, the moment is named, and one control returns to now
+- **AND** only reported states are drawn; new reports do not move the reader; reduced motion plays nothing by itself; leaving the view or hiding the frame returns to now
 
 ### Requirement: One More menu for secondary content
 
-Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available. The rail's More SHALL add OpenSpec changes when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Single-plan cleanup SHALL stay in its contextual controls, and hidden items SHALL stay reachable in Needs you.
+Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled, each only when available, and for a closed or archived plan its single-plan cleanup. The rail's More SHALL add Project plans when available, Hide quiet plans and Settings (Language, Setup, Troubleshooting) and stay present without a plan. The board's Settings gear SHALL offer those three entries. Hidden items SHALL stay reachable in Needs you.
 
 #### Scenario: Entries by surface
 - **WHEN** the reader opens More for a selected plan on the rail and on the board
 - **THEN** both list Copy update and Handoff note when summaries are available, Preview completions when List offers the completion preview, Sessions and, when eligible, Finish as cancelled
-- **AND** the rail's More also lists OpenSpec changes when the service advertises OpenSpec reading, Hide quiet plans and Settings, and the rail has no separate Settings gear, while the board's More holds plan actions only, never OpenSpec changes, and its Settings gear in the top bar offers only Language, Setup and Troubleshooting, independently of plan availability
+- **AND** the rail's More also lists Project plans when the service can read at least one planning tool the settings offer, Hide quiet plans and Settings, and the rail has no separate Settings gear, while the board's More holds plan actions only, never Project plans, and its Settings gear in the top bar offers only Language, Setup and Troubleshooting, independently of plan availability
 
 #### Scenario: Order of the rail's More
 - **WHEN** the reader opens the rail's More for a selected plan
-- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and OpenSpec changes; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, each row present under its own rule
-- **AND** OpenSpec changes comes directly after Sessions and before the separator that precedes Hide quiet plans
+- **THEN** its rows read, in this order, Copy update, Handoff note, Preview completions, Sessions and Project plans; a separator; Hide quiet plans and Settings; a separator; Finish as cancelled, or for a closed plan Archive or Restore and then Delete permanently, each row present under its own rule
+- **AND** Project plans comes directly after Sessions and before the separator that precedes Hide quiet plans
 
-#### Scenario: OpenSpec changes without a plan
-- **WHEN** the service advertises OpenSpec reading and the reader opens the rail's More for a session without a plan
-- **THEN** OpenSpec changes is the first row, followed by a separator, Hide quiet plans and Settings
-- **AND** choosing it opens the stage board of the selected session's worktree
+#### Scenario: Project plans without a plan
+- **WHEN** Project plans is offered and the reader opens the rail's More for a session without a plan
+- **THEN** Project plans is the first row, followed by a separator, Hide quiet plans and Settings
+- **AND** choosing it opens the list for the selected session's worktree
 
-#### Scenario: More with a change open
-- **WHEN** an OpenSpec change is open on the rail and the reader opens More
-- **THEN** Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled are absent, and OpenSpec changes is the first row, followed by a separator, Hide quiet plans and Settings
-- **AND** choosing OpenSpec changes returns to the stage board, and the board's More, which holds plan actions only, is not offered for a change
+#### Scenario: More with a project's plan open
+- **WHEN** a plan of a planning tool is open on the rail and the reader opens More
+- **THEN** Copy update, Handoff note, Preview completions, Sessions and Finish as cancelled are absent, and Project plans is the first row, followed by a separator, Hide quiet plans and Settings
+- **AND** choosing Project plans returns to the list, and the board's More, which holds plan actions only, is not offered for it
 
-#### Scenario: OpenSpec reading unavailable
-- **WHEN** the service does not advertise OpenSpec reading
-- **THEN** More has no OpenSpec row on either surface and no separator added for one, and its other rows and their order are unchanged
+#### Scenario: No planning tool offered
+- **WHEN** the service can read no planning tool that the settings offer
+- **THEN** neither surface has a switch that names Project plans, the rail's More has no Project plans row and no separator added for one, and the other rows and their order are unchanged
 
 #### Scenario: Panels replace the view
-- **WHEN** the reader opens Sessions, Setup or Troubleshooting, or the stage board from the rail's OpenSpec changes
-- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces and for the rail's stage board; for Setup or Troubleshooting, More on the rail and Settings on the board
+- **WHEN** the reader opens Sessions, Setup or Troubleshooting
+- **THEN** Back or an unhandled Escape returns to the preceding view and its actual opener: More for Sessions on both surfaces; for Setup or Troubleshooting, More on the rail and Settings on the board
 - **AND** opening Setup reads status only and leaving it retires its presentation without authorizing another step
+
+#### Scenario: Escape in an open project plan
+- **WHEN** the details of a card are open on the map of a plan in Project plans and the reader presses Escape anywhere in that plan
+- **THEN** the details close and the plan stays; the next Escape leads out as from any panel
 
 #### Scenario: Menu keyboard use
 - **WHEN** the reader uses a menu, including its nested Settings or Language list
@@ -121,6 +142,11 @@ Plan More SHALL be the one menu for a plan's secondary actions: Copy update, Han
 - **WHEN** the reader chooses Copy update or Handoff note
 - **THEN** the preview opens as a labelled dialog titled Progress update or Handoff note, holding the text, Copy and Close; its existing loading, retry and summary-only states remain and nothing is copied on opening
 - **AND** Close or an unhandled Escape returns focus to More, and a background repaint keeps the dialog, its scroll position and its focused control
+
+#### Scenario: Copying a displayed text
+- **WHEN** the reader presses a copy button of a summary, the steps, the support summary or a refused draft
+- **THEN** the host is asked to copy exactly the displayed text, and the copy is confirmed only after the host confirmed it
+- **AND** when the host refuses, or the text is longer than the 32,000 characters the host takes, nothing is copied or cut, the reader is told, and the whole text stays selectable
 
 #### Scenario: Preview completions from More
 - **WHEN** the reader chooses Preview completions
@@ -374,7 +400,12 @@ Destinations longer than 2,048 characters or containing a username or password M
 
 ### Requirement: Library controls belong to the board
 
-The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights and OpenSpec changes. No second search or bank of controls SHALL appear above the rows.
+The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos and Today. Above them a visible two-way switch, Plan | Project plans, SHALL lead to Project plans and back while Project plans is offered. No second search or bank of controls SHALL appear above the rows.
+
+#### Scenario: A plan that waits for the person
+- **WHEN** the Needs you reading holds a blocked task of a listed plan that waits for the person
+- **THEN** the plan's row has the needs-you mark, named Waiting for you, also while other work goes on in it, and its blocked tasks and its count have the needs-you colour
+- **AND** without that reading the row shows only what the plan list itself knows
 
 #### Scenario: Browse and narrow a multi-project library
 - **WHEN** the reader opens Filters and changes Hide quiet plans, or expands a project's Finished group
@@ -390,25 +421,28 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 - **WHEN** the reader opens the Plans menu
 - **THEN** Select plans enters the existing Select mode, the Tidy entry opens the existing Tidy panel and Insights opens the existing closed-plan Insights page, each with the scope and effect its former button had
 - **AND** Select plans and Insights are listed under their existing eligibility, the Tidy entry is gated on the cleanup capability only and is never hidden for lack of eligible plans, and Escape returns focus to the menu's trigger
-- **AND** the menu is absent when it would be empty, and it is never empty while the service advertises OpenSpec reading
+- **AND** the menu is absent when it would be empty, and it has no row for Project plans
 - **AND** while the reader is selecting, the selection bar's Done control stays visible and leaves Select mode
 
-#### Scenario: OpenSpec changes in the Plans menu
-- **WHEN** the service advertises OpenSpec reading and the reader opens the Plans menu
-- **THEN** OpenSpec changes is the last row, after Insights, and like Insights it is a checked entry whose state says whether its view, the stage board, is shown
-- **AND** the keyboard reaches the rows in the order Select plans, the Tidy entry, Insights, OpenSpec changes, each present under its own rule
-- **AND** choosing it shows the stage board in the browse list's place, the list's header row included, or in the detail column below the 820 CSS pixel browse breakpoint, and hides the browse list, a shown search and its results included
-- **AND** Back to plans restores the list, its header row and the Plans menu, and the search and filter the reader had, scope included
+#### Scenario: Switch between plans and Project plans
+- **WHEN** Project plans is offered on the board, or on the rail for a plan that follows no OpenSpec change
+- **THEN** a switch with the same two words, Plan and Project plans, says which of the two is shown and is reached and worked by keyboard as the switch of the plan's views is
+- **AND** choosing Project plans shows the project's plans in the plan list's place on the board, or in the view's place on the rail, with the switch still there and focus still on it; choosing Plan brings back the list, its menu, the search, the filter and the selection the reader had
+- **AND** no second control beside it does the same: no Back, and on the board no menu row
 
-#### Scenario: Plans menu with only the OpenSpec entry
-- **WHEN** the service advertises OpenSpec reading while Select plans, the Tidy entry and Insights are all unavailable, and the browse list's header row is shown
-- **THEN** the Plans menu is present and holds OpenSpec changes alone
-- **AND** while the library is loading or has failed the board still mounts no Plans menu, as before
-- **AND** without OpenSpec reading the menu has no OpenSpec row, its other rows are unchanged, and it is absent when it would be empty
+#### Scenario: The place in Project plans is remembered
+- **WHEN** the reader leaves Project plans with a plan open and returns to it in the same page, account and session
+- **THEN** that folder and that plan are shown again, read anew, and a plan that is no longer there leaves the list
+- **AND** nothing about the choice is stored on the device
+
+#### Scenario: Board without a plan or a menu
+- **WHEN** Project plans is offered while the library that was read has no plan, or every entry of the Plans menu is unavailable
+- **THEN** the switch is there on its own, and no empty Plans menu is mounted
+- **AND** while the library is loading or has failed the board mounts neither, as before
 
 #### Scenario: Narrow board header
 - **WHEN** the board is below the 820 CSS pixel browse breakpoint
-- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row, which is not shown while the OpenSpec stage board or a change takes the detail column
+- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row under the switch, which is not shown while Project plans or a plan opened from it takes the detail column
 - **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
 
 #### Scenario: Search results read like browse rows
@@ -727,6 +761,11 @@ The rail SHALL end with one footer bar that stays at the bottom edge while the p
 - **THEN** its sheet shows that entry's list, any other sheet closes, and focus moves to the sheet's heading: Needs you keeps the same list, scope choice, row actions and notes as before, and sub-agents show their count line, their cards, the finished and unknown group and the same notes as before
 - **AND** Close, an unhandled Escape or activating the entry again closes it and returns focus to the entry; the plan above stays readable, scrollable and operable
 
+#### Scenario: Choose a task on the map while a sheet is open
+- **WHEN** a sheet is open and the reader chooses a task on the rail's map
+- **THEN** the sheet closes, the task's details are in view under the map and focus stays on the chosen card
+- **AND** an open Needs you item and an answer typed into it are kept
+
 #### Scenario: Refresh while a sheet is open
 - **WHEN** a routine refresh repaints the rail while a sheet is open
 - **THEN** the sheet stays open with its scroll position, scope choice and focused control
@@ -847,7 +886,7 @@ An opened card SHALL list up to three labelled facts that are never inferred fro
 
 ### Requirement: Task rows and history rows show facts, not placeholders
 
-A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. An opened task SHALL say who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
+A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. A closed row SHALL be one line with the state mark, title, a bar comparing reported time, one time or readiness word and an assignee badge that names the assignee in accessible text. An opened task SHALL say, under About this report, who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
 
 #### Scenario: Row without a chevron
 - **WHEN** a keyboard or pointer reader activates a task row
@@ -867,7 +906,7 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 #### Scenario: Nothing recorded
 - **WHEN** an opened task has no recorded assignee and no linked session
 - **THEN** no assignee line is shown
-- **AND** Needs first still says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
+- **AND** About this report, a fold in the opened task that is closed at first, says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
 - **AND** a linked session without a recorded assignment still says so, and unknown values on a blocked task or a waiting task's prerequisites keep their existing wording
 
 #### Scenario: Revision rows

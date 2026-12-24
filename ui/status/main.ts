@@ -66,6 +66,9 @@ const messages = {
 } satisfies Record<InterfaceLanguage, Record<string, string | ((...args: never[]) => string)>>;
 const folded = new FoldedSummary();
 let heights: HeightSync | null = null;
+/** Waits for the size of a card that was painted while its section was closed: such a frame still counts as visible, and
+ *  gets its size back without a paint. */
+let opening: ResizeObserver | null = null;
 let reportAgeShown = false;
 let statusShown: PlanStatus | null = null;
 
@@ -263,7 +266,15 @@ startView<Ui>({
       addEventListener('pagehide', () => sync.dispose());
     }
     let height = Math.ceil(root.getBoundingClientRect().height);
-    heights.request(height);
+    opening?.disconnect(); opening = null;
+    if (height) heights.request(height);
+    else if (typeof ResizeObserver === 'function') {
+      opening = new ResizeObserver(() => {
+        height = Math.ceil(root.getBoundingClientRect().height);
+        if (height) { opening?.disconnect(); opening = null; sync.request(height); }
+      });
+      opening.observe(root);
+    }
     // Keep the existing bounded layout-change guard; a queued event from a retired
     // or already measured layout cannot send another height request.
     const sync = heights;

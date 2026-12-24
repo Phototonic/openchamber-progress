@@ -8,7 +8,7 @@ import { ARROW_SMALL, arrowMid, seedArrowPlan } from '../fixtures/dependency-map
 import { generateLargePlan } from '../fixtures/large-plan.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 import { createGuestAssets } from './source-guests.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -74,7 +74,7 @@ try {
     await wait('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].some(n=>n.textContent===${js(title)})`);
     await guest('panel', `[...d.querySelectorAll('.oc-sdk-option-label')].find(n=>n.textContent===${js(title)}).closest('[role="option"]').click();return true`);
   };
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', '!!d.body');
   // Fixture chrome only: mobile screenshots must use a 1:1 CSS-pixel viewport, not the browser's
   // legacy 980px mobile layout scaled down around the 390px guest.
@@ -96,9 +96,9 @@ try {
     await wait('panel', `d.querySelector('[data-testid="map-title"]')?.textContent==='Opening packed'&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&d.querySelector('[data-testid="map-viewport"]')?.clientWidth>0`);
     await guest('panel', `return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
     const packed = await guest('panel', `const n=d.querySelector('[data-testid="map-viewport"]'),v=n.getBoundingClientRect(),m=new w.DOMMatrix(w.getComputedStyle(d.querySelector('[data-testid="map-world"]')).transform);return {width:n.clientWidth,height:v.height,zoom:m.a,cards:[...d.querySelectorAll('.ap-map-card')].map(n=>{const r=n.getBoundingClientRect();return {top:r.top-v.top,bottom:r.bottom-v.top,left:r.left-v.left,right:r.right-v.left}})}`);
-    regressions.push({id:'opening:four-pending-538px-final-height',pass:packed.cards.length===4&&packed.width===538&&packed.height===320&&packed.cards.every((r:any)=>r.top>=0&&r.bottom<=packed.height&&r.left>=0&&r.right<=540),facts:packed});
+    regressions.push({id:'opening:four-pending-538px-final-height',pass:packed.cards.length===4&&packed.width===538&&packed.height>=278&&packed.cards.every((r:any)=>r.top>=0&&r.bottom<=packed.height&&r.left>=0&&r.right<=540),facts:packed});
     for (const [surface,width] of [['panel',574],['page',700]] as const) {
-      await evaluate(`qa.show([${js(surface)}],${width});frame(${js(surface)}).style.height='950px';true`);
+      await evaluate(`qa.show([${js(surface)}],${width});frame(${js(surface)}).style.height='600px';true`);
       if (surface==='panel') await pickRailPlan('Opening scroll');
       else {
         await wait(surface, `d.querySelector('[data-testid="plan-row-P-opening-scroll"]')`);
@@ -109,14 +109,14 @@ try {
       await wait(surface, `d.querySelector('[data-testid="map-title"]')?.textContent==='Opening scroll'&&d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'`);
       await guest(surface, `d.querySelector('[data-testid="map-card-F"]').click();return true`);
       await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='F'&&d.querySelector('[data-testid="map-inspector"]').scrollHeight>d.querySelector('[data-testid="map-inspector"]').clientHeight`);
-      const before = await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');n.scrollTop=120;w.__scrollInspector=n;return {top:n.scrollTop,key:n.dataset.scrollKey,placement:n.dataset.placement}`);
+      const before = await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');n.scrollTop=120;w.__scrollInspector=n;return {top:n.scrollTop,key:n.dataset.scrollKey,width:n.clientWidth}`);
       fx!.reportMap('P-opening-scroll',{op:'change',changes:[{id:'N',status:surface==='panel'?'working':'pending'}]});
       await wait(surface, `d.querySelector('[data-testid="map-region"]')?.dataset.revision==='${surface==='panel'?2:3}'&&d.querySelector('[data-testid="map-region"]').dataset.current==='true'&&d.querySelector('[data-testid="map-inspector"]')!==w.__scrollInspector`);
-      const after = await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');return {top:n.scrollTop,key:n.dataset.scrollKey,placement:n.dataset.placement}`);
+      const after = await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');return {top:n.scrollTop,key:n.dataset.scrollKey,width:n.clientWidth}`);
       await guest(surface, `d.querySelector('[data-testid="map-card-N"]').click();return true`);
       await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='N'`);
       const changed = await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');return {top:n.scrollTop,key:n.dataset.scrollKey}`);
-      regressions.push({id:`inspector:${surface}:stacked-scroll-survives-background-paint`,pass:before.top>0&&before.placement!=='over'&&after.top===before.top&&!!before.key&&after.key===before.key&&changed.top===0&&changed.key!==before.key,facts:{before,after,changed}});
+      regressions.push({id:`inspector:${surface}:stacked-scroll-survives-background-paint`,pass:before.top>0&&after.top===before.top&&!!before.key&&after.key===before.key&&changed.top===0&&changed.key!==before.key,facts:{before,after,changed}});
     }
     writeFileSync(join(artifacts,'review-regressions.json'),JSON.stringify(regressions,null,2));
     for (const regression of regressions) checks.push(regression);
@@ -163,18 +163,21 @@ try {
         await pickRailPlan(`Opening ${id}`);
       }
       await wait(surface, `JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]')[6]===${js(plan)}&&d.querySelectorAll('.ap-map-card').length===${id === 'small' ? 14 : Number(id)}`);
-      const opening = await guest(surface, `const v=d.querySelector('.ap-map-viewport'),m=new w.DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform);return {zoom:m.a,selected:d.querySelector('[data-testid="map-inspector"]')?.dataset.selected,height:v.clientHeight}`);
+      const opening = await guest(surface, `const v=d.querySelector('.ap-map-viewport'),m=new w.DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform);return {zoom:m.a,compact:'compact' in d.querySelector('[data-testid="map-region"]').dataset,selected:d.querySelector('[data-testid="map-inspector"]')?.dataset.selected,height:v.clientHeight}`);
       if (!measureOnly) {
         const png = await c.send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(artifacts, `opening-${surface}-${width}-${id}.png`), Buffer.from(png.data, 'base64'));
         check(`${surface}-${width}-${id}:no-opening-selection`, opening.selected === '');
-        check(`${surface}-${width}-${id}:frame-cap`, opening.height <= (surface === 'panel' ? 950 * .6 : 950 * .64) && (surface !== 'panel' || opening.height >= 318));
+        check(`${surface}-${width}-${id}:frame-cap`, opening.height >= 278 && opening.height <= 950 - 190, opening.height);
       }
       await guest(surface, `d.querySelector('[data-testid="map-fit-all"]').click();return new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)))`);
-      measurements.push(await guest(surface, `const v=d.querySelector('.ap-map-viewport'),world=d.querySelector('.ap-map-world'),title=d.querySelector('.ap-map-card-title'),m=new w.DOMMatrix(w.getComputedStyle(world).transform),font=parseFloat(w.getComputedStyle(title).fontSize);return {surface:${js(surface)},width:${width},plan:${js(id)},canvas:{width:v.clientWidth,height:v.clientHeight},fitAllScale:m.a,titleCssPx:font,renderedTitlePx:font*m.a,thresholdTitlePx:font*.7,readableTitlePx:font*.8,branch:m.a>=.7?'all':'current'}`));
+      measurements.push(await guest(surface, `const v=d.querySelector('.ap-map-viewport'),world=d.querySelector('.ap-map-world'),title=d.querySelector('.ap-map-card-title'),m=new w.DOMMatrix(w.getComputedStyle(world).transform),font=parseFloat(w.getComputedStyle(title).fontSize);return {surface:${js(surface)},width:${width},plan:${js(id)},canvas:{width:v.clientWidth,height:v.clientHeight},fitAllScale:m.a,titleCssPx:font,renderedTitlePx:font*m.a,thresholdTitlePx:font*.8,branch:m.a>=.8?'all':'current'}`));
       if (!measureOnly) {
         const fit = (measurements.at(-1) as { fitAllScale: number }).fitAllScale;
-        check(`${surface}-${width}-${id}:opening-branch`, Math.abs(opening.zoom - (fit >= .7 ? fit : .8)) < .00001, { opening: opening.zoom, fit });
+        // The whole plan from 80%; otherwise current work at a size to read: 85% for full cards, 100% for compact ones,
+        // or a step or two smaller (never under 80%) where that keeps cards off the edges.
+        const size = opening.compact ? 1 : .85, sizes = fit >= .8 ? [fit] : [1, .95, .9, .85].map(part => size * part).filter(zoom => zoom >= .8);
+        check(`${surface}-${width}-${id}:opening-branch`, sizes.some(zoom => Math.abs(opening.zoom - zoom) < .00001), { opening: opening.zoom, fit, compact: opening.compact });
         check(`${surface}-${width}-${id}:fit-all-visible`, await guest(surface, `const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].every(n=>{const r=n.getBoundingClientRect();return r.left>=v.left&&r.top>=v.top&&r.right<=v.right&&r.bottom<=v.bottom})`));
       }
       const shot = await c.send('Page.captureScreenshot', { format: 'png' });
@@ -203,9 +206,9 @@ try {
       } else {
         await pickRailPlan('Dependency map fixture');
       }
-      await wait(surface, `d.documentElement.lang===${js(locale)}&&d.querySelector('[data-testid="map-card-F"]')?.textContent.includes(${js({en:'Needs you',ru:'Нужно ваше участие','zh-CN':'需要你处理'}[locale])})`);
+      await wait(surface, `d.documentElement.lang===${js(locale)}&&d.querySelector('[data-testid="map-card-F"]')?.textContent.includes(${js({en:'Needs you',ru:'Ждёт вас','zh-CN':'需要你'}[locale])})`);
       const name = `${surface}-${width}-${locale}-${theme}`;
-      check(`${name}:main-vs-child-blocker`, await guest(surface, `const a=d.querySelector('[data-testid="map-card-F"]'),b=d.querySelector('[data-testid="map-card-B"]');return a.getAttribute('aria-label').includes(${js({en:'Needs you',ru:'Нужно ваше участие','zh-CN':'需要你处理'}[locale])})&&b.textContent.includes(${js({en:'Blocked',ru:'Заблокирована','zh-CN':'受阻'}[locale])})&&!b.textContent.includes(${js({en:'Needs you',ru:'Нужно ваше участие','zh-CN':'需要你处理'}[locale])})`));
+      check(`${name}:main-vs-child-blocker`, await guest(surface, `const a=d.querySelector('[data-testid="map-card-F"]'),b=d.querySelector('[data-testid="map-card-B"]');return a.getAttribute('aria-label').includes(${js({en:'Needs you',ru:'Нужно ваше участие','zh-CN':'需要你处理'}[locale])})&&b.textContent.includes(${js({en:'Blocked',ru:'Блокировка','zh-CN':'受阻'}[locale])})&&!b.textContent.includes(${js({en:'Needs you',ru:'Ждёт вас','zh-CN':'需要你'}[locale])})`));
       await activate(surface, '[data-testid="map-card-B"]');
       await wait(surface, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='B'`);
       check(`${name}:literal-child-blocker-details`, await guest(surface, `const n=d.querySelector('[data-testid="map-inspector"]');return n.textContent.includes('<b>Ask the main session</b>')&&n.textContent.includes('Choose a format')&&!n.querySelector('b')`));
@@ -266,12 +269,11 @@ try {
       const m=new w.DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform);
       const cards=[...d.querySelectorAll('.ap-map-card')].map(n=>{const r=n.getBoundingClientRect(),t=n.querySelector('.ap-map-card-title'),s=n.querySelector('.ap-map-card-status');
         return {id:n.dataset.task,left:r.left-ox,right:r.right-ox,top:r.top-oy,bottom:r.bottom-oy,
-          overflow:n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1||t.scrollWidth>t.clientWidth+1||t.offsetTop+t.offsetHeight>s.offsetTop+1||s.offsetTop+s.offsetHeight>n.clientHeight+1,
-          prerequisite:n.querySelector('.ap-map-card-prerequisite')?.textContent??null}});
+          overflow:n.scrollWidth>n.clientWidth+1||n.scrollHeight>n.clientHeight+1||t.scrollWidth>t.clientWidth+1||t.offsetTop+t.offsetHeight>s.offsetTop+2||s.offsetTop+s.offsetHeight>n.clientHeight+1}});
       const layer=v.querySelector('.ap-map-layer'),fit=d.querySelector('[data-testid="map-fit-all"]');
-      return {cw:v.clientWidth,ch:v.clientHeight,zoom:m.a,e:m.e,f:m.f,cards,
+      return {cw:v.clientWidth,ch:v.clientHeight,zoom:m.a,text:m.a*parseFloat(w.getComputedStyle(d.querySelector('.ap-map-card-title')).fontSize),e:m.e,f:m.f,cards,
         fitName:fit?.getAttribute('aria-label'),fitTitle:fit?.title,caption:!!d.querySelector('[data-testid="map-opening-hint"],.ap-map-opening-hint'),
-        fade:{left:v.hasAttribute('data-fade-left'),right:v.hasAttribute('data-fade-right'),layer:!!layer,layerMask:layer?w.getComputedStyle(layer).maskImage+'|'+w.getComputedStyle(layer).webkitMaskImage:null,viewportMask:w.getComputedStyle(v).maskImage,viewportWebkitMask:w.getComputedStyle(v).webkitMaskImage,
+        fade:{left:v.hasAttribute('data-fade-left'),right:v.hasAttribute('data-fade-right'),top:v.hasAttribute('data-fade-top'),bottom:v.hasAttribute('data-fade-bottom'),layer:!!layer,layerMask:layer?w.getComputedStyle(layer).maskImage+'|'+w.getComputedStyle(layer).webkitMaskImage:null,viewportMask:w.getComputedStyle(v).maskImage,viewportWebkitMask:w.getComputedStyle(v).webkitMaskImage,
           layerBox:layer?(r=>[r.left-ox,r.top-oy,r.width,r.height])(layer.getBoundingClientRect()):null},
         border:{width:w.getComputedStyle(v).borderLeftWidth,color:w.getComputedStyle(v).borderLeftColor},
         pointer:d.querySelector('[data-testid="map-region"]')?.dataset.pointer??''}`);
@@ -319,31 +321,29 @@ try {
       const xFits = maxRight - minLeft + 2 * MARGIN <= m.cw + .5, yFits = maxBottom - minTop + 2 * MARGIN <= m.ch + .5;
       const card = m.cards.find((n: any) => n.id === 'W');
       fcheck(`${tag}:pointer`, (m.pointer === 'coarse') === k.coarse, m.pointer);
-      fcheck(`${tag}:full-size-text`, k.coarse ? Math.abs(m.zoom - 1) < .001 : Math.abs(m.zoom - .8) < .001, m.zoom);
+      fcheck(`${tag}:full-size-text`, m.zoom >= .8 && m.text >= 9.2, { zoom: m.zoom, text: m.text });
       // No empty band beyond the content: where the plan is larger than the frame its edge meets the margin;
       // where it fits, all of it shows (centred).
       fcheck(`${tag}:no-empty-band-x`, xFits ? minLeft >= -.5 && maxRight <= m.cw + .5 && Math.abs((minLeft + maxRight) / 2 - m.cw / 2) < 1.5 : minLeft <= MARGIN + .5 && maxRight >= m.cw - MARGIN - .5, { minLeft, maxRight, cw: m.cw });
       fcheck(`${tag}:no-empty-band-y`, yFits ? minTop >= -.5 && maxBottom <= m.ch + .5 && Math.abs((minTop + maxBottom) / 2 - m.ch / 2) < 1.5 : minTop <= MARGIN + .5 && maxBottom >= m.ch - MARGIN - .5, { minTop, maxBottom, ch: m.ch, yFits });
-      // The current card: whole, row at the top (or the plan's end meets the margin), centred unless the plan's edge stops it.
-      const cx = (card.left + card.right) / 2;
+      // The current card: whole, centred on both axes unless the plan's edge stops it.
+      const cx = (card.left + card.right) / 2, cy = (card.top + card.bottom) / 2;
       fcheck(`${tag}:current-card-whole`, card.left >= -.5 && card.right <= m.cw + .5 && card.top >= -.5 && card.bottom <= m.ch + .5, card);
       fcheck(`${tag}:current-card-centred-in-clamp`, Math.abs(cx - m.cw / 2) < 1.5 || (cx < m.cw / 2 && minLeft >= MARGIN - .5) || (cx > m.cw / 2 && maxRight <= m.cw - MARGIN + .5), { cx, cw: m.cw, minLeft, maxRight });
-      fcheck(`${tag}:current-row-at-top`, yFits || Math.abs(card.top - MARGIN) < 1 || Math.abs(maxBottom - (m.ch - MARGIN)) < 1, { top: card.top, maxBottom, ch: m.ch });
-      // The card's prerequisite line is unchanged: on a coarse pointer W names its single prerequisite; with a fine pointer there is none.
-      fcheck(`${tag}:card-text-kept`, k.coarse ? card.prerequisite === '← Audit the current site' : card.prerequisite === null, card.prerequisite);
+      fcheck(`${tag}:current-card-centred-down`, yFits || Math.abs(cy - m.ch / 2) < 1.5 || (cy < m.ch / 2 && minTop >= MARGIN - .5) || (cy > m.ch / 2 && maxBottom <= m.ch - MARGIN + .5), { cy, ch: m.ch, minTop, maxBottom });
       fcheck(`${tag}:no-card-text-overflow`, m.cards.every((n: any) => !n.overflow), m.cards.filter((n: any) => n.overflow).map((n: any) => n.id));
       fcheck(`${tag}:no-caption`, !m.caption, m.caption);
       fcheck(`${tag}:fit-name-and-tooltip`, m.fitName === FIT_NAME[k.locale] && m.fitTitle === FIT_NAME[k.locale], { name: m.fitName, title: m.fitTitle });
       // Fade: only where content continues, never on the frame itself.
-      const continuesLeft = minLeft < -.5, continuesRight = maxRight > m.cw + .5;
-      fcheck(`${tag}:fade-only-where-content-continues`, m.fade.left === continuesLeft && m.fade.right === continuesRight && m.fade.layer, { fade: m.fade, continuesLeft, continuesRight });
-      fcheck(`${tag}:fade-mask-36px`, !(continuesLeft || continuesRight) || (m.fade.layerMask?.includes('36px') && m.fade.viewportMask === 'none' && m.fade.viewportWebkitMask === 'none' && m.fade.layerBox[0] === 0 && m.fade.layerBox[1] === 0 && m.fade.layerBox[2] === m.cw && m.fade.layerBox[3] === m.ch && m.border.width === '1px'), { fade: m.fade, border: m.border });
+      const continuesLeft = minLeft < -.5, continuesRight = maxRight > m.cw + .5, continuesTop = minTop < -.5, continuesBottom = maxBottom > m.ch + .5;
+      fcheck(`${tag}:fade-only-where-content-continues`, m.fade.left === continuesLeft && m.fade.right === continuesRight && m.fade.top === continuesTop && m.fade.bottom === continuesBottom && m.fade.layer, { fade: m.fade, continuesLeft, continuesRight, continuesTop, continuesBottom });
+      fcheck(`${tag}:fade-mask-36px`, !(continuesLeft || continuesRight || continuesTop || continuesBottom) || (m.fade.layerMask?.includes('36px') && m.fade.viewportMask === 'none' && m.fade.viewportWebkitMask === 'none' && m.fade.layerBox[0] === 0 && m.fade.layerBox[1] === 0 && m.fade.layerBox[2] === m.cw && m.fade.layerBox[3] === m.ch && m.border.width === '1px'), { fade: m.fade, border: m.border });
       await shot(k.surface, tag);
       // Opening equals Focus current work: Fit, then Focus current work returns to the same frame.
       const before = { e: m.e, f: m.f, zoom: m.zoom };
       await guest(k.surface, `d.querySelector('[data-testid="map-fit-all"]').click();return true`); await settle();
       const fitted = await measure(k.surface);
-      fcheck(`${tag}:fit-shows-everything-without-fade`, fitted.fade.left === false && fitted.fade.right === false && fitted.cards.every((n: any) => n.left >= -.5 && n.right <= fitted.cw + .5 && n.top >= -.5 && n.bottom <= fitted.ch + .5), { fade: fitted.fade });
+      fcheck(`${tag}:fit-shows-everything-without-fade`, ![fitted.fade.left, fitted.fade.right, fitted.fade.top, fitted.fade.bottom].includes(true) && fitted.cards.every((n: any) => n.left >= -.5 && n.right <= fitted.cw + .5 && n.top >= -.5 && n.bottom <= fitted.ch + .5), { fade: fitted.fade });
       fcheck(`${tag}:fit-name-keeps-count`, fitted.fitName === FIT_NAME[k.locale], fitted.fitName);
       await guest(k.surface, `d.querySelector('[data-testid="map-focus-current"]').click();return true`); await settle();
       const after = await measure(k.surface);
@@ -380,20 +380,21 @@ try {
     const ringAfter = await guest('panel', `const v=d.querySelector('[data-testid="map-viewport"]');return {fadeRight:v.hasAttribute('data-fade-right'),fadeLeft:v.hasAttribute('data-fade-left'),active:d.activeElement?.dataset.task}`);
     fcheck('rail-390-edge-card-focus-ring-undimmed', !!ring && ring.active && ring.focusVisible && ring.outline.startsWith('solid') && !ringAfter.fadeRight, { ring, ringAfter });
     await shot('panel', 'rail-390-edge-focus');
-    // Board with the selection panel open and content continuing past an edge.
+    // Board with a selection and content continuing past an edge: the details stand under the canvas and cover none of it.
     await load('page', 1280, false, 'en', 'dark', 'P-opening-100', 'Opening 100');
     const board = await measure('page');
     const boardContinues = board.cards.some((n: any) => n.right > board.cw + .5);
     fcheck('board-1280:content-continues-right', boardContinues, { cw: board.cw });
     fcheck('board-1280:fade-right-without-panel', board.fade.right === boardContinues, board.fade);
-    await guest('page', `const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();const n=[...d.querySelectorAll('.ap-map-card')].find(n=>{const r=n.getBoundingClientRect();return r.left>v.left+60&&r.right<v.right-340&&r.top>v.top&&r.bottom<v.bottom});if(!n)throw Error('no card inside the board canvas '+JSON.stringify([v.left,v.right,v.top,v.bottom]));n.click();return true`);
-    await wait('page', `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected&&d.querySelector('[data-testid="map-inspector"]')?.dataset.placement==='over'`);
+    await guest('page', `const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();const n=[...d.querySelectorAll('.ap-map-card')].find(n=>{const r=n.getBoundingClientRect();return r.left>v.left+60&&r.right<v.right-40&&r.top>v.top&&r.bottom<v.bottom});if(!n)throw Error('no card inside the board canvas '+JSON.stringify([v.left,v.right,v.top,v.bottom]));n.click();return true`);
+    await wait('page', `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected`);
     await settle();
     const withPanel = await measure('page');
     const stillContinues = withPanel.cards.some((n: any) => n.right > withPanel.cw + .5);
-    const panelFacts = await guest('page', `const p=d.querySelector('[data-testid="map-inspector"]'),v=d.querySelector('[data-testid="map-viewport"]');return {placement:p.dataset.placement,inLayer:!!p.closest('.ap-map-layer'),inViewport:v.contains(p),mask:w.getComputedStyle(p).maskImage,opacity:w.getComputedStyle(p).opacity}`);
-    fcheck('board-1280:panel-covers-right-edge-no-fade', stillContinues && withPanel.fade.right === false, { fade: withPanel.fade, stillContinues });
-    fcheck('board-1280:panel-never-faded', !panelFacts.inLayer && !panelFacts.inViewport && panelFacts.mask === 'none' && panelFacts.opacity === '1', panelFacts);
+    const panelFacts = await guest('page', `const p=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {below:p.top-v.bottom,height:v.height}`);
+    // This plan has no timeline, so the details take their height from the canvas; the cards stay.
+    fcheck('board-1280:selection-keeps-width-and-fade', stillContinues && withPanel.fade.right && withPanel.cw === board.cw && withPanel.ch < board.ch, { fade: withPanel.fade, stillContinues });
+    fcheck('board-1280:details-under-the-canvas', panelFacts.below >= 0, panelFacts);
     fcheck('board-1280:left-fade-follows-content', withPanel.fade.left === withPanel.cards.some((n: any) => n.left < -.5), withPanel.fade);
     await shot('page', 'board-1280-panel-open');
     // Fit and Help by measurement at 390, 375 and 320 CSS px in every language, with the longest Russian
@@ -442,7 +443,7 @@ try {
     for (const r of frameResults) checks.push(r);
   };
   if (!measureOnly) await frameMatrix();
-  writeFileSync(join(artifacts, measureOnly ? 'threshold.json' : 'opening.json'), JSON.stringify({ evidence: 'Source guests, real disposable service, Chromium; not native host or physical phone', threshold: 0.7, readable: 0.8, titleAtThreshold: 8.75, decision: measureOnly ? 'Pending visual review of the threshold captures before implementation.' : 'Retain measured 70% threshold, 80% readable zoom; coarse pointers 100%.', measurements, checks, passed: true }, null, 2) + '\n');
+  writeFileSync(join(artifacts, measureOnly ? 'threshold.json' : 'opening.json'), JSON.stringify({ evidence: 'Source guests, real disposable service, Chromium; not native host or physical phone', threshold: 0.8, readable: { full: 0.85, compact: 1 }, measurements, checks, passed: true }, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, measurements: measurements.length }));
 } finally {
   await browser?.stop(); await fx?.stop(); assets.dispose(); rmSync(scratch, { recursive: true, force: true });

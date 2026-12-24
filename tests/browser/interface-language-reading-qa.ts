@@ -8,6 +8,7 @@ import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts
 import { LANGUAGE_KEY } from './interface-language-fixture.ts';
 import { startReadingFixture } from './interface-language-reading-fixture.ts';
 import { S } from './fixtures.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const destination = arg('--artifacts');
@@ -105,11 +106,11 @@ try {
   const openView = async (id: 'document' | 'history' | 'progress' | 'map') => {
     await back();
     await click(`[data-testid="plan-view-${id === 'progress' ? 'list' : id}"] button`);
+    if (id === 'history') await wait(condition(FULL_HISTORY), 'the full record of History');
   };
   const openPlan = async (id: string) => { await back(); await click(`[data-testid="plan-row-${id}"]`); await wait(condition(`d.querySelector('[data-testid="plan-row-${id}"]')?.getAttribute('aria-selected')==='true'`), 'selected plan'); };
   await send('Runtime.enable'); await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await send('Browser.grantPermissions', { origin, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
   await send('Page.navigate', { url: origin + '/' });
   await wait(`window.qa&&${condition(`!!d.querySelector('[data-testid="plan-row-P-reading"]')`)}`, 'reading board');
   await evaluate(`qa.show('page',1100)`); await frames();
@@ -247,7 +248,7 @@ try {
   await unchanged('map-language', async () => { await evaluate(`qa.seed({v:1,preference:'ru'});qa.focus('page')`); await settled('ru'); }); check('map:selection-pan-zoom-preserved', JSON.stringify(map) === JSON.stringify(await mapState()));
   check('map:disclosure-preserved', await guest(`return d.querySelector('[data-testid="map-group-context"]').open`));
   check('map:help-open-and-translated', await guest(`return d.querySelector('[data-testid="map-help"]').open&&d.querySelector('[data-testid="map-help-trigger"]').getAttribute('aria-label')==='Справка и фильтры карты'&&d.querySelector('[data-testid="map-arrow-key"]').textContent.length>0`));
-  check('map:selected-details-accessible-and-translated', await guest(`const n=d.querySelector('[data-testid="map-inspector"]');return !n.hidden&&n.dataset.selected==='A'&&d.getElementById(n.getAttribute('aria-labelledby')).textContent.includes('Выбран')&&n.textContent.includes('Export example')`));
+  check('map:selected-details-accessible-and-translated', await guest(`const n=d.querySelector('[data-testid="map-inspector"]');return !n.hidden&&n.dataset.selected==='A'&&d.getElementById(n.getAttribute('aria-labelledby')).textContent.includes('Export example')&&/[а-яё]{4}/i.test(n.textContent)`));
   await focus('[data-testid="map-help-trigger"]'); await key('Enter');
 
   // Separate SDK picker remains in its painted language through external preference + label tick.
@@ -305,12 +306,13 @@ try {
   await click('[data-testid="reporting-support"] summary');
   const support = await guest(`return d.querySelector('[data-testid="reporting-support-preview"]').value`);
   await click('[data-testid="reporting-support-copy"] button');
-  await wait(`navigator.clipboard.readText().then(t=>t===${literal(support)})`, 'support copied');
+  await wait(`hostClipboard.copied.length===1&&hostClipboard.copied[0]===${literal(support)}`, 'support copied');
   check('support-summary:disclosure-open-before-language-change', await guest(`return d.querySelector('[data-testid="reporting-support"]')?.open && d.querySelector('[data-testid="advanced-details"]')?.open`));
   await change('support-summary-language', 'ru', 'ru');
   check('support-summary:bytes-and-disclosure-preserved', await guest(`return d.querySelector('[data-testid="reporting-support-preview"]').value===${literal(support)}&&d.querySelector('[data-testid="reporting-support"]').open&&d.querySelector('[data-testid="advanced-details"]').open`));
   await click('[data-testid="reporting-support-copy"] button');
-  check('support-summary:copied-bytes-unchanged', await evaluate('navigator.clipboard.readText()') === support);
+  await wait('hostClipboard.copied.length===2', 'support copied again');
+  check('support-summary:copied-bytes-unchanged', await evaluate('hostClipboard.copied[1]') === support);
   });
   await scenario('independent-picker', async () => { await openPlan('P-reading'); await verifyIndependentPicker(); });
   await key('Escape'); await evaluate(`qa.seed({v:1,preference:'en'});qa.focus('page')`); await settled('en');

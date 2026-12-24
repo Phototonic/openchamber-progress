@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   frontmatter, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
 
@@ -199,6 +199,15 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.equal(readSlimRouter('status: active\n'), null);
 });
 
+test('OmO-Slim: a first cell that is a whole text is not looked for in the other rows', () => {
+  const table = (first: string) => `| Unit | Prerequisites |\n|---|---|\n| ${first} | U1 |\n| U1 | none |\n| Write the page | Read the page |\n| Read the page | none |\n`;
+  for (const words of [20, 60, 20_000]) {
+    const plan = readSlimPlan(table('some words '.repeat(words)));
+    assert.equal(plan.items.length, 4, `${words} words`);
+    assert.deepEqual([plan.items[0]!.waits, plan.items[2]!.waits], [[plan.items[1]!.key], [plan.items[3]!.key]], 'the ids are found as before');
+  }
+});
+
 test('GSD: a plan is done once its summary is there, and its result is a separate matter', () => {
   const roadmap = readGsdRoadmap(`# Roadmap
 ## Phase Details
@@ -256,6 +265,40 @@ test('long and hostile text stays bounded and quick', () => {
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
+});
+
+test('the work on a hostile text grows with its length alone', () => {
+  // The largest file that is read, spent on one trick each. A reader that starts again inside a run needs many seconds for one of them.
+  const size = PROJECT_PLAN_LIMITS.documentBytes - 4096, run = (part: string, share = 1) => part.repeat(Math.floor(size * share / part.length)), rows = (count: number, row: (n: number) => string) => Array.from({ length: count }, (_, n) => row(n)).join('\n');
+  const hostile: Record<string, string> = {
+    'spaces in a value': `---\nphase: a${run(' ')}b\nstatus: a b\n---\n`, 'tabs in a value': `---\nstatus: a${run('\t')}b\n---\n`, 'spaces in a list': `---\ndepends_on: [a${run(' ')}b]\n---\n`,
+    'an entry with a separator': `---\nk:\n-${run(' ')}x\u2028y\n---\n`, 'a key with a separator': `---\nk:${run(' ')}x\u2028y\n---\n`, 'a key with a return': `---\nk:${run(' ')}x\ry\n---\n`,
+    'many prerequisites of a phase': `---\ndepends_on: [${run('1,')}]\n---\n`, 'dashes after a change name': `openspec/changes/a${run('-')}_`, 'dots after a change name': `openspec/changes/a${run('.-')}_`,
+    'comments in comments': run('<!', 0.3) + run('---->', 0.6), 'spaces after depends on': `- [ ] T001 a (depends on${run(' ')}x`, 'lines of blanks after depends on': `- [ ] T001 a (depends on\n${run(' \t')}b`,
+    'ranges without end': `- [ ] T001 a (depends on ${rows(18_000, n => `T${100 + n * 51}-T${150 + n * 51},`).replaceAll('\n', '')})`, 'a table beside many tasks': `## TODOs\n${rows(9000, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(14_000, () => '|99999|1|')}`,
+    'a wide table': `|id|needs|${'a|'.repeat(40_000)}\n|-|-|${'-|'.repeat(40_000)}\n${rows(11_000, n => `|${n}|`)}`, 'names of several words': `|unit|needs|\n|-|-|\n${rows(13_000, n => `|z ${String(n).padStart(5, '0')}|z z z z|`)}`,
+    'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
+  };
+  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification,
+    (at: string) => readGsdPhase([{ id: '01-01', text: at, summary: { text: at } }, ...Array.from({ length: 59 }, (_, n) => ({ id: `01-${n + 2}`, text: '', summary: null }))], null)]) {
+    const started = performance.now();
+    read(text);
+    const took = Math.round(performance.now() - started);
+    assert.ok(took < 3000, `${trick}: ${read.name || 'readGsdPhase'} took ${took} ms`);
+  }
+});
+
+test('comments, name endings, ranges and values are read as before whatever stands around them', () => {
+  assert.deepEqual(brief(readSpecKitTasks('- [ ] T1 a <!-- b --> c <!-- d -->e\n<!-- x\n- [ ] T2 y\n--> - [ ] T3 z')), ['T1 open a c e', 'T3 open z']);
+  assert.deepEqual(['a-b.', 'a-b--', 'archive/2026-01-02-a-b..'].map(name => readSpecKitTasks(`- [ ] T1 see openspec/changes/${name}`).openspec), ['a-b', 'a-b', 'a-b']);
+  assert.deepEqual([...frontmatter('---\na: x  # why\nb: x#y\nc: "x # y"  # z\nd: [1, 2 # no]\ne:\n  - 01-02\t# w\n---\n')], [['a', 'x'], ['b', 'x#y'], ['c', 'x # y'], ['d', ['1', '2']], ['e', ['01-02']]]);
+  // A blank clause names nothing, and a range beyond the limit of one text stays as it is written.
+  assert.deepEqual(waits(readSpecKitTasks('- [ ] T1 a\n- [ ] T2 b (depends on )')), {});
+  const ranges = readSpecKitTasks(`- [ ] T1 a (depends on ${Array.from({ length: 40 }, (_, n) => `T${100 + n * 50}-T${149 + n * 50}`).join(', ')})`);
+  assert.deepEqual([ranges.complete, ranges.items[0]!.unresolved.length, ranges.items[0]!.waitText?.startsWith('T100-T149, T150')], [false, PROJECT_PLAN_LIMITS.waitsPerItem, true]);
+  // A name past the limit is no pattern of its own, but the rows still count and the plan says that it is not whole.
+  const units = readSlimPlan(`|unit|needs|\n|-|-|\n${Array.from({ length: PROJECT_PLAN_LIMITS.itemsPerPlan + 5 }, (_, n) => `|part ${n}|${n ? `part ${n - 1}` : ''}|`).join('\n')}`);
+  assert.deepEqual([units.items.length, units.counts.total, units.complete, units.items.at(-1)!.waits], [PROJECT_PLAN_LIMITS.itemsPerPlan, PROJECT_PLAN_LIMITS.itemsPerPlan + 5, false, [units.items.at(-2)!.key]]);
 });
 
 test('what the limits leave out is said, and still counts against an id given twice', () => {

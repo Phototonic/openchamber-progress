@@ -3,6 +3,7 @@
 import type { PlanView, StoreRead } from './model.ts';
 import type { DetailResult, DetailSnapshot } from './source.ts';
 import { describeDetailFailure, formatHandoff, formatPlanSteps, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
+import type { CopyResult } from './clipboard.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { FOCUSABLE } from './focus-targets.ts';
 import { matchesSnapshot } from './plan-details.ts';
@@ -11,16 +12,20 @@ import type { SummaryView, SummaryMode } from './view-context.ts';
 const PREVIEW_EN = {
   loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
   copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
+  copyTooLong: 'Too long for this button. Select and copy the preview text below.',
 };
 const PREVIEW_RU: typeof PREVIEW_EN = {
   loading: 'Загрузка полного плана…', copying: 'Копирование…', copied: 'Markdown скопирован.',
   copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
+  copyTooLong: 'Текст слишком длинный для этой кнопки. Выделите и скопируйте текст сводки ниже.',
 };
 const PREVIEW_ZH: typeof PREVIEW_EN = {
   loading: '正在加载完整计划…', copying: '正在复制…', copied: '已复制 Markdown。',
   copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
+  copyTooLong: '文本过长，此按钮无法复制，请选择并复制下方预览文本。',
 };
 const PREVIEW_COPY: Record<InterfaceLanguage, typeof PREVIEW_EN> = { en: PREVIEW_EN, ru: PREVIEW_RU, 'zh-CN': PREVIEW_ZH };
+const COPY_STATE = { idle: null, copying: 'copying', copied: 'copied', 'too-long': 'copyTooLong', refused: 'copyFailed' } as const;
 
 const FORMAT = { progress: formatProgressUpdate, handoff: formatHandoff, steps: formatPlanSteps } satisfies Record<SummaryMode, unknown>;
 
@@ -39,12 +44,13 @@ interface SummaryPreviewDeps {
   reload: (p: PlanView) => void;
   /** The reader acted: paint now. */
   repaint: () => void;
+  copyText: (text: string) => Promise<CopyResult>;
   announce: (text: () => string, current: () => boolean) => void;
 }
 
 /** The Markdown preview of the selected plan: what it shows, what it is bound to, and copying it. */
 export function createSummaryPreview(deps: SummaryPreviewDeps) {
-  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | 'copied' | 'failed'; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
+  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | CopyResult; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
   let preview: Preview | null = null;
   let previewGeneration = 0;
   let previewScopeKey: string | null = null;
@@ -116,7 +122,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     const shown = bound?.binding.key === binding.key ? bound : null;
     const text = shown?.text ?? null;
     const copy = PREVIEW_COPY[deps.language()];
-    const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
+    const said = COPY_STATE[shown?.copyState ?? 'idle'], status = said ? copy[said] : '';
     return {
       preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
       open: (mode, opener) => {
@@ -147,19 +153,14 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
         // The user click authorizes exactly this immutable displayed string, never a later read.
         if (!active() || text === null || bound!.copying) return;
         bound!.copying = true; bound!.copyState = 'copying'; deps.repaint();
-        const finish = (success: boolean) => {
+        void deps.copyText(text).then(result => {
           if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
           bound!.copying = false;
-          bound!.copyState = success ? 'copied' : 'failed';
-          deps.announce(() => success ? copy.copied : copy.copyFailed, active);
+          bound!.copyState = result;
+          deps.announce(() => copy[COPY_STATE[result]], active);
           if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
           deps.repaint();
-        };
-        try {
-          const clipboard = globalThis.navigator?.clipboard;
-          if (!clipboard?.writeText) { finish(false); return; }
-          void clipboard.writeText(text).then(() => finish(true), () => finish(false));
-        } catch { finish(false); }
+        });
       },
     };
   }

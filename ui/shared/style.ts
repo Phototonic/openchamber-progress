@@ -50,7 +50,7 @@ button{font:inherit}
 .ap-health-status[data-tone=attention] .ap-health-mark{color:var(--oc-warning-text,var(--oc-fg))}
 .ap-health-status[data-tone=neutral] .ap-health-mark{color:var(--oc-muted)}
 .ap-health-details{border-top:1px solid var(--oc-border);padding-top:8px}
-.ap-health-details summary{cursor:pointer;font-size:12px;min-height:28px;display:list-item;list-style:revert}
+.ap-health-details summary{font-size:12px;min-height:28px}
 .ap-health-details[open]>:not(summary){margin-top:8px}
 .ap-health-explanations dt{font-weight:600;margin-top:10px}
 .ap-health-explanations dd{font-size:12px;color:var(--oc-muted);margin-top:3px}
@@ -88,16 +88,17 @@ button{font:inherit}
 .ap-fraction{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .ap-fraction strong{font-size:24px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1}
 .ap-fraction span{color:var(--oc-muted)}
-/* The kit progress look (SDK mountProgress): a 6px pill groove 6% of the text colour, pill fills.
-   Ours keeps three static segments with 2px gaps; done is the kit's finished green. */
-.ap-seg{display:flex;height:6px;border-radius:9999px;overflow:hidden;background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 6%,transparent))}
-.ap-seg>i{display:block;height:100%;min-width:3px;border-radius:9999px}
-.ap-seg>i+i{margin-left:2px}
-.ap-seg [data-k="done"]{background:var(--oc-success)}
-.ap-seg [data-k="working"]{background:var(--oc-info)}
-.ap-seg [data-k="blocked"]{background:var(--oc-warning)}
-/* Forced colours: three distinct fills (solid, highlight, hatched) on an outlined track */
-@media(forced-colors:active){.ap-seg{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas}.ap-seg [data-k="done"]{background:CanvasText}.ap-seg [data-k="working"]{background:Highlight}.ap-seg [data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}}
+/* The plan as blocks (progress-bar.ts): one per task, or one part per status where blocks would be too small. Solid fills
+   are what was reported; the rest is a faint block and a skipped task a hollow one, so neither reads as done. */
+.ap-seg{display:flex;gap:2px;height:6px;min-width:0}
+.ap-seg>*{display:block;box-sizing:border-box;flex:1 1 0;min-width:3px;height:100%;margin:0;padding:0;border:0;border-radius:var(--ap-seg-radius,2px);background:var(--ap-groove,color-mix(in srgb,var(--oc-fg) 15%,transparent))}
+:is(.ap-seg,.ap-wall)>[data-k="done"]{background:var(--oc-success)}
+:is(.ap-seg,.ap-wall)>[data-k="working"]{background:var(--oc-info)}
+:is(.ap-seg,.ap-wall)>[data-k="blocked"]{background:var(--oc-warning)}
+:is(.ap-seg,.ap-wall)>[data-k="unknown"]{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--oc-fg) 30%,var(--oc-bg))}
+.ap-seg>[data-k="skipped"]{background:none;border:1px dashed color-mix(in srgb,var(--oc-muted) 75%,transparent)}
+/* Forced colours: solid, highlight, hatched, outlined and dashed */
+@media(forced-colors:active){:is(.ap-seg,.ap-wall){forced-color-adjust:none}:is(.ap-seg,.ap-wall)>*{border:1px solid CanvasText;background:Canvas}:is(.ap-seg,.ap-wall)>[data-k="done"]{background:CanvasText}:is(.ap-seg,.ap-wall)>[data-k="working"]{background:Highlight}:is(.ap-seg,.ap-wall)>[data-k="blocked"]{background:repeating-linear-gradient(45deg,CanvasText 0 2px,Canvas 2px 4px)}:is(.ap-seg,.ap-wall)>[data-k="unknown"]{border-style:dashed;box-shadow:none}.ap-seg>[data-k="skipped"]{border-style:dashed;border-color:GrayText;background:Canvas}}
 
 /* Reported in-progress work: readable blue status text. Motion only under [data-motion="on"]
    (active plan, working tasks, fresh read, capture on), on one shared 2.4 s phase (app.ts alignMotion).
@@ -107,8 +108,8 @@ button{font:inherit}
 .ap-working-text{color:var(--oc-info-text)}
 [data-motion="on"] .ap-working-text{position:relative;display:inline-block;white-space:nowrap}
 [data-motion="on"] .ap-working-text::after{content:attr(data-text) / "";position:absolute;inset:0;color:color-mix(in srgb,var(--oc-info-text) 55%,var(--oc-fg));opacity:0;animation:ap-text-pulse 2.4s ease-in-out infinite}
-[data-motion="on"] .ap-seg [data-k="working"]{position:relative;overflow:hidden}
-[data-motion="on"] .ap-seg [data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
+[data-motion="on"]:not([data-moment]) .ap-seg>[data-k="working"]{position:relative;overflow:hidden}
+[data-motion="on"]:not([data-moment]) .ap-seg>[data-k="working"]::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--oc-bg) 55%,transparent),transparent);transform:translateX(-100%);animation:ap-sheen 2.4s ease-in-out infinite}
 [data-motion="on"] :is([data-testid="progress-group-now"],[data-testid="current-work"]) .ap-mark[data-status="working"] .ap-mark-core{transform-box:fill-box;transform-origin:center;animation:ap-dot-pulse 2.4s ease-in-out infinite}
 @keyframes ap-text-pulse{0%,100%{opacity:0}50%{opacity:.9}}
 @keyframes ap-sheen{0%{transform:translateX(-100%)}65%,100%{transform:translateX(100%)}}
@@ -135,9 +136,10 @@ button{font:inherit}
 summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-doc-markdown:focus-visible,.ap-doc-markdown a:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-tasks-h:focus{outline:none}
-/* Owning headings: programmatic focus targets of a hand-off (never Tab stops), so focus shows on :focus */
+/* Owning headings: programmatic focus targets of a hand-off (never Tab stops). The plan's and the setup's titles show it always, the heading of a region not after a press of the mouse. */
 .ap-region-h{margin:0;padding:2px 4px;font-size:13px;font-weight:600;color:var(--oc-fg);border-radius:4px}
-.ap-region-h:focus{outline:none;box-shadow:inset 0 0 0 2px var(--oc-focus)}
+.ap-region-h:focus{outline:none}
+.ap-region-h:focus-visible{box-shadow:inset 0 0 0 2px var(--oc-focus)}
 :is([data-testid="plan-title"],[data-testid="status-plan-title"],[data-testid="setup-status-heading"],[data-testid="setup-needed"],[data-testid="empty-state"],[data-testid="unscoped-state"]):focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus);border-radius:4px}
 .ap-handoff-notice{margin:0}
 /* Apply both theme colors at once. The kit's button transition can leave light text
@@ -389,14 +391,20 @@ html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
 .ap-footer-entry:focus-visible{outline:2px solid var(--oc-focus,var(--oc-info));outline-offset:2px}
 .ap-footer-label{font-weight:600}
 .ap-sub-entry .ap-sub-part{white-space:normal;overflow-wrap:anywhere}
-.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,calc((100dvh - var(--ap-keyboard-height,0px)) * .5)) - 6px - max(8px,var(--ap-safe-top,0px))))}
+.ap-rail-footer .ap-footer-sheet{position:absolute;left:max(8px,var(--ap-safe-left,env(safe-area-inset-left,0px)));right:max(8px,var(--ap-safe-right,env(safe-area-inset-right,0px)));bottom:calc(100% + 6px);--ap-sheet-room:calc(100dvh - var(--ap-keyboard-height,0px) - var(--ap-rail-footer-height,calc((100dvh - var(--ap-keyboard-height,0px)) * .5)) - 6px - max(8px,var(--ap-safe-top,0px)));max-height:min(28rem,calc((100dvh - var(--ap-keyboard-height,0px) - var(--ap-safe-bottom,env(safe-area-inset-bottom,0px))) * .6),var(--ap-sheet-room))}
+/* On a phone the keyboard leaves little room: while an answer box is open the sheet may take all that is free above the bar.
+   Not only while its field has focus: a tap on any control takes the focus first, and the control would move away before the click. */
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}}
+[data-device-pointer="coarse"] .ap-rail-footer .ap-footer-sheet:has(.ap-reply){max-height:var(--ap-sheet-room)}
+/* The page behind an open sheet ends at the sheet: no line of it shows between the sheet and the bar. */
+.ap-rail-footer:has(.ap-footer-sheet)::before{content:'';position:absolute;z-index:-1;inset-inline:0;bottom:calc(100% + 1px);height:18px;background:var(--oc-bg)}
 .ap-footer-sheet.ap-census{display:flex;gap:0}
 .ap-footer-sheet .ap-overlay-body{display:flex;flex-direction:column;gap:8px}
 .ap-footer-sheet .ap-census-head{flex-wrap:wrap;align-items:flex-start}
 .ap-footer-sheet .ap-census-head>.ap-sub-summary{flex:1 1 auto}
 .ap-footer-sheet .ap-census-head>.ap-info{margin-left:auto}
-/* Announcers the frame keeps in the body must not add a pixel of scroll under a full-height rail */
-body:has(.ap-rail-footer)>.ap-sr{top:0}
+/* Announcers the frame keeps in the body must not add a pixel of scroll under a page that fills it */
+body>.ap-sr{top:0}
 @media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-footer-entry{min-height:44px}}
 html[data-device-pointer="coarse"] .ap-footer-entry{min-height:44px}
 /* Keyboard focus is scrolled clear of the bar, not behind it: the keyboard plus the measured bar
@@ -406,6 +414,9 @@ html:not([data-oc-surface="status"]):has(.ap-rail-footer){scroll-padding-bottom:
    capped so a short frame (landscape, keyboard up, sheet open) keeps 48 px to scroll targets into. */
 html:not([data-oc-surface="status"]):has(.ap-rail-footer .ap-footer-sheet){scroll-padding-bottom:min(calc(var(--ap-keyboard-height,0px) + var(--ap-rail-footer-height,calc(var(--ap-safe-bottom,env(safe-area-inset-bottom,0px)) + 4.5rem)) + var(--ap-rail-sheet-height,0px) + 14px),calc(100dvh - 48px))}
 @media(forced-colors:active){.ap-rail-footer{border-top-color:CanvasText}.ap-footer-entry{border-color:CanvasText}.ap-footer-entry[aria-expanded="true"]{border-color:Highlight}.ap-footer-entry:focus-visible{outline-color:Highlight}}
+/* While the map shows an earlier time, what is only known about now stands back; it is still there to use. */
+.ap[data-past] :is(.ap-footer-entry:not([aria-expanded="true"]),.ap-inbox-toggle:not([aria-expanded="true"]),.ap-sub-line:not([open])>summary,.ap-turn-note):not(:hover,:focus-visible){opacity:.7}
+.ap :is(.ap-footer-entry,.ap-inbox-toggle,.ap-sub-line>summary){transition:opacity .2s}
 /* Board: one sub-agent line under the plan that expands in place */
 .ap-sub-line>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;min-height:28px;padding:2px 0;cursor:pointer;list-style:none}
 .ap-sub-line>summary::-webkit-details-marker{display:none}
@@ -603,15 +614,18 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 /* Quiet diagnostics */
 .ap-cleanup{display:flex;flex-direction:column;gap:6px;min-width:0}
 .ap-cleanup:empty{display:none}
+/* Its empty live region alone is no row: it would leave a second gap under the head. */
+.ap-cleanup:has(>.ap-note:empty:only-child){position:absolute}
 .ap-cleanup-confirm{display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--oc-muted-surface);border:1px solid var(--oc-border);border-radius:var(--oc-radius,10px)}
 .ap-cleanup-confirm h3{font-size:13px}
 .ap-cleanup-title{font-weight:600;overflow-wrap:anywhere}
 .ap-cleanup-error{padding:10px 12px;border-left:2px solid var(--oc-warning);color:var(--oc-warning-text,var(--oc-warning));background:var(--oc-muted-surface);border-radius:4px}
-/* The visible Delete button only; in ⋯ the hook names the menu holder, whose destructive item the kit colours */
-[data-testid="cleanup-delete"]:not(.ap-actions-hold) button{color:var(--oc-error-text,var(--oc-fg))}
 .ap-cleanup button:focus-visible,[data-testid="cleanup-modes"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-details{border-top:1px solid var(--oc-border);padding-top:8px;font-size:11.5px;color:var(--oc-muted)}
-.ap-details>summary{cursor:pointer;width:fit-content}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary{display:flex;align-items:center;gap:8px;width:fit-content;cursor:pointer;list-style:none}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary::-webkit-details-marker{display:none}
+:is(.ap-details,.ap-setup-details,.ap-health-details)>summary::before{content:"";flex:none;width:5px;height:5px;margin-inline-start:2px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
+:is(.ap-details,.ap-setup-details,.ap-health-details)[open]>summary::before{transform:rotate(45deg)}
 .ap-completion-preview{min-inline-size:0;overflow-wrap:anywhere}
 .ap-preview-options{min-inline-size:0;margin:6px 0;padding:6px 10px;border:1px solid var(--oc-border);border-radius:6px}
 .ap-preview-options legend{color:var(--oc-muted);padding-inline:4px}
@@ -639,7 +653,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-plan-top>.ap-plan-status-line{flex:none;max-width:100%}
 .ap-plan-top>.ap-info,.ap-plan-top>.ap-actions,.ap-actions-hold{flex:none}
 /* Rail: the title shares the chooser line with Settings and More when there is a single plan. */
-.ap-plan-title-line{flex:1 1 0;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.ap-plan-title-line{flex:0 1 auto;max-width:100%;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
 .ap-actions-hold{display:inline-flex}
 .ap-actions-hold:empty{display:none}
 .ap-meta>.ap-warn-badge::before{content:none}
@@ -689,27 +703,27 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-title-picker .oc-sdk-popup{width:min(22rem,calc(100vw - 16px));max-height:min(320px,calc(100vh - 40px))}
 .ap-title-picker .oc-sdk-option-label{white-space:normal;overflow-wrap:anywhere}
 .ap-title-picker .oc-sdk-option-hint{flex:0 1 auto;max-width:45%;white-space:normal}
-/* done/total and the bar on one line */
-.ap-progress-line{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 10px}
-.ap-progress-line .ap-fraction{flex:none;align-items:baseline;gap:0}
-.ap-progress-line .ap-fraction strong{font-size:20px}
-.ap-fraction-total{color:var(--oc-muted);font-size:13px;font-variant-numeric:tabular-nums}
-.ap-progress-line .ap-seg{flex:1 1 48px;min-width:0}
-/* The selected plan's headline: the state as a text pill (a quiet tint behind words that read
-   without it), then the whole-plan count at the fraction's 13px step. On the rail the linked chips
-   follow in reading order and the count is drawn at the line's end; the chips give way to their
-   "more" control before anything else is clipped, and drop to a line of their own only when even
-   that control has no room. The fraction never shortens or splits. Work Status keeps its own word. */
+/* The count and the bar on one line: the header's one figure, large enough to read at a glance */
+.ap-progress-line{flex-direction:row;flex-wrap:nowrap;align-items:center;gap:14px}
+.ap-progress-line .ap-fraction{flex:none;align-items:baseline;gap:0;white-space:nowrap}
+.ap-progress-line .ap-fraction strong{font-size:26px;font-weight:700}
+.ap-fraction-total{color:var(--oc-muted);font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.ap-progress-line .ap-seg{--ap-seg-radius:4px;flex:1 1 48px;gap:3px;height:16px}
+.ap-progress-line .ap-seg[role="group"]{height:32px;margin-block:-8px;padding-block:8px;box-sizing:border-box;cursor:pointer}
+.ap-seg>button{cursor:pointer;transition:transform .12s}
+.ap-seg>button:is(:hover,[aria-pressed="true"]){transform:scaleY(1.35)}
+.ap-seg>button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-progress-line .ap-seg[role="group"]{height:44px;margin-block:-14px;padding-block:14px}}
+@media(prefers-reduced-motion:reduce){.ap-seg>button{transition:none}}
+/* The selected plan's state as a text pill (a quiet tint behind words that read without it). On the rail the linked
+   chips follow it; they give way to their "more" control before anything else is clipped, and drop to a line of their
+   own only when even that control has no room. Work Status keeps its own word. */
 .ap-plan-status-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;min-width:0;font-size:13px;line-height:1.35}
 .ap-plan-status{flex:0 1 auto;min-width:0;padding:1px 8px;border-radius:9999px;background:color-mix(in srgb,var(--oc-fg) 8%,transparent);color:var(--oc-fg);font-size:11.5px;font-weight:500;line-height:18px;overflow-wrap:anywhere}
 .ap-plan-status[data-status="waiting-for-you"],.ap-plan-status[data-status="blocked"]{background:color-mix(in srgb,var(--oc-warning) 16%,transparent);color:var(--oc-warning-text,var(--oc-fg))}
 .ap-plan-status[data-status="in-progress"]{background:color-mix(in srgb,var(--oc-info) 14%,transparent);color:var(--oc-info-text,var(--oc-fg))}
 .ap-plan-status[data-status="done"]{background:color-mix(in srgb,var(--oc-success) 14%,transparent);color:var(--oc-success-text,var(--oc-fg))}
 .ap-plan-status[data-status="failed"]{background:color-mix(in srgb,var(--oc-error) 14%,transparent);color:var(--oc-error-text,var(--oc-fg))}
-.ap-plan-status-line .ap-fraction{flex:none;gap:0;white-space:nowrap}
-.ap-plan-status-line .ap-fraction strong{font-size:13px;line-height:inherit}
-.ap-plan-status-line .ap-done-mark{width:12px;height:12px;margin-right:4px}
-.ap-plan-head>.ap-plan-status-line>.ap-fraction{order:2;margin-inline-start:auto}
 .ap-plan-status-line>.ap-work-links[data-fit]{order:1;flex:1 1 0;min-width:min(6rem,100%)}
 @media(forced-colors:active){.ap-plan-status{border:1px solid CanvasText;background:none;color:CanvasText}}
 /* Every task done (skipped tasks are not done): the kit's finished caption, a done mark and the
@@ -740,7 +754,7 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-fold>summary .ap-icon{width:14px;height:14px;transform:rotate(-90deg)}
 .ap-fold[open]>summary .ap-icon{transform:none}
 .ap-fold>summary:focus-visible{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
-/* One task row: status mark, title and its reported time or readiness word; the whole line opens the facts in place */
+/* A row of the OpenSpec and Beads readings: mark, title and its end; the plan's own rows follow */
 .ap-trow-li{min-width:0}
 /* A long title keeps its line; its time/wait wraps below, right-aligned, instead of squeezing it */
 .ap-trow>summary.ap-trow-line{display:flex;flex-wrap:wrap;align-items:center;column-gap:9px;row-gap:0;min-height:32px;margin:0 -6px;padding:4px 6px;border-radius:6px;font-weight:400}
@@ -749,10 +763,8 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
 .ap-trow-line>.ap-mark{margin-top:0}
 .ap-trow-title{flex:1 1 10rem;min-width:0;line-height:1.4;overflow-wrap:anywhere}
-.ap-trow-assignment{flex:1 0 100%;min-width:0;padding-inline-start:25px;font-size:11.5px;line-height:1.4;overflow-wrap:anywhere;box-sizing:border-box}
-.ap-trow-line>.ap-latest-line{flex:1 0 100%;padding-inline-start:25px;box-sizing:border-box}
 /* The opened facts say it, with a name for assistive technology. */
-:is(.ap-trow,.ap-sub-card-x)[open]>summary>.ap-latest-line{display:none}
+.ap-sub-card-x[open]>summary>.ap-latest-line{display:none}
 .ap-trow-line>.ap-context{flex:none}
 .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
 .ap-trow-li[data-status="done"]>.ap-trow>summary .ap-trow-title{color:var(--oc-muted)}
@@ -764,9 +776,63 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-trow-meta .ap-elapsed:not([data-testid^="elapsed-"]){color:var(--oc-muted)}
 .ap-trow-ready{color:var(--oc-success-text,var(--oc-success))}
 .ap-trow-meta .ap-ny-cat{align-self:center;margin-top:0}
-.ap-trow-li>.ap-trow[open]{margin:2px -6px 4px;padding:0 6px 10px;border-radius:8px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
-.ap-trow-li>.ap-trow[open]>summary{margin:0 -6px}
-.ap-trow-body{display:flex;flex-direction:column;gap:8px;padding:2px 0 0 25px;min-width:0}
+/* One task per row: mark, title, a bar that compares its reported time, that time or its state, and who has it. The whole
+   row opens its facts in place. */
+.ap-items{container:ap-items/inline-size}
+.ap-tasks :is(.ap-pgroup-rows,.ap-tree){gap:4px}
+.ap-tasks .ap-tree{display:flex;flex-direction:column}
+.ap-tasks .ap-trow-li{min-width:0}
+.ap-tasks .ap-trow{border:1px solid transparent;border-radius:10px;background:color-mix(in srgb,var(--oc-fg) 3.5%,transparent)}
+.ap-tasks .ap-trow[open]{border-color:var(--oc-border)}
+.ap-tasks .ap-trow>summary.ap-trow-line{display:grid;grid-template-columns:18px minmax(0,1.4fr) minmax(48px,1fr) minmax(64px,max-content) 20px;align-items:center;column-gap:12px;min-height:38px;box-sizing:border-box;margin:0;padding:7px 12px;border-radius:9px;font-weight:400;cursor:pointer}
+.ap-tasks [data-times="none"] .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) max-content 20px}
+.ap-tasks [data-times="none"] .ap-trow-bar{display:none}
+.ap-tasks .ap-trow>summary.ap-trow-line::before{content:none}
+.ap-tasks .ap-trow>summary.ap-trow-line:hover{background:var(--oc-hover)}
+.ap-tasks .ap-trow-line>.ap-mark{margin-top:0;width:18px;height:18px}
+.ap-tasks .ap-trow-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ap-tasks .ap-trow-title{flex:none;min-width:0;font-weight:500;line-height:1.4;overflow-wrap:anywhere}
+.ap-tasks .ap-trow-main>.ap-intent{padding-inline-start:0}
+.ap-tasks .ap-trow-li[data-status="skipped"] .ap-trow-title{color:var(--oc-muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--oc-muted) 60%,transparent)}
+.ap-tasks .ap-trow-li:is([data-state="waiting"],[data-state="pending"]) .ap-trow-title{color:var(--oc-muted)}
+.ap-tasks .ap-trow-bar{display:block;height:8px;border-radius:4px;background:color-mix(in srgb,var(--oc-fg) 9%,transparent);overflow:hidden}
+.ap-tasks .ap-trow-bar>i{display:block;height:100%;border-radius:4px}
+.ap-tasks .ap-trow-bar>[data-k="done"]{background:var(--oc-success)}
+.ap-tasks .ap-trow-bar>[data-k="working"]{background:var(--oc-info)}
+.ap-tasks .ap-trow-bar>[data-k="blocked"]{background:repeating-linear-gradient(115deg,var(--oc-warning) 0 6px,color-mix(in srgb,var(--oc-warning) 55%,var(--oc-bg)) 6px 10px)}
+.ap-tasks .ap-trow-meta{display:block;grid-column:-3;justify-self:end;min-width:0;font-size:12px;color:var(--oc-muted);font-variant-numeric:tabular-nums;text-align:end}
+/* 400% reflow: a long reported time may wrap rather than widen the page */
+.ap-tasks .ap-trow-meta .ap-elapsed,.ap-tasks .ap-trow-meta>*{white-space:normal;overflow-wrap:anywhere;text-align:end}
+/* A reported wait is a duration, not reported work: not the working blue */
+.ap-tasks .ap-trow-meta .ap-elapsed:not([data-testid^="elapsed-"]){color:var(--oc-muted)}
+.ap-tasks .ap-trow-ready{color:var(--oc-success-text,var(--oc-success))}
+/* Whose task it is: a letter on a quiet tint of its own; the tooltip and the opened row name them */
+.ap-tasks .ap-trow-who{grid-column:-2;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:color-mix(in srgb,var(--ap-who,var(--oc-muted)) 26%,var(--oc-bg));color:var(--oc-fg);font-size:10.5px;font-weight:700;line-height:1}
+.ap-tasks .ap-trow-who .ap-icon{width:12px;height:12px;color:var(--oc-muted)}
+.ap-tasks .ap-trow-who[data-tone="1"]{--ap-who:var(--oc-info)}
+.ap-tasks .ap-trow-who[data-tone="2"]{--ap-who:var(--oc-primary)}
+.ap-tasks .ap-trow-who[data-tone="3"]{--ap-who:var(--oc-success)}
+.ap-tasks .ap-trow-who[data-tone="4"]{--ap-who:var(--oc-warning)}
+@container ap-items (max-width:520px){
+  .ap-tasks .ap-trow>summary.ap-trow-line,.ap-tasks [data-times="none"] .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) fit-content(45%) 20px;row-gap:6px;column-gap:10px;padding:8px 10px}
+  .ap-tasks .ap-trow-bar{grid-area:2/2/3/3;height:5px}
+  .ap-tasks .ap-trow-meta{grid-row:1/span 2;min-width:52px}.ap-tasks .ap-trow-who{grid-row:1/span 2}
+  .ap-tasks .ap-trow-bar:empty{display:none}
+}
+@container ap-items (max-width:220px){.ap-tasks .ap-trow>summary.ap-trow-line{grid-template-columns:18px minmax(0,1fr) 20px}.ap-tasks .ap-trow-meta{grid-area:3/2/4/3;justify-self:start;text-align:start}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) .ap-tasks .ap-trow>summary.ap-trow-line{min-height:48px}html:not([data-device-pointer="fine"]) .ap-trow-report>summary{min-height:44px}}
+html[data-device-pointer="coarse"] .ap-trow-report>summary{min-height:44px}
+@media(forced-colors:active){.ap-tasks .ap-trow{border-color:CanvasText}.ap-tasks .ap-trow-bar{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas}.ap-tasks .ap-trow-bar>[data-k="done"]{background:CanvasText}.ap-tasks .ap-trow-bar>[data-k="working"]{background:Highlight}.ap-tasks .ap-trow-bar>[data-k="blocked"]{background:repeating-linear-gradient(90deg,CanvasText 0 4px,Canvas 4px 6px)}.ap-tasks .ap-trow-who{border:1px solid CanvasText}}
+.ap-trow-body{display:flex;flex-direction:column;gap:10px;padding:4px 14px 12px 42px;min-width:0}
+.ap-trow-body:empty{display:none}
+.ap-trow>.ap-tree{margin:0 8px 8px 20px}
+.ap-trow-report>summary{display:inline-flex;align-items:center;gap:4px;width:fit-content;min-height:24px;list-style:none;font-size:11.5px;color:var(--oc-muted);cursor:pointer;border-radius:4px}
+.ap-trow-report>summary::-webkit-details-marker{display:none}
+.ap-trow-report>summary:hover{color:var(--oc-fg)}
+.ap-trow-report>summary:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
+.ap-trow-report>summary .ap-icon{width:12px;height:12px;transform:rotate(-90deg)}
+.ap-trow-report[open]>summary .ap-icon{transform:none}
+.ap-trow-report[open]>summary{margin-bottom:6px}
 .ap-rfacts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;font-size:12px;min-width:0}
 .ap-rfacts>div{display:contents}
 .ap-rfacts dt{color:var(--oc-muted)}
@@ -775,17 +841,19 @@ html[data-device-pointer="coarse"] .ap-sub-line>summary{min-height:44px;align-it
 .ap-rfacts .ap-ny-unknown{color:var(--oc-muted);font-style:italic}
 .ap-rfacts .ap-elapsed{color:var(--oc-fg);font-size:12px;white-space:normal}
 .ap-rfacts .ap-elapsed[data-kind="unknown"]{color:var(--oc-muted);font-style:italic}
-.ap-rfacts .ap-ready-deps{gap:3px}
-.ap-rfacts .ap-ready-dep{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:6px;align-items:baseline}
-.ap-rfacts .ap-ready-dep>:nth-child(n+3){grid-column:2}
-.ap-rfacts .ap-ready-dep>.ap-glyph{align-self:start;margin-top:3px}
+/* Tasks a row names: a mark and a title each */
+.ap-rfacts .ap-ready-deps{flex-direction:row;flex-wrap:wrap;gap:6px;font-size:12px}
+.ap-rfacts .ap-ready-dep{display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;padding:3px 10px 3px 8px;border:1px solid var(--oc-border);border-radius:14px;background:var(--oc-bg)}
+.ap-rfacts .ap-ready-dep>.ap-glyph{flex:none;width:13px;height:13px;margin:0}
+.ap-rfacts .ap-ready-link{color:inherit;text-decoration:none}
+.ap-rfacts .ap-ready-link:hover{text-decoration:underline}
 .ap-rfacts .ap-ready-who{white-space:normal}
 .ap-rfacts-term{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px}
 .ap-rfacts-term .ap-info-btn{width:20px;height:20px}
 .ap-rfacts-lines{display:flex;flex-direction:column;gap:2px}
 .ap-report-name{display:inline-block;max-inline-size:100%;vertical-align:top;overflow-wrap:anywhere}
 .ap-rfacts .ap-reasons{font-size:12px}
-@media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-left:0}}
+@media(max-width:300px){.ap-rfacts,.ap-facts{grid-template-columns:minmax(0,1fr)}.ap-rfacts dd{margin-bottom:4px}.ap-trow-body{padding-inline:10px}}
 /* Plan order: the recorded hierarchy, indented under its groups */
 .ap-tree{display:flex;flex-direction:column;margin-left:8px;padding-left:12px;border-left:1px solid var(--oc-border)}
 .ap-tgroup>summary{font-weight:600}
@@ -842,7 +910,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 /* The host's meter: a 4px groove, a step of the text colour. */
 .ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 8%,transparent)}
 [data-oc-theme="dark"] .ap-status-progress{--ap-groove:color-mix(in srgb,var(--oc-fg) 14%,transparent)}
-.ap-status-progress>.ap-seg{flex:1;min-width:28px;height:4px}
+.ap-status-progress>.ap-seg{flex:1;min-width:28px;height:5px}
 .ap-status-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .ap-status-row .ap-grow{min-width:0;overflow-wrap:anywhere}
 .ap-status-activity{padding:calc((var(--ap-row) - var(--ap-line))/2) 0;color:var(--oc-muted);overflow-wrap:anywhere}
@@ -933,7 +1001,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-filters-panel[hidden]{display:none}
 .ap-filters-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .ap-filters-h{margin:0;padding:0 2px;font-size:13px;font-weight:600;border-radius:4px}
-.ap-filters-h:focus{outline:none;box-shadow:0 0 0 2px var(--oc-focus)}
+.ap-filters-h:focus{outline:none}.ap-filters-h:focus-visible{box-shadow:0 0 0 2px var(--oc-focus)}
 .ap-filters-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(12rem,100%),1fr));gap:10px 12px;min-width:0}
 .ap-filters-grid>[data-testid="filters"]{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:inherit}
 .ap-filters-panel .ap-filters>div{min-width:0;max-width:none}
@@ -952,9 +1020,7 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-plan-list .oc-sdk-row-title{white-space:normal;overflow-wrap:anywhere}
 .ap-plan-mark{width:15px;height:15px}
 .ap-plan-mark[data-plan="failed"]{color:var(--oc-error)}
-.ap-mini-bar{height:3px;margin-top:5px;max-width:16rem}
-.ap-mini-bar>i{min-width:2px}
-.ap-mini-bar>i+i{margin-left:1px}
+.ap-mini-bar{height:6px;margin-top:6px;max-width:20rem}
 .ap-fold-toggle{display:inline-flex;align-items:center;gap:6px;width:fit-content;min-height:30px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--oc-muted);font:inherit;font-size:12.5px;cursor:pointer}
 .ap-fold-toggle:hover{background:var(--oc-hover);color:var(--oc-fg)}
 .ap-fold-toggle:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
@@ -962,7 +1028,8 @@ html[data-oc-surface="status"],html[data-oc-surface="status"] body{background:tr
 .ap-fold-toggle[aria-expanded="true"] .ap-icon{transform:none}
 .ap-board-fold[hidden]{display:none}
 @media(forced-colors:active){.ap-fold-toggle{border:1px solid CanvasText}}
-@media(min-width:820px){.ap-board{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}.ap-plan-list{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+/* The list ends where the window does under the page's header, so that a long one never makes the page scroll beside a map that fits. */
+@media(min-width:820px){.ap-board{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}.ap-plan-list{position:sticky;top:12px;max-height:calc(100vh - 90px);overflow:auto}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 ${PHONE_CSS}
 /* Surface shell: one menu and one view switch, independent of the Map/List owner. */
@@ -985,10 +1052,18 @@ ${PHONE_CSS}
 .ap-library-filters,.ap-library-actions,.ap-rail-chooser{display:flex;align-items:center;gap:6px 10px}
 .ap-library-filters{flex-wrap:wrap;min-width:0}
 .ap-rail-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
-.ap-rail-chooser{flex-wrap:wrap;justify-content:flex-end}
-.ap-rail-chooser>.ap-picker{flex:1 1 0;min-width:0}
+.ap-rail-chooser{flex-wrap:wrap}
+/* One line for the name, the state, the linked work and the switch while they fit; else the name has its line and the rest
+   the next one. More keeps its corner. What is said about the plan (age, origin, a note) takes whole lines under them. */
+.ap-rail-chooser:not([data-switch]){--ap-rail-line:32px;--ap-rail-more:calc(var(--ap-rail-line) + 10px);gap:2px 10px;position:relative;box-sizing:border-box;min-height:var(--ap-rail-line);padding-inline-end:var(--ap-rail-more)}
+.ap-rail-chooser>.ap-plan-title-line{line-height:var(--ap-rail-line)}
+.ap-rail-chooser:not([data-switch])>.ap-more{position:absolute;inset-inline-end:0;top:0}
+.ap-rail-chooser>.ap-picker{flex:0 1 auto;min-width:0}
+.ap-rail-chooser>.ap-plan-head,.ap-rail-chooser .ap-plan-status-line{display:contents}
+.ap-rail-chooser>.ap-plan-head>:is(.ap-meta,.ap-turn-note){order:4;min-width:0;flex:0 0 calc(100% + var(--ap-rail-more));box-sizing:border-box;margin-inline-end:calc(-1*var(--ap-rail-more))}
+.ap-rail-chooser .ap-plan-status-line>.ap-reading-switch{margin-inline-start:0}
 .ap-rail-chooser :is(.oc-sdk-select,.oc-sdk-trigger){max-width:100%}
-.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:28px;text-align:start}
+.ap-rail-chooser .oc-sdk-trigger{height:auto;min-height:var(--ap-rail-line,28px);text-align:start}
 .ap-library-actions{margin-inline-start:auto}
 .ap-library-actions .ap-inbox-toggle{width:auto;min-height:32px;padding:0 8px;border-radius:calc(var(--oc-radius,9px) - 2px);white-space:nowrap}
 .ap-library-actions .ap-inbox-toggle:hover{background:var(--oc-hover)}
@@ -999,6 +1074,12 @@ ${PHONE_CSS}
 :is(.ap-plan-top>[data-testid="surface-more"],.ap-plan-list-head,.ap-document-heading,[data-testid="cleanup-modes"]) .oc-sdk-btn[data-size]{font-size:12px;border-radius:calc(var(--oc-radius,9px) - 2px)}
 .ap[data-surface="panel"]{gap:10px}
 .ap-detail>.ap-plan-head,.ap-detail>.ap-progress-line{margin-block-end:8px}
+/* A phone on its side: the map needs the height more than the head does. */
+@media (min-width:600px) and (max-height:480px){
+  .ap[data-surface="panel"]{gap:6px}
+  .ap[data-surface="panel"]>.ap-progress-line{height:22px}
+  .ap[data-surface="panel"]>.ap-progress-line .ap-fraction strong{font-size:18px;line-height:20px}
+}
 .ap-plan-top>[data-testid="surface-more"]{gap:2px;flex-wrap:wrap;justify-content:flex-end;max-width:100%;margin-inline-start:auto}
 .ap-plan-top>[data-testid="surface-more"] button:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 .ap-plan-top .ap-plan-title{font-size:16px;line-height:1.3}
@@ -1082,14 +1163,13 @@ html[data-device-pointer="coarse"] :is(.ap-find-toggle,.ap-find-step){width:44px
 .ap-surface-view-switch{display:flex;flex-wrap:wrap;gap:2px;align-items:center;width:fit-content;max-width:100%;padding:2px;border-radius:var(--oc-radius,9px);background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
 .ap-detail>.ap-surface-view-switch{margin-block-end:6px}
 .ap-surface-view-switch button:focus-visible,.ap-more .ap-actions-btn:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
-.ap-progress-line .ap-seg{order:0}
-.ap-progress-line .ap-fraction{order:1}
-.ap-progress-line .ap-fraction strong{font-size:15px;letter-spacing:0}
 .ap-history-dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--oc-primary);position:absolute;right:3px;top:3px}
 /* List's one filter sits after the last view segment; it is a toggle, not a view. The switch asks for 270px so the toggle shares its row only where every view label stays on one line, and drops to its own line below that. */
 .ap-view-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;max-width:100%}
-.ap-view-row>.ap-surface-view-switch{flex:1 1 270px;min-width:0}
-.ap[data-surface="page"] .ap-view-row>.ap-surface-view-switch{flex:0 1 auto}
+/* As wide as in the map's toolbar, so that a choice stays in its place from view to view and while the map loads. */
+.ap[data-surface] .ap-view-row>.ap-surface-view-switch{flex:0 1 auto;width:auto;min-width:0}
+.ap[data-surface="panel"]>.ap-surface-view-switch:not(.ap-reading-switch),.ap[data-surface="panel"] .ap-map>.ap-surface-view-switch:not(.ap-reading-switch){width:fit-content}
+.ap[data-surface="page"] .ap-detail [data-testid="plan-view"] .oc-sdk-btn[data-size]{padding-inline:6px}
 .ap-detail>.ap-view-row{margin-block-end:6px}
 .ap-view-filter{flex:none;margin-inline-start:auto;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:calc(var(--oc-radius,9px) - 2px);background:transparent;color:var(--oc-muted);cursor:pointer}
 .ap-view-filter .ap-icon{width:16px;height:16px}

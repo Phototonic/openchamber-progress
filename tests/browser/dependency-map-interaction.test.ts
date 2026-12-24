@@ -184,6 +184,14 @@ test('handoff waits for current matching picture, cancels pending focus, and nev
   c.reconcile({ ...input, identity: 'new' }); assert.equal(c.value.selected, null);
 });
 
+test('a map that opens on a waiting target is framed as it always opens', () => {
+  const { c: usual, input } = setup(900), wide = { ...input, viewport: { width: 900, height: 700 } };
+  const opened = (target: string | null) => { const c = new DependencyMapInteraction(() => {}); c.identify(input.identity); if (target) c.listTarget(target); c.enter(true); c.reconcile(wide); return c.value; };
+  assert.equal(usual.value.initialFramingDone, true);
+  const plain = opened(null), at = opened('C');
+  assert.equal(at.selected, 'C'); assert.deepEqual(at.transform, plain.transform); assert.ok(at.transform.x > 8 || at.transform.y > 8);
+});
+
 test('relation reveal keeps an unrelated group filter and clears only hiding predicates', () => {
   const { c, input, cache, update } = setup();
   const grouped = [{ id: 'G', title: 'Group', kind: 'group' as const, status: 'pending' as const }, ...items.map(i => ({ ...i, parentId: 'G' }))];
@@ -241,7 +249,7 @@ test('background click and Escape clear once; drags and interrupted pointers ret
   assert.equal(c.value.selected, null);
   assert.deepEqual(commands.filter(x => x.type === 'announce').map(x => x.text), ['Selection cleared.']);
   assert.ok(commands.some(x => x.type === 'focus' && x.id === 'B' && x.reveal === false));
-  commands.length = 0; down(2); end(2); c.dispatch({ type: 'key', key: 'Escape', canvas: true });
+  commands.length = 0; down(2); end(2); assert.equal(c.dispatch({ type: 'key', key: 'Escape', canvas: true }), false, 'nothing to clear: the key is for what stands around the map');
   assert.equal(commands.filter(x => x.type === 'announce').length, 0);
   c.dispatch({ type: 'select', id: 'B' }); commands.length = 0;
   down(3); c.dispatch({ type: 'pointer-move', pointerId: 3, point: { x: 20, y: 10 } }); c.dispatch({ type: 'pointer-move', pointerId: 3, point: { x: 10, y: 10 } }); end(3);
@@ -310,36 +318,46 @@ test('an explicit task reveal takes control while following a different task', (
   assert.deepEqual(c.value.transform, revealed);
 });
 
-test('edge fade: per side, only where content continues, clear for a focused or selected card in its strip and at a panel-covered edge', () => {
-  const content = { left: 0, right: 800 }, none: { x: number; y: number }[] = [], card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
+test('edge fade: per side, only where content continues, clear for a focused or selected card in its strip', () => {
+  const content = { left: 0, top: 0, right: 800, bottom: 100 }, none: { x: number; y: number }[] = [], card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
   assert.equal(MAP_FADE, 36);
+  const sides = (...input: Parameters<typeof mapFade>) => { const { left, right } = mapFade(...input); return { left, right }; };
   // Content cut at both edges fades on both sides.
-  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, frame, false, none, card), { left: true, right: true });
+  assert.deepEqual(sides({ x: -150, y: 0, zoom: .8 }, content, frame, none, card), { left: true, right: true });
   // The plan's left edge at the margin: nothing continues to the left, so only the right fades.
-  assert.deepEqual(mapFade({ x: 16, y: 0, zoom: .8 }, content, frame, false, none, card), { left: false, right: true });
+  assert.deepEqual(sides({ x: 16, y: 0, zoom: .8 }, content, frame, none, card), { left: false, right: true });
   // Everything inside the frame (Fit): no fade at all, and an exactly-touching edge does not count as continuing.
-  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: .4 }, content, frame, false, none, card), { left: false, right: false });
-  assert.deepEqual(mapFade({ x: 0, y: 0, zoom: 340 / 800 }, content, frame, false, none, card), { left: false, right: false });
-  // The board's selection panel covers the right edge: no right fade, the left still follows its own content.
-  assert.deepEqual(mapFade({ x: -150, y: 0, zoom: .8 }, content, frame, true, none, card), { left: true, right: false });
+  assert.deepEqual(sides({ x: 0, y: 0, zoom: .4 }, content, frame, none, card), { left: false, right: false });
+  assert.deepEqual(sides({ x: 0, y: 0, zoom: 340 / 800 }, content, frame, none, card), { left: false, right: false });
   // A focused or selected card inside a strip keeps that side clear (its ring and outline are never dimmed); a card clear of both strips changes nothing.
   const t = { x: -150, y: 0, zoom: .8 };
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 290, y: 0 }], card), { left: true, right: true }, 'x=290: card spans 82..258, clear of both 36 px strips');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 0 }], card), { left: true, right: false }, 'x=580: card spans 314..490, inside the right strip');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 0, y: 0 }], card), { left: false, right: true }, 'x=0: card spans -150..26, inside the left strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: 290, y: 0 }], card), { left: true, right: true }, 'x=290: card spans 82..258, clear of both 36 px strips');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 0 }], card), { left: true, right: false }, 'x=580: card spans 314..490, inside the right strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: 0, y: 0 }], card), { left: false, right: true }, 'x=0: card spans -150..26, inside the left strip');
   // A card wholly off-screen is not "in the strip".
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 800, y: 0 }], card), { left: true, right: true });
+  assert.deepEqual(sides(t, content, frame, [{ x: 800, y: 0 }], card), { left: true, right: true });
   // A card in the strip's columns but vertically outside the frame is not visible there, so it clears nothing.
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 600 }], card), { left: true, right: true }, 'y=600 puts the card at 480..560, below the 300 px frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 0, y: -300 }], card), { left: true, right: true }, 'y=-300 puts the card at -240..-160, above the frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: 200 }], card), { left: true, right: false }, 'y=200 puts the card at 160..240, inside the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 600 }], card), { left: true, right: true }, 'y=600 puts the card at 480..560, below the 300 px frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 0, y: -300 }], card), { left: true, right: true }, 'y=-300 puts the card at -240..-160, above the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: 200 }], card), { left: true, right: false }, 'y=200 puts the card at 160..240, inside the frame');
   // The ring a focused card draws extends 4 px beyond its box (scaled by zoom, at least 4): a ring drawn just inside a strip or the frame still clears that side.
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: -35, y: 0 }], card), { left: false, right: true }, 'card right edge at -2 px: its ring reaches 2 px into the left strip');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: -38.75, y: 0 }], card), { left: true, right: true }, 'card right edge at -5 px: its ring ends at -1 px, outside the frame');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 615, y: 0 }], card), { left: true, right: false }, 'card left edge 2 px beyond the frame: its ring reaches 2 px in');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 618.75, y: 0 }], card), { left: true, right: true }, 'card left edge 5 px beyond the frame: its ring stays outside');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -102.5 }], card), { left: true, right: false }, 'card bottom 2 px above the frame: its ring reaches 2 px in');
-  assert.deepEqual(mapFade(t, content, frame, false, [{ x: 580, y: -106.25 }], card), { left: true, right: true }, 'card bottom 5 px above the frame: its ring stays outside');
+  assert.deepEqual(sides(t, content, frame, [{ x: -35, y: 0 }], card), { left: false, right: true }, 'card right edge at -2 px: its ring reaches 2 px into the left strip');
+  assert.deepEqual(sides(t, content, frame, [{ x: -38.75, y: 0 }], card), { left: true, right: true }, 'card right edge at -5 px: its ring ends at -1 px, outside the frame');
+  assert.deepEqual(sides(t, content, frame, [{ x: 615, y: 0 }], card), { left: true, right: false }, 'card left edge 2 px beyond the frame: its ring reaches 2 px in');
+  assert.deepEqual(sides(t, content, frame, [{ x: 618.75, y: 0 }], card), { left: true, right: true }, 'card left edge 5 px beyond the frame: its ring stays outside');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: -102.5 }], card), { left: true, right: false }, 'card bottom 2 px above the frame: its ring reaches 2 px in');
+  assert.deepEqual(sides(t, content, frame, [{ x: 580, y: -106.25 }], card), { left: true, right: true }, 'card bottom 5 px above the frame: its ring stays outside');
+});
+
+test('edge fade works the same at the top and bottom, where a map that runs down continues', () => {
+  const content = { left: 0, top: 0, right: 220, bottom: 800 }, card = { width: 220, height: 100 }, frame = { width: 340, height: 300 };
+  const ends = (y: number, keep: { x: number; y: number }[] = []) => { const { top, bottom, left, right } = mapFade({ x: 10, y, zoom: 1 }, content, frame, keep, card); assert.deepEqual([left, right], [false, false]); return [top, bottom]; };
+  assert.deepEqual(ends(-150), [true, true]);
+  assert.deepEqual(ends(16), [false, true]);
+  assert.deepEqual(ends(-516), [true, false]);
+  assert.deepEqual(ends(-150, [{ x: 0, y: 350 }]), [true, false], 'a kept card in the bottom strip clears it');
+  assert.deepEqual(ends(-150, [{ x: 0, y: 100 }]), [false, true], 'and one in the top strip clears that');
+  assert.deepEqual(ends(-150, [{ x: 0, y: 200 }]), [true, true], 'a card between the strips changes nothing');
 });
 
 /** How much of the best-placed shown card is in view, in CSS px on its worse axis (negative: none). */
@@ -371,11 +389,43 @@ test('a plan whose bounds have an empty corner cannot be left there', () => {
   const { c, cache, update } = setup(300);
   const layout = cache.compute(graphItems(fan), metrics, 300), viewport = { width: 300, height: 300 };
   update({ items: fan, layout, viewport, working: [], ready: [] });
+  c.dispatch({ type: 'zoom', factor: 1 / c.value.transform.zoom });
   c.dispatch({ type: 'select', id: 'M9' }); c.dispatch({ type: 'clear' });
   for (const x of [40, -40]) {
     for (let n = 0; n < 40; n++) c.dispatch({ type: 'pan', x, y: 0 });
     near(reach(c, { layout, viewport } as MapInteractionInput), MAP_REACH);
   }
+});
+test('a view the reader has not moved stays framed as the frame or the plan changes; one they moved is left to them', () => {
+  const { c, cache, input, update } = setup(900);
+  const viewport = { width: 1200, height: 700 };
+  c.dispatch({ type: 'fit' });
+  update({ viewport });
+  assert.deepEqual(c.value.transform, fitProjection(input.layout, c.visible, viewport), 'a whole plan stays whole in a larger frame');
+  const items = [...input.items, task('N1', ['B']), task('N2', ['N1'])], layout = cache.compute(graphItems(items), metrics, 1200);
+  update({ items, layout, viewport });
+  assert.deepEqual(c.value.transform, fitProjection(layout, c.visible, viewport), 'and as it grows');
+  c.dispatch({ type: 'pan', x: 30, y: 0 });
+  const moved = c.value.transform;
+  update({ items, layout, viewport: { width: 1000, height: 700 } });
+  assert.deepEqual(c.value.transform, { ...moved, x: moved.x - 100 }, 'a panned view keeps its centre');
+});
+test('a plan without a timeline is framed above the room of the one to come, and stays when it comes', () => {
+  const { c, input } = setup(900), size = (height: number, foot = 0) => ({ width: 1200, height, foot });
+  c.reconcile({ ...input, viewport: size(700, 200) });
+  c.dispatch({ type: 'fit' });
+  const first = c.value.transform;
+  assert.deepEqual(first, fitProjection(input.layout, c.visible, size(500)), 'framed as if the timeline were there');
+  assert.equal(c.resize(size(500), true), true);
+  assert.deepEqual(c.value.transform, first);
+  // Another line over the map takes a little more: no zoom, and up only as far as the lowest card must go.
+  const bottom = (t = c.value.transform) => Math.max(...c.visible.map(id => t.y + (input.layout.positions.get(id)!.y + metrics.height) * t.zoom));
+  const spare = 500 - bottom();
+  c.resize(size(500 - Math.floor(spare / 2)));
+  assert.equal(c.value.transform.zoom, first.zoom);
+  assert.ok(c.value.transform.y <= first.y && bottom() <= 500 - Math.floor(spare / 2));
+  c.resize(size(200));
+  assert.deepEqual(c.value.transform, fitProjection(input.layout, c.visible, size(200)), 'too high for that: framed again');
 });
 test('a gap wider than the view can be crossed both ways', () => {
   const layout = new DependencyMapLayout().compute(graphItems([task('A'), task('B')]), { width: 100, height: 100, columnGap: 900, rowGap: 25 }, 2000);
@@ -409,4 +459,68 @@ test('a view a filter left empty is not pulled back, and moves only towards the 
   const start = c.value.transform;
   c.dispatch({ type: 'pan', x: 30, y: 0 }); assert.deepEqual(c.value.transform, start);
   c.dispatch({ type: 'pan', x: -30, y: 0 }); assert.equal(c.value.transform.x, start.x - 30);
+});
+test('a canvas that changes size in place follows the same rules as a paint, and keeps the filter in use', () => {
+  const { c } = setup();
+  c.dispatch({ type: 'fit' });
+  const before = c.value;
+  c.dispatch({ type: 'filters', status: 'unfinished' });
+  assert.equal(c.resize({ width: 600, height: 140 }), true);
+  assert.ok(c.value.transform.zoom < before.transform.zoom, 'the whole plan stays whole');
+  assert.equal(c.value.status, 'unfinished');
+  c.dispatch({ type: 'select', id: 'B' });
+  assert.equal(c.resize({ width: 600, height: 420 }), true);
+  assert.equal(c.value.selected, 'B');
+  assert.equal(c.resize({ width: 0, height: 0 }), false, 'a hidden canvas has no size to follow');
+  c.leave();
+  assert.equal(c.resize({ width: 600, height: 300 }), false, 'a view that was left is not framed');
+});
+
+test('a replay leads the view without zooming, only as far as it must, and gives it back', () => {
+  const { c, input } = setup(360), start = c.value.transform, room = input.viewport;
+  const whole = (id: string, t = c.value.transform) => { const slot = input.layout.positions.get(id)!, x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom; return x >= 7.9 && y >= 7.9 && x + metrics.width * t.zoom <= room.width - 7.9 && y + metrics.height * t.zoom <= room.height - 7.9; };
+  const away = ['A', 'B', 'C', 'D'].find(id => !whole(id))!, seen = ['A', 'B', 'C', 'D'].find(id => whole(id))!;
+  assert.ok(away && seen);
+  assert.equal(c.steer({ ...start, x: 0 }), false, 'nobody leads yet');
+  assert.deepEqual(c.movesFor([[away]]), [false]);
+  c.beginTour();
+  assert.equal(c.viewFor([seen]), null, 'a card in view needs no move');
+  assert.deepEqual(c.movesFor([[seen], [away], [away], ['nobody']]), [false, true, false, false]);
+  const there = c.viewFor([away])!;
+  assert.equal(there.zoom, start.zoom);
+  assert.ok(c.steer(there) && whole(away));
+  c.endTour();
+  assert.deepEqual([c.value.transform, c.touring], [start, false]);
+  // Any move or choice of the reader's: the view is theirs, and stays.
+  for (const take of [() => c.dispatch({ type: 'pan', x: 5, y: 0 }), () => c.dispatch({ type: 'zoom', factor: 1.1 }), () => c.dispatch({ type: 'select', id: 'B' }), () => c.releaseTour()]) {
+    c.beginTour(); c.steer({ ...there }); take();
+    const theirs = c.value.transform;
+    assert.equal(c.steer(start), false); c.endTour();
+    assert.deepEqual(c.value.transform, theirs);
+  }
+});
+
+test('after a replay a plan that was framed is framed again, also in a canvas that changed meanwhile', () => {
+  const { c, input } = setup(1600), whole = c.value.transform;
+  c.beginTour(); c.steer({ ...whole, x: whole.x - 300 });
+  c.reconcile({ ...input, viewport: { ...input.viewport, width: 1200 } });
+  c.endTour();
+  const after = c.value.transform;
+  c.dispatch({ type: 'current' });
+  assert.deepEqual(after, c.value.transform);
+});
+
+test('details that come and go under the canvas move no card, unless the selected one would be hidden', () => {
+  const { c, input } = setup(1600), start = c.value.transform, low = { ...input.viewport, height: 300 };
+  c.dispatch({ type: 'select', id: 'A' });
+  c.resize(low, true);
+  const slot = input.layout.positions.get('A')!, y = start.y + slot.y * start.zoom;
+  if (y >= 8 && y + metrics.height * start.zoom <= 292) assert.deepEqual(c.value.transform, start);
+  assert.equal(c.value.transform.zoom, start.zoom);
+  c.dispatch({ type: 'clear' }); c.resize(input.viewport, true);
+  assert.equal(c.value.transform.zoom, start.zoom);
+  // A canvas that changes for another reason is framed again, as before.
+  c.resize({ ...input.viewport, height: 200 });
+  const after = c.value.transform; c.dispatch({ type: 'current' });
+  assert.deepEqual(after, c.value.transform);
 });

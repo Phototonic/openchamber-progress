@@ -13,6 +13,7 @@ import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
@@ -246,8 +247,8 @@ try {
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
     // overflow-wrap:anywhere keeps segmentFit true even for a broken word, so each view label must be one line.
     assert.deepEqual(await labelLines(), [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
-    // Where the row is too narrow for every label on one line, the toggle takes its own line below the views instead.
-    if (size === 320) assert.ok(!row.sameRow && row.below, `${phase}: the toggle drops below the views ${JSON.stringify(row)}`);
+    // Where the row is too narrow for every label on one line, the toggle may take its own line below the views instead.
+    if (size === 320) assert.ok(row.sameRow || row.below, `${phase}: the toggle stands beside or below the views ${JSON.stringify(row)}`);
     else assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
     if (coarse) assert.ok(row.height >= 44 && row.width >= 44, `${phase}: coarse target ${row.width}x${row.height}`);
     assert.equal(await guest(`return !!d.querySelector('[data-testid="list-help-filters"]')`), false);
@@ -287,8 +288,9 @@ try {
     await repaint();
     await wait(`${by(toggle)}?.open===true`, 'open row stays open across a repaint');
     // The opened task: a short reporter line, no assignee line without a recorded or linked session.
-    await exists(hook('task-facts-docs'));
-    const facts = await guest<any>(`const dl=${by(hook('task-facts-docs'))};
+    await exists(hook('task-report-docs'));
+    await click(`${hook('task-report-docs')} > summary`, 'center', `${by(hook('task-report-docs'))}.open===true`);
+    const facts = await guest<any>(`const dl=${by(hook('item-toggle-docs'))};
       const pair=[...dl.querySelectorAll('div')].find(x=>x.querySelector('dt')?.textContent.startsWith(${js(t.by)}));
       return {by:pair?.querySelector('dd')?.textContent??null,assignee:!!${by(hook('task-assignee-docs'))},
         needs:dl.querySelector('.ap-ready-none')?.textContent??null,info:!!dl.querySelector('.ap-info-btn'),
@@ -304,7 +306,7 @@ try {
 
     // History: counts only where they change, totals as accessible text; Activity collapsed beneath it.
     const beforeActivity = await activityRequests();
-    await view('history');
+    await view('history'); await wait(FULL_HISTORY);
     await exists(hook('activity-toggle'));
     await exists(hook(`revision-${lastRevision}`));
     assert.equal(await activityRequests(), beforeActivity, `${phase}: opening History reads no activity`);

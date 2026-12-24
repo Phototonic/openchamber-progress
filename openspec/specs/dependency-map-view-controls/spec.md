@@ -7,57 +7,129 @@ Open the dependency map at a readable view of the plan's current work and keep i
 
 ### Requirement: Opening view fits the plan only when readable
 
-Once per reading, the map SHALL open on the whole plan if it fits at 70% or more, else at 80% on current work. Coarse pointers SHALL keep full-size opening zoom. Fit SHALL show the whole plan. Opening MUST NOT select, move focus or repeat on polls. For fine pointers the rail SHALL grow with content at readable zoom from 320 CSS pixels to 60% of rail height, subject to footer clearance; a wide full-page plan Map SHALL reserve at least four full-size rows with spacing.
+Once per reading, the map SHALL open on the whole plan if it fits at 80% or more (85% for compact and 100% for full cards on a coarse pointer), else on current work at a readable zoom: 85% for full cards and 100% for compact cards and coarse pointers, or up to 15% smaller where that keeps cards from touching the frame's edges, but never under the zoom at which a whole plan opens. Fit SHALL show the whole plan and MAY enlarge a small one to 140% at most. Opening MUST NOT select, move focus or repeat on polls.
 
 #### Scenario: Plan fits readably
-- **WHEN** the whole plan fits the frame at 70% or more
+- **WHEN** the whole plan fits the frame at a readable zoom
 - **THEN** every card is visible on opening
 
 #### Scenario: Plan too large to fit readably
-- **WHEN** the whole plan would need less than 70%
+- **WHEN** the whole plan would need a smaller zoom
 - **THEN** the map opens at the readable zoom on in-progress and Needs you cards with their direct neighbours, or on the first such card in stored order when that group does not fit
+- **AND** where a small move of the view allows it, no card ends at or within a few pixels of an edge
 - **AND** cards cut by the frame edge remain partly visible; no caption is shown, and the Fit control's accessible name and tooltip state the number of tasks Fit shows, in English, Russian and Simplified Chinese
+
+#### Scenario: Map with supplied states
+- **WHEN** the map of a project's plan (an OpenSpec change, a Beads epic, a plan kept in files) opens with a fine pointer
+- **THEN** it opens whole at 70% or more with full cards and 75% or more with compact ones, with cards that state their state in one short line and a layout that reads across unless downwards is clearly larger
+- **AND** when it does not fit at that zoom, it opens between 85% and 100% with the first card that can be worked on whole, at the place where the least of any card stands across an edge, never on half a row where a place without one exists
 
 #### Scenario: No current work
 - **WHEN** the plan is closed or has no in-progress, Needs you or ready card
 - **THEN** the map opens on the whole plan
 
-#### Scenario: Standard rail
-- **WHEN** a plan with at least two dependency columns opens in a rail between 360 and 400 CSS pixels wide
-- **THEN** it opens on current work at the readable zoom rather than a whole-plan view below the threshold
-
 #### Scenario: Large plans
 - **WHEN** the 100-task and 980-task reference plans open on the rail and board
 - **THEN** they open on current work within the existing large-plan load and interaction budgets, and Fit still shows the whole plan
 
-#### Scenario: Small plan on the rail
-- **WHEN** a plan with one or two rows of tasks is shown on a rail 900 CSS pixels tall with a fine pointer, with no footer bar or with a footer bar the frame already clears
-- **THEN** the map frame is 320 CSS pixels tall
+#### Scenario: Small plan
+- **WHEN** a plan of three or more cards is much smaller than its canvas and the pointer is fine
+- **THEN** opening and Fit enlarge it to use the canvas, up to 140% for full and 125% for compact cards
+- **AND** a plan of one or two cards is enlarged to 115% at most
 
-#### Scenario: Larger plan on the rail
-- **WHEN** a plan whose content at the readable zoom is between 320 CSS pixels and 60% of the rail's visible height is shown with a fine pointer and clears the footer
-- **THEN** the map frame is as tall as that content
+### Requirement: The arrangement suits the frame
 
-#### Scenario: Large plan on the rail
-- **WHEN** a plan whose content at the readable zoom is taller than 60% of the rail is shown on a rail 900 CSS pixels tall with a fine pointer, and the frame's top is 184 CSS pixels down the rail with a 49 CSS pixel footer bar or there is no bar
-- **THEN** the map frame is 540 CSS pixels tall, because it already ends above the bar
+The map SHALL place steps across or down, with full or compact cards, whichever shows the whole plan largest at a readable size. The choice SHALL be made on the first measurement and reconsidered only after a clear change of the frame's shape, and a drawn map SHALL change only for a clear gain. Status, titles, filters, selection and time MUST NOT affect it. Arrows, ports, arrow keys, bracket keys, framing, fades and touch SHALL work alike in both directions.
 
-#### Scenario: Short rail
-- **WHEN** 60% of the rail's visible height is less than 320 CSS pixels and the rail has no footer bar
-- **THEN** the map frame is 320 CSS pixels tall
+#### Scenario: Tall narrow frame
+- **WHEN** a plan with several steps opens in a rail about 390 CSS pixels wide and much taller than wide
+- **THEN** its steps run down and its cards are compact, with text at a readable size rather than shrunken full cards
 
-#### Scenario: Frame height
-- **WHEN** a one- or two-row plan opens on a wide full page with a fine pointer
-- **THEN** its canvas has room for at least four rows, including gaps, without magnifying the cards to fill it
-- **AND** taller content grows as before above that minimum up to the normal 64% viewport cap
+#### Scenario: Wide frame
+- **WHEN** the same plan opens on a wide board
+- **THEN** the arrangement is the one that shows the plan larger there
 
-#### Scenario: Narrow and touch frames
-- **WHEN** the board is narrow or the pointer is coarse on either surface
-- **THEN** no four-row floor applies; the narrow fine-pointer board stays content-sized up to 64% of the viewport, and touch canvases stay within 300 CSS pixels and the rail's applicable room limit
+#### Scenario: Small resize
+- **WHEN** the frame changes by less than a fifth in width and height
+- **THEN** no card moves within the plan
+
+#### Scenario: Status-only update
+- **WHEN** only statuses, titles or filters change
+- **THEN** no card moves or changes size
+
+#### Scenario: Revision with new tasks
+- **WHEN** a revision adds or removes tasks
+- **THEN** a card that stays on its step keeps its place unless the arrangement itself changes
+
+#### Scenario: Arrow past several steps
+- **WHEN** a prerequisite is several steps before its dependent
+- **THEN** the arrow runs through gaps between cards and never behind one
+
+#### Scenario: No prerequisites
+- **WHEN** a plan has no task prerequisites
+- **THEN** its cards form a grid in list order without arrows
+
+### Requirement: The canvas uses the height that is left
+
+With a fine pointer the canvas SHALL take the height left in the frame after the header, toolbar, the row under the canvas and the footer, whatever the plan's size, with a minimum of 180 CSS pixels below which the page scrolls instead. Selecting a task MUST NOT resize it while the row under it holds a strip. With a coarse pointer it SHALL stay within 56% of the frame and 480 CSS pixels and be no taller than the plan needs, so the page keeps scroll handles.
+
+#### Scenario: Tall rail
+- **WHEN** a plan opens on a rail about 1040 by 1290 CSS pixels with a fine pointer
+- **THEN** the canvas and the row under it fill the frame to its footer without a page scroll and without an empty page below
+
+#### Scenario: The board's Needs you list opens above the map
+- **WHEN** the reader opens the Needs you list over the board while a map is shown
+- **THEN** the map moves down the page and keeps its height and its cards
+
+#### Scenario: A press on a card at the edge
+- **WHEN** the reader presses a card that is partly outside the canvas
+- **THEN** nothing moves until the click, which chooses that card and brings it in whole
+
+#### Scenario: A task chosen in a narrow frame
+- **WHEN** a task is selected with a fine pointer in a map frame under 760 CSS pixels wide that has a timeline strip under it
+- **THEN** its details take the strip's place directly under the canvas, in view and without a page scroll, and the strip returns when they close
+
+#### Scenario: Short frame
+- **WHEN** less than 180 CSS pixels would be left
+- **THEN** the canvas keeps 180 CSS pixels and the page scrolls, except where the rail's footer bar limits it
+
+#### Scenario: Touch
+- **WHEN** a plan opens with a coarse pointer
+- **THEN** part of the page stays visible outside the canvas to scroll by
+
+### Requirement: A row under the canvas holds the overview and the details
+
+The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas. Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view. Where the details hold a request with its answer box, the box SHALL be in view however long the request is, the whole request SHALL be readable by scrolling the details, and in a narrow frame the canvas SHALL lend the height that the strip did not have.
+
+#### Scenario: Selecting in a wide frame
+- **WHEN** a card is selected in a wide frame
+- **THEN** its details appear beside the strip and neither the canvas nor any card moves, except to bring the card into view
+
+#### Scenario: Selecting in a narrow frame
+- **WHEN** a card is selected in a narrow frame
+- **THEN** its details stand in the strip's place, and closing them brings the strip back
+
+#### Scenario: Details of a supplied card
+- **WHEN** a card of a map with supplied states is selected
+- **THEN** its details take all the room beside the part of the strip that stays, and in a narrow frame without touch they end inside the frame
+- **AND** text that goes on below their edge fades there, and can be scrolled to its end clear of the fade
+
+#### Scenario: The first timeline
+- **WHEN** a plan has had one report, its map is open and untouched, and the next report brings a timeline in place of the low row
+- **THEN** the cards keep their arrangement, size and place while the canvas gives up the height
+- **AND** where the same report also adds a line above the map, the plan moves up or gets smaller only as far as it must to stay whole
+
+#### Scenario: A long request
+- **WHEN** the reader selects a task that waits for them and whose request is longer than the details are high
+- **THEN** the answer box is whole and in view at once, with the beginning of the request over or beside it, and scrolling the details shows the request to its end
+
+#### Scenario: Nothing to draw or to say
+- **WHEN** a plan without a timeline has no task that is blocked, in progress or ready
+- **THEN** the canvas takes the whole height, and selecting a card shows its details under a lower canvas while the cards stay in place
 
 ### Requirement: One help-and-filters control
 
-In Map, zoom out/in, Fit, Focus current work and one help-and-filters control SHALL sit to the right of the shared view switch on the wide board. The tools MAY follow on a separate row at narrow widths. Help SHALL contain keys, arrow meanings, Show all / Unfinished, group filter and shown-task count. There SHALL be no duplicate switch or permanent help/count row.
+In Map, zoom out/in, Fit, Focus current work, Follow work and one help-and-filters control SHALL sit to the right of the shared view switch in a wide frame, with a decorative key of the states shown where there is room. The tools MAY follow on a separate row at narrow widths. Help SHALL contain keys, arrow meanings, Show all / Unfinished, group filter and shown-task count. There SHALL be no duplicate switch or permanent help/count row.
 
 #### Scenario: Filter active
 - **WHEN** a task or group filter hides tasks
@@ -70,7 +142,7 @@ In Map, zoom out/in, Fit, Focus current work and one help-and-filters control SH
 #### Scenario: Help is scannable
 - **WHEN** the map is shown at 390 CSS pixels in English, Russian or Simplified Chinese
 - **THEN** its tools remain usable together without squeezing the view labels, and opened help fits without an internal scrollbar
-- **AND** the explanation distinguishes reported work in progress from progress made, and explains beads, bars, dashes and quiet arrows
+- **AND** the explanation distinguishes reported work in progress from progress made, and explains working dashes, bars, skipped dashes and quiet arrows
 - **AND** keys take one line, arrows at most two, and a coarse pointer gets one touch line
 
 #### Scenario: Zoom feedback
@@ -98,9 +170,9 @@ Dragging, wheel and trackpad panning, pinch zoom, touch taps and every existing 
 - **WHEN** the map bar is shown in English, Russian or Simplified Chinese at 390 CSS pixels
 - **THEN** the button has its translated accessible name and the bar's tools stay on one row
 
-### Requirement: Compact card and selected-task summary
+### Requirement: Compact card and selected-task details
 
-A card SHALL show its state in plain words, the literal title on up to two lines, and the running sub-agent's name when proven. A blocked task that is a Needs you item SHALL read as needing the user; any other blocked task SHALL read as blocked. Selecting a card SHALL open a compact summary with state, what it waits on, what it unlocks, its reported blocker text and a verified Open session for its running sub-agent.
+A card SHALL show its state by a mark with its own shape and a tint, the literal title on up to two lines, and one line with who works on it when proven and the reported time, or else the state in words. Its accessible name SHALL always have the state in words and the whole title. A blocked task that is a Needs you item SHALL read as needing the user; any other blocked task SHALL read as blocked. Selecting a card SHALL show compact details with state, what it waits on, what it unlocks, its reported blocker text and a verified Open session for its running sub-agent. The selected card's chain SHALL take the accent colour while other cards recede.
 
 #### Scenario: Needs you card
 - **WHEN** a task is blocked with a decision the top-level main session reported
@@ -108,7 +180,7 @@ A card SHALL show its state in plain words, the literal title on up to two lines
 
 #### Scenario: Sub-agent blocker card
 - **WHEN** a task is blocked with a decision that a sub-agent reported
-- **THEN** its card says blocked, and its summary still shows the reported reason and next action
+- **THEN** its card says blocked, and its details still show the reported reason and next action
 
 #### Scenario: Region and card names
 - **WHEN** a screen reader reaches the map
@@ -116,15 +188,15 @@ A card SHALL show its state in plain words, the literal title on up to two lines
 
 ### Requirement: Rail map frame clears the footer bar
 
-When the rail shows its footer bar, the map frame SHALL end at or above the bar's top at scroll zero, including when the keyboard raises the bar, unless even the minimum cannot fit. The frame SHALL keep a minimum of 96 CSS pixels with scrolling to reveal it in that case. Landscape phone layouts SHALL reclaim space above the canvas without hiding controls or moving the bar off screen. The board and a rail without a bar SHALL use their own sizing rules.
+When the rail shows its footer bar, the map frame SHALL end at or above the bar's top at scroll zero, including when the keyboard raises the bar, unless even the minimum cannot fit. The frame SHALL keep a minimum of 96 CSS pixels with scrolling to reveal it in that case. Landscape phone layouts SHALL reclaim space above the canvas without hiding controls or moving the bar off screen.
 
 #### Scenario: Short rail with the footer bar
-- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 560 CSS pixels whose map frame starts 184 CSS pixels down, above a 49 CSS pixel footer bar
-- **THEN** the map frame is 327 CSS pixels tall and ends at the bar's top at scroll zero, below the 336 CSS pixels the 60% rule alone would give
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 560 CSS pixels whose map frame starts 184 CSS pixels down, with a strip of 230 CSS pixels under the canvas, above a 49 CSS pixel footer bar
+- **THEN** the map frame is 180 CSS pixels tall and ends above the bar at scroll zero
 
 #### Scenario: Small phone with the footer bar
 - **WHEN** a large plan is shown with a coarse pointer on a rail 320 by 520 CSS pixels whose map frame starts 227 CSS pixels down, above a 61 CSS pixel footer bar
-- **THEN** the map frame is 232 CSS pixels tall rather than 300, and ends at the bar's top at scroll zero
+- **THEN** the map frame is 232 CSS pixels tall, below its usual touch limit, and ends at the bar's top at scroll zero
 
 #### Scenario: Landscape phone with the footer bar
 - **WHEN** a large plan opens in a touch rail 844 by 390 CSS pixels above a 61 CSS pixel footer bar with the keyboard closed
@@ -132,16 +204,16 @@ When the rail shows its footer bar, the map frame SHALL end at or above the bar'
 - **AND** the bar remains reachable above a 200 CSS pixel keyboard and the minimum canvas can be scrolled into view
 
 #### Scenario: Keyboard up with the footer bar
-- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 844 CSS pixels whose map frame starts 184 CSS pixels down, with a 49 CSS pixel footer bar and a 300 CSS pixel on-screen keyboard
-- **THEN** the map frame is 311 CSS pixels tall and ends at the top of the bar raised above the keyboard
+- **WHEN** a large plan is shown with a fine pointer on a rail 390 by 844 CSS pixels whose map frame starts 184 CSS pixels down, with a strip of 230 CSS pixels under the canvas, a 49 CSS pixel footer bar and a 300 CSS pixel on-screen keyboard
+- **THEN** the map frame is 180 CSS pixels tall and ends above the bar raised above the keyboard
 
 #### Scenario: Board map and the footer bar
 - **WHEN** the plan's map is shown on the board
-- **THEN** its frame follows the board rule, never the rail's footer bar cap
+- **THEN** its frame ignores the rail's footer bar
 
 ### Requirement: Current-work frame stays on the plan
 
-When the opening view or Focus current work frames current work rather than the whole plan, the view SHALL stay on the plan. On an axis where the plan's content at that zoom is larger than the frame, no empty canvas SHALL show beyond the content's edge and framing margin; where the content fits, all of it SHALL show. Within those limits the framed card or group SHALL be centred horizontally and, when the rows do not all fit, its first row SHALL start at the top of the frame.
+When the opening view or Focus current work frames current work rather than the whole plan, the view SHALL stay on the plan. On an axis where the plan's content at that zoom is larger than the frame, no empty canvas SHALL show beyond the content's edge and framing margin; where the content fits, all of it SHALL show. Within those limits the framed card or group SHALL be centred on both axes.
 
 #### Scenario: Current card in the first row on a standard rail
 - **WHEN** a plan too wide to fit readably opens on a rail 390 CSS pixels wide with a fine pointer, its rows all fit the frame height, and its current card is in the first row while the current-work group does not fit
@@ -149,13 +221,12 @@ When the opening view or Focus current work frames current work rather than the 
 - **AND** the current card is centred horizontally, unless that would show empty canvas beyond the plan's first or last column, in which case the plan's edge meets the frame's margin instead
 
 #### Scenario: Current card on a phone
-- **WHEN** the same plan opens at 375 CSS pixels with a coarse pointer and its rows do not all fit the 300 CSS pixel frame
-- **THEN** the current card is shown whole at full size with its row at the top of the frame, and is centred horizontally under the same limit, not held against one side
-- **AND** a card that names its one visible local prerequisite still names it
+- **WHEN** the same plan opens at 375 CSS pixels with a coarse pointer and does not fit
+- **THEN** the current card is shown whole at a readable size and is centred on both axes under the same limit, not held against one side
 
-#### Scenario: Current card in a later row
-- **WHEN** the rows do not all fit and the current card is in a middle or last row
-- **THEN** its row starts at the top of the frame, or the plan's last row meets the frame's bottom margin when fewer rows remain below than the frame can hold
+#### Scenario: Current card on the first or last step
+- **WHEN** the plan does not fit and the current card is near its beginning or end
+- **THEN** the plan's edge meets the frame's margin instead of centring the card over empty canvas
 
 #### Scenario: Content smaller than the frame
 - **WHEN** the plan's content at the opening zoom is shorter than the frame, including a single row with its reserved room for starting a pan on a coarse pointer
@@ -169,21 +240,17 @@ When the opening view or Focus current work frames current work rather than the 
 - **WHEN** the clamped frame is applied on opening
 - **THEN** no task is selected, focus does not move, filters are unchanged, the frame is set once per reading and not again on polls, and the 100-task and 980-task reference plans stay within their load and interaction budgets
 
-### Requirement: Cut-off map content fades at the side edges
+### Requirement: Cut-off map content fades at the edges
 
-Where map content continues beyond the left or right edge of the map frame, the content layer SHALL fade out over 36 CSS pixels at that edge, so a cut-off column reads as continuing rather than as fragments of text. The fade SHALL apply to the cards, arrows and labels of the content layer only: the frame's border, the toolbar, the selection panel and focus indication SHALL NOT be faded. A side with no content beyond it SHALL NOT fade. Under forced colours there SHALL be no fade.
+Where map content continues beyond an edge of the map frame, on any of its four sides, the content layer SHALL fade out over 36 CSS pixels at that edge, so a cut-off card reads as continuing rather than as fragments of text. The fade SHALL apply to the cards, arrows and labels of the content layer only: the frame's border, the toolbar, the selected task's details and focus indication SHALL NOT be faded. A side with no content beyond it SHALL NOT fade. Under forced colours there SHALL be no fade.
 
-#### Scenario: Cut-off neighbour column
-- **WHEN** the opening view cuts a neighbouring column at the frame's right edge in the dark or the light host theme
-- **THEN** that column fades toward the edge over 36 CSS pixels into the frame's own background, arrows still run to the edge, and the frame's border stays at full strength
+#### Scenario: Cut-off neighbour
+- **WHEN** the opening view cuts neighbouring cards at the frame's right or bottom edge in the dark or the light host theme
+- **THEN** they fade toward that edge over 36 CSS pixels into the frame's own background, arrows still run to the edge, and the frame's border stays at full strength
 
 #### Scenario: Whole plan visible
 - **WHEN** Fit shows every card inside the frame
-- **THEN** neither side fades
-
-#### Scenario: Selection panel open on the board
-- **WHEN** the board's map has its selection panel open and content continues past the frame's edges
-- **THEN** only an edge where content continues and that the panel does not cover fades, and the panel is not faded
+- **THEN** no side fades
 
 #### Scenario: Focused or selected card at a fading edge
 - **WHEN** keyboard focus or the selection is on a card that lies within the fading strip
@@ -193,15 +260,14 @@ Where map content continues beyond the left or right edge of the map frame, the 
 - **WHEN** forced colours are active
 - **THEN** no fade is applied and cut-off cards are drawn at full contrast
 
-### Requirement: Selected task uses available desktop rail space
+### Requirement: Selected-task details stay reachable
 
-The stacked Selected task panel on the desktop rail SHALL use the remaining height it needs before scrolling internally. It MUST NOT displace the footer or cover the incomplete-count indicator.
+In a map narrower than 760 CSS pixels the details SHALL use the height they need, up to 60% of the frame, before scrolling internally; in a wider one they SHALL scroll inside the fixed row under the canvas. They MUST NOT displace the footer or cover the incomplete-count indicator.
 
-#### Scenario: Details fit below the map
-- **WHEN** the selected task's details exceed the old fixed panel height but fit below the canvas
-- **THEN** the reader can see the full details including Unlocks next without an internal scroll
+#### Scenario: Details in a narrow frame
+- **WHEN** the selected task's details are longer than the space below the canvas
+- **THEN** the page scrolls to them and the reader can see them whole, up to 60% of the frame, without an internal scroll
 
-#### Scenario: Details exceed the remaining space
-- **WHEN** a longer task is selected or the rail is shortened
+#### Scenario: Details exceed the space
+- **WHEN** a longer task is selected or the frame is shortened
 - **THEN** all details remain reachable by scrolling, the incomplete-count note remains reachable above the bar and the footer buttons remain usable
-- **AND** resizing the rail taller releases space to the details again

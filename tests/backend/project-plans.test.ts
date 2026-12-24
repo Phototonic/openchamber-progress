@@ -15,6 +15,7 @@ import {
   type ProjectPlanId, type ProjectPlanReading, type ProjectPlanTool,
 } from '../../shared/project-plans.ts';
 import { Store } from '../../shared/store.ts';
+import { readProjectPlanDocument, type ServiceHost } from '../../ui/shared/source.ts';
 import { snapshot, watchedDialect } from './beads-fixture.ts';
 
 // The plan files of five tools, read from synthetic folders. No tool is installed or started.
@@ -119,6 +120,77 @@ test('a long document comes in pages that never split a character', { skip: skip
   assert.deepEqual([whole === text, pages > 1], [true, true]);
 });
 
+test('the pages of a document are of one text: a file that changes in between is read again from its start', { skip: skipWindows }, async () => {
+  const at = '.omo/plans/long.md', id: ProjectPlanId = { tool: 'omo', path: at }, lines = Array.from({ length: 3000 }, (_, n) => `- [ ] ${n + 1}. step ${n + 1}`).join('\n'), changed = `# New\n\nA line above.\n${lines}`, dir = folder({ [at]: lines });
+  const wanted = (await read(dir, id))!.documents[0]!.id, first = (await document(dir, id, wanted)).page!;
+  writeFileSync(path.join(dir, at), changed);
+  assert.deepEqual(await document(dir, id, wanted, first.next), { page: null, reason: 'file-unreadable' }, 'an offset into the text as it was is no place in this one');
+  // The interface puts the pages together. `edits` are the texts written before its second, third, … request.
+  const joined = async (edits: string[]) => {
+    writeFileSync(path.join(dir, at), lines);
+    let sent = 0;
+    const host = { isReadCurrent: () => true, serviceRequest: async (request: { body?: string }) => {
+      if (sent++ && edits.length) writeFileSync(path.join(dir, at), edits.shift()!);
+      const result = await plans.document(parseProjectPlanDocumentRequest(JSON.parse(request.body!))!);
+      assert.ok(result.ok);
+      return { status: 200, body: JSON.stringify(result.reply) };
+    } } as unknown as ServiceHost;
+    const got = await readProjectPlanDocument(host, { projectPlans: 1 }, { directory: dir, id, document: wanted });
+    assert.ok(got.ok);
+    return got.reply;
+  };
+  assert.deepEqual(await joined([]), { path: at, text: lines, complete: true, reason: null });
+  assert.deepEqual(await joined([changed]), { path: at, text: changed, complete: true, reason: null });
+  // One that keeps changing is not chased: the beginning that was read last, marked as not whole.
+  const endless = await joined(Array.from({ length: 9 }, (_, n) => `${n}\n${lines}`));
+  assert.deepEqual([endless.complete, endless.reason, `2\n${lines}`.startsWith(endless.text!) || `1\n${lines}`.startsWith(endless.text!)], [false, 'file-unreadable', true]);
+});
+
+test('a path that a tool wrote down is judged quickly, whatever it is', { skip: skipWindows }, async () => {
+  const slashes = `a${'\\'.repeat(120_000)}b`, up = '../'.repeat(83_000), back = `${'b'.repeat(125_000)}${'/b/..'.repeat(25_000)}`;
+  for (const [shape, hostile] of Object.entries({ slashes, up, back })) {
+    const dir = folder({
+      '.specify/feature.json': JSON.stringify({ feature_directory: hostile }), 'specs/001-a/tasks.md': '- [ ] T001 a',
+      'docs/superpowers/plans/a.md': `**Spec:** ${hostile}.md\n### Task 1: a\n- [ ] b\n`, '.omo/plans/a.md': '- [ ] a',
+      '.omo/boulder.json': JSON.stringify({ active_plan: '.omo/plans/a.md', worktree_path: hostile }), '.sisyphus/boulder.json': JSON.stringify({ active_plan: hostile }),
+      '.planning/phases/01-a/01-01-PLAN.md': `---\nphase: a${' '.repeat(250_000)}b\n---\n`,
+    }), started = performance.now(), reply = await list(dir), ms = Math.round(performance.now() - started);
+    assert.deepEqual([reply.plans.length, reply.gaps], [4, []], shape);
+    assert.ok(ms < 1000, `${shape}: ${ms} ms`);
+  }
+});
+
+test('in the folder other tools use too, a file that cannot be read is a gap and not a plan', { skip: skipWindows }, async () => {
+  const outside = folder({ 'note.md': SUPERPOWERS }), dir = folder({ 'docs/plans/roadmap.md': 'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes + 1), 'docs/plans/binary.md': 'a\0b', 'docs/plans/plain.md': '# Mine' });
+  linkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/note.md'));
+  symlinkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/linked.md'));
+  symlinkSync(path.join(outside, 'note.md'), path.join(dir, 'docs/plans/logo.png'));
+  const reply = await list(dir);
+  assert.deepEqual([reply.tools, reply.plans, reply.hidden], [[], [], 0]);
+  assert.deepEqual(reply.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted(), ['file-linked docs/plans/linked.md', 'file-not-text docs/plans/binary.md', 'file-oversized docs/plans/roadmap.md', 'file-unreadable docs/plans/note.md']);
+  // A plan that is open and can no longer be read is not said to be gone.
+  assert.equal((await read(dir, { tool: 'superpowers', path: 'docs/plans/roadmap.md' }))!.complete, false);
+});
+
+test('a plan that cannot be made out is a gap of its own, and every other plan is still there', { skip: skipWindows }, async () => {
+  const odd = '.slim/plans/odd.md', dir = folder({ 'docs/superpowers/plans/good.md': SUPERPOWERS, '.slim/plans/a.md': '# A\n| Unit | Prerequisites |\n|---|---|\n| U1 | none |\n', [odd]: `# Odd\n| Unit | Prerequisites |\n|---|---|\n| ${'some words '.repeat(20_000)} | U1 |\n` });
+  const all = await list(dir);
+  assert.deepEqual([all.plans.map(plan => plan.id.path).sort(), all.gaps], [['.slim/plans/a.md', odd, 'docs/superpowers/plans/good.md'], []], 'a very long first cell is no fault');
+  // Whatever goes wrong inside one plan stays there.
+  const failing = createProjectPlans({ dialect: watchedDialect({ open: async (file, real) => { const handle = await real(); return file.endsWith('odd.md') ? { path: () => handle.path(), stat: () => handle.stat(), read: (into, at) => handle.read(into, at), close: async () => { await handle.close(); throw new Error('a fault nobody expects'); } } : handle; } }) });
+  const listed = await list(dir, failing);
+  assert.deepEqual([listed.plans.map(plan => [plan.id.path, plan.complete]).sort(), listed.gaps], [[['.slim/plans/a.md', true], [odd, false], ['docs/superpowers/plans/good.md', true]], [{ reason: 'file-unreadable', file: odd }]]);
+  const one = await read(dir, { tool: 'slim', path: odd }, failing);
+  assert.deepEqual([one?.complete, one?.items, one?.gaps, one?.documents.map(at => at.path)], [false, [], [{ reason: 'file-unreadable', file: odd }], [odd]]);
+});
+
+test('a list of some tools looks for nothing of the others', { skip: skipWindows }, async () => {
+  const dir = folder(EVERYTHING), watched = watchedDialect(), result = await createProjectPlans({ dialect: watched }).list({ directory: dir, tools: ['superpowers', 'gsd'] });
+  assert.ok(result.ok);
+  assert.deepEqual([[...result.reply.tools].sort(), [...new Set(result.reply.plans.map(plan => plan.id.tool))].sort()], [['gsd', 'superpowers'], ['gsd', 'superpowers']]);
+  assert.deepEqual(watched.touched.filter(file => /(?:^|[\\/])(?:\.slim|\.omo|\.sisyphus|\.specify|specs)(?:[\\/]|$)/.test(path.relative(dir, file)) && !path.relative(dir, file).startsWith('docs')), []);
+});
+
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
   const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
   for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);
@@ -169,6 +241,8 @@ test('a file system that hangs is not waited for, and does not let requests pile
 test('requests are strict', () => {
   const id = { tool: 'omo', path: '.omo/plans/a.md' }, directory = '/p';
   assert.deepEqual(parseProjectPlanListRequest({ directory }), { directory });
+  assert.deepEqual(parseProjectPlanListRequest({ directory, tools: ['omo', 'gsd'] }), { directory, tools: ['omo', 'gsd'] });
+  for (const tools of [[], ['openspec'], ['omo', 'omo'], 'omo', null]) assert.equal(parseProjectPlanListRequest({ directory, tools }), null);
   assert.deepEqual(parseProjectPlanRequest({ directory, id }), { directory, id });
   assert.deepEqual(parseProjectPlanDocumentRequest({ directory, id, document: 'd1' }), { directory, id, document: 'd1', cursor: null });
   for (const body of [null, [], {}, { directory: 'p' }, { directory: '/p', extra: 1 }]) assert.equal(parseProjectPlanListRequest(body), null);
@@ -213,6 +287,15 @@ test('the plans that are listed first are those whose files changed last, not wh
     assert.deepEqual([reply.plans.length, reply.hidden, reply.plans[0]!.id], [many - 1, 1, { tool, path: all[0]![0] }]);
     assert.ok(!reply.plans.some(at => at.id.path === all[1]![0]), 'the oldest of the others is left out');
   }
+});
+
+test('a GSD phase with more plans than are read still counts all of them, so it is not taken for done', async () => {
+  const most = PROJECT_PLAN_LIMITS.filesPerPlan / 2, id = (n: number) => `01-${String(n + 1).padStart(3, '0')}`, files: Record<string, string> = {};
+  // The two past the limit: one was not carried out, one has a summary that is not read.
+  for (let n = 0; n < most + 2; n++) { files[`.planning/phases/01-a/${id(n)}-PLAN.md`] = `# Plan ${n + 1}`; if (n !== most) files[`.planning/phases/01-a/${id(n)}-SUMMARY.md`] = 'done'; }
+  const dir = folder(files), listed = (await list(dir)).plans[0]!, phase = (await read(dir, listed.id))!;
+  for (const plan of [listed, phase]) assert.deepEqual([plan.counts, plan.complete], [{ total: most + 2, done: most, stopped: 0, unknown: 1 }, false]);
+  assert.equal(phase.items.length, most);
 });
 
 test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {

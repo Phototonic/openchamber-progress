@@ -16,7 +16,7 @@ New working and blocked arrow cues SHALL appear only for an active, unarchived p
 
 #### Scenario: Read failure or superseded picture
 - **WHEN** a read fails, a stale reading invalidates the current picture, or a newer revision is still being matched
-- **THEN** any retained picture has no new working beads or blocked stop bars and no arrow animation
+- **THEN** any retained picture has no working dashes or blocked stop bars and no arrow animation
 - **AND** the existing warning or Updating explanation and ordinary reported card statuses remain
 
 #### Scenario: No usable picture
@@ -27,27 +27,27 @@ New working and blocked arrow cues SHALL appear only for an active, unarchived p
 - **WHEN** a plan is completed, cancelled, failed or archived, even with tasks still reported working or blocked
 - **THEN** its map uses the pre-existing static arrow styles only
 
-### Requirement: Working dependencies have a distinct beaded treatment
+### Requirement: Arrows into reported work have a distinct dashed treatment
 
-On an eligible picture, an arrow from a working prerequisite to a pending, working or blocked dependent SHALL use blue round beads over a faint blue line with a blue arrowhead, except for selection and forced-colour overrides. Other outgoing working arrows SHALL retain their ordinary style.
+On an eligible picture, an arrow from a done, working or pending prerequisite to a working dependent SHALL use blue dashes over a faint blue line with a blue arrowhead, except for selection and forced-colour overrides, so that the map leads the eye to the work reported in progress. Arrows from a working prerequisite to a task that is not working SHALL keep their ordinary style.
 
-#### Scenario: Waiting dependent
-- **WHEN** a working prerequisite points to a pending task
-- **THEN** that arrow has the working treatment, including when another prerequisite makes the dependent read Waiting on skipped task
-- **AND** the dependent's status and readiness do not change
-
-#### Scenario: Explicitly blocked dependent
-- **WHEN** a working prerequisite points to an explicitly blocked task
-- **THEN** the arrow has the working treatment without suggesting that the dependent's blocker has cleared
-
-#### Scenario: Working dependent
-- **WHEN** a working prerequisite points to a working task, for example because work moved back to earlier tasks while a later one stayed in progress
+#### Scenario: Task in progress after finished work
+- **WHEN** a done prerequisite points to a working task
 - **THEN** that arrow has the working treatment
-- **AND** the dependent's status and the waiting-task summary do not change
+- **AND** neither task's status nor any count changes
 
-#### Scenario: Terminal dependent
-- **WHEN** a working prerequisite points to a done or skipped task
-- **THEN** that arrow has no beads and retains its ordinary static style
+#### Scenario: Working dependent of unfinished work
+- **WHEN** a working or pending prerequisite points to a working task, for example because work moved back to earlier tasks while a later one stayed in progress
+- **THEN** that arrow has the working treatment
+- **AND** the dependent's status does not change
+
+#### Scenario: Waiting, blocked or terminal dependent
+- **WHEN** a working prerequisite points to a pending, blocked, done or skipped task
+- **THEN** that arrow has no dashes and retains its ordinary static style
+
+#### Scenario: Skipped prerequisite of a working task
+- **WHEN** a skipped prerequisite points to a working task
+- **THEN** the arrow keeps the grey dashes of a skipped prerequisite and has no working treatment
 
 ### Requirement: Explicitly blocked prerequisites have a static stop treatment
 
@@ -71,15 +71,15 @@ Arrows from done prerequisites SHALL remain quiet, arrows from skipped prerequis
 
 #### Scenario: Filtered endpoint
 - **WHEN** either endpoint is hidden by a task or group filter
-- **THEN** the line, beads, stop bar and arrowhead are all hidden without changing the full-plan arrow count or layout
+- **THEN** the line, dashes, stop bar and arrowhead are all hidden without changing the full-plan arrow count or layout
 
 ### Requirement: Flow signals reported work rather than progress
 
-Eligible motion SHALL move beads steadily from prerequisite to dependent in a repeating linear 2.4-second cycle, sharing the existing reported-work animation phase. It SHALL NOT fill an arrow, encode a percentage, vary with elapsed time or imply that a session is executing now.
+Eligible motion SHALL move dashes steadily from prerequisite to dependent in a repeating linear 2.4-second cycle, sharing the existing reported-work animation phase. The ring of a card in progress SHALL turn once in the same cycle under the same gates. Neither SHALL fill an arrow or a ring, encode a percentage, vary with elapsed time or imply that a session is executing now.
 
 #### Scenario: Loop and repaint
 - **WHEN** a working arrow animates through a full cycle or its frame repaints
-- **THEN** its bead pattern repeats seamlessly without accumulating fill or changing speed
+- **THEN** its dash pattern repeats seamlessly without accumulating fill or changing speed
 - **AND** it remains aligned with that document's shared reported-work phase rather than restarting at the repaint
 
 ### Requirement: Motion has an explicit freshness and visibility gate
@@ -88,7 +88,7 @@ Arrow motion SHALL additionally require a successful latest read, capture enable
 
 #### Scenario: Capture disabled on a current picture
 - **WHEN** capture is disabled while the eligible map picture remains current
-- **THEN** beads remain stationary and blocked arrows remain static
+- **THEN** dashes and rings remain stationary and blocked arrows remain static
 - **AND** same-revision capture re-enable resumes motion only after the existing read and picture gates permit it
 
 #### Scenario: Missing or stale permission
@@ -103,7 +103,7 @@ Arrow motion SHALL additionally require a successful latest read, capture enable
 
 ### Requirement: Reduced motion and forced colours retain meaning
 
-Reduced motion SHALL remove all arrow animations while leaving eligible working beads stationary and the blocked stop bar visible. Forced colours SHALL preserve bead, bar and dash distinctions using system colours, including with reduced motion enabled. Pans, zooms and anchoring SHALL remain instant.
+Reduced motion SHALL remove all map animations and transitions while leaving eligible working dashes stationary and the blocked stop bar visible. Forced colours SHALL preserve the distinction between working dashes, bars and skipped dashes using system colours, including with reduced motion enabled. Pans, zooms and anchoring SHALL remain instant.
 
 #### Scenario: Reduced motion changes while Map is open
 - **WHEN** reduced motion is enabled during a working flow
@@ -112,35 +112,31 @@ Reduced motion SHALL remove all arrow animations while leaving eligible working 
 
 #### Scenario: Forced colours without motion
 - **WHEN** forced colours and reduced motion are both enabled
-- **THEN** working arrows show system-colour round beads, blocked arrows a thicker line and stop bar, and skipped arrows their dash pattern
+- **THEN** working arrows show system-colour dashes over a thin line, blocked arrows a thicker line and stop bar, and skipped arrows gaps without a line
 - **AND** selected-chain arrows retain system highlight without losing their state shapes
 
 ### Requirement: Selection preserves both relationship and state
 
-Selection-chain arrows SHALL keep chain colour, emphasis and visual priority while retaining beads or stop bars where applicable. Off-chain arrows SHALL recede as before and their beads SHALL be stationary. Selection SHALL NOT alter arrow classification or reported task status.
+Selection-chain arrows SHALL take the accent colour, emphasis and visual priority while retaining dashes or stop bars where applicable. Off-chain arrows SHALL recede and their dashes SHALL be stationary. Selection SHALL NOT alter arrow classification or reported task status.
 
 #### Scenario: Selected chain includes working and blocked prerequisites
 - **WHEN** a task is selected with working and blocked arrows on its chain and working arrows off-chain
-- **THEN** chain working beads can move if all other gates permit, its blocked bar stays visible and static, and off-chain beads stop and fade
+- **THEN** chain dashes can move if all other gates permit, its blocked bar stays visible and static, and off-chain dashes stop and fade
 - **AND** clearing selection restores eligible motion on the shared phase without changing viewport geometry
 
 ### Requirement: Arrow meaning has a textual equivalent
 
-Arrows SHALL remain decorative and absent from accessible names and focus order. The map's help-and-filters control SHALL explain working beads, blocked bars, skipped dashes and quiet done arrows in plain words, including that looping motion means work in progress as reported, not progress made. A current waiting task's selected-task summary SHALL count its in-progress and blocked direct prerequisites without new motion announcements.
+Arrows SHALL remain decorative and absent from accessible names and focus order. The map's help-and-filters control SHALL explain working dashes, blocked bars, skipped dashes and quiet done arrows in plain words, including that the blue dashes mean work in progress as reported, not progress made. The selected-task details SHALL list every direct prerequisite with its state in its accessible name, without new motion announcements.
 
-#### Scenario: Waiting-task summary
+#### Scenario: Waiting task
 - **WHEN** a selected pending task on an eligible picture has three unfinished direct recorded prerequisites, one working, one blocked and one pending
-- **THEN** the summary states that it waits on three earlier tasks, one in progress and one blocked
-- **AND** counts include prerequisites hidden by filters, count each direct task once, exclude transitive/group relationships, omit zero subcounts and preserve singular wording
-
-#### Scenario: Skipped prerequisite
-- **WHEN** the waiting task also has a skipped prerequisite
-- **THEN** the summary preserves the skipped-work warning alongside any in-progress/blocked count
+- **THEN** its card says that it waits for three and its details show each prerequisite once with its state
+- **AND** the count includes prerequisites hidden by filters and excludes transitive and group relationships
 
 #### Scenario: Unavailable guidance
 - **WHEN** the picture loses current guidance or the plan closes
-- **THEN** no new waiting-state summary is presented as current
-- **AND** the existing historical/pending explanation and relationship list remain
+- **THEN** no waiting count is presented as current
+- **AND** the relationship list remains
 
 #### Scenario: Accessible navigation and silence
 - **WHEN** motion starts, stops or changes phase during a repaint
@@ -149,16 +145,16 @@ Arrows SHALL remain decorative and absent from accessible names and focus order.
 
 ### Requirement: Expensive maps have a deterministic static fallback
 
-Motion SHALL stop, leaving stationary beads, above 300 full-plan arrows, above 24 eligible visible flows, or below 50% zoom. An implementation MAY use tighter limits while preserving normal small and reference mid-size motion; shipped limits SHALL be documented in `docs/ui/map.md`. Hidden endpoints and off-chain flows are excluded only from the eligible-flow count. When fallback applies, no animation SHALL be running within the map.
+Motion SHALL stop, leaving stationary dashes and rings, above 300 full-plan arrows, above 24 eligible visible flows, or below 50% zoom. An implementation MAY use tighter limits while preserving normal small and reference mid-size motion; shipped limits SHALL be documented in `docs/ui/map.md`. Hidden endpoints and off-chain flows are excluded only from the eligible-flow count. When fallback applies, no animation SHALL be running within the map.
 
 #### Scenario: Large plan and low zoom
 - **WHEN** the 980-task, 2,000-arrow fixture is opened or fitted to the canvas, or an otherwise eligible map is zoomed below the chosen minimum
-- **THEN** every working bead pattern stays visible but stationary, with zero running animations within the map
+- **THEN** every working dash pattern stays visible but stationary, with zero running animations within the map
 - **AND** filtering or selection cannot bypass the full-plan arrow ceiling
 
 #### Scenario: Too many flows
 - **WHEN** the eligible visible flow count exceeds the chosen limit
-- **THEN** all working beads are stationary with zero running animations within the map, rather than animating an arbitrary subset
+- **THEN** all working dashes are stationary with zero running animations within the map, rather than animating an arbitrary subset
 
 #### Scenario: Shipped boundaries
 - **WHEN** a count or zoom crosses a shipped limit with all other gates satisfied
@@ -167,7 +163,7 @@ Motion SHALL stop, leaving stationary beads, above 300 full-plan arrows, above 2
 
 #### Scenario: Returning within bounds
 - **WHEN** filters, selection or zoom bring every bound back within its inclusive limit
-- **THEN** eligible beads resume on the shared phase without a new read or periodic computation
+- **THEN** eligible dashes resume on the shared phase without a new read or periodic computation
 
 #### Scenario: Normal small and mid-size plans
 - **WHEN** ordinary 5–15-task plans at readable zoom, or the reference plan with 100 tasks, 180 arrows and 12 eligible flows at 75% zoom, meet all non-cost gates
@@ -176,10 +172,10 @@ Motion SHALL stop, leaving stationary beads, above 300 full-plan arrows, above 2
 
 ### Requirement: Animation uses bounded rendering work
 
-Arrow animation SHALL be CSS-only on SVG paths, limited to stroke-dashoffset, opacity or transform. It SHALL introduce no animation-driven script loop, layout or requests.
+Map animation SHALL be CSS-only on SVG shapes, limited to stroke-dashoffset, opacity or transform. It SHALL introduce no animation-driven script loop, layout or requests.
 
 #### Scenario: Steady flow
-- **WHEN** an eligible arrow animates between user actions and report updates
+- **WHEN** an eligible arrow or ring animates between user actions and report updates
 - **THEN** only the permitted SVG properties animate, with no periodic JavaScript animation work, layout or extra service traffic
 
 ### Requirement: Existing large-plan responsiveness is preserved
@@ -190,3 +186,22 @@ The dependency map SHALL continue to meet its existing large-plan load, interact
 - **WHEN** large-plan load, interaction and revision replay checks run at normal CPU with the new cues present
 - **THEN** existing 2,000 ms median load, 500 ms median action and 8,000 ms revision-observation budgets continue to pass
 - **AND** status-only coordinates and screen positions remain stable and hidden reads do not continue or paint
+
+### Requirement: An earlier moment is shown in place
+
+The map SHALL be able to show the statuses of an earlier time on the painted picture without a new paint, read, layout or animation loop. Arrows SHALL then follow the statuses of that time, with working arrows as whole blue lines and no moving dashes. Session activity, unlock guidance and looping motion SHALL be left out. Ready or a waiting count SHALL appear only where the statuses of that time prove it, and Needs you, who worked on a task and how long only where the reports up to that time prove them.
+
+#### Scenario: Replay runs
+- **WHEN** a replay changes the moment many times a second
+- **THEN** cards and arrows change their marks, words, tints and styles in place while arrangement, selection, focus and zoom stay
+- **AND** the view moves only while the replay plays by itself, only to bring a changed card that is out of view into it, and returns when the plan is back at now; any pan, zoom, scroll or selection by the reader ends that for this replay, and moving the slider never moves the map
+- **AND** nothing is announced for each change, while a deliberate step to the next update or back to now is announced once
+- **AND** card names carry the time shown, and no name or description keeps a count or unlock guidance of now
+
+#### Scenario: Task added later
+- **WHEN** a task was not in the plan at the moment shown
+- **THEN** its card and its arrows are faint and the card has a plain ring, never a status it did not have
+
+#### Scenario: Back to now
+- **WHEN** the moment ends
+- **THEN** the map shows the current picture exactly as before, with its overlays and permitted motion

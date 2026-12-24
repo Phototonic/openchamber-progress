@@ -38,6 +38,12 @@ async function connect(url: string): Promise<Cdp> {
   };
 }
 
+/** Opens an address and waits for the page's own scripts: on a busy machine it answers before they have run. */
+export async function openPage(page: Pick<Cdp, 'send'>, url: string): Promise<void> {
+  await page.send('Page.navigate', { url });
+  await page.send('Runtime.evaluate', { expression: `(async()=>{while(document.readyState!=='complete')await new Promise(r=>setTimeout(r,20))})()`, awaitPromise: true });
+}
+
 export function chromiumPath(arg?: string) {
   const path = arg ?? process.env.CHROMIUM_PATH;
   if (!path || !existsSync(path)) throw new Error('Pass --chromium <path> or CHROMIUM_PATH (this driver never discovers or downloads a browser).');

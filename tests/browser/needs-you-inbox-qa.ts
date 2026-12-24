@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
+import { GUEST_PERMISSIONS } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 import { launchChromium } from './phone-cdp.ts';
 import { inboxIntegration } from '../fixtures/inbox-integration.ts';
@@ -47,24 +48,35 @@ const light = { background: '#fafafa', elevated: '#fff', foreground: '#202124', 
 const dark = { ...light, background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', border: '#414650', hover: '#343944', mutedSurface: '#24272e', elevatedForeground: '#e6e8ee', primary: '#83aff7', warningText: '#e8c372', focus: '#90b8ff' };
 const html = `<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;font:14px system-ui}iframe{display:block;width:100%;height:844px;border:0}section{width:600px;display:none}</style><script>
 const frames=['panel','page','status'],frame=f=>document.querySelector('iframe[data-frame="'+f+'"]'),send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
-window.frame=frame;window.qa={session:${js(S.M)},locale:'en',dark:false,phone:false,storage:new Map(),requests:[],messages:[],storageSupported:true,holdStorage:false,pendingStorage:[]};
+window.frame=frame;window.qa={session:${js(S.M)},locale:'en',dark:false,phone:false,storage:new Map(),requests:[],messages:[],storageSupported:true,holdStorage:false,pendingStorage:[],keyboard:0,composed:[],toasts:[],copied:[],dirty:[],lists:[]};
 const project=${js(project)},sessions=${js(sessions)},light=${js(light)},dark=${js(dark)};
-const ready=f=>send(f,{type:'ready',payload:{theme:{mode:qa.dark?'dark':'light',tokens:qa.dark?dark:light},locale:qa.locale,directory:project.directory,session:{id:qa.session},surface:f,connection:{connected:true,account:'example-account'},settings:{},features:{deviceStorage:qa.storageSupported},item:null,...(qa.phone?{device:{formFactor:'phone',pointer:'coarse',insets:{top:0,right:0,bottom:0,left:0},keyboard:0}}:{})}});
-qa.ready=()=>frames.forEach(ready);qa.show=(f,width)=>{for(const n of document.querySelectorAll('section')){n.style.display=n.dataset.frame===f?'block':'none';n.style.width=width+'px'}};
+const ready=f=>send(f,{type:'ready',payload:{theme:{mode:qa.dark?'dark':'light',tokens:qa.dark?dark:light},locale:qa.locale,directory:project.directory,session:{id:qa.session},surface:f,connection:{connected:true,account:'example-account'},settings:{},features:{deviceStorage:qa.storageSupported,pageDirtyGuard:true},item:null,...(qa.phone?{device:{formFactor:'phone',pointer:'coarse',insets:{top:0,right:0,bottom:0,left:0},keyboard:qa.keyboard}}:{})}});
+qa.ready=()=>frames.forEach(ready);qa.show=(f,width)=>{for(const n of document.querySelectorAll('section')){n.style.display=n.dataset.frame===f?'block':'none';n.style.width=width+'px'}};qa.tall=height=>{for(const n of document.querySelectorAll('iframe'))n.style.height=height+'px'};
 qa.reload=f=>{const token=Date.now();frame(f).src='/ui/'+f+'/index.html?reload='+token;return token};
+// The host's list again, for example after a session moved.
+qa.relist=()=>{for(const l of qa.lists)send(l.f,{type:'workspace',payload:{subscriptionId:l.id,snapshot:snapshot(l.q)}})};qa.move=(id,directory)=>{sessions.find(s=>s.id===id).directory=directory;qa.relist()};
+// Opening a chat closes the board and changes the session of every other frame, a moment later. qa.stuck: it says yes and nothing opens.
+const openChat=id=>{if(qa.stuck)return;setTimeout(()=>{qa.session=id;qa.reload('page');for(const f of ['panel','status'])send(f,{type:'session',payload:{session:{id,title:'Example session',busy:false}}})},25)};
 const snapshot=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[project]}:q.kind==='worktrees'?{kind:'worktrees',projectId:q.projectId,state:'ready',worktrees:[]}:{kind:'sessions',projectId:q.projectId,state:'ready',coverage:[],sessions};
-addEventListener('message',async e=>{const node=[...document.querySelectorAll('iframe')].find(n=>n.contentWindow===e.source),m=e.data;if(!node||m.channel!=='openchamber.sdk')return;const f=node.dataset.frame,result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});qa.messages.push({type:m.type,payload:m.type==='open-session'?m.payload:undefined});
+addEventListener('message',async e=>{const node=[...document.querySelectorAll('iframe')].find(n=>n.contentWindow===e.source),m=e.data;if(!node||m.channel!=='openchamber.sdk')return;const f=node.dataset.frame,result=payload=>send(f,{type:'result',id:m.id,ok:true,payload});qa.messages.push({f,type:m.type,payload:m.type==='open-session'?m.payload:undefined});
 if(m.type==='hello')ready(f);
-else if(m.type==='workspace-subscribe'){result();send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}})}
+else if(m.type==='workspace-subscribe'){result();qa.lists.push({f,id:m.payload.subscriptionId,q:m.payload.query});send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}})}
 else if(m.type==='storage'){const q=m.payload,k=(q.scope==='device'?'device':f)+':'+q.key;const viewDevice=k==='device:progress-view.v1',panelDevice=f==='panel'&&viewDevice;const reply=()=>{if(viewDevice&&q.op==='get'&&qa.failDeviceRead===f||panelDevice&&q.op==='set'&&qa.failDeviceWrite){send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic device refusal'});return;}if(q.op==='set')qa.storage.set(k,q.value);if(q.op==='delete')qa.storage.delete(k);result({storage:true,op:q.op,found:qa.storage.has(k),value:qa.storage.get(k),...(q.op==='keys'?{keys:[]}:{})})};if(panelDevice&&q.op==='get'&&qa.holdStorage)qa.pendingStorage.push(reply);else reply()}
-else if(m.type==='service-request'){qa.requests.push({frame:f,method:m.payload.method,path:m.payload.path,cursor:!!m.payload.query?.cursor,cursorToken:m.payload.query?.cursor});const r=await fetch('/service?frame='+f,{method:'POST',body:JSON.stringify(m.payload)});result(await r.json())}else if(m.id)result()});
+else if(m.type==='service-request'){qa.requests.push({frame:f,method:m.payload.method,path:m.payload.path,cursor:!!m.payload.query?.cursor,cursorToken:m.payload.query?.cursor});const r=await fetch('/service?frame='+f,{method:'POST',body:JSON.stringify(m.payload)});result(await r.json())}
+else if(m.type==='compose'){qa.composed.push({f,session:qa.session,...m.payload});result()}
+else if(m.type==='toast'){qa.toasts.push({f,...m.payload});result()}
+else if(m.type==='page-dirty'){qa.dirty.push(m.payload);if(m.id)result()}
+else if(m.type==='clipboard-write'){if(qa.refuseCopy)send(f,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic clipboard refusal'});else{qa.copied.push(m.payload.text);result()}}
+else if(m.type==='open-session'){result();openChat(m.payload.sessionId)}
+else if(m.type==='open-surface'){if(f==='page'&&qa.noPanel){send(f,{type:'result',id:m.id,ok:false,code:'UNSUPPORTED',error:'Synthetic side panel refusal'});return}result();const item=m.payload.options?.item??m.payload.item;if(item)for(let i=0;i<4;i++)setTimeout(()=>send('panel',{type:'item',payload:{item}}),i*30)}
+else if(m.id)result()});
 </script>${['panel','page','status'].map(f => `<section data-frame="${f}"><iframe data-frame="${f}" src="/ui/${f}/index.html"></iframe></section>`).join('')}</html>`;
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url!, 'http://fixture.invalid');
     if (url.pathname === '/') { res.setHeader('content-type', 'text/html'); res.end(html); return; }
     const asset = assets.read(url.pathname);
-    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(asset); return; }
+    if (asset) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); res.end(asset); return; }
     if (url.pathname === '/service') {
       let text = ''; for await (const part of req) text += part;
       const q = JSON.parse(text);
@@ -169,6 +181,10 @@ const live = `d.querySelector('[data-testid="frame-status"]')`;
 const focusAt = (selector: string) => `d.activeElement?.matches(${js(selector)})`;
 const retryBusy = (selector: string) => `d.querySelector(${js(selector)})?.matches('[aria-busy="true"][aria-disabled="true"]')`;
 const retryFailed = `d.querySelector('[data-testid="footer-retry-failed"]')`;
+/** Whether Hide stands whole under the answer box, clear of the box and of every shadow the box paints below itself. */
+const clearHide = `(()=>{const e=d.querySelector('[data-testid="needs-you-reply"]'),h=d.querySelector('${row('task-a')} [data-testid="needs-you-hide"] button').getBoundingClientRect(),v=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();
+  const under=w.getComputedStyle(e).boxShadow.split(/,(?![^(]*\\))/).map(s=>s.replace(/\\([^)]*\\)/,'').match(/-?[\\d.]+px/g)?.map(parseFloat)??[]).map(([,y=0,blur=0,spread=0])=>y+blur+spread);
+  return h.top>=e.getBoundingClientRect().bottom+Math.max(0,...under)-.5&&h.bottom<=v.bottom+1})()`;
 const painted = () => guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
 const announceLog = () => guest('panel', `
   w.observeOutcomes?.disconnect();w.outcomes=[];
@@ -365,13 +381,13 @@ async function verifyBusyRetryContrast(progress: string) {
 }
 // Plan state word in the rail, board and Work Status: the selected plan's own report leads its
 // header with one word and the whole-plan count, apart from the session or board inbox count.
-const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),n=h.querySelector('[data-testid="state-word"]'),c=h.querySelector('[data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=h.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
+const headerFacts = (f: string) => guest(f, `const h=d.querySelector('[data-testid="surface-header"]'),o=h.closest('.ap-rail-bar')??h,n=h.querySelector('[data-testid="state-word"]'),c=o.parentElement.querySelector(':scope>.ap-progress [data-testid="counts"]'),t=d.querySelector('[data-testid="plan-title"]'),hb=o.getBoundingClientRect(),tb=t.getBoundingClientRect(),cb=c?.getBoundingClientRect(),r=d.createRange();if(n)r.selectNodeContents(n);const ink=n?r.getBoundingClientRect():null;
   return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,title:t.textContent,
-    fractions:h.querySelectorAll('[data-testid="counts"]').length+h.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
-    bar:!!h.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
-    // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the count on the same line.
-    wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&Math.abs((ink.top+ink.bottom)/2-(cb.top+cb.bottom)/2)<8,
-    inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=32,
+    fractions:h.querySelectorAll('[data-testid="counts"]').length+o.parentElement.querySelectorAll(':scope>.ap-progress [data-testid="counts"]').length,
+    bar:!!o.parentElement.querySelector(':scope>.ap-progress [data-testid="progress-bar"]'),
+    // The title (in the rail chooser, after its visually hidden heading, or on the board line) comes before the state word, and the word is read straight before the big count, on the line below it.
+    wordThenCount:!!n&&!!c&&!!(t.compareDocumentPosition(n)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&!!(n.compareDocumentPosition(c)&w.Node.DOCUMENT_POSITION_FOLLOWING)&&cb.top>=ink.bottom-1&&cb.top-ink.bottom<48,
+    inside:!n||(ink.left>=hb.left-0.5&&ink.right<=hb.right+0.5&&cb.right<=hb.right+0.5),fractionWhole:!cb||cb.height<=40,
     text:h.textContent,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null,overflow:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
 const statusFacts = () => guest('status', `const n=d.querySelector('[data-testid="state-word"]'),c=d.querySelector('[data-testid="counts"]');return {status:n?.dataset.status??null,word:n?.textContent??null,done:c?.dataset.done??null,total:c?.dataset.total??null,beside:!!n&&n.parentElement===c?.parentElement,needs:d.querySelector('[data-testid="needs-you-count"]')?.dataset.count??null}`);
 const pick = async (f: string, trigger: string, id: string) => {
@@ -383,10 +399,12 @@ const axOrder = async (f: string, name: string, label: string) => {
   const tree = await c.send('Page.getFrameTree');
   const frameId = tree.frameTree.childFrames.find((n: any) => n.frame.url.includes(`/ui/${f}/`)).frame.id;
   const ax = await c.send('Accessibility.getFullAXTree', { frameId });
-  const nodes = ax.nodes.filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
+  // The tree arrives level by level; it is read depth first.
+  const byId = new Map<string, any>(ax.nodes.map((n: any) => [n.nodeId, n])), walk = (n: any): any[] => n ? [n, ...(n.childIds ?? []).flatMap((id: string) => walk(byId.get(id)))] : [];
+  const nodes = walk(ax.nodes[0]).filter((n: any) => !n.ignored && ['StaticText', 'heading'].includes(n.role?.value) && n.name?.value).map((n: any) => ({ role: n.role.value, name: String(n.name.value) }));
   const at = nodes.findIndex((n: any) => n.name === label), title = nodes.findIndex((n: any) => n.role === 'heading' && n.name === 'Ship the export');
-  // The title heading comes before the header; the word is followed straight by the count.
-  check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + 4).map((n: any) => n.name).join('').includes('/'), nodes.slice(Math.max(0, title), at + 4));
+  // The title heading comes before the header; the word, the plan's place on the board, then the count.
+  check(`word-${f}-${name}-accessible-order`, title >= 0 && at > title && nodes.slice(at + 1, at + (f === 'page' ? 7 : 4)).map((n: any) => n.name).join('').includes('1/2'), nodes.slice(Math.max(0, title), at + 7));
 };
 async function stateWords() {
   rulePhase = false; wordPhase = true;
@@ -477,6 +495,350 @@ async function stateWords() {
   wordPhase = false;
 }
 
+// ---- An answer typed in an opened item ----
+const FIELD = '[data-testid="needs-you-reply-field"]', PRESS = '[data-testid="needs-you-reply"] button', LINE = '.ap-reply-line';
+const type = (text: string) => c.send('Input.insertText', { text });
+/** Adds words to what the field holds. */
+const append = async (text: string) => { await click('panel', FIELD); await guest('panel', `const n=d.activeElement;n.setSelectionRange(n.value.length,n.value.length);return true`); await type(text); };
+const box = (f: string) => guest<{ text: string; button: string; line: string; focused: boolean; start: number; end: number; boxes: number }>(f, `const n=d.querySelector(${js(FIELD)});return n&&{text:n.value,button:d.querySelector(${js(PRESS)}).textContent,line:d.querySelector(${js(LINE)}).textContent,focused:d.activeElement===n,start:n.selectionStart,end:n.selectionEnd,boxes:d.querySelectorAll(${js(FIELD)}).length}`);
+const line = (text: string) => `d.querySelector(${js(LINE)})?.textContent===${js(text)}`;
+const clearHost = () => evaluate('qa.composed=[];qa.toasts=[];qa.copied=[];qa.dirty=[];qa.messages=[];true');
+/** A change of the saved device choices repaints every frame on its next refresh. */
+const background = (tag: string) => evaluate(`(()=>{const saved=structuredClone(qa.storage.get('device:progress-view.v1')??{v:1,hidden:[],expanded:{},dismissed:{}});saved.dismissed.page=${js(tag)};qa.storage.set('device:progress-view.v1',saved);return true})()`);
+const reads = (f: string, n = 2) => evaluate<number>('qa.requests.length').then(at => wait(f, `qa.requests.slice(${at}).filter(q=>q.frame===${js(f)}&&q.path==='/v1/plans').length>=${n}`));
+const FRAME_A = 'Reply about “Choose CSV or JSON” in “Export pipeline”:\n\n', FRAME_D = 'Reply about “Approve the window” in “Rollout checklist”:\n\n';
+const backToM = async () => { await evaluate(`qa.session=${js(S.M)};qa.ready();true`); await wait('panel', count(2)); };
+
+/**
+ * The rail's list of all plans, also straight after a chat switch. Until the host has listed the sessions again the open list ends with
+ * "Some waits may be missing."; that line then goes, and the sheet, which stands on the footer bar, moves its upper part down by it.
+ */
+const allPlans = async () => {
+  await sheet(); await wait('panel', `!d.querySelector('[data-testid="needs-you-observed-partial"]')`);
+  await click('panel', '[data-testid="needs-you-scope-all"] button', false, undefined, true); await wait('panel', count(3));
+};
+
+/** All of the box is on screen, above the keyboard and inside the sheet that scrolls it. */
+const boxVisible = (keyboard = 0) => guest<{ whole: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();
+  return {whole:b.top>=s.top-1&&b.bottom<=s.bottom+1&&b.bottom<=w.innerHeight-${keyboard}&&s.top>=0,box:[b.top,b.bottom],sheet:[s.top,s.bottom],height:w.innerHeight,wide:d.documentElement.scrollWidth>d.documentElement.clientWidth}`);
+
+async function verifyAnswers() {
+  await clearHost();
+  const empty = await box('panel');
+  check('answer-empty', empty.boxes === 1 && !empty.focused && empty.button === 'Open session' && empty.line === 'You press Send in the chat.', empty);
+  // Typing changes the box in place; a paint caused by new data waits, one the person or the host causes keeps text and caret.
+  await click('panel', FIELD);
+  await guest('panel', `w.answerNode=d.querySelector(${js(FIELD)});return true`);
+  const low = await guest<number>('panel', 'return w.answerNode.getBoundingClientRect().height');
+  await type('CSV, please.'); await key('Enter'); await type('Keep the header row.');
+  const typed = await box('panel');
+  check('answer-typed', typed.text === 'CSV, please.\nKeep the header row.' && typed.button === 'Add to chat' && typed.line === empty.line, typed);
+  check('answer-field-grows', await guest('panel', `return w.answerNode.isConnected&&w.answerNode.getBoundingClientRect().height>${low}*1.7`));
+  await background('typing'); real.conflict(); await reads('panel');
+  check('answer-typing-holds-background-paint', await guest('panel', 'return w.answerNode.isConnected&&d.activeElement===w.answerNode'));
+  await c.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+  await background('composing'); await reads('panel');
+  check('answer-composition-survives-refresh', await guest('panel', `return w.answerNode.isConnected&&w.answerNode.value.endsWith('にほ')`));
+  await c.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+  await guest('panel', `w.answerNode.setSelectionRange(2,7);return true`);
+  await evaluate(`qa.locale='ru';qa.ready();true`); await wait('panel', `d.documentElement.lang==='ru'`);
+  const russian = await box('panel');
+  check('answer-survives-language', russian.text === typed.text && russian.focused && russian.start === 2 && russian.end === 7 && russian.button === 'Добавить в чат', russian);
+  await evaluate(`qa.locale='en';qa.ready();true`); await wait('panel', `d.documentElement.lang==='en'`);
+  await shot('answer-rail-light');
+  check('answer-leaves-hide-whole', await guest('panel', `const v=d.querySelector('[data-testid="needs-you-sheet-body"]');v.scrollTop=v.scrollHeight;return ${clearHide}`));
+  // The chat is already on screen: the list closes, though nothing else changes.
+  await click('panel', PRESS); await wait('panel', `!d.querySelector('[data-testid="needs-you-sheet"]')&&qa.composed.length===1`);
+  check('answer-added-once', await evaluate(`JSON.stringify(qa.composed)===${js(JSON.stringify([{ f: 'panel', session: S.M, text: `${FRAME_A}CSV, please.\nKeep the header row.`, mode: 'append' }]))}`), await evaluate('qa.composed'));
+  check('answer-moves-no-focus-back', await guest('panel', `return !d.activeElement?.closest('[data-testid="rail-footer"]')`));
+  await sheet(); if (!await box('panel')) await click('panel', open('task-a'));
+  await wait('panel', line('Added to the chat. You send it there.'));
+  check('answer-added-stays-listed', await guest('panel', `return ${count(2)}`) && (await box('panel')).button === 'Open session');
+
+  // Another chat of the project, by keyboard alone; what was typed before is marked on its closed row.
+  await click('panel', open('task-b')); await click('panel', FIELD); await type('Looks good');
+  await allPlans();
+  check('answer-mark-on-closed-row', await guest('panel', `return d.querySelector('${row('task-b')} [data-testid="needs-you-reply-mark"]')?.textContent==='Unsent answer'`));
+  await shot('answer-mark');
+  await clearHost();
+  await tabTo('panel', open('task-d')); await key('Enter'); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await tabTo('panel', FIELD); await type('Friday is fine'); await key('Tab');
+  check('answer-tab-leaves-the-field', await guest('panel', `return !!${focusAt(PRESS)}`));
+  await key('Enter'); await wait('panel', 'qa.composed.length===1');
+  check('answer-reaches-the-other-chat', await evaluate(`qa.composed[0].session===${js(S.U)}&&qa.composed[0].text===${js(`${FRAME_D}Friday is fine`)}&&!qa.toasts.length`), await evaluate('qa.composed'));
+  await backToM();
+
+  // The chat does not come: nothing is written, the words stay.
+  await allPlans(); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await append(' again'); await clearHost(); await evaluate('qa.stuck=true;true');
+  await click('panel', PRESS); await wait('panel', `d.querySelector(${js(PRESS)}).getAttribute('aria-busy')==='true'`);
+  await shot('answer-busy');
+  await wait('panel', line('Your answer is not in the chat.'));
+  const late = await box('panel');
+  check('answer-not-added-keeps-text', late.text === 'Friday is fine again' && late.button === 'Add to chat' && await evaluate(`!qa.composed.length&&qa.toasts.length===1&&qa.toasts[0].kind==='error'&&qa.toasts[0].copy.text===${js(`${FRAME_D}Friday is fine again`)}`), late);
+  await shot('answer-not-added');
+
+  // Another folder: copied first, and nothing opens when the copy is refused.
+  await evaluate(`qa.move(${js(S.U)},'/fixture/Beta');qa.stuck=false;qa.refuseCopy=true;true`);
+  await wait('panel', `d.querySelector(${js(PRESS)}).textContent==='Copy and open'`);
+  await clearHost(); await click('panel', PRESS); await wait('panel', line('Could not copy.'));
+  check('answer-refused-copy-opens-nothing', await evaluate(`!qa.messages.some(m=>m.type==='open-session')&&qa.toasts[0].copy.text.endsWith('again')`) && (await box('panel')).button === 'Open session');
+  await evaluate('qa.refuseCopy=false;true'); await append('!');
+  await clearHost(); await click('panel', PRESS); await wait('panel', `qa.session===${js(S.U)}`);
+  check('answer-copied-then-opened', await evaluate(`qa.copied.length===1&&qa.copied[0].startsWith(${js(FRAME_D)})&&!qa.composed.length&&qa.toasts[0].kind==='success'`));
+  await evaluate(`qa.move(${js(S.U)},${js(project.directory)});true`); await backToM();
+
+  // The item leaves while its answer is typed: the row stays, uncounted, and its words can be copied.
+  await allPlans(); await click('panel', open('task-d')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await append(' Friday'); await tabTo('panel', PRESS); await announceLog(); real.resolvePlan('plan-beta', true); await wait('panel', count(2));
+  const gone = await box('panel');
+  check('answer-item-left-keeps-focus-and-is-announced', await guest('panel', `return !!${focusAt(PRESS)}&&w.outcomes.filter(t=>t.startsWith('That no longer waits for you')).length===1`), await guest('panel', 'return {at:d.activeElement?.outerHTML.slice(0,200),said:w.outcomes}'));
+  check('answer-kept-when-item-left', /Friday/.test(gone.text) && gone.button === 'Copy reply' && gone.line === 'That no longer waits for you' && await guest('panel', `return !d.querySelector('${row('task-d')} [data-testid="needs-you-hide"]')`), gone);
+  await shot('answer-item-left');
+  await click('panel', open('task-d')); await wait('panel', `!d.querySelector(${js(row('task-d'))})`);
+  real.resolvePlan('plan-beta', false); await wait('panel', count(3));
+  await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2));
+
+  // A host whose browser has no field-sizing.
+  await click('panel', open('task-b')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  await guest('panel', `w.supportsSizing=w.CSS.supports;w.CSS.supports=()=>false;const s=d.createElement('style');s.id='no-sizing';s.textContent='.ap-reply-field{field-sizing:fixed!important}';d.head.append(s);return true`);
+  await click('panel', FIELD);
+  await guest('panel', `const n=d.querySelector(${js(FIELD)});n.select();return true`); await type('One\nTwo\nThree');
+  const sized = () => guest<number>('panel', `const n=d.querySelector(${js(FIELD)});return n.getBoundingClientRect().height/parseFloat(w.getComputedStyle(n).lineHeight)`);
+  const three = await sized(); await type('\n4\n5\n6\n7\n8'); const six = await sized();
+  await evaluate(`qa.dark=true;qa.ready();true`); await painted();
+  check('answer-grows-without-field-sizing', Math.abs(three - 3) < .2 && Math.abs(six - 6) < .2 && Math.abs(await sized() - 6) < .2, { three, six });
+  await guest('panel', `w.CSS.supports=w.supportsSizing;d.getElementById('no-sizing').remove();const n=d.querySelector(${js(FIELD)});n.style.height='';n.select();return true`); await type('CSV, please. Keep the header row.');
+  await evaluate(`qa.dark=false;qa.ready();true`);
+
+  await verifyAnswerSizes();
+
+  // The board hands its answer over and writes nothing itself.
+  await sheet(false); await evaluate(`qa.show('page',1200);true`); await wait('page', count(3));
+  await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `!!d.querySelector(${js(row('task-d'))})`);
+  await click('page', open('task-d')); await wait('page', `!!d.querySelector(${js(FIELD)})`); await clearHost();
+  await click('page', FIELD); await type('The window is fine. Start after nine, and write down what you change.');
+  await wait('page', 'qa.dirty.length>0');
+  check('answer-board-asks-before-leaving', await evaluate(`qa.dirty.at(-1)?.dirty===true&&qa.dirty.at(-1).reason==='Unsent answer: “Approve the window”'`), await evaluate('qa.dirty'));
+  for (const darkMode of [false, true]) { await evaluate(`qa.dark=${darkMode};qa.ready();true`); await wait('page', `d.documentElement.dataset.ocTheme===${js(darkMode ? 'dark' : 'light')}`); await shot(`answer-board-${darkMode ? 'dark' : 'light'}`); }
+  await evaluate(`qa.dark=false;qa.ready();true`);
+  // The side panel cannot take it and the copy is refused too: the button says what is left to do, and stays under the focus. The words
+  // went nowhere, so the host still asks before the page is left.
+  await evaluate('qa.noPanel=qa.refuseCopy=true;true'); await tabTo('page', PRESS); await key('Enter'); await wait('page', line('Could not copy.'));
+  check('answer-board-without-panel', (await box('page')).button === 'Open session' && await guest('page', `return !!${focusAt(PRESS)}`) && await evaluate(`!qa.composed.length&&qa.dirty.at(-1).dirty===true&&qa.dirty.at(-1).reason==='Unsent answer: “Approve the window”'`), { box: await box('page'), dirty: await evaluate('qa.dirty') });
+  await evaluate('qa.noPanel=qa.refuseCopy=false;qa.dark=false;qa.ready();true');
+  // The next answer starts anew; this one is copied from here on.
+  await click('page', FIELD); await guest('page', `d.querySelector(${js(FIELD)}).select();return true`); await type('The window is fine.');
+  check('answer-board-no-second-promise', (await box('page')).button === 'Copy and open', await box('page'));
+  // The page before the reload shows the same count.
+  const reloaded = await evaluate<number>("qa.reload('page')"); await wait('page', `w.location.search==='?reload=${reloaded}'&&${count(3)}`);
+  if (await guest('page', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false'`)) await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true);
+  await wait('page', `!!d.querySelector(${js(row('task-d'))})`); await click('page', open('task-d')); await wait('page', `!!d.querySelector(${js(FIELD)})`); await clearHost();
+  await click('page', FIELD); await type('The window is fine. Start after nine, and write down what you change.');
+  await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
+  await new Promise(resolve => setTimeout(resolve, 300)); // The host repeats the item for a while; a second draft would come here.
+  check('answer-from-board-added-once-by-rail', await evaluate(`qa.composed.length===1&&qa.composed[0].f==='panel'&&qa.composed[0].session===${js(S.U)}&&qa.composed[0].text===${js(`${FRAME_D}The window is fine. Start after nine, and write down what you change.`)}&&qa.dirty.at(-1).dirty===false&&!qa.messages.some(m=>m.f==='page'&&['compose','open-session'].includes(m.type))`), await evaluate('({composed:qa.composed,dirty:qa.dirty})'));
+  await wait('page', count(3)); await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]').hidden`);
+  await evaluate(`qa.show('panel',600);true`); await backToM();
+  // The rail remembers what it added for the board.
+  await allPlans(); await reads('panel'); await click('panel', open('task-d')); await wait('panel', line('Added to the chat. You send it there.'));
+  await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2));
+  await click('panel', open('task-a')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+}
+
+/** One finger on the middle of a control of the rail where it is now, without scrolling to it. */
+async function tapHere(selector: string) {
+  const [x, y] = await evaluate<number[]>(`(()=>{const f=frame('panel').getBoundingClientRect(),r=frame('panel').contentDocument.querySelector(${js(selector)}).getBoundingClientRect();return [f.x+r.x+r.width/2,f.y+r.y+r.height/2]})()`);
+  await c.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await new Promise(resolve => setTimeout(resolve, 60));
+  await c.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** The box in the sizes and themes a person has it in, with and without a phone's keyboard. */
+async function verifyAnswerSizes() {
+  const size = async (width: number, height: number, options: { phone?: boolean; keyboard?: number; dark?: boolean; locale?: string; scale?: number }) => {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.scale ?? 2, mobile: !!options.phone });
+    await c.send('Emulation.setTouchEmulationEnabled', options.phone ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+    await evaluate(`qa.phone=${!!options.phone};qa.keyboard=${options.keyboard ?? 0};qa.dark=${!!options.dark};qa.locale=${js(options.locale ?? 'en')};qa.tall(${height});qa.show('panel',${width});qa.ready();true`);
+    await wait('panel', `w.innerWidth===${width}&&w.innerHeight===${height}&&d.documentElement.lang===${js(options.locale ?? 'en')}&&d.documentElement.dataset.ocTheme===${js(options.dark ? 'dark' : 'light')}`);
+    await painted(); await painted();
+  };
+  for (const [name, width, height, options] of [
+    ['rail-520-light', 520, 645, {}], ['rail-520-dark', 520, 645, { dark: true }], ['rail-320-ru-light', 320, 645, { locale: 'ru' }], ['rail-320-ru-dark', 320, 645, { locale: 'ru', dark: true }],
+    ['phone-light', 390, 844, { phone: true }], ['phone-dark', 390, 844, { phone: true, dark: true }],
+    ['phone-keyboard-light', 390, 844, { phone: true, keyboard: 336 }], ['phone-keyboard-dark', 390, 844, { phone: true, keyboard: 336, dark: true }], ['phone-keyboard-ru', 360, 740, { phone: true, keyboard: 300, locale: 'ru' }],
+    ['phone-landscape', 844, 390, { phone: true, keyboard: 170 }],
+  ] as const) {
+    await size(width, height, options);
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.blur();n.focus({preventScroll:true});return true`); await painted();
+    const keyboard = 'keyboard' in options ? options.keyboard : 0, at = await boxVisible(keyboard);
+    await shot(`answer-${name}`);
+    check(`answer-whole-box-visible-${name}`, at.whole && !(at as any).wide, at);
+  }
+  // A finger on the button while the keyboard is up: the sheet must not move under it.
+  for (const [name, width, height, keyboard] of [['390', 390, 844, 336], ['360', 360, 740, 300], ['landscape', 844, 390, 170]] as const) {
+    await size(width, height, { phone: true, keyboard });
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.focus({preventScroll:true});n.select();return true`); await type(`CSV ${name}`); await painted(); await clearHost();
+    await tapHere(PRESS); await new Promise(resolve => setTimeout(resolve, 600));
+    check(`answer-touch-with-keyboard-${name}`, await evaluate(`qa.composed.length===1&&qa.composed[0].text.endsWith('CSV ${name}')`) && await guest('panel', `return !d.querySelector('[data-testid="needs-you-sheet"]')`), await evaluate('qa.composed'));
+    await sheet(); if (!await box('panel')) await click('panel', open('task-b')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  }
+  // Very little room: the end of the text stays in view, not only the button below it.
+  await size(844, 390, { phone: true, keyboard: 200 });
+  await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.focus({preventScroll:true});n.select();return true`); await type('One\nTwo\nThree\nFour'); await painted();
+  const tight = await guest('panel', `const f=d.querySelector(${js(FIELD)}).getBoundingClientRect(),s=d.querySelector('[data-testid="needs-you-sheet-body"]').getBoundingClientRect();return {field:[f.top,f.bottom],sheet:[s.top,s.bottom],press:d.querySelector(${js(PRESS)}).getBoundingClientRect().top,line:parseFloat(w.getComputedStyle(d.querySelector(${js(FIELD)})).lineHeight)}`);
+  await shot('answer-landscape-little-room');
+  check('answer-text-end-visible-with-little-room', tight.field[1] <= tight.sheet[1] + 1 && tight.field[1] - tight.line >= tight.sheet[0] - 1 && tight.press + 12 < tight.sheet[1], tight);
+  // The whole box is the field for a finger, and a repeated message of the host does not take the reader back to it.
+  await size(390, 844, { phone: true, keyboard: 336 });
+  await guest('panel', `d.activeElement.blur();return true`); await tapHere(LINE); await wait('panel', focusAt(FIELD));
+  await guest('panel', `d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop=0;return true`); await evaluate('qa.ready();true'); await painted(); await painted();
+  check('answer-repeated-ready-keeps-scroll', await guest('panel', `return d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop===0`));
+  // The longest words of the closed row, in the narrowest rail.
+  await size(320, 645, { locale: 'ru' }); await guest('panel', `d.querySelector(${js(FIELD)}).select();return true`); await type('CSV, please. Keep the header row.');
+  await click('panel', '[data-testid="needs-you-scope-all"] button'); await wait('panel', `!!d.querySelector('[data-testid="needs-you-reply-mark"]')`);
+  // An unknown wait has the longest words.
+  await guest('panel', `d.querySelector('${row('task-b')} [data-testid="needs-you-wait"]').textContent='Время ожидания неизвестно';return true`);
+  await shot('answer-mark-320-ru');
+  const narrow = await guest('panel', `const s=d.querySelector('[data-testid="needs-you-sheet-body"]');return {scroll:s.scrollWidth,client:s.clientWidth}`);
+  check('answer-mark-fits-narrow-rail', narrow.scroll <= narrow.client, narrow);
+  await click('panel', '[data-testid="needs-you-scope-current"] button'); await wait('panel', count(2)); await click('panel', open('task-b')); await wait('panel', `!!d.querySelector(${js(FIELD)})`);
+  // The keyboard arrives after the focus.
+  await size(390, 844, { phone: true }); await guest('panel', `d.querySelector(${js(FIELD)}).focus();return true`);
+  await size(390, 844, { phone: true, keyboard: 336 }); check('answer-follows-the-keyboard', (await boxVisible(336)).whole, await boxVisible(336));
+  await size(520, 645, {}); await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await shot('answer-forced-colors'); await c.send('Emulation.setEmulatedMedia', { features: [] });
+  await c.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await c.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`qa.phone=false;qa.keyboard=0;qa.dark=false;qa.locale='en';qa.tall(844);qa.show('panel',600);qa.ready();true`);
+  await wait('panel', `w.innerWidth===600&&d.documentElement.lang==='en'&&!d.documentElement.hasAttribute('data-device-pointer')`);
+}
+
+/** The same box in the details of the map's selected task (`--map`, a run of its own). */
+async function verifyMapAnswers() {
+  const ASK = '[data-testid="map-inspector"] [data-testid="map-ask"]', card = (id: string) => `[data-testid="map-card-${id}"]`;
+  const openMap = async (f: string) => { await click(f, '[data-testid="plan-view-map"] button', false, undefined, true); await wait(f, `d.querySelector('[data-testid="map-region"]')?.dataset.current==='true'&&!!d.querySelector('${card('task-a')}')`); };
+  // Pressed where it is: a card of the map is brought into view by the map, not by scrolling the page to it.
+  const select = async (f: string, id: string) => { await wait(f, `!!d.querySelector('${card(id)}')`); await guest(f, `d.querySelector('${card(id)}').click();return true`); await wait(f, `d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); };
+  const size = async (f: string, width: number, height: number, options: { phone?: boolean; keyboard?: number; dark?: boolean; locale?: string } = {}) => {
+    await c.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.phone ? 2 : 1, mobile: !!options.phone });
+    await c.send('Emulation.setTouchEmulationEnabled', options.phone ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
+    await evaluate(`qa.phone=${!!options.phone};qa.keyboard=${options.keyboard ?? 0};qa.dark=${!!options.dark};qa.locale=${js(options.locale ?? 'en')};qa.tall(${height});qa.show(${js(f)},${width});qa.ready();true`);
+    await wait(f, `w.innerWidth===${width}&&w.innerHeight===${height}&&d.documentElement.lang===${js(options.locale ?? 'en')}&&d.documentElement.dataset.ocTheme===${js(options.dark ? 'dark' : 'light')}`);
+    for (let i = 0; i < 4; i++) await guest(f, 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
+  };
+  /** The whole box is inside the details, above the keyboard and the rail's bar, and nothing is wider than the frame. */
+  const whole = (f: string, keyboard = 0) => guest<{ whole: boolean }>(f, `const b=d.querySelector('${ASK} [data-testid="needs-you-reply"]').getBoundingClientRect(),i=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),r=d.querySelector('[data-testid="rail-footer"]')?.getBoundingClientRect();
+    return {whole:b.top>=Math.max(0,i.top)-1&&b.bottom<=i.bottom+1&&b.bottom<=Math.min(w.innerHeight-${keyboard},r?.top??Infinity)+1&&d.documentElement.scrollWidth<=d.documentElement.clientWidth&&[...d.querySelectorAll('[data-testid="map-inspector"]>*')].every((n,k,all)=>!k||n.getBoundingClientRect().top>=all[k-1].getBoundingClientRect().bottom-5&&n.scrollHeight<=n.clientHeight+2),box:[b.top,b.bottom],details:[i.top,i.bottom],bar:r?.top,scroll:w.scrollY}`);
+
+  await openMap('panel'); await select('panel', 'task-a'); await clearHost();
+  const empty = await box('panel');
+  check('map-answer-empty', empty.boxes === 1 && !empty.focused && empty.button === 'Open session' && await guest('panel', `return !!d.querySelector('${ASK}')&&!d.querySelector('[data-testid="map-open-session"]')`), empty);
+  check('map-answer-beside-the-request', await guest('panel', `const t=d.querySelector('${ASK}').textContent;return t.includes('Two formats meet the brief.')&&t.includes('Pick CSV or JSON')`));
+  // New data waits while the person types; another card and back, a paint of the host's and the list keep what was typed.
+  await click('panel', FIELD); await guest('panel', `w.answerNode=d.querySelector(${js(FIELD)});return true`); await type('CSV, please.');
+  await background('typing'); real.conflict(); await reads('panel');
+  check('map-answer-typing-holds-background-paint', await guest('panel', 'return w.answerNode.isConnected&&d.activeElement===w.answerNode'));
+  await guest('panel', 'w.answerNode.setSelectionRange(3,5);return true');
+  await evaluate(`qa.locale='ru';qa.ready();true`); await wait('panel', `d.documentElement.lang==='ru'`);
+  const russian = await box('panel');
+  check('map-answer-survives-a-paint', russian.text === 'CSV, please.' && russian.focused && russian.start === 3 && russian.end === 5 && russian.button === 'Добавить в чат', russian);
+  await evaluate(`qa.locale='en';qa.ready();true`); await wait('panel', `d.documentElement.lang==='en'`);
+  await select('panel', 'task-b'); check('map-answer-of-another-task-is-its-own', (await box('panel')).text === '', await box('panel'));
+  await select('panel', 'task-a'); check('map-answer-kept-for-its-task', (await box('panel')).text === 'CSV, please.' && (await box('panel')).button === 'Add to chat', await box('panel'));
+  // One box for a task: while it is open in Needs you the map has none, and both are the same answer.
+  await sheet(); await click('panel', open('task-a')); await wait('panel', `!!d.querySelector('${row('task-a')} ${FIELD}')`);
+  const listed = await box('panel');
+  check('map-answer-gives-way-to-needs-you', listed.boxes === 1 && listed.text === 'CSV, please.' && await guest('panel', `return !d.querySelector('${ASK}')&&d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-a'`), listed);
+  await append(' Thanks.'); await sheet(false); await wait('panel', `!!d.querySelector('${ASK}')`);
+  check('map-answer-comes-back', (await box('panel')).boxes === 1 && (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // The sheet lies over the details: it gives way to a card chosen on the map, also to the card that was chosen already.
+  for (const id of ['task-b', 'task-a', 'task-a']) {
+    await sheet(); await guest('panel', `const n=d.querySelector('${card(id)}');n.focus({preventScroll:true});n.click();return true`);
+    await wait('panel', `!d.querySelector('.ap-footer-sheet')&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='${id}'`); await painted();
+    check(`map-choice-closes-the-sheet-${id}`, await guest('panel', `const n=d.querySelector('[data-testid="map-inspector"]').getBoundingClientRect(),e=d.elementFromPoint(n.left+n.width/2,n.top+20);return !!e.closest('[data-testid="map-inspector"]')&&d.activeElement===d.querySelector('${card(id)}')`));
+  }
+  check('map-choice-keeps-the-answer', (await box('panel')).boxes === 1 && (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // An earlier moment has no box; now has it again, with the words.
+  const moment = (to: string) => guest('panel', `const r=d.querySelector('[data-testid="replay-range"]');r.value=r[${js(to)}];r.dispatchEvent(new w.Event('input',{bubbles:true}));return true`);
+  await moment('min'); await wait('panel', `!d.querySelector(${js(FIELD)})`);
+  check('map-answer-none-at-an-earlier-moment', await guest('panel', `return d.querySelector('[data-testid="map-inspector"]').dataset.selected==='task-a'`));
+  await moment('max'); await wait('panel', `!!d.querySelector('${ASK}')`);
+  check('map-answer-back-with-now', (await box('panel')).text === 'CSV, please. Thanks.', await box('panel'));
+  // The map's keys do not work in a field. Closing the details leaves the task, not the words.
+  await click('panel', FIELD); await key('Escape'); check('map-answer-escape-does-nothing', (await box('panel')).focused);
+  await click('panel', '[data-testid="map-inspector-close"]'); await wait('panel', `!d.querySelector('[data-testid="map-inspector"]')?.dataset.selected`);
+  await select('panel', 'task-a'); check('map-answer-survives-close', (await box('panel')).text === 'CSV, please. Thanks.');
+  await click('panel', PRESS); await wait('panel', 'qa.composed.length===1'); await wait('panel', line('Added to the chat. You send it there.'));
+  check('map-answer-added-once', await evaluate(`qa.composed.length===1&&qa.composed[0].session===${js(S.M)}&&qa.composed[0].text===${js(`${FRAME_A}CSV, please. Thanks.`)}`), await evaluate('qa.composed'));
+
+  for (const [name, width, height, options] of [
+    ['rail-420-light', 420, 900, {}], ['rail-420-dark', 420, 900, { dark: true }], ['rail-320-ru', 320, 740, { locale: 'ru' }], ['rail-900-light', 900, 800, {}], ['rail-1024-ru', 1024, 740, { locale: 'ru', dark: true }],
+    ['phone-light', 390, 844, { phone: true }], ['phone-keyboard-light', 390, 844, { phone: true, keyboard: 336 }], ['phone-keyboard-dark', 390, 844, { phone: true, keyboard: 336, dark: true }],
+    ['phone-keyboard-ru', 360, 740, { phone: true, keyboard: 300, locale: 'ru' }],
+  ] as const) {
+    await size('panel', width, height, options);
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.blur();n.focus();n.select();return true`); await type('CSV, please.\nKeep the header row.'); await painted();
+    const at = await whole('panel', 'keyboard' in options ? options.keyboard : 0);
+    await shot(`map-answer-${name}`); check(`map-answer-whole-${name}`, at.whole, at);
+  }
+  // One tap with the keyboard up: nothing may move under the finger.
+  for (const [name, width, height, keyboard] of [['390', 390, 844, 336], ['360', 360, 740, 300], ['landscape', 844, 390, 170]] as const) {
+    await size('panel', width, height, { phone: true, keyboard });
+    await guest('panel', `w.focus();const n=d.querySelector(${js(FIELD)});n.blur();n.focus();n.select();return true`); await type(`CSV ${name}`); await painted(); await clearHost(); await shot(`map-answer-tap-${name}`);
+    await tapHere(PRESS); await new Promise(resolve => setTimeout(resolve, 600));
+    check(`map-answer-tap-with-keyboard-${name}`, await evaluate(`qa.composed.length===1&&qa.composed[0].text.endsWith('CSV ${name}')`), await evaluate('qa.composed'));
+  }
+  // The board: beside the timeline or alone, and handed to the rail.
+  await size('page', 1200, 900); await wait('page', count(3)); await click('page', '[data-testid="plan-row-plan-alpha"]', false, undefined, true); await openMap('page');
+  // Its open list moves the map down the page and takes no height from it.
+  const canvas = () => guest<{ top: number; height: number }>('page', `const r=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return {top:r.top+w.scrollY,height:r.height}`), closed = await canvas();
+  const toggle = async (show: boolean) => { await click('page', '[data-testid="needs-you-toggle"]', false, undefined, true); await wait('page', `d.querySelector('[data-testid="needs-you-inbox"]').hidden===${!show}`); await painted(); await painted(); };
+  await toggle(true); const listOpen = await canvas(); await shot('map-under-open-list'); await toggle(false);
+  check('board-open-list-leaves-the-map-its-height', listOpen.height === closed.height && listOpen.top > closed.top + 60 && JSON.stringify(await canvas()) === JSON.stringify(closed), { closed, listOpen });
+  await select('page', 'task-a'); await clearHost(); await click('page', FIELD); await type('JSON is fine too.');
+  for (const [name, width, dark] of [['light', 1200, false], ['dark', 1200, true], ['wide', 1700, false]] as const) { await size('page', width, 900, { dark }); const at = await whole('page'); await shot(`map-answer-board-${name}`); check(`map-answer-whole-board-${name}`, at.whole, at); }
+  await click('page', PRESS); await wait('panel', 'qa.composed.length===1');
+  check('map-answer-from-board', await evaluate(`qa.composed[0].f==='panel'&&qa.composed[0].text.endsWith('JSON is fine too.')&&qa.dirty.at(-1).dirty===false`), await evaluate('[qa.composed,qa.dirty]'));
+  // A long request scrolls behind the box: the box is in view at once in every frame, and scrolling reads the request to its end.
+  real.ask('The brief asks for a file that a spreadsheet opens and that the billing service can read again without a person in between. The two do not agree on how a date is written, and the sample files have both.',
+    'Say which of the two formats the export writes first, whether the other one is still wanted in this release, and who tells the billing team about the choice before the next export runs.');
+  await reads('panel'); await reads('page');
+  await openMap('page');
+  for (const [f, name, width, height, options] of [
+    ['panel', 'rail-420', 420, 900, {}], ['panel', 'rail-420-short', 420, 640, { dark: true }], ['panel', 'rail-640', 640, 900, {}], ['panel', 'rail-800', 800, 900, {}], ['panel', 'rail-800-ru', 800, 700, { locale: 'ru', dark: true }],
+    ['panel', 'phone', 390, 844, { phone: true }], ['page', 'board-1000', 1000, 800, {}], ['page', 'board-1280', 1280, 800, { dark: true }], ['page', 'board-1440', 1440, 900, {}],
+  ] as const) {
+    await size(f, width, height, options);
+    await guest(f, `d.activeElement?.blur?.();d.querySelector('[data-testid="map-inspector-close"]')?.click();return true`); await select(f, 'task-a');
+    // On a phone the page scrolls to the details, as to everything under the map.
+    if ('phone' in options) await guest(f, `d.querySelector('[data-testid="map-inspector"]').scrollIntoView({block:'end'});return true`);
+    await painted();
+    const before = await whole(f); await shot(`map-answer-long-${name}`);
+    const read = await guest<{ seen: boolean }>(f, `const i=d.querySelector('[data-testid="map-inspector"]'),b=()=>d.querySelector('${ASK} [data-testid="needs-you-reply"]').getBoundingClientRect(),t=d.querySelector('${ASK} dl');
+      i.scrollTop=i.scrollHeight;const e=t.getBoundingClientRect(),r=b();return{seen:e.bottom<=r.top+1||e.right<=r.left+1&&e.bottom<=i.getBoundingClientRect().bottom+1,end:e.bottom,box:r.top}`);
+    check(`map-answer-long-${name}`, before.whole && read.seen, { before, read });
+  }
+  // The same request in the rail's sheet: the box is at its lower edge at once, the request scrolls behind it, and the map's details keep
+  // their height underneath, so the page grows no scroll bar. Nothing of them shows between the sheet and the bar.
+  for (const [name, width, height, options] of [['600', 600, 811, {}], ['420-dark', 420, 811, { dark: true }], ['320-ru', 320, 740, { locale: 'ru' }]] as const) {
+    await size('panel', width, height, options); await sheet(false); await select('panel', 'task-a'); await painted();
+    const measured = () => guest<{ page: number; details: number; map: number }>('panel', `const h=s=>d.querySelector(s).getBoundingClientRect().height;return {page:d.scrollingElement.scrollHeight,details:h('[data-testid="map-inspector"]'),map:h('[data-testid="map-viewport"]')}`), before = await measured();
+    await sheet(); if (!await guest('panel', `return !!d.querySelector('${row('task-a')} ${FIELD}')`)) await click('panel', open('task-a'));
+    await wait('panel', `!!d.querySelector('${row('task-a')} ${FIELD}')`); await guest('panel', `d.querySelector('[data-testid="needs-you-sheet-body"]').scrollTop=0;return true`); await painted();
+    const after = await measured();
+    const seen = await guest<{ box: number[]; body: number[]; gap: boolean; end: boolean; hide: boolean }>('panel', `const b=d.querySelector('[data-testid="needs-you-sheet-body"]'),r=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect(),s=b.getBoundingClientRect(),f=d.querySelector('[data-testid="rail-footer"]').getBoundingClientRect();
+      const gap=[12,w.innerWidth/2,w.innerWidth-12].every(x=>d.elementFromPoint(x,f.top-3)?.dataset.testid==='rail-footer');
+      b.scrollTop=b.scrollHeight;const q=d.querySelector('${row('task-a')} [data-testid="needs-you-next"]').getBoundingClientRect(),e=d.querySelector('[data-testid="needs-you-reply"]').getBoundingClientRect();
+      const end=q.bottom<=e.top+1,hide=${clearHide};b.scrollTop=0;return {box:[r.top,r.bottom],body:[s.top,s.bottom],gap,end,hide}`);
+    await shot(`sheet-long-${name}`);
+    check(`sheet-long-request-${name}`, seen.box[0] >= seen.body[0] && seen.box[1] <= seen.body[1] && seen.gap && seen.end && seen.hide, seen);
+    check(`sheet-leaves-the-page-behind-${name}`, JSON.stringify(before) === JSON.stringify(after), { before, after });
+  }
+  await sheet(false);
+  check('map-answer-reports-nothing', await evaluate(`qa.requests.every(q=>q.method==='GET')`));
+}
+
+const mapDone = Symbol('map');
 let failure: string | null = null;
 try {
   await c.send('Runtime.enable'); await c.send('Page.enable'); await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -484,6 +846,7 @@ try {
   await evaluate(`new Promise(r=>{const end=()=>window.qa?r():requestAnimationFrame(end);end()})`);
   await evaluate(`qa.show('panel',600);true`);
   await wait('panel', count(2));
+  if (process.argv.includes('--map')) { await verifyMapAnswers(); throw mapDone; }
   check('rail-default-session-collapsed', await guest('panel', `return d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='false' && !d.querySelector(${js(row('task-d'))})`));
   await tabTo('panel', '[data-testid="needs-you-toggle"]'); await key('Enter');
   await wait('panel', `d.querySelector('[data-testid="needs-you-toggle"]').getAttribute('aria-expanded')==='true'`);
@@ -500,69 +863,13 @@ try {
   });
   await wait('panel', `${'!!'}d.querySelector(${js(row('task-a'))})?.querySelector('.ap-inbox-facts:not([hidden])')`);
   check('literal-in-place-no-pinned-reading', await guest('panel', `return d.querySelector('${row('task-a')} [data-testid="needs-you-reason"]').textContent==='Two formats meet the brief.' && !d.querySelector('[data-testid="needs-you-reading"]')`));
-  await c.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
-  await click('panel', `${row('task-a')} [data-testid="needs-you-copy-reply"] button`);
-  await wait('panel', `d.querySelector('${row('task-a')} [data-testid="needs-you-copy-status"]').textContent.includes('Copied')`);
-  check('clipboard-literal-titles', await guest('panel', `return w.navigator.clipboard.readText().then(text=>text.includes('Choose CSV or JSON')&&text.includes('Export pipeline')&&text.endsWith('\\n\\n'))`));
   const before = await evaluate<number>('qa.messages.length');
   await click('panel', `${row('task-a')} [data-testid="needs-you-open-session"] button`);
   await wait('panel', `qa.messages.slice(${before}).some(m=>m.type==='open-session')`);
   check('open-session-only-no-mutation', await evaluate<boolean>(`qa.messages.slice(${before}).some(m=>m.type==='open-session'&&m.payload.sessionId===${js(S.M)}) && qa.requests.every(q=>q.method==='GET')`));
   check('actions-do-not-resolve', await guest('panel', `return ${count(2)}`));
-  await guest('panel', `Object.defineProperty(w.navigator.clipboard,'writeText',{configurable:true,value:()=>Promise.reject(Error('fixture clipboard refusal'))});return true`);
-  await click('panel', `${row('task-a')} [data-testid="needs-you-copy-reply"] button`);
-  await wait('panel', `!d.querySelector('${row('task-a')} [data-testid="needs-you-copy-fallback"]').hidden`);
-  check('clipboard-refusal-selectable-fallback', await guest('panel', `const n=d.querySelector('${row('task-a')} [data-testid="needs-you-copy-fallback"]');return n.value.includes('Choose CSV or JSON') && n.selectionEnd===n.value.length && ${count(2)}`));
-  const fallbackSelector = `${row('task-a')} [data-testid="needs-you-copy-fallback"]`;
-  const replyText = await guest<string>('panel', `return d.querySelector(${js(fallbackSelector)}).value`);
-  const repaintCopy = async (tag: string) => {
-    await guest('panel', `w.beforeCopyPaint=d.querySelector(${js(fallbackSelector)});return true`);
-    await evaluate(`(()=>{const saved=structuredClone(qa.storage.get('device:progress-view.v1')??{v:1,hidden:[],expanded:{},dismissed:{}});saved.dismissed.page=${js(tag)};qa.storage.set('device:progress-view.v1',saved);return true})()`);
-    await wait('panel', '!w.beforeCopyPaint.isConnected');
-  };
-  // Diagnose both refusal orderings in one run, then fail the group if either regresses.
-  const copyChecks: boolean[] = [];
-  const copyCheck = (id: string, pass: boolean) => { results.push({ id, pass }); copyChecks.push(pass); };
-  await guest('panel', `const n=d.querySelector(${js(fallbackSelector)});n.focus();n.setSelectionRange(3,17,'backward');return true`);
-  await repaintCopy('copy-fallback-visible');
-  copyCheck('clipboard-fallback-survives-background-paint', await guest('panel', `const n=d.querySelector(${js(fallbackSelector)});return !n.hidden && n.value===${js(replyText)} && n.selectionStart===3 && n.selectionEnd===17 && n.selectionDirection==='backward' && d.activeElement===n`));
-  await click('panel', open('task-a'));
-  await wait('panel', `d.querySelector(${js(open('task-a'))}).getAttribute('aria-expanded')==='false'`);
-  await click('panel', open('task-a'));
-  await guest('panel', `w.copySettled=false;Object.defineProperty(w.navigator.clipboard,'writeText',{configurable:true,value:()=>{const promise=new Promise((_resolve,reject)=>{w.refuseCopy=()=>reject(Error('held clipboard refusal'))});promise.catch(()=>{w.copySettled=true});return promise}});return true`);
-  await click('panel', `${row('task-a')} [data-testid="needs-you-copy-reply"] button`);
-  await wait('panel', "typeof w.refuseCopy==='function'");
-  await repaintCopy('copy-fallback-pending');
-  await guest('panel', 'w.refuseCopy();return true');
-  await wait('panel', 'w.copySettled');
-  await guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
-  copyCheck('clipboard-pending-refusal-survives-background-paint', await guest('panel', `const n=d.querySelector(${js(fallbackSelector)});return !n.hidden && n.value===${js(replyText)} && n.selectionStart===0 && n.selectionEnd===n.value.length`));
-  if (copyChecks.some(pass => !pass)) throw Error('clipboard fallback repaint regressions');
-  await evaluate(`qa.locale='ru';qa.ready();true`);
-  await wait('panel', `d.querySelector(${js(fallbackSelector)}).value!==${js(replyText)}`);
-  check('clipboard-fallback-cleared-on-reply-change', await guest('panel', `return d.querySelector(${js(fallbackSelector)}).hidden && !d.querySelector('${row('task-a')} [data-testid="needs-you-copy-status"]').textContent`));
-  await evaluate(`qa.locale='en';qa.ready();true`);
-  await wait('panel', `d.querySelector(${js(fallbackSelector)}).value===${js(replyText)}`);
-  for (const invalidation of ['close', 'reply-change']) {
-    await guest('panel', 'w.copySettled=false;w.refuseCopy=null;return true');
-    await click('panel', `${row('task-a')} [data-testid="needs-you-copy-reply"] button`);
-    await wait('panel', "typeof w.refuseCopy==='function'");
-    if (invalidation === 'close') {
-      await click('panel', open('task-a'));
-      await wait('panel', `d.querySelector(${js(open('task-a'))}).getAttribute('aria-expanded')==='false'`);
-      await click('panel', open('task-a'));
-    } else {
-      await evaluate(`qa.locale='ru';qa.ready();true`);
-      await wait('panel', `d.querySelector(${js(fallbackSelector)}).value!==${js(replyText)}`);
-    }
-    await guest('panel', 'w.refuseCopy();return true');
-    await wait('panel', 'w.copySettled');
-    await guest('panel', 'return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(resolve)))');
-    check(`clipboard-pending-refusal-retired-on-${invalidation}`, await guest('panel', `return d.querySelector(${js(fallbackSelector)}).hidden && !d.querySelector('${row('task-a')} [data-testid="needs-you-copy-status"]').textContent`));
-  }
-  await evaluate(`qa.locale='en';qa.ready();true`);
-  await wait('panel', `d.querySelector(${js(fallbackSelector)}).value===${js(replyText)}`);
-  await tabTo('panel', `${row('task-a')} [data-testid="needs-you-copy-reply"] button`); await key('Escape');
+  await verifyAnswers();
+  await tabTo('panel', `${row('task-a')} [data-testid="needs-you-open-session"] button`); await key('Escape');
   await wait('panel', `d.activeElement?.matches(${js(open('task-a'))}) && d.activeElement.getAttribute('aria-expanded')==='false'`);
   check('escape-closes-and-restores-focus', true);
   await click('panel', open('task-a'));
@@ -617,7 +924,7 @@ try {
     const labels = ({ en: ['Why', 'Asks you to'], ru: ['Почему', 'Что нужно сделать'], 'zh-CN': ['原因', '需要你做的事'] } as Record<string, string[]>)[locale];
     check(`phone-${locale}-${darkMode}-request-labels`, await guest('panel', `return ${js(labels)}.every(label=>[...d.querySelectorAll('${row('task-a')} .ap-inbox-facts > span')].some(n=>n.textContent===label))`));
     check(`phone-${locale}-${darkMode}-lower-bound-plus-and-exact-tooltip`, await guest('panel', `const times=[...d.querySelectorAll('[data-testid="needs-you-inbox"] time[data-kind="lower-bound"]')];return times.length>0&&times.every(n=>n.textContent.endsWith('+')&&n.title&&n.dateTime)`));
-    const names = ({ en: ['Open session', 'Copy reply', 'Hide'], ru: ['Открыть сессию', 'Скопировать ответ', 'Скрыть'], 'zh-CN': ['打开会话', '复制回复', '隐藏'] } as Record<string, string[]>)[locale];
+    const names = ({ en: ['Open session', 'Hide'], ru: ['Открыть сессию', 'Скрыть'], 'zh-CN': ['打开会话', '隐藏'] } as Record<string, string[]>)[locale];
     check(`phone-${locale}-${darkMode}-accessible-actions`, names.every(name => ax.nodes.some((n: any) => n.role?.value === 'button' && n.name?.value === name)));
     await shot(`phone-${locale}-${darkMode ? 'dark' : 'light'}`);
     await key('Escape');
@@ -629,7 +936,7 @@ try {
     await wait('panel', `w.innerWidth===600&&!d.documentElement.hasAttribute('data-device-pointer')`);
     await sheet();
     await click('panel', open('task-a'));
-    check(`desktop-${locale}-${darkMode}-actions-and-reflow`, await guest('panel', `return d.documentElement.scrollWidth<=d.documentElement.clientWidth && !!d.querySelector('${row('task-a')} .ap-inbox-facts:not([hidden]) [data-testid="needs-you-copy-reply"] button')`));
+    check(`desktop-${locale}-${darkMode}-actions-and-reflow`, await guest('panel', `return d.documentElement.scrollWidth<=d.documentElement.clientWidth && !!d.querySelector('${row('task-a')} .ap-inbox-facts:not([hidden]) [data-testid="needs-you-open-session"] button')`));
     await shot(`desktop-${locale}-${darkMode ? 'dark' : 'light'}`);
     await key('Escape');
   }
@@ -827,7 +1134,7 @@ try {
       const padding = await guest<any>(surface, `const s=d.querySelector('[data-testid="needs-you-sheet"]').getBoundingClientRect();return new Promise(resolve=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>resolve({padding:parseFloat(getComputedStyle(d.documentElement).scrollPaddingBottom),covered:Math.round(w.innerHeight-s.top)}))))`);
       check('panel-sheet-open-scroll-padding-covers-sheet', padding.padding >= padding.covered, padding);
     }
-    await tabTo(surface, `${row('main')} [data-testid="needs-you-copy-reply"] button`);
+    await tabTo(surface, `${row('main')} [data-testid="needs-you-reply"] button`);
     check(`${surface}-list-reveal-actions-reachable`, await guest(surface, `return !!d.activeElement?.closest(${js(row('main'))})`));
     await key('Escape');
     await wait(surface, `d.activeElement?.matches(${js(open('main'))}) && d.activeElement.getAttribute('aria-expanded')==='false'`);
@@ -837,7 +1144,7 @@ try {
   check('membership-read-does-not-rewrite-store', membership.unchanged());
   await stateWords();
   check('no-browser-errors', c.errors.length === 0, c.errors);
-} catch (error) { failure = String(error); await shot('failure'); }
+} catch (error) { if (error !== mapDone) { failure = String(error); await shot('failure'); } else if (c.errors.length) failure = c.errors.join('\n'); }
 finally {
   writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ failure, results, browser: browser.version, service: 'actual HTTP and disposable SQLite', limits: 'synthetic host/device, emulated phone, AX names not speech' }, null, 2));
   try { writeFileSync(join(artifacts, 'requests.json'), JSON.stringify(await evaluate('qa.requests'), null, 2)); } catch {}

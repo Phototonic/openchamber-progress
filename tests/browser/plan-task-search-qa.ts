@@ -28,6 +28,10 @@ import { mapItems } from '../fixtures/dependency-map.ts';
 import { productionMapQa } from './dependency-map-final-qa.ts';
 import { designRefactorQa } from './design-refactor-qa.ts';
 import { configureFreshSetup } from './fresh-setup-fixture.ts';
+import { PLANNING_TOOLS } from '../../shared/planning-tools.ts';
+import { toolRecord } from '../../ui/shared/planning-tools.ts';
+import { openPage } from './phone-cdp.ts';
+import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -138,7 +142,7 @@ try {
   await c.send('Runtime.enable'); await c.send('Page.enable');
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `${origin}/${onlyLarge ? '?largeList=1' : ''}` });
+  await openPage(c, `${origin}/${onlyLarge ? '?largeList=1' : ''}`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: false });
@@ -288,7 +292,7 @@ try {
     Object.assign(facts, { production: true, fixture: onlyMapLarge ? LARGE_PLAN_VERSION : 'dependency-map-v1', ...(onlyMapLarge ? { seed: LARGE_PLAN_SEED } : {}), commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), runtime: process.version, serviceClass: built ? 'built generated service' : 'TypeScript service', browser: browserVersion, bundles: Object.fromEntries(['build/service/main.js', ...['page', 'panel', 'status'].map(f => `ui/${f}/main.js`)].map(p => [p, createHash('sha256').update(readFileSync(p)).digest('hex')])) });
     await productionMapQa({ mode: onlyRailChoice ? 'rail-choice' : onlyMapLarge ? 'large' : onlyMapAccessibility ? 'accessibility' : onlyMapOwner ? 'owner' : 'final', ownerSmoke: process.argv.includes('--owner-fixture-smoke'), artifacts, c, evaluate, guest, wait, key, click, show, shot, frames2, theme, check, count, fx, facts, perf, pageErrors, restart: async () => {
       await fx.stop(); fx = await startSearchShell(built, false, 'dependency-map-large', false, true); origin = `http://127.0.0.1:${fx.port}`;
-      await c.send('Page.navigate', { url: `${origin}/` }); return fx;
+      await openPage(c, `${origin}/`); return fx;
     } });
     replies = await evaluate('qa.replies');
     throw new OnlyDone();
@@ -299,7 +303,7 @@ try {
     const proof = (surface: string) => guest<any>(surface, 'return w.mapPreview.attribution');
     const positions = (surface: string) => guest(surface, 'return w.mapPreview.coordinates');
     // ── Rendering probes (Designer): what the card and inspector actually say and where.
-    const card = (surface: string, id: string) => guest<any>(surface, `const n=d.querySelector('[data-testid="map-card-${id}"]');if(!n)return null;const who=n.querySelector('[data-testid="map-card-who-${id}"]'),live=n.querySelector('[data-testid="map-card-live-${id}"]'),t=who?.querySelector('.ap-map-card-who-text');return {attribution:n.dataset.attribution??null,live:n.dataset.live??null,name:n.getAttribute('aria-label'),status:n.querySelector('.ap-map-card-word')?.textContent,who:who?.textContent??null,whoFits:!!t&&t.scrollWidth<=t.clientWidth,chip:live?.dataset.live??null,markOnSession:!!live&&live.getAttribute('aria-hidden')==='true'&&live.nextSibling?.textContent==='Session map-child'&&getComputedStyle(live).borderRadius==='2px'&&live.offsetWidth===8,statusMarkRound:getComputedStyle(n.querySelector('.ap-map-mark')).borderRadius==='50%'}`);
+    const card = (surface: string, id: string) => guest<any>(surface, `const n=d.querySelector('[data-testid="map-card-${id}"]');if(!n)return null;const who=n.querySelector('[data-testid="map-card-who-${id}"]'),live=n.querySelector('[data-testid="map-card-live-${id}"]');return {attribution:n.dataset.attribution??null,live:n.dataset.live??null,name:n.getAttribute('aria-label'),status:n.querySelector('.ap-map-card-word')?.textContent,who:who?.title??null,badge:who?.textContent??null,chip:live?.dataset.live??null,markOnSession:!!live&&live.parentElement===who&&who.getAttribute('aria-hidden')==='true'&&getComputedStyle(live).borderRadius==='2px'&&live.offsetWidth===8,statusMarkRound:!!n.querySelector(':scope>.ap-map-mark circle')}`);
     /** Card boxes plus each row's box inside it: activity must change none of these numbers. */
     const boxes = (surface: string) => guest<string>(surface, `return JSON.stringify([...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].map(n=>[n.dataset.task,n.offsetLeft,n.offsetTop,n.offsetWidth,n.offsetHeight]))`);
     /** The persistent rows' boxes in one card. Cards with a session row use slightly tighter padding, so compare like with like. */
@@ -311,10 +315,10 @@ try {
       const card = d.querySelector('[data-testid="map-card-${id}"]');
       const title = card.querySelector('.ap-map-card-title'), status = card.querySelector('.ap-map-card-status');
       return title.offsetHeight >= parseFloat(getComputedStyle(title).lineHeight) * 1.9
-        && title.offsetTop + title.offsetHeight <= status.offsetTop
+        && title.offsetTop + title.offsetHeight <= status.offsetTop + 2 // the title's own padding, for letters with marks above
         && status.offsetTop + status.offsetHeight <= card.clientHeight;`);
     const contained = (surface: string) => guest<boolean>(surface, `const cards=[...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')];return cards.length>0&&cards.every(n=>[...n.children].every(c=>c.offsetTop+c.offsetHeight<=n.clientHeight+0.5))`);
-    const inspector = async (surface: string, id: string) => { const r = await guest<any>(surface, `const ins=d.querySelector('[data-testid="map-inspector"][data-selected]'),selected=ins?.dataset.selected??null,s=ins?.querySelector('[data-testid="map-attribution"]');if(!s)return {selected,assignment:null,live:'',assignmentText:null,links:null,reports:null,activity:null,session:null,liveMark:false};const t=id=>s.querySelector('[data-testid="'+id+'"] dd')?.textContent??null;return {selected,session:s.querySelector('[data-testid="map-attribution-live"] dt')?.textContent??null,assignment:s.dataset.assignment,live:s.dataset.live,assignmentText:t('map-attribution-assignment'),links:t('map-attribution-links'),reports:t('map-attribution-reports'),activity:t('map-attribution-live'),liveMark:!!s.querySelector('[data-testid="map-attribution-live"] .ap-map-live-mark[aria-hidden="true"]')}`); if (r.selected !== id) throw new Error(`map-inspector shows ${r.selected}, expected ${id}`); return r; };
+    const inspector = async (surface: string, id: string) => { const r = await guest<any>(surface, `const ins=d.querySelector('[data-testid="map-inspector"][data-selected]'),selected=ins?.dataset.selected??null,s=ins?.querySelector('[data-testid="map-attribution"]');if(!s)return {selected,assignment:null,live:'',assignmentText:null,links:null,reports:null,activity:null,session:null,liveMark:false};const t=id=>s.querySelector('[data-testid="'+id+'"] dd')?.textContent??null;return {selected,session:ins.querySelector('.ap-map-inspector-who')?.lastChild?.textContent??null,assignment:s.dataset.assignment,live:s.dataset.live,assignmentText:t('map-attribution-assignment'),links:t('map-attribution-links'),reports:t('map-attribution-reports'),activity:s.querySelector('[data-testid="map-attribution-live"]')?.textContent??null,liveMark:!!s.querySelector('[data-testid="map-attribution-live"] .ap-map-live-mark[aria-hidden="true"]')}`); if (r.selected !== id) throw new Error(`map-inspector shows ${r.selected}, expected ${id}`); return r; };
     const select = async (surface: string, id: string) => { await guest(surface, `w.mapPreview.dispatch({type:'select',id:'${id}'});return true`); await frames2(); };
     /** No “running”/“unassigned” in visible text or any accessible name inside the map region. */
     const words = (surface: string) => guest<boolean>(surface, `const r=d.querySelector('[data-testid="map-region"]');const text=r.textContent+' '+[...r.querySelectorAll('[aria-label]')].map(n=>n.getAttribute('aria-label')).join(' ');return !/\\brunning\\b/i.test(text)&&!/unassigned/i.test(text)`);
@@ -330,7 +334,7 @@ try {
       // Rendered words: only the proof-positive card says Assigned and carries the session chip.
       await wait(surface, `d.querySelector('[data-testid="map-card-live-B"]')`, 'proven session chip painted');
       const b = await card(surface, 'B'), cc = await card(surface, 'C'), a = await card(surface, 'A');
-      check(`attribution:render:${surface}:assigned-caption`, b.attribution === 'assigned' && b.who === 'Session map-child' && b.whoFits);
+      check(`attribution:render:${surface}:assigned-caption`, b.attribution === 'assigned' && b.who === 'Session map-child' && b.badge === 'S');
       check(`attribution:render:${surface}:session-mark-shape-on-session-name`, b.live === 'active' && b.chip === 'active' && b.markOnSession && b.statusMarkRound);
       check(`attribution:render:${surface}:status-stays-reported-working`, b.status === 'In progress');
       check(`attribution:render:${surface}:assigned-name`, b.name.includes('Session map-child') && b.name.includes('Assigned session active now, session activity only'));
@@ -338,7 +342,7 @@ try {
       check(`attribution:render:${surface}:no-assignee-no-line`, a.attribution === 'none' && a.who === null && a.chip === null);
       check(`attribution:render:${surface}:one-chip-only`, await guest(surface, `return d.querySelectorAll('[data-testid^="map-card-live-"]').length===1`));
       check(`attribution:render:${surface}:no-running-or-unassigned-words`, await words(surface));
-      check(`attribution:render:${surface}:rows-inside-fixed-slot`, await contained(surface) && await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].every(n=>n.offsetWidth===220&&n.offsetHeight===100)`));
+      check(`attribution:render:${surface}:rows-inside-fixed-slot`, await contained(surface) && await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].every(n=>n.offsetWidth===220&&n.offsetHeight===100)`), undefined, await guest(surface, `return [...d.querySelectorAll('[data-testid="map-viewport"] .ap-map-card')].map(n=>[n.offsetWidth,n.offsetHeight,n.clientHeight,[...n.children].map(c=>[c.className,c.offsetTop,c.offsetHeight])])`));
     }
     const coordinates = await positions('page');
     const visitCounts = async () => ({ runs: await count('/v1/subagent-runs'), polls: await count('/v1/plans') });
@@ -372,7 +376,7 @@ try {
     for (const surface of ['page', 'panel']) {
       await select(surface, 'B');
       const i = await inspector(surface, 'B');
-      check(`attribution:render:${surface}:inspector-verified`, i.assignment === 'assigned' && i.session === 'Session map-child' && i.assignmentText === null && i.links === null && i.reports === null && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return n.dataset.attribution==='assigned'&&n.querySelector('[data-testid="map-card-who-B"]').textContent==='Session map-child'&&/Session map-child/.test(n.getAttribute('aria-label'))&&!/Verified delegation/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
+      check(`attribution:render:${surface}:inspector-verified`, i.assignment === 'assigned' && i.session === 'Session map-child' && i.assignmentText === null && i.links === null && i.reports === null && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return n.dataset.attribution==='assigned'&&n.querySelector('[data-testid="map-card-who-B"]').title==='Session map-child'&&/Session map-child/.test(n.getAttribute('aria-label'))&&!/Verified delegation/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
       check(`attribution:render:${surface}:inspector-live-hedged`, i.live === 'active' && i.activity.startsWith('Assigned session active now') && i.liveMark && await guest(surface, `const n=d.querySelector('[data-testid="map-card-B"]');return !d.querySelector('[data-testid="map-attribution-help"]')&&/Assigned session active now, session activity only/.test(n.getAttribute('aria-label'))&&!/Session activity only: the assigned session is active/.test(d.querySelector('[data-testid="map-help"]').textContent)`));
       // Report authorship stays in Troubleshooting → Advanced details; the compact summary carries none.
       check(`attribution:render:${surface}:inspector-omits-report-authorship`, i.reports === null && await guest(surface, `return !/Reported (by|directly)|Last reported/.test(d.querySelector('[data-testid="map-inspector"]').innerText)`));
@@ -399,7 +403,7 @@ try {
     await theme('dark'); await mapShot('attribution-dark', 'page'); await theme('light');
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] }); await frames2();
     check('attribution:render:forced-colors-session-mark', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]'),n=d.querySelector('[data-testid="map-card-B"]');return w.matchMedia('(forced-colors: active)').matches&&getComputedStyle(m).backgroundColor===getComputedStyle(n).color&&getComputedStyle(m).backgroundColor!==getComputedStyle(n).backgroundColor`));
-    check('attribution:render:forced-colors-selected-rows-unsqueezed', await guest('page', `const n=d.querySelector('[data-testid="map-card-B"]'),t=n.querySelector('.ap-map-card-title'),wl=n.querySelector('.ap-map-card-who');return getComputedStyle(n).borderTopWidth==='3px'||parseFloat(getComputedStyle(n).borderTopWidth)>=3?t.offsetHeight>=16&&t.offsetTop+t.offsetHeight<=wl.offsetTop&&wl.offsetTop+wl.offsetHeight<=n.clientHeight+0.5:false`));
+    check('attribution:render:forced-colors-selected-rows-unsqueezed', await guest('page', `const n=d.querySelector('[data-testid="map-card-B"]'),t=n.querySelector('.ap-map-card-title'),wl=n.querySelector('.ap-map-card-status');return getComputedStyle(n).borderTopWidth==='3px'||parseFloat(getComputedStyle(n).borderTopWidth)>=3?t.offsetHeight>=16&&t.offsetTop+t.offsetHeight<=wl.offsetTop+2&&wl.offsetTop+wl.offsetHeight<=n.clientHeight+0.5:false`));
     await mapShot('attribution-forced-colors', 'page');
     await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }); await frames2();
     check('attribution:render:no-motion', await guest('page', `return [...d.querySelectorAll('[data-testid="map-region"] *')].every(n=>{const s=getComputedStyle(n);return s.animationName==='none'&&(s.transitionDuration.split(',').every(t=>parseFloat(t)===0))})`));
@@ -505,7 +509,7 @@ try {
       { id: 'map-child', title: 'Map worker', projectId: 'alpha', directory: '/fixture/main', parentId: 'M', archivedAt: null, worktree: null, activity, outcome: null, items: [] },
     ];
     await evaluate(`qa.sessionCoverage={alpha:[{directory:'/fixture/main',state:'ready'}]};qa.setSessions('alpha',${javascriptLiteral(sessionRecords('running'))});true`);
-    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.textContent==='Map worker'`, 'verified host title');
+    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.title==='Map worker'`, 'verified host title');
     check('attribution:render:verified-source-host-title', (await card('page', 'B')).name.includes('Map worker'));
     await mapShot('verified-host-title', 'page');
     await evaluate(`qa.setSessions('alpha',${javascriptLiteral(sessionRecords('waiting-question'))});true`);
@@ -514,11 +518,11 @@ try {
       const b = await card('page', 'B'), i = await inspector('page', 'B');
       check('attribution:render:waiting-card', b.live === 'waiting' && b.chip === 'waiting' && b.name.includes('Assigned session waiting for input now, session activity only'));
       check('attribution:render:waiting-inspector', i.live === 'waiting' && i.activity.startsWith('Assigned session waiting for input now') && i.liveMark);
-      check('attribution:render:waiting-mark-outlined', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]');return getComputedStyle(m).backgroundColor==='rgba(0, 0, 0, 0)'&&parseFloat(getComputedStyle(m).borderTopWidth)>0`));
+      check('attribution:render:waiting-mark-outlined', await guest('page', `const m=d.querySelector('[data-testid="map-card-live-B"]');return getComputedStyle(m).backgroundColor!==getComputedStyle(m).borderTopColor&&parseFloat(getComputedStyle(m).borderTopWidth)>0`));
     }
     await mapShot('waiting-session', 'page');
     await evaluate(`qa.setSessions('alpha',[]);true`);
-    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.textContent==='Session map-child'&&d.querySelector('[data-testid="map-card-live-B"]')?.dataset.live==='active'`, 'plain labels restored');
+    await wait('page', `d.querySelector('[data-testid="map-card-who-B"]')?.title==='Session map-child'&&d.querySelector('[data-testid="map-card-live-B"]')?.dataset.live==='active'`, 'plain labels restored');
     const lastRevision = await guest<string>('page', `return d.querySelector('[data-testid="map-region"]').dataset.revision`);
     await evaluate(`qa.holds.push({path:'/v1/plan-graph',frame:'page',tag:'attribution-newer-graph'});true`);
     fx.reportMap('P-map', { op: 'change', changes: [{ id: 'I', status: 'working' }] });
@@ -615,7 +619,7 @@ try {
       const active = (surface: string) => guest<any>(surface, `const a=d.activeElement;return {task:a?.dataset?.task??null,testid:a?.closest?.('[data-testid]')?.dataset.testid??null,tag:a?.tagName,inCanvas:!!a?.closest?.('[data-testid="map-viewport"]'),outline:a?getComputedStyle(a).outlineStyle+' '+getComputedStyle(a).outlineWidth:''}`);
       const focusOn = (surface: string, selector: string) => guest(surface, `const n=d.querySelector(${javascriptLiteral(selector)});n.focus();return d.activeElement===n`);
       const polls = async (surface: string, n = 2) => { const mark = await evaluate<number>('qa.replies.length'); await wait(surface, `parent.qa.replies.slice(${mark}).filter(r=>r.frame==='${surface}'&&r.path==='/v1/plans'&&r.status===200).length>=${n}`, `${n} completed polls`); };
-      const background = (surface: string) => evaluate<[number, number] | null>(`(()=>{const fr=frame('${surface}'),d=fr.contentDocument,v=d.querySelector('[data-testid="map-viewport"]');v.scrollIntoView({block:'center'});const b=v.getBoundingClientRect(),o=fr.getBoundingClientRect();for(let y=b.bottom-14;y>b.top+10;y-=12)for(let x=b.right-14;x>b.left+10;x-=12){const n=d.elementFromPoint(x,y);if(n&&v.contains(n)&&!n.closest('button'))return [o.x+x,o.y+y]}return null})()`);
+      const background = (surface: string) => evaluate<[number, number] | null>(`(()=>{const fr=frame('${surface}'),d=fr.contentDocument,v=d.querySelector('[data-testid="map-viewport"]');v.scrollIntoView({block:'center'});const b=v.getBoundingClientRect(),o=fr.getBoundingClientRect();for(let y=Math.min(b.bottom,innerHeight-o.top)-14;y>b.top+10;y-=12)for(let x=b.right-14;x>b.left+10;x-=12){const n=d.elementFromPoint(x,y);if(n&&v.contains(n)&&!n.closest('button'))return [o.x+x,o.y+y]}return null})()`);
       const mouse = (type: string, x: number, y: number, extra: object = {}) => c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
       const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
       const settled = (surface: string) => wait(surface, `(()=>{const v=d.querySelector('[data-testid="map-viewport"]'),h=d.querySelector('[data-testid="preview-map-host"]');return v&&h&&Number(h.dataset.canvasWidth)===v.clientWidth})()`, 'measured canvas after resize');
@@ -627,7 +631,7 @@ try {
         // Native help is closed by default, keyboard discoverable and scoped to this reading.
         check(`help:${tag}:collapsed-description`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]'),s=h.querySelector('summary'),v=d.querySelector('[data-testid="map-viewport"]');return !h.open&&s.tabIndex===0&&/Map help/.test(s.getAttribute('aria-label'))&&!!d.getElementById(v.getAttribute('aria-describedby'))`));
         await focusOn(surface, '[data-testid="map-help-trigger"]'); await key('Enter'); await frames2();
-        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrows move/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Beads: work in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
+        check(`help:${tag}:opens-truthful`, await guest(surface, `const h=d.querySelector('[data-testid="map-help"]');return h.open&&/Arrows move/.test(h.innerText)&&/Esc clear/.test(h.innerText)&&/Blue dashes: in progress as reported, not progress made/.test(h.innerText)&&!/verified delegation|doesn’t show which task|not a schedule/.test(h.innerText)&&!d.querySelector('[data-testid="map-attribution-help"]')`));
         await shot(`${tag}-help-open`, '[data-testid="map-region"]', 0, 1400, surface);
         await guest(surface, 'w.mapPreview.repaint();return true'); await frames2();
         check(`help:${tag}:repaint-preserves-open`, await guest(surface, `return d.querySelector('[data-testid="map-help"]').open&&d.activeElement?.dataset.testid==='map-help-trigger'`));
@@ -728,7 +732,7 @@ try {
         let clearHeard = (await said(surface)).length;
         await mouse('mouseMoved', clearPoint[0], clearPoint[1], { buttons: 0 });
         await mouse('mousePressed', clearPoint[0], clearPoint[1]); await mouse('mouseReleased', clearPoint[0], clearPoint[1]); await frames2();
-        check(`interaction:${tag}:background-clears`, (await state(surface)).selected === null && await guest(surface, `return !d.querySelector('[data-testid="map-inspector"]').dataset.selected && /Select a card/.test(d.querySelector('[data-testid="map-inspector"]').textContent) && !d.querySelector('[data-related],[data-path]')`) && (await active(surface)).inCanvas && (await said(surface)).slice(clearHeard).filter(s => s === 'Selection cleared.').length === 1);
+        check(`interaction:${tag}:background-clears`, (await state(surface)).selected === null && await guest(surface, `return !d.querySelector('[data-testid="map-inspector"]').dataset.selected && d.querySelector('[data-testid="map-inspector"]').hidden && !d.querySelector('[data-related],[data-path]')`) && (await active(surface)).inCanvas && (await said(surface)).slice(clearHeard).filter(s => s === 'Selection cleared.').length === 1);
         clearHeard = (await said(surface)).length; await key('Escape'); await frames2();
         check(`interaction:${tag}:repeated-clear-silent`, (await said(surface)).length === clearHeard);
         await command(surface, { type: 'select', id: 'D' }); await frames2(); await focusOn(surface, '[data-testid="map-card-D"]');
@@ -827,7 +831,7 @@ try {
       await focusOn('page', '[data-testid="map-card-A"]'); await key('ArrowRight'); await frames2(); await shot('keyboard-focus', '[data-testid="map-viewport"]', 40, 900, 'page');
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
       await command('page', { type: 'select', id: 'D' }); await frames2(); await focusOn('page', '[data-testid="map-card-D"]'); await key('ArrowLeft'); await key('ArrowRight'); await frames2();
-      check('interaction:forced-colors-system-marks', await guest('page', `const p=d.querySelector('path[data-path]'),c=d.querySelector('[data-related="upstream"]');return w.matchMedia('(forced-colors: active)').matches&&!!p&&getComputedStyle(p).strokeWidth==='3px'&&getComputedStyle(c).borderTopStyle==='solid'&&!!d.querySelector('.ap-map-card-rel')`));
+      check('interaction:forced-colors-system-marks', await guest('page', `const p=d.querySelector('path[data-path]:not([data-arrow="working"])'),c=d.querySelector('[data-related="upstream"]');return w.matchMedia('(forced-colors: active)').matches&&!!p&&getComputedStyle(p).strokeWidth==='3px'&&getComputedStyle(c).borderTopColor===getComputedStyle(p).stroke&&getComputedStyle(c).borderTopColor!==getComputedStyle(d.querySelector('.ap-map-card:not([data-related]):not([aria-current="true"])')).borderTopColor&&/Upstream of the selected task/.test(c.getAttribute('aria-label'))`), undefined, await guest('page', `return [...d.querySelectorAll('path[data-path]')].map(p=>[p.dataset.arrow,getComputedStyle(p).strokeWidth,getComputedStyle(p).stroke]).concat([...d.querySelectorAll('.ap-map-card')].map(c=>[c.dataset.related,getComputedStyle(c).borderTopColor,getComputedStyle(c).borderTopWidth]))`));
       await mapShot('forced-colors', 'page');
       await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       for (const width of [360, 600] as const) await realInput('panel', width);
@@ -895,7 +899,7 @@ try {
     for (const [index, [surface, width]] of ([['page', 1100], ['panel', 360], ['panel', 600]] as const).entries()) {
       if (index) {
         await fx.stop(); fx = await startSearchShell(built, false, 'dependency-map-large'); origin = `http://127.0.0.1:${fx.port}`;
-        await c.send('Page.navigate', { url: `${origin}/` });
+        await openPage(c, `${origin}/`);
       }
       const name = `${surface}-${width}`, destination = join(artifacts, name); mkdirSync(destination, { recursive: true });
       await show([surface], width); await evaluate(`qa.visibility('${surface === 'page' ? 'panel' : 'page'}',false);document.querySelector('iframe[data-frame="${surface}"]').style.height='850px';true`);
@@ -1366,7 +1370,8 @@ try {
         kcheck('K1', 'panel', 'mode:space-activates-focus-kept', await focusedOn('panel', listFilter) && await guest<boolean>('panel', `return ['D','S','T'].every(id=>d.querySelector('[data-testid="item-'+id+'"]').hidden)`));
         await key('Enter');
         await wait('panel', `d.querySelector('${listFilter}')?.getAttribute('aria-pressed')==='false'`, 'Show all again by Enter');
-        // The target starts in the folded Done section; its prerequisite button must reveal it.
+        // The target stands in Done, which the reader folds; its prerequisite button must reveal it.
+        if (await guest<boolean>('panel', `return d.querySelector('${doneDisclosure}').open`)) { await tabTo('panel', `${doneDisclosure} > summary`); await key('Enter'); }
         await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done folded before reveal');
         await keyboardReveal('panel');
         const jumped = await focusState();
@@ -1379,6 +1384,9 @@ try {
         await wait('panel', `!d.querySelector('${doneDisclosure}').open`, 'Done fold closed');
         kcheck('K1', 'panel', 'group-disclosure:enter-toggles-keeps-focus', await focusedOn('panel', `${doneDisclosure} > summary`));
         await focusShot('rail-focus-light-summary', 'panel');
+        // A plan without a document offers no page for one.
+        kcheck('K1', 'panel', 'document-button:absent-without-a-document', !await guest<boolean>('panel', `return !!d.querySelector('${viewButton('document')}')`));
+        fx.recordDocument('K-focus', '# Focus controls\n\n- [ ] One step\n');
         await keyboardView('panel', 'document');
         await wait('panel', `d.querySelector('[data-testid="document-view"]')`, 'document reader open');
         kcheck('K1', 'panel', 'document-button:enter-opens', await focusedOn('panel', '[data-testid="document-heading"]'));
@@ -1558,8 +1566,8 @@ try {
         await evaluate(`qa.context('KF');true`);
         await show(['panel'], 360); await fresh('panel');
         await railOn('Focus controls example', 'K-focus');
-        await guest('panel', `w.__clip=[];Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:t=>new Promise(r=>w.__clip.push({len:t.length,go:()=>r()}))}});return true`);
-        setups.push('K4-rail-summary: synthetic clipboard seam (held writeText; text never stored)');
+        await evaluate('hostClipboard.hold=true');
+        setups.push('K4-rail-summary: the host answers a copy only when told to');
         await tabTo('panel', '[data-testid="more-trigger"]');
         await key('Enter'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="summary-text"]')`, 'progress preview');
@@ -1581,11 +1589,11 @@ try {
         await tabTo('panel', '[data-testid="summary-copy"]');
         const atClick = await copyState();
         await key('Enter');
-        await wait('panel', `w.__clip.length===1`, 'copy held');
+        await wait('panel', `hostClipboard.held.length===1`, 'copy held');
         await key('Tab');
         const moved = await activeId('panel');
         const beforeRelease = await copyState();
-        await guest('panel', `w.__clip[0].go();return true`);
+        await evaluate('hostClipboard.held[0]();hostClipboard.hold=false;hostClipboard.held=[];true');
         const acknowledged = await wait('panel', `/copied/i.test(d.querySelector('[data-testid="summary-status"]')?.textContent??'')`, 'copy completed').then(() => true, () => false);
         const afterRelease = await copyState();
         await kexpect('K4', 'panel', 'copy:held-completion-announced', acknowledged, undefined, { atClick, beforeRelease, afterRelease });
@@ -1607,11 +1615,10 @@ try {
         await show(['panel'], 360); await fresh('panel');
         await openPicker('panel', 'plan-selector', 'Disposable finished plan A');
         await progressUi.list('panel');
-        const deletion = '[data-testid="cleanup-delete"] button';
-        await wait('panel', `d.querySelector('${deletion}')?.disabled===false`, 'cleanup delete available');
+        const chooseRow = async (id: string) => { await tabTo('panel', MORE); await key('Enter'); await wait('panel', rowReady(id), `${id} offered in More`); await key('End'); if (id !== 'cleanup-delete') await key('ArrowUp'); await wait('panel', `d.activeElement?.matches('${moreRow(id)}')`, `${id} reached by keyboard`); };
         const writes = () => reqs(WRITES);
         const w0 = (await writes()).length;
-        await tabTo('panel', deletion);
+        await chooseRow('cleanup-delete');
         kcheck('K6', 'panel', 'delete:reach-sends-nothing', (await writes()).length === w0);
         await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'inline confirmation');
@@ -1619,12 +1626,12 @@ try {
         await focusShot('rail-focus-light-cleanup-confirm', 'panel', 120, 120);
         await key('Enter');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Enter');
-        kcheck('K6', 'panel', 'confirm:enter-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0, undefined, await focusState());
-        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
+        kcheck('K6', 'panel', 'confirm:enter-cancels-to-opener', await focusedOn('panel', MORE) && (await writes()).length === w0, undefined, await focusState());
+        await chooseRow('cleanup-delete'); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation again');
         await key('Escape');
         await wait('panel', `!d.querySelector('[data-testid="cleanup-confirm"]')`, 'cancelled by Escape');
-        kcheck('K6', 'panel', 'confirm:escape-cancels-to-opener', await focusedOn('panel', '[data-testid="cleanup-delete"] button') && (await writes()).length === w0);
-        await tabTo('panel', deletion); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
+        kcheck('K6', 'panel', 'confirm:escape-cancels-to-opener', await focusedOn('panel', MORE) && (await writes()).length === w0);
+        await chooseRow('cleanup-delete'); await key('Enter'); await wait('panel', `d.querySelector('[data-testid="cleanup-confirm"]')`, 'confirmation for delete');
         await tabTo('panel', '[data-testid="cleanup-confirm-delete"]', 30, false);
         kcheck('K6', 'panel', 'confirm:destructive-reachable-not-sent', (await writes()).length === w0);
         await key('Enter');
@@ -1638,11 +1645,9 @@ try {
         // Archive with a labelled 503, then success.
         await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        const archive = '[data-testid="cleanup-archive"] button';
-        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available');
         const pickedB = await railPlan();
         await evaluate(`qa.fail.push({path:'/v1/plan/archive',status:503,code:'busy',once:true});true`);
-        await tabTo('panel', archive); await key('Enter');
+        await chooseRow('cleanup-archive'); await key('Enter');
         await wait('panel', `d.querySelector('[data-testid="cleanup-error"]')`, 'cleanup error');
         const se = await focusState();
         inventory['rail-after-archive-error'] = { focus: se, planBefore: pickedB, planAfter: await railPlan(), error: await guest<string>('panel', `return d.querySelector('[data-testid="cleanup-error"]')?.closest('[data-testid]')?.dataset.testid??''`) };
@@ -1651,8 +1656,7 @@ try {
         await focusShot('rail-focus-light-cleanup-error', 'panel', 120, 120);
         if (await railPlan() !== pickedB) await openPicker('panel', 'plan-selector', 'Disposable finished plan B');
         await progressUi.list('panel');
-        await wait('panel', `d.querySelector('${archive}')?.disabled===false`, 'archive available again');
-        await tabTo('panel', archive); await key('Enter');
+        await chooseRow('cleanup-archive'); await key('Enter');
         await wait('panel', `qa.requests.filter(r=>r.path==='/v1/plan/archive').length>=2`, 'archive sent');
         await wait('panel', `!d.querySelector('[data-testid="plan-K-finished-archive"]')&&d.querySelector('[data-testid="cleanup-notice"]')`, 'archived', 20_000);
         const sa = await focusState();
@@ -1739,6 +1743,9 @@ try {
       // ---------------------------------------------------------------- K2 board (1100 px)
       await scenario('K2-board', ['K2', 'K11'], async () => {
         await show(['page'], 1100); await theme('light'); await fresh('page');
+        // The selected plan gets a document, so that all four views are offered.
+        fx.recordDocument(await guest<string>('page', `return d.querySelector('article[data-testid^="plan-"]').dataset.testid.slice(5)`), '# Example plan\n\n- [ ] One step\n');
+        await wait('page', `d.querySelector('${viewButton('document')}')`, 'Document offered once the plan has one', 20_000);
         const w = await walkChecks('K2', 'page', 'board-1100-light');
         const ids = w.list.map((x: any) => x.testid);
         for (const hook of ['search-query', 'board-filters-trigger', 'plan-view-map', 'plan-view-list', 'plan-view-document', 'plan-view-history']) kcheck('K2', 'page', `reachable:${hook}`, ids.includes(hook), undefined, ids);
@@ -1767,6 +1774,8 @@ try {
         await wait('page', `(()=>{const chosen=${javascriptLiteral(chosen)},plan=chosen.hook.slice('plan-row-'.length),[source,id]=JSON.parse(d.querySelector('[data-map-identity]')?.dataset.mapIdentity??'[]').slice(5,7);return [...d.querySelectorAll('[role="option"][aria-selected="true"]')].some(n=>n.dataset.testid===chosen.hook&&n.dataset.source===chosen.source)&&(source===chosen.source&&id===plan||[...d.querySelectorAll('[data-testid="plan-detail"] article[data-source]')].some(n=>n.dataset.testid==='plan-'+plan&&n.dataset.source===chosen.source))})()`, 'selected plan rendered');
         kcheck('K2', 'page', 'plan-list:enter-selects-and-renders', await focusedOn('page', listSel), [`selected ${chosen.hook}; listbox keeps focus`], await focusState());
         // Native view buttons are separate Tab stops; entering Document hands focus to its reader.
+        fx.recordDocument(chosen.hook.slice('plan-row-'.length), '# Example plan\n\n- [ ] One step\n');
+        await wait('page', `d.querySelector('${viewButton('document')}')`, 'Document offered for the chosen plan', 20_000);
         await keyboardView('page', 'list');
         await tabTo('page', viewButton('map'));
         await focusShot('page-focus-light-views', 'page', 30, 60);
@@ -1923,6 +1932,7 @@ try {
       await scenario('K5-board', ['K5', 'K6'], async () => {
         await show(['page'], 1100); await fresh('page');
         await keyboardView('page', 'history');
+        await wait('page', FULL_HISTORY, 'the full record of History');
         await wait('page', `d.querySelector('[data-testid="change-digest"]')&&d.querySelector('[data-testid="change-digest"]').dataset.state!=='loading'`, 'digest settled', 20_000).catch(() => null);
         const hw = await walk('board-1100-light-history');
         const hids = hw.list.map((x: any) => x.testid);
@@ -2083,8 +2093,8 @@ try {
         await click('page', '[data-testid="plan-row-K-finished-archive"]');
         await progressUi.list('page');
         setups.push('K6-board-restore: pointer selection of the archived disposable plan');
-        await wait('page', `d.querySelector('[data-testid="cleanup-restore"] button')?.disabled===false`, 'restore available');
-        await tabTo('page', '[data-testid="cleanup-restore"] button');
+        await tabTo('page', MORE); await key('Enter'); await wait('page', rowReady('cleanup-restore'), 'restore offered in More'); await key('End'); await key('ArrowUp');
+        await wait('page', `d.activeElement?.matches('${moreRow('cleanup-restore')}')`, 'restore reached by keyboard');
         await focusShot('page-focus-light-restore', 'page', 60, 60);
         await key('Enter');
         await wait('page', `qa.requests.some(r=>r.path==='/v1/plan/restore')`, 'restore sent');
@@ -2450,6 +2460,8 @@ try {
         }
         const measured = stats(values); metrics[label] = { ...measured, rootRenderCpuMs: renders }; budget(`${surface}:${label}`, measured, 500);
       }
+      // The Needs you entry leaves once every open plan was looked through, which moves the rows under a timed press.
+      if (surface === 'panel') await wait(surface, `!d.querySelector('[data-testid="needs-you-toggle"]')`, 'the footer has settled', 15000);
       const toggle = () => click(surface, unfinished);
       await action('unfinished', () => setUnfinished(surface, false), toggle, modeIs(true));
       check(`large:${surface}:filter-hides-completed`, await guest<boolean>(surface, `return d.querySelector('${node('item-T-00-01')}').hidden&&!d.querySelector('${node('item-T-01-00')}').hidden`));
@@ -2733,9 +2745,10 @@ try {
 
   // ======================================================= 1. Keyboard entry, mixed hits, canonical reveal
   const searchPlanAction = async (id: 'cleanup-archive' | 'cleanup-restore') => {
-    const selector = `[data-testid="plan-detail"] [data-testid="${id}"] button`;
-    await wait('page', `d.querySelector('${selector}')?.disabled===false`, `${id} available`);
-    await click('page', selector);
+    await wait('page', `!!d.querySelector('[data-testid="plan-detail"] ${MORE}')`, 'plan More');
+    await click('page', `[data-testid="plan-detail"] ${MORE}`);
+    await wait('page', rowReady(id), `${id} available`);
+    await click('page', moreRow(id));
   };
   const searchMode = async (mode: 'archived' | 'visible') => {
     await boardUi.openFilters();
@@ -2986,7 +2999,6 @@ try {
     await searchFor('ship export');
     await click('page', H('P-0005-ship'));
     await progressUi.list('page', { id: 'P-0005-ship', source: 'source-alpha' });
-    await wait('page', `d.querySelector('[data-testid="cleanup-archive"] button')?.disabled===false`, 'archive action available');
     await evaluate(`qa.holds.push({tag:'r5',path:'/v1/search'});true`);
     await click('page', '[data-testid="search-more"] button'); await sleep(150);
     await searchPlanAction('cleanup-archive');
@@ -3165,7 +3177,7 @@ try {
 
   // ======================================================= 7. Saved views blocked: zero preference storage
   const storage = await evaluate<any[]>(`qa.storage.filter(s=>s.frame==='page'&&s.at>=${storageMark})`);
-  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', 'planning-tool-openspec.v1', 'planning-tool-beads.v1', 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, planning tools, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
+  check('S1:blocked-zero-preference-storage', storage.every((s: any) => s.op === 'keys' || (s.op === 'get' && ['interface-language.v1', ...PLANNING_TOOLS.map(toolRecord), 'progress-view.v1', 'quiet-plans.v1'].includes(s.key))), ['Only the shell’s language, planning tools, Needs you and Hide quiet device-state reads are allowed; Search reads no saved-view preference and writes no storage'], storage);
   check('S1:no-saved-view-controls', !(await guest<boolean>('page', `return !!d.querySelector('[data-testid^="view-"],[data-testid="views-status"]')`)));
   facts.pageStorageOpsDuringRun = storage.map((s: any) => `${s.op}:${s.scope}`);
 

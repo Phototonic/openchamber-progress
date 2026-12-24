@@ -2,27 +2,27 @@
 import type { Handoff, SummaryMode, SummaryView, ViewContext } from './view-context.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { coverageFor } from './live.ts';
-import { participants, summarize, type PlanView } from './model.ts';
+import { participants, showsLiveness, summarize, type PlanView } from './model.ts';
 import { dialogPanel, type OverlayOwner } from './overlay.ts';
 import { moreMenu, warningBadge, type MoreMenuItem, type MoreRow } from './primitives.ts';
 import { CheckpointStore } from './change-digest-checkpoint.ts';
 import { cancelCopy } from './plan-user-cancel.ts';
+import { cleanupActions, cleanupConfirmation } from './cleanup-view.ts';
 import type { DetailView } from './default-view.ts';
-import { planStatus } from './plan-status.ts';
+import { planStatus, planStatusLabel, type PlanStatus } from './plan-status.ts';
 import { planSpanLabel } from './reported-durations-view.ts';
 import { turnObservationFor, turnObservationText, type TurnObservationView } from './turn-observation.ts';
 import { completionOffer, dependencyTasksOf, NO_OFFER, type CompletionOffer } from './completion-view.ts';
 import { age, button, el, markLineStarts, quietAge, testid } from './components.ts';
 import { recovers } from './focus-handoff.ts';
 import { quietAbout } from './notices.ts';
-import { planHeader, planLocation, planStatusLine, progressBlock, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter } from './plan-header.ts';
+import { planHeader, planLocation, planStatusLine, progressLine, readingSwitch, shellCopy, surfaceViewSwitch, type ListFilter, type ProgressFacts, type ProgressLine } from './plan-header.ts';
+import { PlanReplay } from './plan-replay.ts';
 import { linkedWorkChips, navButton } from './plan-links.ts';
 import { displayCount, say } from './view-copy.ts';
-import { PLANNING_TOOLS, type PlanningTool, planningToolsCopy, TOOL_CHOICES } from './planning-tools.ts';
+import { planningToolsCopy, TOOL_CHOICES, TOOL_NAMES, TOOLS_BY_NAME } from './planning-tools.ts';
 
-export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'openspec' | 'beads';
-/** The panels that hold a reading of their own beside the plan. */
-const READINGS: readonly SurfacePanel[] = ['openspec', 'beads'];
+export type SurfacePanel = 'sessions' | 'setup' | 'troubleshooting' | 'tool-plans';
 /** Every panel but Sessions, which is the plan's own, has a subject of its own: the plan is then only its place (docs/ui/plan-header.md). */
 const ownSubject = (panel: SurfacePanel | null) => panel !== null && panel !== 'sessions';
 const MORE_TRIGGER = 'more-trigger';
@@ -37,19 +37,17 @@ function languageStatusOf<U>(vc: ViewContext<U>) {
 /** The Settings rows, the same on the board's gear and in the rail's More. `runs` gets what the choices of a planning tool do. */
 function settingsRows<U>(vc: ViewContext<U>, runs: Map<string, () => void>): MoreMenuItem[] {
   const t = shellCopy(vc.env.locale), language = resolveLanguage('auto', vc.env.locale), tools = vc.planningTools;
-  const items: MoreMenuItem[] = [{ id: 'language', label: t.language + ' ›' }];
-  const settable = tools ? PLANNING_TOOLS.filter(tool => vc[tool]?.available) : [];
+  const items: MoreMenuItem[] = [{ id: 'language', label: t.language }];
+  const settable = tools && vc.toolPlans ? TOOLS_BY_NAME.filter(tool => vc.toolPlans!.reads(tool)) : [];
   if (tools && settable.length) {
     const words = planningToolsCopy(language), rows: MoreMenuItem[] = [];
     for (const tool of settable) {
-      const { value, supported, pending } = tools.choice(tool), name = vc[tool]!.entryText(language).entry;
-      if (rows.length) rows.push({ separator: true });
-      rows.push({ kind: 'heading', text: name });
-      for (const choice of TOOL_CHOICES) {
+      const { value, supported, pending } = tools.choice(tool), name = TOOL_NAMES[tool];
+      rows.push({ id: `planning-${tool}`, label: name, value: words[value], items: TOOL_CHOICES.map(choice => {
         const id = `planning-${tool}-${choice}`;
-        rows.push({ id, label: words[choice], name: `${words[choice]}: ${name}`, checked: value === choice, radio: true, disabled: !supported || pending });
         runs.set(id, () => tools.choose(tool, choice));
-      }
+        return { id, label: words[choice], name: `${words[choice]}: ${name}`, checked: value === choice, radio: true, disabled: !supported || pending };
+      }) });
     }
     rows.push({ separator: true }, { kind: 'note', text: words.about });
     if (!tools.choice(settable[0]!).supported) rows.push({ kind: 'note', text: words.unsupported });
@@ -60,25 +58,24 @@ function settingsRows<U>(vc: ViewContext<U>, runs: Map<string, () => void>): Mor
   return [...items, { id: 'setup', label: t.setup }, { id: 'troubleshooting', label: t.troubleshooting }];
 }
 /**
- * The planning tools' rows of one menu. A tool has its row when the service can read it and it is used here, always shown or
- * open. While the menu is open no row comes or goes with a late answer: it would move the others from under a finger.
+ * The row of Project plans in one menu. It is there when a tool can be read and is used here, always shown or open. While the
+ * menu is open the row does not come or go with a late answer: it would move the others from under a finger.
  */
-export class ToolRows {
-  private readonly shown = new Map<PlanningTool, boolean>();
+export class ToolPlansRow {
+  private shown: boolean | null = null;
   private late = false;
-  offered<U>(vc: ViewContext<U>, tool: PlanningTool, menuOpen: boolean): boolean {
-    const available = !!vc[tool]?.available, now = available && (vc.planningTools?.offered(tool, vc[tool]!.checked) ?? true), before = this.shown.get(tool);
-    if (menuOpen && available && before !== undefined && before !== now) { this.late = true; return before; }
-    this.shown.set(tool, now);
-    return now;
+  offered<U>(vc: ViewContext<U>, menuOpen: boolean): boolean {
+    const now = !!vc.toolPlans && (vc.toolPlans.checked || vc.toolPlans.offered);
+    if (menuOpen && this.shown !== null && this.shown !== now) { this.late = true; return this.shown; }
+    return this.shown = now;
   }
-  /** For the menu's `onClose`: paints the rows that waited. */
+  /** For the menu's `onClose`: paints the row that waited. */
   closed<U>(vc: ViewContext<U>): void { if (this.late) { this.late = false; vc.invalidate(); } }
 }
 
 /** One frame's plan header, Settings and More menus, and temporary panels. */
 export class ProgressShell {
-  private readonly toolRows = new ToolRows();
+  private readonly toolRow = new ToolPlansRow();
   private key = '';
   private panel: SurfacePanel | null = null;
   private closePanel: ((kind: SurfacePanel) => void) | undefined;
@@ -87,38 +84,46 @@ export class ProgressShell {
     this.panel = panel;
     if (previous && previous !== panel) this.closePanel?.(previous);
   }
-  /** The part of the reading key that is not the plan: what the OpenSpec and Beads panels live and die with. */
+  /** The part of the reading key that is not the plan: what Project plans lives and dies with. */
   private base = '';
   /** Nothing was read yet, or nothing is recorded: the reading so far, whose Setup or Troubleshooting outlives the first plan. */
   private awaited: { context: string; store: string } | null = null;
   private menu: ReturnType<typeof moreMenu> | null = null;
   private settings: ReturnType<typeof moreMenu> | null = null;
-  private focus: 'heading' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
+  private focus: 'heading' | 'switch' | 'more' | 'settings' | 'document' | 'document-heading' | null = null;
   /** Preview completions was chosen: the unavailable note, if that is what List shows, takes focus once. */
   private noteFocus = false;
   private previousView: Exclude<DetailView, 'document'> = 'list';
   /** The board paints a Settings gear of its own; the rail's Settings is an entry of More. */
   private board = false;
   /** The control that opened the panel shown, which Back and Escape return focus to. */
-  private opener: 'more' | 'settings' = 'settings';
+  private opener: 'more' | 'settings' | 'switch' = 'settings';
   /** This paint's view change, as the segments use it: More switches to List through it. */
   private go: ((view: DetailView) => void) | null = null;
   private review: { key: string; revision: number | null } | null = null;
   private newHistory = false;
+  /** The timeline strip under this frame's map and its replay (docs/ui/map.md). */
+  readonly replay = new PlanReplay();
+  /** This paint's progress line, with the facts of the report on screen. */
+  progress: { line: ProgressLine; facts: ProgressFacts } | null = null;
+  /** Shows another state in this paint's status pill; null puts back the plan's own. */
+  pill: ((status: PlanStatus | null) => void) | null = null;
+  /** Shows a task the reader chose in the progress line; set by the view painted below it. */
+  pickTask: ((id: string) => void) | null = null;
   reset(keepSetup = false, keepReading = false, keepPanel = false) {
     // Same-reading data refreshes (including capture changes) keep Setup usable.
     // Reconcile still closes Setup and More if the account, authority or selection changes.
-    // An OpenSpec or Beads panel belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
+    // Project plans belongs to the session and the worktree, not to the plan, so a refresh or a plan appearing keeps it too:
     // the reading ends only when its own context does.
-    const keepChanges = this.panel !== null && READINGS.includes(this.panel) && (keepSetup || keepReading);
+    const keepChanges = this.panel === 'tool-plans' && (keepSetup || keepReading);
     if (keepSetup && this.panel === 'setup') this.closePanel?.('setup');
     else if (!keepChanges && !keepPanel) { this.setPanel(null); this.closePanel = undefined; }
     if (!keepSetup) { this.key = ''; this.menu?.dispose(); this.menu = null; this.settings?.dispose(); this.settings = null; }
     this.review = null; this.newHistory = false; if (!keepPanel) this.focus = null; this.previousView = 'list'; this.go = null;
   }
+  /** The board's History has updates the reader has not looked through. */
+  get unseenHistory() { return this.newHistory; }
   get activePanel() { return this.panel; }
-  /** Whether a closed plan's Archive and Delete stand under the open panel: not under another subject, unless one of them asks. */
-  ownsPlanActions<U>(vc: ViewContext<U>) { return !ownSubject(this.panel) || !!vc.cleanup.target || vc.cleanup.pending; }
   /** An action that opens a surface panel for this reading, as the Settings menu does; it does nothing once the reading changes. */
   panelOpener<U>(vc: ViewContext<U>, kind: SurfacePanel, openPanel?: (kind: SurfacePanel) => void) {
     const key = this.key, from = this.board ? 'settings' : 'more';
@@ -151,15 +156,16 @@ export class ProgressShell {
   documentBack(change: (view: DetailView) => void) {
     return () => { this.focus = 'document'; change(this.previousView); };
   }
-  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter) {
+  switchView(view: DetailView, change: (view: DetailView) => void, locale: string, filter?: ListFilter, document = true) {
     const key = this.key;
     const go = (next: DetailView) => { if (this.key === key) { this.visit(view, next); change(next); } };
     this.go = go;
-    return surfaceViewSwitch(view, go, locale, this.newHistory, filter);
+    return surfaceViewSwitch(view, go, locale, this.newHistory, filter, { document });
   }
   reviewedThrough(revision: number | null) { if (this.review && revision !== null) this.review.revision = revision; }
   /** Called after root replacement, not before (focus must land on a connected control). */
   afterPaint(root: HTMLElement) {
+    this.replay.endPaint();
     if (this.menu && !root.contains(this.menu.root)) { this.menu.dispose(); this.menu = null; }
     if (this.settings && !root.contains(this.settings.root)) { this.settings.dispose(); this.settings = null; }
     this.menu?.refresh();
@@ -169,11 +175,12 @@ export class ProgressShell {
       root.querySelector<HTMLElement>('[data-testid="preview-unavailable"]')?.focus({ preventScroll: true });
     }
     const target = this.focus && {
-      heading: '[data-testid="surface-panel-heading"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
+      heading: '[data-testid="surface-panel-heading"]', switch: '[data-testid="reading-switch"] button[aria-pressed="true"]', more: '[data-testid="more-trigger"]', settings: '[data-testid="settings-trigger"]',
       document: '[data-testid="plan-view-document"] button', 'document-heading': '[data-testid="document-heading"]',
     }[this.focus];
     this.focus = null;
-    if (target) root.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+    // Document has no segment once the plan has no document: the view that is shown takes the focus.
+    if (target) (root.querySelector<HTMLElement>(target) ?? (target.includes('plan-view-document') ? root.querySelector<HTMLElement>('[data-testid="plan-view"] button[aria-pressed="true"]') : null))?.focus({ preventScroll: true });
   }
   private open<U>(vc: ViewContext<U>, kind: SurfacePanel, key: string, openPanel: ((kind: SurfacePanel) => void) | undefined, from: 'more' | 'settings') {
     if (this.key !== key) return;
@@ -183,42 +190,53 @@ export class ProgressShell {
     this.setPanel(kind); this.focus = 'heading'; openPanel?.(kind); vc.setUi({});
   }
   /**
-   * The rail's OpenSpec changes or Beads issues: the list of the session's worktree as a temporary panel, or, with a change
-   * or an epic open, back to that list. Back and Escape return to More, as for Sessions.
+   * The rail's Project plans: the list of the session's folder as a temporary panel, or, with a plan open, back to that list. Focus
+   * goes to the switch at its top, which leads back; Escape returns to More, as for Sessions.
    */
-  private openReading<U>(vc: ViewContext<U>, kind: 'openspec' | 'beads', key: string) {
-    const reading = vc[kind];
-    if (this.key !== key || !reading?.available) return;
+  private openToolPlans<U>(vc: ViewContext<U>, key: string) {
+    const reading = vc.toolPlans;
+    if (this.key !== key || !reading) return;
     vc.overlay.close(SUMMARY_DIALOG, false);
     this.opener = 'more';
     // The reading is shown before the panel is, so the panel's own close (a replaced panel) retires it.
     reading.show(vc.directory);
-    this.setPanel(kind); this.focus = 'heading'; vc.setUi({});
+    this.setPanel('tool-plans'); this.focus = 'switch'; vc.setUi({});
+  }
+  /** On the rail the header goes on the name's own line, before More: state, chips and switch stand beside the name while they fit. */
+  private placeHead(root: HTMLElement, head: HTMLElement, line?: HTMLElement) {
+    if (!line) root.append(head);
+    else if (this.menu?.root.parentElement === line) this.menu.root.before(head);
+    else line.append(head);
   }
   /**
    * The way to the OpenSpec change this plan follows, and back (docs/ui/openspec.md From a plan), or null. The rail also offers it for
-   * a plan that follows none, where More offers OpenSpec changes: it then opens the list. On the rail it stays while the panel is
-   * open, so there it is the same control; on the board the change's own header paints the way back. Focus stays on it. While
-   * another panel is open it shows neither, and Plan leads back.
+   * a plan that follows none, and where there is no plan, while More offers Project plans: it then opens the list. On the rail it
+   * stands at the top of that panel too and is its way back; on the board the change's own header paints that, and the list of
+   * plans has its own switch. Focus stays on it. While another panel is open it shows neither, and Plan leads back.
    */
-  private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
-    const reading = vc.openspec, rail = !!options.railActions;
-    if (!reading?.available || vc.planningTools?.choice('openspec').value === 'hide') return null;
-    const change = reading.changeOf(plan.document.path), shown = rail && this.panel === 'openspec' ? 'openspec' : ownSubject(this.panel) ? null : 'plan';
-    if (!change && shown !== 'openspec' && !(rail && this.toolRows.offered(vc, 'openspec', !!this.menu?.isOpen()))) return null;
+  private readingSwitch<U>(vc: ViewContext<U>, plan: PlanView | null, options: { railActions?: HTMLElement; archived?: boolean }, key: string): HTMLElement | null {
+    const reading = vc.toolPlans, rail = !!options.railActions;
+    if (!reading) return null;
+    const open = rail && this.panel === 'tool-plans', followed = plan && reading.changeOf(plan.document.path);
+    // With the list or another plan open the switch says where the reader is, not where the plan's change would be.
+    const change = followed && (!open || reading.openFor(plan.key)) ? followed : null;
+    const shown = open ? 'other' : ownSubject(this.panel) ? null : 'plan';
+    if (!change && !open && !(rail && this.toolRow.offered(vc, !!this.menu?.isOpen()))) return null;
     const show = () => {
       vc.overlay.close(SUMMARY_DIALOG, false);
       if (!rail) return;
-      this.opener = 'more';
-      this.setPanel('openspec');
+      this.opener = 'switch';
+      // The control moves to the panel's own line; focus goes with it, unless the reader has moved on while the change was found.
+      if (document.activeElement?.closest('[data-testid="reading-switch"]')) this.focus = 'switch';
+      this.setPanel('tool-plans');
     };
     return readingSwitch({
-      shown, change: change?.name ?? null, busy: reading.seekingFor(plan.key),
-      plan: () => { if (this.key !== key || shown === 'plan') return; this.setPanel(null); vc.setUi({}); },
-      openspec: () => {
+      shown, change: change?.name ?? null, busy: !!plan && reading.seekingFor(plan.key),
+      plan: () => { if (this.key !== key || shown === 'plan') return; if (open) this.focus = 'switch'; this.setPanel(null); vc.setUi({}); },
+      other: () => {
         if (this.key !== key) return;
-        if (change) reading.openPlanChange(plan.key, change, () => this.key === key, show);
-        else if (shown !== 'openspec') { reading.show(vc.directory); show(); vc.setUi({}); }
+        if (change) reading.openPlanChange(plan!.key, change, () => this.key === key, show);
+        else if (!open) { reading.show(vc.directory); show(); vc.setUi({}); }
       },
     }, resolveLanguage('auto', vc.env.locale));
   }
@@ -302,15 +320,14 @@ export class ProgressShell {
   }) {
     this.reconcile(vc, plan, options);
     this.closePanel = options.closePanel;
+    this.replay.beginPaint(); this.progress = null; this.pickTask = null; this.pill = null;
     const key = this.key;
     const t = shellCopy(vc.env.locale);
-    // OpenSpec changes: only on the rail, only while the service advertises it. A panel whose reading is gone closes.
-    const openspec = options.railActions && vc.openspec?.available ? vc.openspec : null;
-    if (this.panel === 'openspec' && (!openspec || !openspec.checked)) this.setPanel(null);
-    const beads = options.railActions && vc.beads?.available ? vc.beads : null;
-    if (this.panel === 'beads' && (!beads || !beads.checked)) this.setPanel(null);
-    // With a change or an epic open the plan's own rows, its summary dialog and its cancellation are absent; the plan's title and More stay.
-    const planRows = !!plan && !openspec?.changeOpen && !beads?.epicOpen;
+    // Project plans: only on the rail. A panel whose reading is gone closes.
+    const toolPlans = options.railActions ? vc.toolPlans : null;
+    if (this.panel === 'tool-plans' && !toolPlans?.checked) this.setPanel(null);
+    // With one of them open the reported plan's own rows, its summary dialog and its cancellation are absent; its title and More stay.
+    const planRows = !!plan && !toolPlans?.planOpen;
     const detail = plan ? vc.detail(plan) : null;
     const cancellation = planRows ? vc.cancelPlan(plan) : null;
     const ready = detail?.state === 'ready' && detail.value.revision === plan?.revision ? detail.value : null;
@@ -336,9 +353,10 @@ export class ProgressShell {
       add('sessions', t.sessions, () => this.open(vc, 'sessions', key, undefined, 'more'), count > 1 ? { value: displayCount(count, vc.env.locale) } : {});
     }
     // After Sessions and before the separator when a plan shows its rows; first, then a separator, when it does not.
-    const offers = (tool: PlanningTool) => rail && this.toolRows.offered(vc, tool, !!this.menu?.isOpen());
-    if (offers('openspec') && openspec) add('openspec', openspec.entryText(vc.env.locale).entry, () => this.openReading(vc, 'openspec', key), { description: openspec.entryText(vc.env.locale).hint });
-    if (offers('beads') && beads) add('beads', beads.entryText(vc.env.locale).entry, () => this.openReading(vc, 'beads', key), { description: beads.entryText(vc.env.locale).hint });
+    if (toolPlans && this.toolRow.offered(vc, !!this.menu?.isOpen())) {
+      const text = toolPlans.entryText(resolveLanguage('auto', vc.env.locale));
+      add('tool-plans', text.entry, () => this.openToolPlans(vc, key), { description: text.hint });
+    }
     if (rail) {
       // The quiet choice and Settings belong to the rail's More, with or without a plan.
       separate();
@@ -348,6 +366,10 @@ export class ProgressShell {
       items.push({ id: 'settings', label: t.settings, items: settingsRows(vc, runs) });
     }
     if (cancellation?.eligible && !cancellation.confirmation) { if (rail) separate(); add('finish-cancelled', cancelCopy(vc.env.locale).action, cancellation.open); }
+    // A closed plan's Archive and Delete: the plan's own actions, last, and absent while another subject is open under its title.
+    const cleanup = plan && planRows && !ownSubject(this.panel) ? cleanupActions(vc, plan) : [];
+    if (cleanup.length) separate();
+    for (const { id, label, run, ...extra } of cleanup) add(id, label, run, { testId: id, ...extra });
     const reviewKey = options.board && plan && vc.read && vc.ctx.features?.deviceStorage === true ? JSON.stringify([key, vc.read.storeId, vc.read.binding, vc.refreshSerial]) : null;
     if (reviewKey && this.review?.key !== reviewKey) {
       this.review = { key: reviewKey, revision: this.review?.revision ?? null };
@@ -362,20 +384,33 @@ export class ProgressShell {
     const holder = testid(el('div', 'ap-actions-hold'), 'surface-more');
     if (plan || rail) {
       const languageStatus = rail ? languageStatusOf(vc) : '';
-      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onClose: () => this.toolRows.closed(vc), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
+      const menuOptions: Parameters<typeof moreMenu>[0] = { label: t.more, items, onOpen: () => this.settings?.close(), onClose: () => this.toolRow.closed(vc), onSelect: id => runs.get(id)?.(), languageLabel: t.language, automatic: t.automatic, unsupported: t.unsupported, languageStatus, language: vc.language };
       const menu = this.menu ??= moreMenu(menuOptions);
       menu.setOptions(menuOptions);
       menu.mount(options.railActions ?? holder);
     }
     const context = ownSubject(this.panel);
-    if (plan && context) {
+    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
+    const escapes = (part: HTMLElement) => part.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
+    // The rail's own Project plans, or no plan to head: the switch takes the title's place on the chooser line (docs/ui/project-plans.md).
+    if (rail && (this.panel === 'tool-plans' || (!plan && !this.panel && vc.read))) {
+      const change = this.readingSwitch(vc, plan, options, key), line = options.railActions!;
+      if (change) {
+        for (const child of [...line.children]) if (child !== this.menu?.root) child.remove();
+        line.dataset.switch = '';
+        line.prepend(change);
+        if (this.panel) escapes(change);
+      }
+    }
+    if (this.panel === 'tool-plans') { /* Its plans have titles of their own: the reported plan's would be read as theirs. */ }
+    else if (plan && context) {
       const change = this.readingSwitch(vc, plan, options, key);
       // The switch keeps the place it has at the end of the plan's state line.
       const lead = change ? el('div', 'ap-plan-status-line') : null;
       if (change) lead!.append(change);
       const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null, context });
       head.dataset.testid = 'surface-header';
-      if (head.childElementCount) root.append(head);
+      if (head.childElementCount) this.placeHead(root, head, options.railActions);
     } else if (plan) {
       const language = resolveLanguage('auto', vc.env.locale);
       const s = summarize(plan, ready);
@@ -388,7 +423,9 @@ export class ProgressShell {
       });
       // Rail: the linked chips share the headline line (label, count, chips); board: the meta line.
       const linked = linkedWorkChips(plan, vc.env);
-      const lead = status ? planStatusLine(status, s, language, options.railActions ? linked : null) : null;
+      const lead = status ? planStatusLine(status, language, options.railActions ? linked : null) : null;
+      const word = lead?.querySelector<HTMLElement>('[data-testid="state-word"]');
+      if (status && word) this.pill = shown => { word.textContent = planStatusLabel(shown ?? status, language); word.dataset.status = shown ?? status; };
       const head = planHeader(plan, vc.env, 'h2', { picker: options.picker, actions: options.railActions ? null : holder, lead, titleSlot: options.railActions ?? null });
       head.dataset.testid = 'surface-header';
       // Rail has no location row. Board keeps location and the gated main-session action.
@@ -416,13 +453,15 @@ export class ProgressShell {
       // Turn observation (docs/ui/plan-header.md): only for a current successful reading with recording on.
       const turn = !vc.failure && vc.read?.captureEnabled !== false ? turnObservationFor(plan, options.turn === undefined ? plan.turnObservation : options.turn) : null;
       if (turn) head.append(testid(el('p', 'ap-note ap-turn-note', turnObservationText(turn, vc.env.locale)), 'turn-observation'));
-      root.append(head);
-      // With a headline, the bar stands alone: the header's count is its only fraction. No counts
-      // line follows it; the bar's name states every per-state count (not started once detail is
-      // known; the progress denominator already excludes skipped tasks).
-      const pending = ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null;
-      const progress = testid(progressBlock(s, false, language, !lead, pending), 'plan-progress');
-      if (progress.childElementCount) root.append(progress);
+      this.placeHead(root, head, options.railActions);
+      // The header's only count, and the bar beside it. The bar's name states every per-state count (not started once
+      // detail is known; the progress denominator already excludes skipped tasks).
+      const facts: ProgressFacts = { summary: s, pending: ready ? Math.max(0, s.total - s.done - s.working - s.blocked) : null,
+        tasks: ready ? ready.items.filter(i => i.kind === 'task').map(({ id, title, status }) => ({ id, title, status })) : null };
+      const line = progressLine(facts, language, this.panel ? null : id => this.pickTask?.(id));
+      if (showsLiveness(plan.lifecycle, s, vc.env.view)) line.root.dataset.motion = 'on';
+      this.progress = { line, facts };
+      root.append(testid(line.root, 'plan-progress'));
     }
     // With a panel open none is painted, and the one still held is retired here.
     const dialog = plan && this.summaryDialog(vc, summary, t);
@@ -448,18 +487,19 @@ export class ProgressShell {
       });
       root.append(box);
     }
+    const deletion = plan && cleanupConfirmation(vc, plan);
+    if (deletion) root.append(deletion);
     if (!this.panel) return false;
     const kind = this.panel;
     const box = testid(el('section', 'ap-panel ap-surface-panel'), `surface-panel-${kind}`);
-    const panelName = kind === 'openspec' || kind === 'beads' ? vc[kind]?.entryText(vc.env.locale).entry ?? '' : t[kind];
-    if (kind === 'openspec') box.dataset.openspec = '';
-    if (kind === 'beads') box.dataset.beads = '';
+    const panelName = kind === 'tool-plans' ? vc.toolPlans?.entryText(resolveLanguage('auto', vc.env.locale)).entry ?? '' : t[kind];
+    if (kind === 'tool-plans') box.dataset.toolPlans = '';
     box.setAttribute('aria-label', panelName);
-    const back = () => { if (this.key !== key) return; this.setPanel(null); this.focus = this.opener; vc.setUi({}); };
-    button(box, 'surface-panel-back', t.back, back, 'ghost');
-    const h = testid(el('h2', 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
+    // The switch above it leads back from Project plans, and its pressed half says the heading.
+    if (kind !== 'tool-plans') button(box, 'surface-panel-back', t.back, back, 'ghost');
+    const h = testid(el('h2', kind === 'tool-plans' ? 'ap-h ap-sr' : 'ap-h', panelName), 'surface-panel-heading'); h.tabIndex = -1;
     box.append(h, options.renderPanel(kind));
-    box.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as Element).closest('[role="menu"],[role="listbox"]')) { e.preventDefault(); back(); } });
+    escapes(box);
     root.append(box);
     return true;
   }

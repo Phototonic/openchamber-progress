@@ -3,12 +3,15 @@
 // The host's `compose` always writes into the chat on screen, so the text is only handed over once the host itself
 // names the new session as the visible one (docs/ui/summaries-sessions.md, Continue in new session, Steps again).
 import type { HostClient } from '@openchamber/sdk';
+import { composeDraft, type DraftOutcome } from './compose-draft.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { SETUP_GUIDE_URL } from './setup.ts';
 
 /** The host starts a session from a linked item only. The link is removed again; it opens the setup guide if that fails. */
 const LINK = SETUP_GUIDE_URL;
 const VISIBLE_MS = 5000, STEP_MS = 50;
+/** OpenChamber focuses the message box of a chat it opens and, some 60 ms later, selects all of its text: the next key would replace it. Text added after that ends the selection. */
+const SETTLE_MS = 250;
 
 const WORDS = {
   en: { prefix: 'Continue:', failed: 'The new session could not be started.', unknown: 'OpenChamber did not confirm the new session. Check the session list before trying again.',
@@ -21,6 +24,20 @@ const WORDS = {
     notAdded: '新会话已开始，但未添加交接内容。请打开上一个会话的菜单并选择 Insert handoff。',
     stepsPrefix: '再次：', stepsNotAdded: '新会话已开始，但未添加步骤。请打开旧计划，并在“更多”菜单中选择“复制步骤”。' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
+
+/**
+ * Adds `text` to the message box of session `id`, once, a moment after the host names it as the visible session. When that takes
+ * too long, or `current` ends, nothing is written and the draft counts as refused. Never retried. An answer from Needs you
+ * goes the same way (needs-you-reply.ts).
+ */
+export async function composeWhenVisible(deps: { host: Pick<HostClient, 'compose'>; visibleSession(): string | null }, id: string, text: string, current: () => boolean): Promise<DraftOutcome> {
+  for (const end = performance.now() + VISIBLE_MS; current() && deps.visibleSession() !== id && performance.now() < end;)
+    await new Promise(resolve => setTimeout(resolve, STEP_MS));
+  if (current() && deps.visibleSession() === id) await new Promise(resolve => setTimeout(resolve, SETTLE_MS));
+  // The person may already be in another chat: its draft is not ours to touch.
+  if (!current() || deps.visibleSession() !== id) return 'refused';
+  return composeDraft(draft => deps.host.compose({ text: draft, mode: 'append' }), text);
+}
 
 export interface ContinueDeps {
   host: Pick<HostClient, 'startSession' | 'sessionUnlink' | 'compose' | 'toast'>;
@@ -56,11 +73,7 @@ export function createContinueSession(deps: ContinueDeps) {
           return;
         }
         if (!id) { tell(words.failed); return; }
-        for (const end = performance.now() + VISIBLE_MS; current() && deps.visibleSession() !== id && performance.now() < end;)
-          await new Promise(resolve => setTimeout(resolve, STEP_MS));
-        // The person may already be in another chat: its draft is not ours to touch.
-        if (!current() || deps.visibleSession() !== id) tell(notAdded);
-        else await deps.host.compose({ text, mode: 'append' }).catch(() => tell(notAdded));
+        if (await composeWhenVisible(deps, id, text, current) !== 'added') tell(notAdded);
         if (current()) await deps.host.sessionUnlink({ url: LINK, sessionId: id }).catch(() => {});
       } finally { busy = false; if (!disposed) deps.changed(); }
     },

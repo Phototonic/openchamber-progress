@@ -14,13 +14,16 @@ test('Insights coalesces page changes, including a hidden visit, while measureme
       return new Promise<null>(resolve => pending.push(() => resolve(null)));
     },
   } });
-  const paint = () => page.root.replaceChildren(internals.insightsPage(vc, () => null, () => {}));
+  const paint = () => page.root.replaceChildren(internals.insightsPage(vc, () => null, () => {}, () => { left++; }));
+  let left = 0;
   const vc = viewContext({
     ui: { insightsPage: 0 }, read: { storeId: 'store', binding: {} }, invalidate: paint,
     setUi(patch: { insightsPage: number }) { Object.assign(vc.ui, patch); paint(); },
   });
   const press = (id: string) => page.root.querySelector(`[data-testid="${id}"] button`)!.click();
   paint();
+  press('insights-back');
+  assert.equal(left, 1, 'the page says how it is left');
   for (let i = 0; i < 4; i++) {
     press('insights-next');
     press('insights-previous');

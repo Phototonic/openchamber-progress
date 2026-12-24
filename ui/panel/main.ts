@@ -12,13 +12,15 @@ import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { recovers } from '../shared/focus-handoff.ts';
+import { Replies } from '../shared/needs-you-reply.ts';
+import { NEEDS_YOU_SHEET } from '../shared/inbox.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts';
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
-import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
+import { cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
@@ -76,11 +78,12 @@ let restoredChoice: { key: string; generation: number } | null = null;
 /** The rail hosts the full map itself (the host can't open the board from here). View as list stays in this frame. */
 const viewChoice = new DefaultViewChoice();
 const chooseView = (vc: ViewContext<Ui>, mode: DetailView) => { const plan = current(vc); if (plan && vc.session) viewChoice.choose(viewReadingKey(vc, `rail:${vc.session.id}`, plan), mode); vc.setUi({ presentation: mode }); };
-const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'));
+// A sheet lies over the details of the task: it closes when the reader chooses one on the map, whose card keeps the focus.
+const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'), vc => { if (vc.overlay.current()?.kind === 'sheet') vc.overlay.close(undefined, false); });
 const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;
-const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
+const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copyText: text => frame!.copyText(text) });
 /** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
 function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
   if (plan) return false;
@@ -95,10 +98,12 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const chooser = el('div', 'ap-rail-chooser');
   if (pick) chooser.append(pick);
   bar.append(chooser);
-  root.prepend(bar);
+  // After the hidden heading of the surface, so that the plan's name, state and count are read in a row.
+  const lead = root.firstElementChild;
+  if (lead?.tagName === 'H1') lead.after(bar); else root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
-  // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
-  vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  // A plan opened from an OpenSpec change is the rail's selection when this session lists it.
+  vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
   const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
   // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
   if (origin && !plan) (notice ?? bar).after(origin);
@@ -108,11 +113,14 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
     },
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); if (kind === 'beads') vc.beads?.close(); },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'tool-plans') vc.toolPlans?.close(); },
     renderPanel: kind => {
       if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
-      if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
-      if (kind === 'beads') return vc.beads?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
+      if (kind === 'tool-plans') {
+        const parts = vc.toolPlans?.render(resolveLanguage('auto', vc.env.locale));
+        if (parts?.corner) chooser.querySelector('[data-testid="reading-switch"]')?.after(parts.corner);
+        return parts?.detail ?? el('div');
+      }
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);
@@ -277,6 +285,7 @@ startView<Ui>({
   initialUi: () => ({ selected: null, setup: initialSetupUi(), presentation: 'list' }),
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
+  reply: deps => new Replies(deps),
   prepareUi: (vc) => {
     const restored = restoredChoice; restoredChoice = null;
     if (restored) queueMicrotask(() => { if (restored.generation === selectionGeneration) vc.setUi({ selected: restored.key }); });
@@ -334,7 +343,7 @@ startView<Ui>({
     // Cache invalidation also runs on a refresh within the same reading. The
     // footer's reading key and context guard, not that reset, own its actions.
     if (reason !== 'reset') retireFooter();
-    if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); }
+    if (reason === 'hidden') shell.replay.retire(); else { viewChoice.reset(); shell.reset(reason === 'reset'); if (reason === 'dispose') shell.replay.leave(); }
     reporting.retire();
     railMap.retire(reason);
   },
@@ -459,7 +468,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan && shell.ownsPlanActions(vc)) root.append(cleanupBlock(vc, plan)); leaveFooter(vc); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { leaveFooter(vc); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
@@ -468,6 +477,7 @@ startView<Ui>({
       if (plan) planPane(root, vc, plan, {
         view: vc.ui.presentation, choose: view => chooseView(vc, view),
         pending: viewChoice.current.pending, shell, map: railMap, mapShown, switchable: !!session, scope: `rail:${session}`,
+        answering: () => vc.overlay.isOpen(NEEDS_YOU_SHEET) ? compactInbox.opened : null,
         compareSession: scope.kind === 'session' ? scope.sessionId : null,
         runs: runRequest ? { request: runRequest.request, panel: runs } : null,
         census: () => censusFor(session!, vc.directory, vc.live),
@@ -503,7 +513,7 @@ startView<Ui>({
       observed: observedList(waits, 'panel', env, workflows, runActions),
       open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
       state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
-      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
+      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
       focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
       retryFeedback: footerRetry(vc, visit, 'needs-you-toggle', retries), retryProgress: vc.retryInbox,
       hideFeedback: { current: () => footerVisit === visit && vc.currentContext() && !shell.activePanel, handoff: vc.handoff, announce: vc.announce },

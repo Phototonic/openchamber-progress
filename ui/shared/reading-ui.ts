@@ -29,6 +29,8 @@ export interface Paint {
   /** Unlocks next per task; only for an active plan with valid recorded dependencies. */
   dependencyTasks: ReadonlyMap<string, DerivedTask> | null;
   assignmentLines: ReadonlyMap<string, AssignmentLine>;
+  /** The longest reported time of a done or working task, which the bars of the rows compare with; 0 without any. */
+  longest: number;
   discoveries: ReadonlyMap<string, string[]>;
   who: Attribution | null;
   label: SessionLabel;

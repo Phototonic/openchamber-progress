@@ -97,7 +97,7 @@ const overlays = (() => {
   /** The checked row's description; undefined removes it again. */
   let quietNote: string | undefined;
   const settingsItems = (tools: ToolsMode) => [
-    { id: 'language', label: 'Language ›' }, { id: 'setup', label: 'Setup' },
+    { id: 'language', label: 'Language' }, { id: 'setup', label: 'Setup' },
     ...(tools === 'rows' ? [{ id: 'tools', label: 'Tools', value: '1', items: [{ id: 'tools-a', label: 'Tool A' }, { id: 'tools-b', label: 'Tool B' }] }] : tools === 'leaf' ? [{ id: 'tools', label: 'Tools' }] : []),
   ];
   const moreItems = (tools: ToolsMode) => [

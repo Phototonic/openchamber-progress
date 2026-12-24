@@ -13,6 +13,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startCdpSession } from './cdp-session.ts';
 import { artifactDirectory } from './driver-options.ts';
+import { FULL_HISTORY, MORE, moreRow, rowReady } from './plan-controls.ts';
 const artifacts = artifactDirectory('cleanup-qa.ts [--source] --chromium <path> --artifacts <dir>');
 process.on('uncaughtExceptionMonitor', () => writeFileSync(join(artifacts, 'results.json'), JSON.stringify({ passed: false, failure: 'Driver assertion or browser command failed; inspect private runner output.' }, null, 2) + '\n'));
 const { port, origin } = await startCdpSession('cleanup-fixture.ts', process.argv.includes('--source') ? ['--source'] : []);
@@ -38,12 +39,19 @@ function button(surface: string, id: string) {
     }
   }
   if (['cleanup-archive', 'cleanup-restore', 'cleanup-delete'].includes(id)) {
-    click(surface, `[data-testid="${id}"] button`);
+    click(surface, MORE); wait(surface, rowReady(id)); click(surface, moreRow(id));
     if (id === 'cleanup-delete') {
       wait(surface, `d.querySelector('[data-testid="cleanup-confirm"]')`);
       assert.equal(guest(surface, `return !!d.querySelector('[data-testid="cleanup-confirm"]')?.closest('[role="menu"]')`), false);
     }
   } else click(surface, `[data-testid="${id}"] button`);
+}
+/** The cleanup rows that More offers and that can be chosen, with the menu closed again. */
+function offered(surface: string) {
+  click(surface, MORE); wait(surface, `d.querySelector('[role="menu"]:not([hidden])')`);
+  const rows = guest(surface, `return [...d.querySelectorAll('[role^="menuitem"][data-testid^="cleanup-"]:not(:disabled)')].map(n=>n.dataset.testid)`);
+  key('Escape'); wait(surface, `!d.querySelector('[role="menu"]:not([hidden])')`);
+  return rows;
 }
 function selected(surface: string, id: string) { wait(surface, `d.querySelector('${surface === 'page' ? '[data-testid="plan-detail"] ' : ''}[data-testid="plan-${id}"][data-source="source-fixture"]')`); }
 function choosePage(id: string) {
@@ -134,15 +142,14 @@ async function individualCleanup() {
 const before = await state(); const secondBefore = await state('P-done', 1);
 for (const id of ['P-active']) {
   choosePage(id);
-  assert.equal(guest('page', `return !!d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]');`), false);
+  assert.deepEqual(offered('page'), []);
 }
 evaluate('qa.dark();true');
 for (const id of ['P-cancelled', 'P-failed']) {
   for (const width of [900, 390]) {
     if (width === 900) { show('page', width); choosePage(id); }
     else { show('page', width); selected('page', id); }
-    wait('page', `d.querySelector('[data-testid="cleanup-archive"] button:not(:disabled)')`);
-    assert.equal(guest('page', `return !!d.querySelector('[data-testid="cleanup-delete"] button:not(:disabled)')`), true);
+    assert.deepEqual(offered('page'), ['cleanup-archive', 'cleanup-delete']);
     noOverflow('page'); shot(`${id}-${width}-dark-actions`, 'page');
     button('page', 'cleanup-delete');
     wait('page', `d.activeElement?.closest('[data-testid="cleanup-cancel"]')`);
@@ -173,7 +180,7 @@ const originalPosts = posts();
 button('page', 'cleanup-delete');
 wait('page', `d.querySelector('[data-testid="cleanup-confirm"]') && d.activeElement?.closest('[data-testid="cleanup-cancel"]')`);
 key('Enter'); // Cancel is the initial/default keyboard action.
-wait('page', `!d.querySelector('[data-testid="cleanup-confirm"]') && d.activeElement?.closest('[data-testid="cleanup-delete"]')`);
+wait('page', `!d.querySelector('[data-testid="cleanup-confirm"]') && d.activeElement?.matches('${MORE}')`);
 assert.equal(posts(), originalPosts); assert.deepEqual(await state(), before);
 
 // Archive against real built service. Other open surfaces converge on normal polls.
@@ -189,10 +196,9 @@ evaluate(`qa.context('M');true`);
 button('page', 'cleanup-archived');
 wait('page', `d.querySelector('[data-testid="plan-row-P-done"][data-source="source-fixture"]')`);
 choosePage('P-done');
-wait('page', `d.querySelector('[data-testid="cleanup-restore"] button:not(:disabled)')`);
-assert.equal(guest('page', `return !!d.querySelector('[data-testid="cleanup-delete"] button:not(:disabled)')`),true);
+assert.deepEqual(offered('page'), ['cleanup-restore', 'cleanup-delete']);
 selected('page', 'P-done'); tab('page', 'document'); wait('page', `d.querySelector('[data-testid="document-text"]')?.textContent.includes('Recorded finish')`);
-tab('page', 'history'); wait('page', `d.querySelector('[data-testid="revision-2"]')`);
+tab('page', 'history'); wait('page', FULL_HISTORY); wait('page', `d.querySelector('[data-testid="revision-2"]')`);
 shot('archived', 'page', '[data-testid="plan-detail"]');
 tabBack('page');
 button('page', 'cleanup-restore'); wait('page', `d.querySelector('[data-testid="empty-state"]')?.textContent.includes('No archived plans')`);
@@ -251,7 +257,10 @@ evaluate('qa.old=true;true');
 click('page', '[data-testid="board-filters-trigger"]');
 wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.disabled===true`);
 assert.equal(guest('page', `return d.querySelector('[data-testid="cleanup-archived"] button').disabled`), true);
-assert.equal(guest('page', `return !!d.querySelector('[data-testid="cleanup-archive"],[data-testid="cleanup-delete"]')`), false);
+// The open Filters panel lies over the plan's More.
+key('Escape'); wait('page', `d.querySelector('[data-testid="board-filters-trigger"]')?.getAttribute('aria-expanded')!=='true'`);
+assert.deepEqual(offered('page'), []);
+click('page', '[data-testid="board-filters-trigger"]');
 evaluate('qa.old=false;true'); wait('page', `d.querySelector('[data-testid="cleanup-archived"] button')?.disabled===false`);
 
 // Capture narrow light + dark confirmation; retained picker remains usable in rail.
@@ -271,7 +280,7 @@ switchStore(0);
 evaluate(`qa.hold={surface:'page',paths:['/v1/plan','/v1/document','/v1/history']};true`);
 choosePage('P-done'); wait('page', `qa.held.length>=1`);
 tab('page', 'document'); wait('page', `qa.held.length>=2`);
-tab('page', 'history'); wait('page', `qa.held.length>=3`);
+tab('page', 'history'); wait('page', FULL_HISTORY); wait('page', `qa.held.length>=3`);
 show('panel', 360); choosePicker('panel', 'P-done'); button('panel', 'cleanup-delete');
 count = posts();
 evaluate(`qa.hold={surface:'panel',path:'/v1/plan/delete'};true`);
@@ -301,6 +310,9 @@ choosePage('P-only'); button('page', 'cleanup-archive');
 wait('page', `!d.querySelector('[data-testid="plan-row-P-only"]') && d.querySelector('[data-testid="cleanup-archived"]')`);
 button('page', 'cleanup-archived'); wait('page', `d.querySelector('[data-testid="plan-row-P-only"]')`);
 show('page', 360); noOverflow('page'); shot('archived-narrow', 'page', '[data-testid="plan-detail"]');
+// The open menu of an archived plan is also the guide's picture of it.
+click('page', MORE); wait('page', rowReady('cleanup-restore')); assert.ok(guest('page', `return !!d.querySelector('[role="menu"] [data-testid="cleanup-delete"]')`)); shot('archived-actions', 'page', '[data-testid="plan-detail"]');
+key('Escape'); wait('page', `!d.querySelector('[role="menu"]:not([hidden])')`);
 }
 
 async function searchSelection() {

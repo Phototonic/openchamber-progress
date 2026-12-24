@@ -110,7 +110,12 @@ try {
   ];
   for (const sandbox of [false, true]) for (const [base, opening, reveal] of scenarios) {
     const name = `${sandbox ? 'sandboxed' : 'same-origin'}:${base}`;
-    const seq = await evaluate<number>(`(()=>{${opening};${sandbox ? "frame('panel').setAttribute('sandbox','allow-scripts');" : "frame('panel').removeAttribute('sandbox');"}frame('panel').style.height='900px';qa.railPreferences={'rail-plan:M':'source-alpha/P-open'};const s=qa.reload('panel');qa.context('M');return s})()`);
+    await evaluate(`(()=>{${opening};return true})()`);
+    // A sandboxed frame is told by its parent, through the browser process, that it is not rendered. A reload in the same
+    // turn can overtake that: Chromium then lays the new document out at the old size for as long as it is hidden, and the
+    // scenario is another one. So the frame reloads once the guest that is there has lost its layout.
+    if (base === 'hidden-then-shown') await wait(`d.body.getBoundingClientRect().width===0`);
+    const seq = await evaluate<number>(`(()=>{${sandbox ? "frame('panel').setAttribute('sandbox','allow-scripts');" : "frame('panel').removeAttribute('sandbox');"}frame('panel').style.height='900px';qa.railPreferences={'rail-plan:M':'source-alpha/P-open'};const s=qa.reload('panel');qa.context('M');return s})()`);
     await waitTop(`qa.loaded.panel===${seq}`);
     await bindGuest();
     // Let the hidden/unsized guest settle onto Map with its graph before the host reveals it.

@@ -150,6 +150,15 @@ export function releaseRows(): Row[] {
 export const RELEASE_CUSTOM = { review: 'wip' };
 
 /** An epic of `count` issues in ten streams; every third issue stands alone. */
+/** An epic of forty issues in six steps, with four that nothing links. */
+export function fortyRows(): Row[] {
+  const rows = [row('app-60', 'Import from other apps', { issue_type: 'epic' })];
+  for (let at = 1; at <= 40; at++) {
+    const up = at > 7 && at % 9 ? [`app-60.${at - 7}`, ...(at % 3 ? [] : [`app-60.${at - 6}`])] : [];
+    rows.push(row(`app-60.${at}`, `Read the ${['notes', 'folders', 'pictures', 'links', 'tags', 'dates', 'tables'][at % 7]} of format ${Math.ceil(at / 7)}`, { parent: 'app-60', links: { blocks: up }, ...(at <= 11 ? { status: 'closed', closed_at: AT } : {}) }));
+  }
+  return rows;
+}
 export function manyRows(count: number): Row[] {
   const rows = [row('big-0', 'A very large epic', { issue_type: 'epic' })];
   for (let at = 1; at < count; at++) rows.push(row(`big-${at}`, `Step ${at} of the large epic`, { parent: 'big-0', ...(at > 10 && at % 3 ? { links: { blocks: `big-${at - 10}` } } : {}), ...(at <= 40 ? { status: 'closed', closed_at: AT } : {}) }));

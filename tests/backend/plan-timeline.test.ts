@@ -72,7 +72,7 @@ test('replies share one revision and join into the same timeline whatever the pa
     f.change(50, { id: 'a', status: 'done' });
     const next = read(f, { after: 300 });
     assert.deepEqual([next.reports.map(r => r.revision), next.next], [[301, 300], null]);
-    assert.deepEqual(joinTimeline(pageData(next), data).tasks, all(f).data.tasks);
+    assert.deepEqual(joinTimeline(pageData(next), data)!.tasks, all(f).data.tasks);
   } finally { f.cleanup(); }
 });
 
@@ -138,5 +138,22 @@ test('a cancellation by the reader is not a report, and a deleted plan is gone',
     f.store.db.exec('PRAGMA foreign_keys=OFF');
     f.store.db.prepare('DELETE FROM plans WHERE id=?').run(f.plan);
     fails('not-found', () => read(f, { revision: 2 }));
+  } finally { f.cleanup(); }
+});
+
+test('a blocked span says when the plan’s own session waited for the person, and only then', () => {
+  const f = timelineFixture();
+  try {
+    f.report(60, { op: 'start', title: 'Asks', items: [{ id: 'a', kind: 'task', title: 'A', status: 'working' }] });
+    f.change(50, { id: 'a', status: 'blocked', blocker: { category: 'decision', reason: 'Which one?' } });
+    f.change(45, { id: 'a', status: 'blocked', blocker: { category: 'decision', reason: 'Which one?' } });
+    f.change(40, { id: 'a', status: 'blocked', blocker: { category: 'external', reason: 'Which one?' } });
+    f.change(30, { id: 'a', status: 'blocked', blocker: { category: 'review' } });
+    f.change(20, { id: 'a', status: 'blocked' }); // the service keeps the annotation
+    const spans = () => all(f).data.tasks.get('a')!.spans.map(s => [...s.slice(0, 3), ...s.slice(4)]);
+    assert.deepEqual(spans(), [[5, 6, 'blocked', null, true], [4, 4, 'blocked', 'Which one?'], [2, 3, 'blocked', 'Which one?', true], [1, 1, 'working']]);
+    // A plan whose session is itself a sub-agent waits for its parent, not for the person.
+    f.store.db.prepare("UPDATE sessions SET actor=json_set(actor,'$.parentId','ses-parent') WHERE id=?").run(f.actor.sessionId);
+    assert.ok(spans().every(s => s[4] === undefined));
   } finally { f.cleanup(); }
 });
