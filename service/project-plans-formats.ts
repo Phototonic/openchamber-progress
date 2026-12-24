@@ -571,8 +571,8 @@ export function readSlimProgress(text: string): PlanContent {
   const add = (lane: (typeof lanes)[number]): void => { if (lanes.length < SLIM_LANES) lanes.push(lane); else dropped = true; };
   let here = null as { pass: number; level: number; indent: number } | null;
   let need: { kind: string; put(words: string): void } | null = null;
-  /** `loose`: blank lines stand between its items, and `gap`: the last line was such a one. */
-  interface Section { name: string; under: number | null; indent: number | null; list: boolean; count: number; loose: boolean; gap: boolean; last: Said | null }
+  /** `gap`: the last line was blank. The next one tells whether the list goes on. */
+  interface Section { name: string; under: number | null; indent: number | null; list: boolean; gap: boolean; last: Said | null }
   let section = null as Section | null;
   /** A lane that is a heading holds all that stands below it: a goal or a next step there is the lane's own. */
   let laneHead = null as { level: number; said: Said } | null;
@@ -585,7 +585,7 @@ export function readSlimProgress(text: string): PlanContent {
     const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
     if (words === '' || /^[-*_=]{3,}$/.test(words)) {
       owner = null;
-      if (section !== null && section.indent !== null) { if (words === '' && section.list && (section.count === 1 || section.loose)) section.gap = true; else section = null; }
+      if (section !== null && section.indent !== null) { if (words === '' && section.list) section.gap = true; else section = null; }
       if (aside && !aside.heading) aside = null;
       continue;
     }
@@ -598,7 +598,7 @@ export function readSlimProgress(text: string): PlanContent {
     const open = section;
     if (open?.gap) {
       if (!line.level && indent > open.indent!) { if (open.last) more(open.last, words, list); continue; }
-      if (list && indent === open.indent) { open.loose = true; open.gap = false; } else section = null;
+      if (list && indent === open.indent) open.gap = false; else section = null;
     }
     if (aside) {
       // Its points are its own, whatever they look like. A point beside one that is a label is not.
@@ -615,7 +615,7 @@ export function readSlimProgress(text: string): PlanContent {
       if (kind === 'lanes') {
         const of = /\d+/.exec(label), whose: number | null = of ? Number(of[0]) : under;
         // A number alone only counts them.
-        if (value === '' || /^\d+$/.test(value)) section = { name: found[1]!, under: whose, indent: null, list: false, count: 0, loose: false, gap: false, last: null };
+        if (value === '' || /^\d+$/.test(value)) section = { name: found[1]!, under: whose, indent: null, list: false, gap: false, last: null };
         else if (SLIM_NO_LANES.test(value)) add({ form: 2, name: found[1]!, under: whose, said: null });
         // The line is taken apart before any lane is cut, and one at a time: past the limit they are only counted.
         else for (let from = words.length - value.length, kept = 0; from <= whole.length;) {
@@ -660,7 +660,7 @@ export function readSlimProgress(text: string): PlanContent {
       else if (!list && words.endsWith(':')) continue;
       else {
         if (SLIM_NO_LANES.test(words)) add({ form: 0, name: at.name, under: at.under, said: null }); else if (namesLane(words)) at.last = lane(0, at.name, at.under);
-        at.indent ??= indent; at.list ||= list; at.count++;
+        at.indent ??= indent; at.list ||= list;
         continue;
       }
     }

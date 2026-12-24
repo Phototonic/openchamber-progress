@@ -333,7 +333,7 @@ Look at both lanes.
 });
 
 test('Deepwork: lanes stand below their label, on lines of their own, or on one line', () => {
-  const below = deepwork('Running lanes (one line each):\n- **@fixer API wiring**: src/api (running)\n- @designer: Settings screen, running\n\n- not a lane\nReferences:\n- docs/a.md\n');
+  const below = deepwork('Running lanes (one line each):\n- **@fixer API wiring**: src/api (running)\n- @designer: Settings screen, running\n\nnot a lane\nReferences:\n- docs/a.md\n');
   assert.deepEqual([below.items, below.details[0]], [['@fixer API wiring', '@designer: Settings screen'], [{ name: 'Running lanes', text: '@fixer API wiring: src/api (running)' }]]);
   assert.deepEqual(deepwork('Lanes:\nImport of old albums\nExport, 3 of 5 files\nNext: a gate\n').items, ['Import of old albums', 'Export']);
   assert.deepEqual(deepwork('Lanes:\nThree are open:\n- Import\n- Export\nThey meet at the gate.\n').items, ['Import', 'Export'], 'the sentences around the list are none');
@@ -400,6 +400,7 @@ test('Deepwork: words that there are no lanes are no lane', () => {
 });
 
 test('Deepwork: a list with blank lines between its items is read whole, and what stands below a lane is the lane\u2019s own', () => {
+  assert.deepEqual(deepwork('Lanes:\n- Import\n- Export\n\n- Names\nNext: gate\n').items, ['Import', 'Export', 'Names'], 'wherever the first blank line is');
   const loose = deepwork('## Running lanes\n\n- Import: running\n\n  scope: src/import\n  next: more tests\n\n- Export\n\n- Names\n\nNext: the gate\n- not a lane\n');
   assert.deepEqual([loose.items, loose.pass.next, loose.details[0]![0]!.text], [['Import', 'Export', 'Names'], 'the gate', 'Import: running; scope: src/import; next: more tests']);
   const heads = deepwork('status: active, pass 2\n## Lanes\n### Lane A: Import\nGoal: old albums\nNext: more tests\n\nCurrent pass: 9\n### Lane B: Export\nStatus: done\n## Next step\nRun the gate\n## Goal\nAlbums for everyone\n');
