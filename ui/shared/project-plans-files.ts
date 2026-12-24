@@ -12,7 +12,7 @@ import { TOOL_NAMES, type PlanningTool } from './planning-tools.ts';
 import { filePlanView } from './project-plans-file-view.ts';
 import { psay, readFailureText } from './project-plans-copy.ts';
 import { PLAN_RANK, type PlanRow, type ToolSection } from './project-plans-list.ts';
-import { cleanName, filePlan, isFinished, isUntracked, miniOfPlan, planWord, toolOfFile, unreadFiles, unreadGaps, wordShown, type FilePlan, type FilePlanView } from './project-plans-model.ts';
+import { cleanName, filePlan, goneText, isFinished, isUntracked, miniOfPlan, planWord, toolOfFile, unreadFiles, unreadGaps, wordShown, type FilePlan, type FilePlanView } from './project-plans-model.ts';
 import { note, type PlanFrame } from './project-plans-parts.ts';
 import type { ToolReading } from './project-plans-reading.ts';
 import { ReadingScope, settled, unread, type FrameContext, type Held } from './project-plans-scope.ts';
@@ -209,7 +209,7 @@ export class FilePlansReading implements ToolReading {
       if (result.ok) this.accept(plan, result.reply);
       if (!asked) return;
       const locale = this.hooks.language();
-      this.hooks.announce(!result.ok ? readFailureText(result.reason, 'plan', locale) : psay(plan.gone ? 'planGone' : plan.lost ? 'selectedGone' : plan.plan?.reading.complete === false ? 'incomplete' : 'planRefreshed', locale));
+      this.hooks.announce(!result.ok ? readFailureText(result.reason, 'plan', locale) : plan.lost && plan.plan ? goneText(plan.plan.reading, locale) : psay(plan.gone ? 'planGone' : plan.plan?.reading.complete === false ? 'incomplete' : 'planRefreshed', locale));
     });
   }
   private accept(plan: FilePlanState, reply: ProjectPlanReply): void {

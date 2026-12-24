@@ -1868,7 +1868,7 @@ reads the document once more from its start.
 | Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
 | Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
-| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
+| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column; for Deepwork the lanes of `progress.md`, or its passes when it names no lane | the head files of `.slim/deepwork` |
 | GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
 
 - **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
@@ -1895,6 +1895,22 @@ reads the document once more from its start.
   phase, as in GSD itself. It stays a document, and a plan that depends on it has it as
   `unresolved`. Past the 60 plan files that are read, plans are counted by name only, so a
   superseded one there still counts.
+- **Deepwork (OmO-Slim).** `progress.md` is prose without a template that the agent writes over at its
+  own times, not after every lane. The plan reply has `pass: {name, goal, next}` for it, each at most 1,024
+  characters in the file's own words, or null. Every other plan has `pass: null`, and a reply without the
+  field, as an older service sends it, is read the same way; no health flag announces it.
+  - **Fields** are lines `Label: value`, or a heading or label with its value on the next line: status, current
+    pass, pass goal, goal, next step, lanes. The first value counts. The current pass is the one the file states,
+    else the one its status names, else the only one there is. With several and no such statement `name` is null.
+  - **Lanes** are read in the first form the file has: a list or lines directly below a label such as `Running
+    lanes`, lines `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A lane below the
+    heading of a pass that is not the current one is left out.
+  - **A lane or a pass has no state.** It is always `unknown` with the evidence `none`, whatever box or word
+    stands beside it, and has no prerequisites. No progress is made from lanes. Its title is only its name, so that
+    its key stays when the words about its state change; the whole line is a detail.
+  - **Readings are never kept or compared.** A lane that is no longer in the file is not taken for done.
+  - `work` comes from the head file. Only when no head names the folder does a `progress.md` that begins with
+    `status: completed` make it `completed`; an open status says nothing then, because it may be old.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
 - **What a read does.** It opens regular text files of at most 256 KiB through the

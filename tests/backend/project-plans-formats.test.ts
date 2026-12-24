@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  frontmatter, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type PlanContent,
 } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_LIMITS } from '../../shared/project-plans.ts';
@@ -212,6 +212,98 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.equal(readSlimRouter('status: active\n'), null);
 });
 
+/** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */
+const deepwork = (text: string) => {
+  const plan = readSlimProgress(text);
+  assert.deepEqual([plan.counts.done, plan.counts.stopped, plan.counts.unknown], [0, 0, plan.counts.total]);
+  for (const item of plan.items) assert.deepEqual([item.kind, item.state, item.evidence, item.waits, item.steps, item.parallel, item.group], ['task', 'unknown', 'none', [], [], false, null]);
+  return { pass: plan.pass!, items: plan.items.map(item => item.label === null ? item.title : `${item.label} | ${item.title}`), details: plan.items.map(item => item.details), goal: plan.goal, keys: plan.items.map(item => item.key) };
+};
+
+test('Deepwork: a page of prose names its passes and the next step; which of two passes is current is not guessed', () => {
+  const read = deepwork('status: active\nPass 1: Sketch — a thin path from end to end.\nPass 2: Structure — every flow keeps real data.\nNext: run the gate of the pass.\nKnown issues: the import is slow.\n');
+  assert.deepEqual(read.pass, { name: null, goal: null, next: 'run the gate of the pass.' });
+  assert.deepEqual(read.items, ['Pass 1 | Sketch', 'Pass 2 | Structure'], 'without lanes the passes are the items');
+  assert.deepEqual(read.details[0], [{ name: 'Pass', text: 'Pass 1: Sketch — a thin path from end to end.' }]);
+  // One pass alone is no picture, but it is the one the file is about.
+  const one = deepwork('status: active\nPass 2: Structure\nPass goal: every flow keeps real data\nNext step: look at the import\n  and at the export\n');
+  assert.deepEqual([one.pass, one.items], [{ name: 'Pass 2: Structure', goal: 'every flow keeps real data', next: 'look at the import and at the export' }, []]);
+  assert.deepEqual(deepwork('Just some notes.\n').pass, { name: null, goal: null, next: null });
+});
+
+test('Deepwork: the pass that is stated comes first, then the one the status names', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\nPass 1 goal: a thin path\nPass 2 goal: real data\n';
+  assert.deepEqual(deepwork(`status: active, pass 2 of 3\n${two}`).pass, { name: 'Pass 2: Structure', goal: 'real data', next: null });
+  assert.deepEqual(deepwork(`status: pass 1 accepted, pass 2 running\n${two}`).pass, { name: null, goal: null, next: null }, 'a status that names two says nothing');
+  assert.deepEqual(deepwork(`status: active, pass 2\nCurrent pass: 1\n${two}`).pass, { name: 'Pass 1: Sketch', goal: 'a thin path', next: null });
+  assert.equal(deepwork('Current pass: Structure and names\nCurrent pass: Another\n').pass.name, 'Structure and names', 'the first value counts');
+  assert.equal(deepwork('This text ends with the word\npass: — and goes on\n').pass.name, null, 'a wrapped sentence is no field');
+  assert.equal(deepwork('status: active, pass 3\n').pass.name, 'Pass 3');
+  // What constraints, decisions and known issues say of a pass is not where it is named.
+  assert.deepEqual(deepwork('Pass 2: Structure\n\n## Known issues\n1. Pass 1 left the import slow\n2. Lane A: the old one\n\nDecisions:\n- Pass 3 waits for a person\n').pass.name, 'Pass 2: Structure');
+});
+
+test('Deepwork: headings hold values, a goal belongs to the pass it stands under, and a box or a word of success changes nothing', () => {
+  const read = deepwork(`# Photo albums
+
+## Goal
+Albums for everyone
+
+## Pass 1 — Sketch
+Goal: a thin path
+### Lanes
+- [x] Old lane: accepted
+
+## Pass 2 — Structure
+Goal: real data in every flow
+
+### Lanes
+- [x] Lane A (@fixer): API — done, accepted, 42 tests pass
+- [ ] Lane B (@designer): Settings
+  scope: src/ui
+  status: running
+
+## Current pass
+Pass 2
+
+## Next step
+Look at both lanes.
+
+## References
+- docs/architecture.md
+`);
+  assert.deepEqual([read.goal, read.pass], ['Albums for everyone', { name: 'Pass 2 — Structure', goal: 'real data in every flow', next: 'Look at both lanes.' }]);
+  assert.deepEqual(read.items, ['Lane A (@fixer): API', 'Lane B (@designer): Settings'], 'a lane of a pass that is not the current one is left out');
+  assert.deepEqual(read.details[1], [{ name: 'Lanes', text: 'Lane B (@designer): Settings; scope: src/ui; status: running' }]);
+});
+
+test('Deepwork: lanes stand below their label, on lines of their own, or on one line', () => {
+  const below = deepwork('Running lanes (one line each):\n- **@fixer API wiring**: src/api (running)\n- @designer: Settings screen, running\n\n- not a lane\nReferences:\n- docs/a.md\n');
+  assert.deepEqual([below.items, below.details[0]], [['@fixer API wiring', '@designer: Settings screen'], [{ name: 'Running lanes', text: '@fixer API wiring: src/api (running)' }]]);
+  assert.deepEqual(deepwork('Lanes:\nImport of old albums\nExport, 3 of 5 files\nNext: a gate\n').items, ['Import of old albums', 'Export']);
+  assert.deepEqual(deepwork('Lanes:\nThree are open:\n- Import\n- Export\nThey meet at the gate.\n').items, ['Import', 'Export'], 'the sentences around the list are none');
+  assert.deepEqual(deepwork('status: active\nLane A: Import, done\n- Lane 1 (@fixer): Export (3/5)\nLane changes: none\n').items, ['Lane A: Import', 'Lane 1 (@fixer): Export']);
+  assert.deepEqual(deepwork('Lanes: import of old albums, with names (@fixer); settings (@designer, running)\n').items, ['import of old albums, with names (@fixer)', 'settings (@designer)'], 'only a semicolon separates');
+  assert.deepEqual(deepwork('Lanes:\n- Import\n\nLane A: Export\n').items, ['Import'], 'the first form that is there counts');
+  assert.deepEqual(deepwork('Lanes:\n| Lane | Scope |\n|--|--|\n| A | src |\n').items, [], 'no tables');
+  for (const none of ['Running lanes: none', 'Lanes: n/a', 'Active lanes:\n- none, waiting for the gate', '## Lanes\n\nNo running lanes.', 'Lanes: none\nLane A: the last one, accepted', 'Lanes: 2']) assert.deepEqual(deepwork(`Pass 1: Sketch\n${none}\n`).items, [], none);
+});
+
+test('Deepwork: a lane keeps its key while only its state is written anew', () => {
+  const keys = (states: string[]) => states.map(state => deepwork(state).keys.join());
+  for (const forms of [
+    ['running', 'done, accepted', 'in review', '(running)', '(done, 42 tests pass)', '— accepted', ''].map(state => `Lanes:\n- [${state === 'done, accepted' ? 'x' : ' '}] Lane A (@fixer): Import of albums ${state}\n  scope: ${state || 'src'}\n`),
+    ['running', 'done: 3 files', 'not started yet', 'is still running'].map(state => `Lanes:\n- @fixer Import — ${state}\n`),
+    ['Pass 1: Sketch\nPass 2: Structure', 'Pass 1: Sketch — accepted\nPass 2: Structure (running)'],
+  ]) assert.equal(new Set(keys(forms)).size, 1, JSON.stringify(forms.map(form => deepwork(form).items)));
+  assert.notEqual(...keys(['Lanes:\n- Import: running', 'Lanes:\n- Export: running']) as [string, string]);
+});
+
+test('Deepwork: a finished run is known by the first line of its file alone', () => {
+  for (const text of ['status: completed\nOutcome: shipped\n', '\n- **Status:** `completed`\n', 'Status: Completed, 2027-01-01\n']) assert.equal(isSlimFinished(text), true, text);
+  for (const text of ['status: active\n', 'status: complete\n', 'status: completed pass 1, pass 2 is next\n', 'Outcome: shipped\nstatus: completed\n', `${' '.repeat(200)}status: completed\n`]) assert.equal(isSlimFinished(text), false, text);
+});
+
 test('OmO-Slim: a first cell that is a whole text is not looked for in the other rows', () => {
   const table = (first: string) => `| Unit | Prerequisites |\n|---|---|\n| ${first} | U1 |\n| U1 | none |\n| Write the page | Read the page |\n| Read the page | none |\n`;
   for (const words of [20, 60, 20_000]) {
@@ -331,11 +423,13 @@ test('long and hostile text stays bounded and quick', () => {
   const many = readSpecKitTasks(Array.from({ length: 1200 }, (_, n) => `- [x] T${n + 1} x`).join('\n'));
   assert.deepEqual([many.items.length, many.counts.total, many.counts.done, many.complete], [1000, 1200, 1200, false]);
   assert.equal(readSpecKitTasks('- [ ] T001 a\u202e\u0007 **b**\u2028c').items[0]!.title, 'a b c');
+  const lanes = readSlimProgress(`Next: ${'word '.repeat(1000)}\nLanes:\n${Array.from({ length: 1200 }, (_, n) => `- Import ${n}\u202e: ${'x'.repeat(n === 0 ? 5000 : 1)}`).join('\n')}`);
+  assert.deepEqual([lanes.items.length, lanes.counts.unknown, lanes.complete, lanes.items[0]!.title, lanes.items[0]!.details[0]!.text.length, lanes.pass!.next!.length], [1000, 1200, false, 'Import 0', 1024, 1024]);
   const started = performance.now();
   for (const text of ['- [ ] T1 ' + 'depends on '.repeat(20_000), '<!--'.repeat(60_000), '| '.repeat(120_000) + '\n' + '|-'.repeat(120_000), '**'.repeat(120_000) + ':', '# ' + '#'.repeat(200_000) + ' x', ' '.repeat(250_000) + 'x',
     '- [ ] 1. a\n  ' + 'A '.repeat(100_000), '- [ ] 1. a\n  Blocked by: ' + '1-'.repeat(100_000), '- [ ] T1 a (depends on ' + 'T1 to '.repeat(40_000) + ')', '<task '.repeat(40_000), '[P] '.repeat(60_000), '---\n' + 'a: "'.repeat(60_000), '### Phase 1' + ' '.repeat(200_000) + 'x',
     '\n'.repeat(250_000) + 'x', '| ID | Needs |\n|--|--|\n' + Array.from({ length: 4000 }, (_, n) => `| U${n} | U${n + 1} |`).join('\n')]) {
-    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimRouter, readGsdRoadmap, readGsdVerification]) read(text);
+    for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdVerification]) read(text);
     readGsdPhase([{ id: '01-01', text, summary: { text } }], null);
   }
   assert.ok(performance.now() - started < 4000, `${Math.round(performance.now() - started)} ms`);
@@ -357,9 +451,11 @@ test('the work on a hostile text grows with its length alone', () => {
     'a prerequisite of many numbers': `---\ndepends_on: [01${run('-01')}x]\n---\n`, 'a prerequisite of many parts': `---\ndepends_on: [01${run('.1')}]\n---\n`, 'a prerequisite with a long code': `---\ndepends_on: [${run('A')}]\n---\n`, 'prerequisites with names': `---\ndepends_on: [${run('01-01-a,')}]\n---\n`,
     'comments in the first block': `---\n${run('# a\n')}---\n# `, 'a first block without end': `---\n${run('# \n')}`, 'marks after the first block': `---\n---\n${run('# \t')}`, 'plans without end': `# ${run('Plan ')}`,
     'a field name in brackets': `## TODOs\n- [ ] 1. a\n  A (${run('a')}): b`, 'brackets in a field name': `## TODOs\n- [ ] 1. a\n  A${run('(')}: b`, 'many field names in brackets': `## TODOs\n- [ ] 1. a\n${run(`  A${'a'.repeat(79)}(${'b'.repeat(300)}\n`)}`, 'spaces in a field name': `## TODOs\n- [ ] 1. a\n  A${run(' ')}()`,
+    'a lane of many states': `Lanes:\n- a${run(' done')}`, 'a lane of many links': `Lanes:\n- a${run(' is')} done`, 'a lane of many pieces': `Lanes: ${run('a, ')}`, 'a lane of many names': `Lanes:\n- ${run('@a: ')}`, 'a lane of open brackets': `Lane A (${run('(')}: x`, 'many lanes on one line': `Lanes: ${run('a;')}`, 'many lanes': `Lanes:\n${run('- a\n')}`,
+    'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
-  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,
+  for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,
     (at: string) => readGsdPhase([{ id: '01-01', text: at, summary: { text: at } }, ...Array.from({ length: 59 }, (_, n) => ({ id: `01-${n + 2}`, text: '', summary: null }))], null)]) {
     const started = performance.now();
     read(text);

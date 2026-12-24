@@ -12,7 +12,7 @@ import {
 import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  gsdFiles, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, isGsdCurrent, isSlimFinished, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
   readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent,
 } from './project-plans-formats.ts';
 
@@ -202,7 +202,9 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     const before = r.gaps.length, text = files.includes('progress.md') ? await r.text(`${path}/progress.md`) : null;
     if (text === null && r.gaps.length === before) return null;
     const heads = (await around.slimRouters()).filter(head => head.slug === nameOf(path)), active = heads.find(head => head.state === 'active') ?? heads[0];
-    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work: active?.state ?? null, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: listed };
+    // The head decides; a finished run may have none left, and then its progress file says so itself.
+    const work = active?.state ?? (text !== null && isSlimFinished(text) ? 'completed' : null), first = `${path}/progress.md`;
+    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work, current: active?.state === 'active', sessions: heads.flatMap(head => head.session ?? []).slice(-L.sessionsPerPlan) }, documents: [first, ...listed.filter(name => name !== first)] };
   }
 
   const folder = nameOf(path);
@@ -342,7 +344,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
       const read = r.changedAt, changedAt = place.kind === 'file' ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
       const { content } = found, documents = documentsOf(found);
       if (documents.length < new Set(found.documents).size) r.gap('bound-reached', null);
-      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
+      return { plan: fitted({ ...summaryOf(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, pass: content.pass ?? null, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
     }),
     document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
       // The documents are found again for every page; an id is never turned into a path.

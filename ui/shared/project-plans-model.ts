@@ -17,6 +17,9 @@ export function isFinished(plan: Pick<ProjectPlanSummary, 'counts' | 'work' | 'v
 /** No task of it has a state in its files. */
 export const isUntracked = (plan: Pick<ProjectPlanSummary, 'counts'>): boolean => plan.counts.total > 0 && plan.counts.unknown === plan.counts.total;
 
+/** Said when the item the reader had open is not in a newer reading. A progress file that is written over drops a lane for any reason. */
+export const goneText = (plan: Pick<ProjectPlanReading, 'pass'>, locale: InterfaceLanguage): string => psay(plan.pass ? 'entryGone' : 'selectedGone', locale);
+
 /** The one short word of a plan: what asks for attention first, then what the tool recorded. */
 export function planWord(plan: ProjectPlanSummary, locale: InterfaceLanguage): string | null {
   const over = isFinished(plan);

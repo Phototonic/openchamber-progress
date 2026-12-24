@@ -59,6 +59,13 @@ export const projectPlansStrings = {
   planView: t('Plan view', 'Вид плана', '计划视图'),
   planGone: t('This plan is no longer in the project.', 'Этого плана больше нет в проекте.', '此计划已不在项目中。'),
   selectedGone: t('The task you had open is no longer in this plan.', 'Открытой вами задачи больше нет в этом плане.', '你打开的任务已不在此计划中。'),
+  // A Deepwork progress file: its pass and next step, and lanes that nobody tracks
+  thisPass: t('This pass', 'Этот проход', '当前轮次'),
+  nextStep: t('Next step', 'Следующий шаг', '下一步'),
+  noLanes: t('No lanes are written down in this file.', 'В этом файле не записано ни одного направления.', '此文件中没有记录任何工作线。'),
+  entryGone: t('That entry is no longer in this file. This does not say whether it was accepted.', 'Этой записи больше нет в файле. Принята ли эта работа, из этого не следует.', '该条目已不在此文件中。这并不说明其是否已被接受。'),
+  writtenOver: t('This file is written over as work goes on, so it shows only what it says now.', 'Этот файл переписывается по ходу работы, поэтому здесь видно только то, что написано в нём сейчас.', '此文件会随工作进展被改写，因此这里只显示它现在的内容。'),
+  helpLanes: t('These are the lanes or passes as the file names them now. It does not say what comes first or whether anything was accepted.', 'Это направления или проходы так, как они сейчас названы в файле. Что идёт раньше и что уже принято, в нём не сказано.', '这些是文件目前列出的工作线或轮次。文件未说明先后顺序，也未说明是否有内容已被接受。'),
   untracked: t('This file does not track progress, so nothing here is said to be done or not.', 'Этот файл не отмечает прогресс, поэтому здесь не сказано, что выполнено, а что нет.', '此文件不跟踪进度，因此这里不说明任务是否完成。'),
   untrackedSome: t('Tasks whose progress the file does not track: {n}.', 'Задач, прогресс которых файл не отмечает: {n}.', '文件未跟踪进度的任务：{n} 项。'),
   itemsLeftOut: t('Tasks not shown here: {n}.', 'Не показано задач: {n}.', '未显示的任务：{n} 项。'),

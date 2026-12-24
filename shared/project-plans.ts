@@ -138,8 +138,13 @@ export type ProjectPlanGapReason = typeof PROJECT_PLAN_GAPS[number];
 /** `file` is a path below the project folder. */
 export interface ProjectPlanGap { reason: ProjectPlanGapReason; file: string | null }
 
+/** What a Deepwork progress file says of its current pass, in its own words. Each is null when the file does not say it clearly. */
+export interface ProjectPlanPass { name: string | null; goal: string | null; next: string | null }
+
 export interface ProjectPlanReading extends ProjectPlanSummary {
   goal: string | null;
+  /** Null for every other kind of plan, and from a service that does not send it. Then the items are lanes or passes, whose state nobody tracks. */
+  pass: ProjectPlanPass | null;
   /** What the source says the whole plan depends on, in its own words. */
   dependsOn: string | null;
   /** The OpenSpec change the plan names, when it names exactly one. */
@@ -248,7 +253,9 @@ export const parseProjectPlanReply = (value: unknown, request: ProjectPlanReques
   need(keys.size === items.length && items.every(item => item.waits.every(key => key !== item.key && keys.has(key))));
   const prose = (v: unknown): string => text(v, PROJECT_PLAN_TEXT.goal);
   return { plan: {
-    ...summary, goal: orNull(p.goal, prose), dependsOn: orNull(p.dependsOn, prose), openspec: orNull(p.openspec, v => { need(isOpenSpecName(v)); return v as string; }), groups, items,
+    ...summary, goal: orNull(p.goal, prose),
+    pass: p.pass === undefined ? null : orNull(p.pass, v => { const at = rec(v, ['name', 'goal', 'next']); return { name: orNull(at.name, prose), goal: orNull(at.goal, prose), next: orNull(at.next, prose) }; }),
+    dependsOn: orNull(p.dependsOn, prose), openspec: orNull(p.openspec, v => { need(isOpenSpecName(v)); return v as string; }), groups, items,
     documents: rows(p.documents, PROJECT_PLAN_LIMITS.documentsPerPlan, v => { const d = rec(v, ['id', 'path']), id = text(d.id, 17); need(DOCUMENT_ID.test(id)); return { id, path: relative(d.path) }; }),
     gaps: gapsOf(p.gaps),
   } };
