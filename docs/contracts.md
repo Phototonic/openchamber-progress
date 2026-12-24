@@ -1953,6 +1953,7 @@ reads the document once more from its start.
     lanes`, lines `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A list whose items have
     blank lines between them is one list. What stands below a lane's own heading belongs to that lane. A lane below
     the heading of a pass that is not the current one, or below a label such as `Pass 1 lanes`, is left out.
+    Of one file at most 4,000 lanes are kept, those of every pass together; past that the reading is not complete.
   - **A lane or a pass has no state.** It is always `unknown` with the evidence `none`, whatever box or word
     stands beside it, and has no prerequisites. No progress is made from lanes. Its title is only its name, so that
     its key stays when the words about its state change; the whole line is a detail.
