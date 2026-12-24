@@ -155,6 +155,14 @@ test('what a frame read before it knew the record follows the record', () => {
   assert.equal(joined(early, next), next);
 });
 
+test('a frame that knows the record keeps the start of its new sitting, also when the reading it starts from was not worth writing', () => {
+  const yesterday = after(read(NOON - DAY, 'xooo')), written = joined(yesterday, touched(yesterday, read(NOON, 'xxxo')))!;
+  const again = touched(written, read(NOON + 4 * MIN, 'xxxo')), next = touched(again, read(NOON + 40 * MIN, 'xxxx'))!;
+  assert.deepEqual(said(joined(written, next), read(NOON + 40 * MIN, 'xxxx')), [1, NOON + 4 * MIN, '4']);
+  // A first reading is one only until the record was read.
+  assert.deepEqual([after(read(NOON, 'xo')).first, joined(undefined, after(read(NOON, 'xo')))!.first], [true, undefined]);
+});
+
 /** A device that several frames share. `mode` is what it answers. */
 function device(initial?: unknown) {
   const at = { value: initial as DeviceStorageValue | undefined, gets: 0, sets: 0, supported: true, mode: 'ok' as 'ok' | 'no-get' | 'no-set', now: NOON, changed: 0, held: null as (() => void)[] | null };
@@ -251,6 +259,17 @@ test('one exchange with the storage at a time, and what is read meanwhile goes w
   // The page is gone: a late answer paints nothing.
   const gone = d.frame(); d.at.held = []; d.at.changed = 0;
   gone.load(); await settle(); gone.dispose(); d.at.held.forEach(go => go()); await settle();
+  assert.equal(d.at.changed, 0);
+});
+
+test('marks that are gone at the next visit do not come back with the record', async () => {
+  const d = device(), seen = d.frame(), key = seen.id('secret-account', FOLDER, PLAN), at = async (ms: number, states: string) => { d.at.now = NOON + ms; const reading = read(d.at.now, states); seen.touch(key, reading); const before = of(seen, reading); await settle(); assert.deepEqual(of(seen, reading), before, 'the exchange changes nothing that is said'); return before; };
+  assert.equal(await at(-DAY, 'xooo'), null);
+  assert.deepEqual(await at(0, 'xxxo'), [2, NOON - DAY, 2]);
+  assert.deepEqual(await at(4 * MIN, 'xxxo'), [2, NOON - DAY, 2], 'nothing new and soon after, so it is not written');
+  d.at.changed = 0;
+  assert.equal(await at(40 * MIN, 'xxxo'), null);
+  assert.deepEqual(await at(41 * MIN, 'xxxx'), [1, NOON + 4 * MIN, 1]);
   assert.equal(d.at.changed, 0);
 });
 

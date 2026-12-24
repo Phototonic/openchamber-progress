@@ -25,7 +25,8 @@ const L = PLAN_SEEN_LIMITS, DEVICE = { scope: 'device' } as const, CODE = 8;
 /** One reading. `open`: the codes of the tasks that were not done, one after another; null when they are not known. */
 export interface SeenPoint { readonly at: number; readonly done: number; readonly total: number; readonly open: string | null }
 /** `last` is the newest reading of the open plan, `base` the one the sitting it belongs to is compared with. */
-export interface SeenEntry { readonly base: SeenPoint; readonly last: SeenPoint; /** Only the list was read, and no record had the plan: a saved entry is better. */ readonly listed?: true }
+export interface SeenEntry { readonly base: SeenPoint; readonly last: SeenPoint; /** Only the list was read, and no record had the plan: a saved entry is better. */ readonly listed?: true;
+  /** `base` is what this frame read before it knew the record, so an earlier reading may be saved there. */ readonly first?: true }
 export type SeenEntries = ReadonlyMap<string, SeenEntry>;
 /** A reading as it is compared. `items` is null when only the list was read. */
 export interface SeenReading {
@@ -79,20 +80,23 @@ export function freshTasks(entry: SeenEntry | undefined, reading: SeenReading): 
 export function touched(entry: SeenEntry | undefined, reading: SeenReading): SeenEntry | undefined {
   if (!comparable(reading)) return entry;
   const point = pointOf(reading);
-  return !entry || entry.last.at > point.at ? { base: point, last: point } : { base: named(startAt(entry, point.at), point), last: point };
+  if (!entry || entry.last.at > point.at) return { base: point, last: point, first: true };
+  const start = startAt(entry, point.at);
+  return { base: named(start, point), last: point, ...((entry.first || entry.listed) && start === entry.base ? { first: true } : {}) };
 }
 /** The list was read: each plan it can tell the count of, and that has no entry, gets one. As many as there is room for, so that the plans of one list never take each other's place. */
 export function listed(entries: SeenEntries, plans: readonly (readonly [string, SeenReading])[]): SeenEntries {
   const lacking = plans.filter(([id]) => !entries.has(id)), room = L.plans - (plans.length - lacking.length);
   const more = lacking.filter(([, reading]) => comparable(reading)).slice(0, Math.max(0, room)).map(([id, reading]) => { const point = pointOf(reading); return [id, { base: point, last: point, listed: true }] as const; });
-  return more.length ? bounded(new Map([...entries, ...more])) : entries;
+  return more.length ? bounded(new Map<string, SeenEntry>([...entries, ...more])) : entries;
 }
 /** What the record and this frame know of one plan, put together. Another frame may have written since. */
 export function joined(saved: SeenEntry | undefined, held: SeenEntry | undefined): SeenEntry | undefined {
-  if (!saved || !held) return saved ?? held;
-  if (held.listed || held.last.at < saved.last.at) return saved;
-  // This frame began without what the record knows: its first reading follows the saved one.
-  return held.base.at > saved.last.at ? { base: named(startAt(saved, held.base.at), held.base), last: held.last } : held;
+  if (!held || (saved && (held.listed || held.last.at < saved.last.at))) return saved;
+  if (!held.first) return held;
+  // This frame began without what the record knows: its first reading follows the saved one. A later start is a reading of its own,
+  // also when that one was not worth writing.
+  return { base: saved && held.base.at > saved.last.at ? named(startAt(saved, held.base.at), held.base) : held.base, last: held.last };
 }
 
 const rowOf = (id: string, { base, last }: SeenEntry): DeviceStorageValue[] => [id, ...[base, last].map(at => [at.at, at.done, at.total, at.open])];
