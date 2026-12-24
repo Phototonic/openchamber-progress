@@ -338,6 +338,14 @@ test('beginnings are read up to a bound, and the list says where it stopped', { 
   assert.deepEqual(crowded, { tools: [], plans: [], hidden: 0, gaps: [{ reason: 'bound-reached', file: 'docs' }] });
 });
 
+test('the look into those places ends with the time of the request, so that what was read still goes out', { skip: skipWindows }, async () => {
+  const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/tasks.md': '- [ ] T001 a\n', ...Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`plans/${n}.md`, '# Mine'])) });
+  // Spec Kit's file takes the time of the reading; a quarter of the request's time on top of that would be past its end.
+  const slow = watchedDialect({ open: async (file, real) => { await new Promise(resolve => setTimeout(resolve, file.endsWith('tasks.md') ? 1_700 : file.includes('/plans/') ? 40 : 0)); return real(); } });
+  const reply = await list(dir, createProjectPlans({ dialect: slow, requestDeadlineMs: 2_000 }), { elsewhere: true, tools: ['speckit', 'superpowers'] });
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps.some(gap => gap.reason === 'bound-reached' && gap.file === 'plans')], [['specs/001-a'], true]);
+});
+
 test('no link is followed, and what could not be read is said', { skip: skipWindows }, async () => {
   const outside = folder({ 'secret.md': '# Secret\n- [ ] key', 'plans/secret.md': '# Secret\n- [ ] key', 'phase/01-01-PLAN.md': 'secret' });
   const dir = folder({ '.omo/plans/real.md': '- [ ] a', '.omo/plans/big.md': `- [ ] a${'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)}`, '.omo/plans/binary.md': 'a\0b', '.planning/phases/01-a/x.md': '' });

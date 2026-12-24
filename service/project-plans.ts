@@ -45,7 +45,8 @@ class Reading {
   readonly d: FsDialect; readonly base: string; readonly asked: string;
   readonly gaps: ProjectPlanGap[] = [];
   private files = 0; private bytes = 0;
-  private readonly until: number;
+  /** Nothing is read after this moment, so that the reply still goes out in time. */
+  readonly until: number;
   /** When the newest file read since this was last cleared changed. */
   changedAt: number | null = null;
   constructor(d: FsDialect, base: string, asked: string, until: number) { this.d = d; this.base = base; this.asked = asked; this.until = until; }
@@ -329,7 +330,7 @@ export function createProjectPlans(options: ProjectPlansOptions = {}): ProjectPl
         }
       }
       if (tool === 'superpowers' && elsewhere) {
-        const { found, cut } = await findSuperpowersPlans(d, r.base, { heads: HEADS, until: Date.now() + deadlineMs / 4 });
+        const { found, cut } = await findSuperpowersPlans(d, r.base, { heads: HEADS, until: Math.min(r.until, Date.now() + deadlineMs / 4) });
         for (const { path, place, at } of found) candidates.push({ id: { tool, path }, place, at, files: null });
         for (const folder of cut) r.gap('bound-reached', folder || null);
       }

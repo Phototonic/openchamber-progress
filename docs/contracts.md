@@ -1957,7 +1957,7 @@ folder. Folders in them and dotfiles are left out. The tool's own `plan-path` po
 not followed, because it can name any file.
 
 - **The header.** Every Superpowers plan must begin with a line that names the skill to
-  carry it out. A file in these places is a plan only when its first 4,096 characters
+  carry it out. A file in these places is a plan only when its first 4,096 bytes
   contain `superpowers:executing-plans` or `superpowers:subagent-driven-development`. For
   any other file all three routes answer as if it were not there.
 - **The key and the flag.** A list has these plans only for a request with
@@ -1967,8 +1967,8 @@ not followed, because it can name any file.
 - **Limits.** At most 200 beginnings are read for one list, in each folder the last names
   first, and for at most a quarter of its time. A folder that was not looked through to
   its end is a `bound-reached` gap, without a name when it is the project folder. A folder
-  that is missing or linked, a link, and a file whose beginning cannot be read are passed
-  over: they may be anyone's.
+  that is missing, linked or cannot be read, a link, and a file whose beginning cannot be
+  read are passed over: they may be anyone's.
 
 ## Beads issue reading (additive v2 read, revision 1)
 
