@@ -120,6 +120,18 @@ OpenChamber 2.10.2 and 2.11.1 (web build, headless Chromium), first with a probe
 - The extension's frames have no clipboard permission; the host's `writeClipboard` works. It takes 32,000 characters; one more and it neither copies nor answers. Every copy button therefore [goes through it](ui/summaries-sessions.md#preview-and-copy).
 - Hosts with the page guard (`pageDirtyGuard`) ask before they leave a full page that holds an unsent answer.
 
+### Mark on the side panel's icon
+
+The [dot for items that newly need the person](ui/needs-you.md#mark-on-the-closed-panels-icon) uses the host's `setBadge`. It
+needs no permission, manifest entry or newer host than 2.10.2. Read in the source of OpenChamber 2.10.2 and 2.11.2, where it is the same, and
+seen on isolated 2.10.2 and 2.11.1 (web build, headless Chromium): the dot and **1 item** on the closed panel's icon, and none after an answer or on opening the panel.
+
+- The host draws a 6 px dot, not the number. The tooltip and the accessible name add **1 item** or **2 items**; an extension cannot choose the words. The phone's drawer reads the same number.
+- It draws the dot only while the panel is not the shown one, and clears the number on a click on the icon and when a panel frame loads. It does not clear it when a panel that was kept is opened another way, or when items are resolved, so the extension does.
+- There is one number per extension, in memory only, and the last writer wins. A background frame lives only for one action and a service has no such call, so only an open frame can write it.
+- A panel that was opened once stays loaded after it is closed or covered, and its document still says it is visible. Closed, it keeps its width and is cut off, which an `IntersectionObserver` in the frame sees. In 2.10.2 an open Work Status leaves some 300 px of it in the window, so the frame counts as shown only with its whole width; a panel hardly wider than that never counts as closed there. Covered by another tab, it is transparent but keeps its place. Chromium's `isVisible` cannot tell that from an open panel: the host's resize handle lies over the panel's edge, so it says not visible of both.
+- After a switch to a folder where the panel was not opened, nothing can lower the number until the icon is clicked or the panel opened.
+
 ### Turn observation approval
 
 An update from a version without the turn subscription widens **Run a local service**: OpenChamber may

@@ -23,6 +23,8 @@ export interface InboxModel {
   counts: { needsYou: number; alsoBlocked: number };
   complete: boolean;
   gapped: boolean;
+  /** Plans the traversal could not read. */
+  skipped: number;
   captureEnabled: boolean;
   /** Whether the window carried waiting times (displayed rows only). */
   timing: boolean;
@@ -224,7 +226,7 @@ export class InboxController {
 
   model(): InboxModel | null {
     if (!this.first) return null;
-    const empty = { needsYou: [], alsoBlocked: [], counts: { needsYou: 0, alsoBlocked: 0 }, complete: false, gapped: false, captureEnabled: true, timing: false, canContinue: false, loadingMore: false, moreFailed: null, restarted: false, expanded: false, rechecking: false };
+    const empty = { needsYou: [], alsoBlocked: [], counts: { needsYou: 0, alsoBlocked: 0 }, complete: false, gapped: false, skipped: 0, captureEnabled: true, timing: false, canContinue: false, loadingMore: false, moreFailed: null, restarted: false, expanded: false, rechecking: false };
     if (this.first.state !== 'ready') return { ...empty, availability: this.first.state };
     const windows = [this.first.window, ...this.pages];
     // Old revision-1 services have category groups but no main-session evidence. Never guess.
@@ -246,7 +248,7 @@ export class InboxController {
     return {
       availability: 'ready', needsYou, alsoBlocked, counts,
       complete: (this.recheck === null || this.authoritative) && !this.failed && last.coverage.complete && last.coverage.exhausted && !gapped && last.nextCursor === null,
-      gapped, captureEnabled: last.captureEnabled, timing: this.first.window.timing,
+      gapped, skipped: last.coverage.skippedRecords, captureEnabled: last.captureEnabled, timing: this.first.window.timing,
       canContinue: this.recheck === null && last.nextCursor !== null,
       loadingMore: this.pending !== null && (this.recheck === null || !this.authoritative),
       moreFailed: this.failed, restarted: this.restarted, expanded: this.expanded,
