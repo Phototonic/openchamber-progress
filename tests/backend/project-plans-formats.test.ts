@@ -299,6 +299,34 @@ test('Deepwork: a lane keeps its key while only its state is written anew', () =
   assert.notEqual(...keys(['Lanes:\n- Import: running', 'Lanes:\n- Export: running']) as [string, string]);
 });
 
+test('Deepwork: a status between two passes, or of one that is over, does not say which is current', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\n### Pass 2 lanes\n- Import\n';
+  for (const status of ['between pass 1 and 2', 'pass 1-2', 'pass 1 → 2', 'active — pass 1 accepted', 'pass 1 is complete, committed', 'active after pass 1']) {
+    const read = deepwork(`status: ${status}\n${two}`);
+    assert.deepEqual([read.pass.name, read.items], [null, ['Import']], status);
+  }
+  for (const status of ['pass 2/3', 'pass 2 (running)', 'pass 2 — 3 lanes running', 'pass 2, 1 of 2 lanes accepted']) assert.equal(deepwork(`status: ${status}\n${two}`).pass.name, 'Pass 2: Structure', status);
+  assert.equal(deepwork('status: pass 1 done\nPass 1: Sketch\n').pass.name, 'Pass 1: Sketch', 'the only one there is');
+  assert.equal(deepwork('Current pass: none\nPass 1: Sketch\n').pass.name, null, 'the file says that there is none');
+});
+
+test('Deepwork: words that there are no lanes are no lane', () => {
+  for (const none of ['None right now.', 'none at the moment', 'None in flight', '(none)', '_none_', 'No lanes are running', 'nothing running right now', 'None — waiting for the gate', 'All three lanes accepted.', 'all accepted'])
+    for (const text of [`Running lanes: ${none}`, `Running lanes:\n- ${none}`, `## Running lanes\n\n${none}`]) assert.deepEqual(deepwork(`${text}\n`).items, [], text);
+  assert.deepEqual(deepwork('Lanes:\n- Non-blocking import: running\n- Nothing jumps while saving\n').items, ['Non-blocking import', 'Nothing jumps while saving']);
+});
+
+test('Deepwork: a list with blank lines between its items is read whole, and what stands below a lane is the lane\u2019s own', () => {
+  const loose = deepwork('## Running lanes\n\n- Import: running\n\n  scope: src/import\n  next: more tests\n\n- Export\n\n- Names\n\nNext: the gate\n- not a lane\n');
+  assert.deepEqual([loose.items, loose.pass.next, loose.details[0]![0]!.text], [['Import', 'Export', 'Names'], 'the gate', 'Import: running; scope: src/import; next: more tests']);
+  const heads = deepwork('status: active, pass 2\n## Lanes\n### Lane A: Import\nGoal: old albums\nNext: more tests\n\nCurrent pass: 9\n### Lane B: Export\nStatus: done\n## Next step\nRun the gate\n## Goal\nAlbums for everyone\n');
+  assert.deepEqual([heads.items, heads.goal, heads.pass], [['Lane A: Import', 'Lane B: Export'], 'Albums for everyone', { name: 'Pass 2', goal: null, next: 'Run the gate' }]);
+  assert.equal(heads.details[0]![0]!.text, 'Lane A: Import; Goal: old albums; Next: more tests; Current pass: 9');
+  // The label may name the pass: that is no name of the pass, and the lanes of another one are left out.
+  const named = deepwork('Current pass: 2\nPass 1 lanes:\n- Old\nPass 2 running lanes:\n- Import\n');
+  assert.deepEqual([named.pass.name, named.items], ['Pass 2', ['Import']]);
+});
+
 test('Deepwork: a finished run is known by the first line of its file alone', () => {
   for (const text of ['status: completed\nOutcome: shipped\n', '\n- **Status:** `completed`\n', 'Status: Completed, 2027-01-01\n']) assert.equal(isSlimFinished(text), true, text);
   for (const text of ['status: active\n', 'status: complete\n', 'status: completed pass 1, pass 2 is next\n', 'Outcome: shipped\nstatus: completed\n', `${' '.repeat(200)}status: completed\n`]) assert.equal(isSlimFinished(text), false, text);
@@ -452,7 +480,7 @@ test('the work on a hostile text grows with its length alone', () => {
     'comments in the first block': `---\n${run('# a\n')}---\n# `, 'a first block without end': `---\n${run('# \n')}`, 'marks after the first block': `---\n---\n${run('# \t')}`, 'plans without end': `# ${run('Plan ')}`,
     'a field name in brackets': `## TODOs\n- [ ] 1. a\n  A (${run('a')}): b`, 'brackets in a field name': `## TODOs\n- [ ] 1. a\n  A${run('(')}: b`, 'many field names in brackets': `## TODOs\n- [ ] 1. a\n${run(`  A${'a'.repeat(79)}(${'b'.repeat(300)}\n`)}`, 'spaces in a field name': `## TODOs\n- [ ] 1. a\n  A${run(' ')}()`,
     'a lane of many states': `Lanes:\n- a${run(' done')}`, 'a lane of many links': `Lanes:\n- a${run(' is')} done`, 'a lane of many pieces': `Lanes: ${run('a, ')}`, 'a lane of many names': `Lanes:\n- ${run('@a: ')}`, 'a lane of open brackets': `Lane A (${run('(')}: x`, 'many lanes on one line': `Lanes: ${run('a;')}`, 'many lanes': `Lanes:\n${run('- a\n')}`,
-    'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
+    'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'many lanes with blank lines': `Lanes:\n${run('- a\n\n')}`, 'many lines below a heading': `# Lane A: x\n${run('b\n')}`, 'a status of many joined passes': `status: ${run('pass 1 and ')}`, 'no lanes at length': `Lanes: no ${run('a')}`, 'no lanes in many words': `Lanes: ${run('no a a ')}`, 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
   for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase,

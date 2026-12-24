@@ -604,9 +604,9 @@ test('Deepwork: lanes open on the Map; without them the pass and the next step s
   const both = [['This pass', 'Pass 3: Polish'], ['Next step', 'Ask for a last look.']];
   assert.deepEqual([pressed(), cards()], [['Document'], both]);
   view('map');
-  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No lanes are written down in this file.', both]);
+  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No current lanes were found in this file.', both]);
   view('list');
-  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No lanes are written down in this file.', []]);
+  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No current lanes were found in this file.', []]);
   view('map');
   f.root.hook('tool-plan')!.hooks('tool-next-open')[1]!.click(); f.paint(); await f.settle(); f.paint();
   assert.deepEqual([pressed(), f.state.asked.at(-1)!.path], [['Document'], PROJECT_PLAN_ROUTES.document]);
@@ -620,7 +620,7 @@ test('Deepwork: lanes open on the Map; without them the pass and the next step s
   assert.match(text(f.root.hook('tool-item-details')), /Running lanes.*src\/import, running, 3 of 5 files/);
   assert.equal(f.root.hook('tool-item-draft'), null, 'nothing to do and no reason why');
   // The lane leaves the file. That is no word about the work, in the plan as in what is read out.
-  const gone = 'That entry is no longer in this file. This does not say whether it was accepted.';
+  const gone = 'That entry is no longer shown here. This does not say whether it was accepted.';
   f.state.files = world(filePlanOf('slim', albums!.id.path, albums!.title, albums!.items.slice(1), { pass: albums!.pass, documents: albums!.documents.map(at => at.path) }), drafts!);
   await f.refresh();
   assert.deepEqual([text(f.root.hook('tool-plan-selection-gone')), f.root.hook('tool-item-details')], [gone, null]);
@@ -632,7 +632,7 @@ test('Deepwork: lanes open on the Map; without them the pass and the next step s
 });
 
 test('the words for an entry that is gone are announced too, and other tools keep theirs', async () => {
-  for (const [title, plan, said] of [['Photo albums', deepworkPlans()[0]!, 'That entry is no longer in this file. This does not say whether it was accepted.'], ['Albums', samplePlans()[1]!, 'The task you had open is no longer in this plan.']] as const) {
+  for (const [title, plan, said] of [['Photo albums', deepworkPlans()[0]!, 'That entry is no longer shown here. This does not say whether it was accepted.'], ['Albums', samplePlans()[1]!, 'The task you had open is no longer in this plan.']] as const) {
     // On the rail the open plan has a Refresh of its own.
     const f = fixture(), other = filePlanOf('omo', '.omo/plans/other.md', 'Other', [item('1', 'One')]), world = (items: typeof plan.items) => filePlansWorld([{ ...plan, items: items.map(at => ({ ...at, state: 'unknown' as const })), counts: { total: items.length, done: 0, stopped: 0, unknown: items.length } }, other]);
     f.state.files = world(plan.items);

@@ -138,6 +138,8 @@ test('lanes and passes stand beside each other: no arrow, no number, no draft, a
   assert.deepEqual(strip({ ...albums, pass: { name: null, goal: null, next: null } }), []);
   for (const plan of [albums, several]) assert.deepEqual(strip({ ...plan, work: 'completed', current: false }), [], 'nothing comes next once it is finished');
   for (const l of LANGUAGES) assert.deepEqual(strip(albums, l).map((card: any) => card[0]), [psay('thisPass', l), psay('nextStep', l)]);
+  // A `tasks.md` beside the progress file is not where the lanes come from: it is never shown as made of them.
+  assert.equal(model.taskDocument({ ...albums, documents: [...albums.documents, { id: 'd9', path: `${albums.id.path}/tasks.md` }] }), null);
   draw(albums).strip.hooks('tool-next-open').forEach((title: any) => title.click());
   assert.deepEqual(opened, ['d1', 'd1'], 'both lead to the progress file');
   assert.equal(drafts_.items.length, 0);
