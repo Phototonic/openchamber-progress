@@ -63,6 +63,15 @@ async function verifyFirstRead({ evaluate, guest, wait, show, send, shot, check 
   const requested = await seen();
   check('first history request under way: plus marks, no line', !requested.line && requested.lines === 0 && !requested.said.length, requested);
   await shot('panel', 'first-read-history', 844); await height();
+  // The request is answered, the read that shows its result is not: a repaint for another reason still has nothing to say.
+  await guest('panel', `d.querySelector('main').dataset.before='1';return true`);
+  await evaluate(`qa.release();true`);
+  await wait('panel', `qa.held.length>0`, 'read after the history request held');
+  await evaluate(`qa.set('E1',{activity:'running'})`);
+  await wait('panel', `!d.querySelector('main').dataset.before&&d.querySelector('[data-testid="subagent-entry"]').textContent.includes('2 sub-agents running')`, 'repaint between the two'); await settle();
+  const between = await seen();
+  check('between the history request and the read after it: no line', !between.line && between.lines === 0 && !between.said.length, between);
+  await evaluate(`qa.set('E1',{activity:'idle'})`);
   await evaluate(`qa.hold=false;qa.release();true`);
   await wait('panel', `d.querySelector(${js(line)})`, 'line after the answer'); await settle();
   const gap = await seen();

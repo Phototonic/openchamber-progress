@@ -34,7 +34,7 @@ export class IncompleteCounts {
   private error = false;
   /** The store whose failed read is being retried; its retry stays in place meanwhile, so it keeps focus. */
   private retrying: string | null = null;
-  /** The store whose line (the note, or its reopen link) is on screen; null while none is. */
+  /** The store whose line (the note, or its reopen link) the last paint of the indicator drew; null if it drew none. */
   private shownFor: string | null = null;
   private announced = '';
   private announcedRefresh = -1;
