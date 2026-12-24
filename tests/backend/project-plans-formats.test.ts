@@ -401,6 +401,31 @@ test('Deepwork: a status that a pass is over makes it no current one, however it
   for (const on of ['is now running', 'is not yet completed', 'has now started']) assert.equal(deepwork(`status: pass 1 ${on}\n${two}`).pass.name, 'Pass 1: Sketch', on);
 });
 
+test('Deepwork: a number beside the label says which pass is the current one', () => {
+  const two = '\n## Pass 1: Sketch\nGoal: a path\nLanes:\n- Import\n\n## Pass 2: Structure\nGoal: real data\nLanes:\n- Export\n';
+  for (const label of ['Current pass (2 of 3): Structure', 'Current pass (pass 2): Structure', 'Current pass (2/3) - Structure', '**Current pass (2)**: Structure']) {
+    const { pass, items } = deepwork(`${label}\n${two}`);
+    assert.deepEqual([pass.name, pass.goal, items], ['Structure', 'real data', ['Export']], label);
+  }
+  // Words beside the label that are no such number, and a second pass, leave it open.
+  for (const label of ['Current pass (2 lanes): Structure', 'Current pass (2 of 3): Pass 1']) assert.deepEqual(deepwork(`${label}\n${two}`).items, ['Import', 'Export'], label);
+});
+
+test('Deepwork: a ticked step is skipped, whatever it begins with', () => {
+  for (const ticked of ['- [x] Next step: check the albums', '- [x] Goal: check the albums', '- ~~Next: check the albums~~']) assert.deepEqual(deepwork(`## Next steps\n${ticked}\n- [ ] Run the gate\n`).pass, { name: null, goal: null, next: 'Run the gate' }, ticked);
+});
+
+test('Deepwork: while the current pass is unknown, each pass tells of its own lanes', () => {
+  assert.deepEqual(deepwork('## Pass 1: Sketch\nLanes: none\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Lane A: Export']);
+  assert.deepEqual(deepwork('## Pass 1: Sketch\nLanes:\n- Import\n\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Import', 'Lane A: Export'], 'each in its own form');
+  assert.deepEqual(deepwork('Lanes: none\n\n## Pass 1: Sketch\n## Pass 2: Structure\n### Lane A: Export\n').items, ['Pass 1 | Sketch', 'Pass 2 | Structure'], 'what is said of the plan holds for all');
+});
+
+test('Deepwork: a state of several words is no part of a name', () => {
+  for (const state of ['done and accepted', 'done, reviewed and accepted', 'in review and on hold', 'done & merged', 'done/accepted', 'blocked/in review', 'now running and not yet accepted']) assert.deepEqual(deepwork(`Lanes:\n- Lane A: Import ${state}\n- Export ${state}\n`).items, ['Lane A: Import', 'Export'], state);
+  assert.deepEqual(deepwork('Lanes:\n- Search and import running\n- Import/export running\n').items, ['Search and import', 'Import/export']);
+});
+
 test('Deepwork: words that there are no lanes are no lane', () => {
   for (const none of ['None right now.', 'none at the moment', 'None in flight', '(none)', '_none_', 'No lanes are running', 'nothing running right now', 'None — waiting for the gate', 'All three lanes accepted.', 'all accepted'])
     for (const text of [`Running lanes: ${none}`, `Running lanes:\n- ${none}`, `## Running lanes\n\n${none}`]) assert.deepEqual(deepwork(`${text}\n`).items, [], text);
