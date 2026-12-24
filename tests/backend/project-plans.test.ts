@@ -353,6 +353,14 @@ test('a GSD phase with more plans than are read still counts all of them, so it 
   assert.equal(phase.items.length, most);
 });
 
+test('GSD: a summary that may belong to a plan past the limit finishes none', async () => {
+  const most = PROJECT_PLAN_LIMITS.filesPerPlan / 2, files: Record<string, string> = { '.planning/phases/01-a/01-900-SUMMARY.md': 'done', '.planning/phases/01-a/01-900-a-PLAN.md': '# Read', '.planning/phases/01-a/01-900-b-PLAN.md': '# Not read' };
+  for (let n = 1; n < most; n++) files[`.planning/phases/01-a/01-${String(n).padStart(3, '0')}-PLAN.md`] = `# Plan ${n}`;
+  const phase = (await read(folder(files), { tool: 'gsd', path: '.planning/phases/01-a' }))!;
+  assert.deepEqual([phase.items.length, phase.items.at(-1)!.title, phase.items.at(-1)!.state], [most, 'Read', 'unknown']);
+  assert.deepEqual(phase.counts, { total: most + 1, done: 0, stopped: 0, unknown: 2 });
+});
+
 test('GSD: a phase is found by its number whatever stands around it, and its files with it', async () => {
   const done = '---\nstatus: complete\n---\n', dir = folder({
     '.planning/ROADMAP.md': '### Phase 1: Clock\n### Phase 3: Post feed\n### Phase 12: Later\n### Phase 12A: Hotfix\n', '.planning/STATE.md': '---\ncurrent_phase: 12A\n---\n',
