@@ -371,6 +371,28 @@ test('Deepwork: a status between two passes, or of one that is over, does not sa
   assert.equal(deepwork('Current pass: none\nPass 1: Sketch\n').pass.name, null, 'the file says that there is none');
 });
 
+test('Deepwork: the points of notes are neither fields nor passes nor lanes of the plan', () => {
+  const noted = deepwork('## Known issues\n- Current pass: 9\n- Next step: repair the old export\n- Goal: none of ours\n\n## Pass 1\n## Pass 2\n');
+  assert.deepEqual([noted.goal, noted.pass], [null, { name: null, goal: null, next: null }]);
+  const label = deepwork('Pass 2: Structure\nDecisions:\n- Next step: ask first\n  Lane A: old\nNext step: run the gate\n');
+  assert.deepEqual([label.pass, label.items], [{ name: 'Pass 2: Structure', goal: null, next: 'run the gate' }, []]);
+  // Where every field is a point of one list, the next point is not the note's own.
+  assert.deepEqual(deepwork('- Constraints: offline only\n  - Next step: not this\n- Current pass: 2\n- Next step: run the gate\n').pass, { name: 'Pass 2', goal: null, next: 'run the gate' });
+  assert.deepEqual(deepwork('## Decisions\n- one\nLanes:\n- Import\n').items, ['Import'], 'a label of the plan ends them');
+});
+
+test('Deepwork: a long line of lanes loses none of them', () => {
+  assert.deepEqual(deepwork(`Lanes: Import: ${'word '.repeat(1000)}; Export\n`).items, ['Import', 'Export']);
+  const many = readSlimProgress(`Lanes: ${Array.from({ length: 3000 }, (_, n) => `Import ${n}`).join('; ')}\n`);
+  assert.deepEqual([many.items.length, many.counts.total, many.complete], [1000, 3000, false]);
+});
+
+test('Deepwork: a status that a pass is over makes it no current one, however it is put', () => {
+  const two = 'Pass 1: Sketch\nPass 2: Structure\n';
+  for (const over of ['is now completed', 'has now been completed', 'is already done', 'was accepted', 'is all done']) assert.equal(deepwork(`status: pass 1 ${over}\n${two}`).pass.name, null, over);
+  for (const on of ['is now running', 'is not yet completed', 'has now started']) assert.equal(deepwork(`status: pass 1 ${on}\n${two}`).pass.name, 'Pass 1: Sketch', on);
+});
+
 test('Deepwork: words that there are no lanes are no lane', () => {
   for (const none of ['None right now.', 'none at the moment', 'None in flight', '(none)', '_none_', 'No lanes are running', 'nothing running right now', 'None — waiting for the gate', 'All three lanes accepted.', 'all accepted'])
     for (const text of [`Running lanes: ${none}`, `Running lanes:\n- ${none}`, `## Running lanes\n\n${none}`]) assert.deepEqual(deepwork(`${text}\n`).items, [], text);
