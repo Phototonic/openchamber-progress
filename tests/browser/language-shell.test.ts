@@ -17,7 +17,7 @@ test('the synthetic host offers its controls only when every frame is in the pag
   });
   runInContext('globalThis.window=globalThis', window);
   const offered: number[] = [];
-  for (const [part, script, surface] of languageShellHtml.matchAll(/<script>([\s\S]*?)<\/script>|<iframe data-surface="(\w+)"/g)) {
+  for (const [part, script, surface] of languageShellHtml.matchAll(/<script>([\s\S]*?)<\/script>|<iframe data-surface="(\w+)"/gi)) {
     if (surface) { assert.ok(listening, `the host listens before ${part} can call it`); frames.push(surface); } else runInContext(script!, window);
     if (runInContext('!!window.qa', window)) offered.push(frames.length);
   }
