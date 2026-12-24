@@ -1837,7 +1837,8 @@ rising order. A reply names no folder and says nothing else about one.
 - **That look comes last**, after the names of all tools, and may take a second of the
   request's three. It stops at a project's first plan and reads at most 40 beginnings in
   each folder, the last names first. What was not reached in time counts as not
-  used, and the answers for the other tools still go out.
+  used, and the answers for the other tools still go out. The same holds for a project that
+  is still waiting for a file that does not open.
 - A folder that is missing or cannot be looked at counts as not using the tool.
 - OpenSpec used only through a registered store, with no `openspec` folder in the
   project, is not seen. **Always show** offers the entry there.
@@ -2022,7 +2023,9 @@ not followed, because it can name any file.
   not know. Ready `/health` advertises `superpowersElsewhere:1`, and an interface sends
   the key only then, because an older service refuses it. An `id` needs no key.
 - **Limits.** At most 200 beginnings are read for one list, in each folder the last names
-  first, and for at most a quarter of its time. A folder that was not looked through to
+  first, and for at most a quarter of its time, also when a file does not open. The list
+  then has what was found before, and the project is not searched again until that file has
+  opened; with three such projects waiting none is. A folder that was not looked through to
   its end is a `bound-reached` gap, without a name when it is the project folder. A folder
   that is missing, linked or cannot be read, a link, and a file whose beginning cannot be
   read are passed over: they may be anyone's.

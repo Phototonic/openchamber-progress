@@ -349,6 +349,23 @@ test('the look into those places ends with the time of the request, so that what
   assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps.some(gap => gap.reason === 'bound-reached' && gap.file === 'plans')], [['specs/001-a'], true]);
 });
 
+test('a file there that does not open costs neither the list nor the next one', { skip: skipWindows }, async () => {
+  const dir = folder({ '.omo/plans/a.md': '- [ ] a', '.agents/plans/b.md': headed('B'), 'plans/1-later.md': headed('Later'), 'plans/2-stuck.md': headed('Stuck'), 'plans/3-first.md': headed('First') });
+  let letGo = () => {};
+  const held = new Promise<void>(resolve => { letGo = resolve; }), dialect = watchedDialect({ open: async (file, real) => { if (file.endsWith('stuck.md')) await held; return real(); } });
+  const reader = createProjectPlans({ dialect, requestDeadlineMs: 800 }), titles = (reply: Awaited<ReturnType<typeof list>>) => reply.plans.map(plan => plan.title).sort(), stuck = () => dialect.opened.filter(file => file.endsWith('stuck.md')).length;
+  const cut = ['plans', '.agents/plans', 'specs/plans', 'docs', null].map(file => ({ reason: 'bound-reached', file }));
+  const reply = await list(dir, reader, { elsewhere: true });
+  assert.deepEqual([titles(reply), reply.gaps], [['First', 'a'], cut], 'what was found before it still goes out');
+  // More than one request may hold: none of them waits for the same file again.
+  for (let n = 0; n < 6; n++) assert.deepEqual(titles(await list(dir, reader, { elsewhere: true })), ['a']);
+  assert.equal(stuck(), 1);
+  assert.deepEqual(titles(await list(folder({ 'plans/c.md': headed('C') }), reader, { elsewhere: true })), ['C'], 'another project is searched all the same');
+  letGo();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual([titles(await list(dir, reader, { elsewhere: true })), stuck() > 1], [['B', 'First', 'Later', 'Stuck', 'a'], true], 'once it has opened, all are there');
+});
+
 test('no link is followed, and what could not be read is said', { skip: skipWindows }, async () => {
   const outside = folder({ 'secret.md': '# Secret\n- [ ] key', 'plans/secret.md': '# Secret\n- [ ] key', 'phase/01-01-PLAN.md': 'secret' });
   const dir = folder({ '.omo/plans/real.md': '- [ ] a', '.omo/plans/big.md': `- [ ] a${'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)}`, '.omo/plans/binary.md': 'a\0b', '.planning/phases/01-a/x.md': '' });
