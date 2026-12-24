@@ -131,19 +131,13 @@ The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL
 - **WHEN** a complete successful read finds nothing that needs the reader anywhere in the verified source
 - **THEN** the board's top-bar entry reads Needs you with no number and no badge, in every language
 
-### Requirement: Answering or opening never resolves an item
+### Requirement: One answer field with one button
 
-An opened item SHALL offer one answer field and one button that names what it does. With text, the button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break and invisible format characters (except the joiners U+200C and U+200D) become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one and has finished focusing its message box. Where that message box cannot be filled safely, the text SHALL be copied for the reader instead. No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
+An opened item SHALL offer one answer field and one button that names what it does. Where the message box of the session that asked cannot be filled safely, the text SHALL be copied for the reader instead.
 
 #### Scenario: Open without text
 - **WHEN** the reader presses the button of an empty field for a session the host lists for the verified source
 - **THEN** the host is asked to open that session and nothing is sent, drafted or reported
-
-#### Scenario: Add an answer
-- **WHEN** the reader types an answer and adds it, with that session's chat elsewhere in the same folder or already visible
-- **THEN** the chat is visible with the answer in its message box after any earlier draft, unsent, and the rail's list closes
-- **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
-- **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
 #### Scenario: A long request in the rail's sheet
 - **WHEN** the reader opens an item whose request is longer than the sheet, in a frame at least 560 CSS pixels high
@@ -155,6 +149,28 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **THEN** its details show the same answer field and button beside the request, with the words typed for it on this surface, and no second button that opens the session
 - **AND** no field is shown there while the item is open in Needs you, or while the map shows an earlier moment, and the words are kept
 - **AND** on a phone with its keyboard up, one tap on the button is enough
+
+#### Scenario: Another folder
+- **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session
+- **THEN** the button says that it copies and opens, and the session opens only after the copy succeeded
+
+#### Scenario: Copy refused
+- **WHEN** the clipboard refuses the answer
+- **THEN** no session opens, the text stays in the field and the reader is told
+
+#### Scenario: Session unavailable
+- **WHEN** the main session is not listed by the host or the source is not verified
+- **THEN** one plain line says so and the button only copies
+
+### Requirement: An answer is added once to the chat of the session that asked
+
+With text in the answer field, its button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break and invisible format characters (except the joiners U+200C and U+200D) become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one and has finished focusing its message box.
+
+#### Scenario: Add an answer
+- **WHEN** the reader types an answer and adds it, with that session's chat elsewhere in the same folder or already visible
+- **THEN** the chat is visible with the answer in its message box after any earlier draft, unsent, and the rail's list closes
+- **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
+- **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
 
 #### Scenario: Add from the board
 - **WHEN** the reader adds an answer on the board
@@ -185,21 +201,13 @@ An opened item SHALL offer one answer field and one button that names what it do
 - **THEN** both texts stay, the pressed one is offered to add again, and one notice says that it is not in the chat
 - **AND** the board and the side panel say the same of it, also when the host reports a failure of the hand-over or the other text is cleared meanwhile
 
-#### Scenario: Another folder
-- **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session
-- **THEN** the button says that it copies and opens, and the session opens only after the copy succeeded
-
-#### Scenario: Copy refused
-- **WHEN** the clipboard refuses the answer
-- **THEN** no session opens, the text stays in the field and the reader is told
-
-#### Scenario: Session unavailable
-- **WHEN** the main session is not listed by the host or the source is not verified
-- **THEN** one plain line says so and the button only copies
-
 #### Scenario: Chat not visible in time
 - **WHEN** the host does not name the session as visible within five seconds, or refuses to open it
 - **THEN** nothing is added to any chat, not even later, and the text stays in the field with a line that says so
+
+### Requirement: Answering or opening never resolves an item
+
+No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
 
 #### Scenario: Request changed
 - **WHEN** the main session reports new details for an item that holds typed text

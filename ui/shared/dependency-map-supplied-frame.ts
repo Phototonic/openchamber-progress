@@ -8,6 +8,7 @@ import { mapCoarsePointer, mapFraming, mapRoom, OUTLINE_FIRST, type MapInteracti
 import { CARD_METRICS } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
+import { firstSight } from './dependency-map-sight.ts';
 import type { SuppliedMapCard, SuppliedMapInput, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
 import type { ItemView } from './model.ts';
@@ -37,7 +38,7 @@ export const SUPPLIED_CARDS = { full: { ...FULL_CARD, height: 76, step: { across
  * selection repaints that host in place.
  */
 export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
-  const view = createDependencyMapView(), geometry = new DependencyMapLayout(), arrangement = new MapArrangement();
+  const view = createDependencyMapView(), geometry = new DependencyMapLayout(), arrangement = new MapArrangement(true);
   let model: SuppliedMapModel | null = null, base: MapLayout | null = null, layout: MapLayout | null = null, layoutKey = '';
   let host: HTMLElement | null = null, painted: SuppliedMapInput | null = null, painting = false;
   /** The owner's selection: as last painted, or as the reader changed it here since. The owner need not paint for that. */
@@ -104,7 +105,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
         identity: model.key, layout,
         items: model.cards.map((card): ItemView => ({ id: card.id, title: card.name, kind: 'task', status: STATUS[card.mark], dependencies: card.requires })),
         // Focus current work frames what can be worked on now, with its neighbours.
-        working: model.current, ready: model.current, current: true, guidance: true, status: 'all',
+        working: model.current, ready: model.current, current: true, seen: arrangement.seen, guidance: true, status: 'all',
         viewport: { width: canvas.width, height: canvas.height },
         ...mapFraming(layout, canvas.width, touch, true),
       });
@@ -125,12 +126,19 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurement) measurement = requestAnimationFrame(() => { measurement = 0; measure(); });
   }) : null;
+  const sight = firstSight(() => {
+    measure();
+    const seen = arrangement.see();
+    if (seen) interaction.settle();
+    return seen;
+  });
   const onCanvas = (viewport: HTMLElement) => {
     // A selection brings its own row under the same canvas.
     if (measured === viewport) { const under = viewport.closest('.ap-map')?.querySelector('.ap-map-under'); if (under) observer?.observe(under); else measure(); return; }
     observer?.disconnect();
     measured = viewport;
     for (const node of [viewport, ...viewport.closest('.ap-map')?.querySelectorAll('.ap-map-room,.ap-map-under') ?? []]) observer?.observe(node);
+    sight.watch(viewport);
     measure();
   };
   /** The layout of a model's cards in this canvas. Null when it cannot be laid out. */
@@ -144,11 +152,11 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   };
   // A card focused when the reading was asked for again: it gets focus back once the reply is drawn, unless focus moved on.
   let refocus: string | null = null;
-  const detach = () => { observer?.disconnect(); measured = null; host = null; painted = null; };
+  const detach = () => { observer?.disconnect(); sight.pause(); measured = null; host = null; painted = null; };
   const forget = () => {
     view.clearAnnouncements(); view.clearHelp(); geometry.clear(); arrangement.clear(); interaction.reset();
     model = null; base = layout = null; layoutKey = ''; canvas = UNMEASURED; refocus = null;
-    detach();
+    detach(); sight.forget();
   };
   return {
     draw(next) {

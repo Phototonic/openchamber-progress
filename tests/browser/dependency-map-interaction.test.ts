@@ -192,6 +192,70 @@ test('a map that opens on a waiting target is framed as it always opens', () => 
   assert.equal(at.selected, 'C'); assert.deepEqual(at.transform, plain.transform); assert.ok(at.transform.x > 8 || at.transform.y > 8);
 });
 
+test('a map first shown while its picture is being checked opens on current work once the picture is current', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 };
+  const checking = { ...input, viewport: room, current: false, guidance: false, working: [], ready: [] }, current = { ...input, viewport: room, current: true, guidance: true };
+  const shown = (first: MapInteractionInput) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(first); return c; };
+  const usual = shown(current).value;
+  const c = shown(checking), whole = c.value;
+  assert.equal(whole.initialFramingDone, false); assert.ok(whole.transform.zoom < usual.transform.zoom, 'the whole plan until then');
+  c.reconcile(checking); assert.deepEqual(c.value.transform, whole.transform);
+  c.reconcile(current);
+  assert.deepEqual(c.value.transform, usual.transform); assert.equal(c.value.initialFramingDone, true);
+  // The next check changes nothing.
+  c.reconcile(checking); c.reconcile(current); assert.deepEqual(c.value.transform, usual.transform);
+  // Nor is a view touched that the reader has moved, zoomed or chosen a task in meanwhile.
+  for (const event of [{ type: 'pan', x: 6, y: 4 }, { type: 'zoom', factor: 1.2 }, { type: 'fit' }, { type: 'select', id: 'A' }, { type: 'key', key: '-', canvas: true }, { type: 'pointer-down', pointerId: 1, point: { x: 5, y: 5 }, background: true, primary: true }] as const) {
+    const own = shown(checking); own.dispatch(event); const kept = own.value;
+    own.reconcile(current); assert.deepEqual(own.value.transform, kept.transform, event.type);
+  }
+  // A replay that leads the view is not interrupted, and gives it back first.
+  const led = shown(checking); led.beginTour(); led.reconcile(current); assert.deepEqual(led.value.transform, whole.transform);
+  led.endTour(); led.reconcile(current); assert.deepEqual(led.value.transform, usual.transform);
+});
+
+test('a map that has not been on screen opens on the work of the moment it is first seen', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 };
+  const at = (id: string, seen: boolean): MapInteractionInput => ({ ...input, viewport: room, current: true, guidance: true, working: [id], ready: [], seen });
+  const opened = (id: string) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(at(id, true)); return c.value.transform; };
+  const [first, last] = [input.layout.order[0]!, input.layout.order.at(-1)!];
+  assert.notDeepEqual(opened(first), opened(last));
+  const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false);
+  c.reconcile(at(first, false)); assert.equal(c.value.initialFramingDone, false);
+  c.reconcile(at(last, false)); assert.deepEqual(c.value.transform, opened(last), 'the work has moved on in a closed frame');
+  c.settle(); assert.equal(c.value.initialFramingDone, true);
+  c.reconcile(at(first, true)); assert.deepEqual(c.value.transform, opened(last), 'seen: a poll moves nothing');
+  // On screen before its picture is current: that picture still opens it.
+  const early = new DependencyMapInteraction(); early.identify(input.identity); early.enter(false);
+  early.reconcile({ ...at(first, false), current: false, guidance: false, working: [] }); early.settle();
+  assert.equal(early.value.initialFramingDone, false);
+  early.reconcile(at(last, true)); assert.deepEqual(early.value.transform, opened(last)); assert.equal(early.value.initialFramingDone, true);
+});
+
+test('a map at rest keeps its work in view when its canvas changes while the picture is being checked', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 }, other = { width: 340, height: 280 };
+  const working = [input.layout.order[0]!], current: MapInteractionInput = { ...input, viewport: room, current: true, guidance: true, working, ready: [] };
+  const checking: MapInteractionInput = { ...input, viewport: other, current: false, guidance: false, working: [], ready: [] };
+  const opened = (first: MapInteractionInput) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(first); return c; };
+  const usual = opened({ ...current, viewport: other }).value.transform;
+  const c = opened(current); assert.notDeepEqual(c.value.transform, usual);
+  c.reconcile(checking); assert.deepEqual(c.value.transform, usual, 'framed for the work that was last known');
+  c.reconcile({ ...current, viewport: other }); assert.deepEqual(c.value.transform, usual);
+  // Asked for it, the map knows of no current work and shows the whole plan.
+  c.reconcile(checking); c.dispatch({ type: 'current' }); assert.ok(c.value.transform.zoom < usual.zoom);
+});
+
+test('a card with the keyboard focus stays in view when the map opens after its picture is current', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 }, [id, work] = [input.layout.order[0]!, input.layout.order.at(-1)!];
+  const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false);
+  c.reconcile({ ...input, viewport: room, current: false, guidance: false, working: [], ready: [] });
+  c.focusOwner(true); c.dispatch({ type: 'canvas-focus', id });
+  c.reconcile({ ...input, viewport: room, current: true, guidance: true, working: [work], ready: [] });
+  const { transform: t } = c.value, slot = input.layout.positions.get(id)!, x = t.x + slot.x * t.zoom, y = t.y + slot.y * t.zoom;
+  assert.ok(x >= 0 && y >= 0 && x + input.layout.metrics.width * t.zoom <= room.width && y + input.layout.metrics.height * t.zoom <= room.height, JSON.stringify({ x, y, t }));
+  assert.equal(c.value.initialFramingDone, true);
+});
+
 test('relation reveal keeps an unrelated group filter and clears only hiding predicates', () => {
   const { c, input, cache, update } = setup();
   const grouped = [{ id: 'G', title: 'Group', kind: 'group' as const, status: 'pending' as const }, ...items.map(i => ({ ...i, parentId: 'G' }))];
