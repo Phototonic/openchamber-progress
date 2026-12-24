@@ -7,7 +7,7 @@ Open the dependency map at a readable view of the plan's current work and keep i
 
 ### Requirement: Opening view fits the plan only when readable
 
-Once per reading, the map SHALL open on the whole plan if it fits at 80% or more (85% for compact and 100% for full cards on a coarse pointer), else on current work at a readable zoom: 85% for full cards and 100% for compact cards and coarse pointers, or up to 15% smaller where that keeps cards from touching the frame's edges, but never under the zoom at which a whole plan opens. Fit SHALL show the whole plan and MAY enlarge a small one to 140% at most. Opening MUST NOT select, move focus or repeat on polls.
+Once per reading, the map SHALL open on the whole plan if it fits at 80% or more (85% for compact and 100% for full cards on a coarse pointer), else on current work at a readable zoom: 85% for full cards and 100% for compact cards and coarse pointers, or up to 15% smaller where that keeps cards from touching the frame's edges, but never under the zoom at which a whole plan opens. Opening MUST NOT select, move focus or repeat on polls.
 
 #### Scenario: Plan fits readably
 - **WHEN** the whole plan fits the frame at a readable zoom
@@ -31,6 +31,10 @@ Once per reading, the map SHALL open on the whole plan if it fits at 80% or more
 #### Scenario: Large plans
 - **WHEN** the 100-task and 980-task reference plans open on the rail and board
 - **THEN** they open on current work within the existing large-plan load and interaction budgets, and Fit still shows the whole plan
+
+### Requirement: Fit shows the whole plan
+
+Fit SHALL show the whole plan and MAY enlarge a small one to 140% at most.
 
 #### Scenario: Small plan
 - **WHEN** a plan of three or more cards is much smaller than its canvas and the pointer is fine
@@ -99,7 +103,7 @@ With a fine pointer the canvas SHALL take the height left in the frame after the
 
 ### Requirement: A row under the canvas holds the overview and the details
 
-The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas. Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view. Where the details hold a request with its answer box, the box SHALL be in view however long the request is, the whole request SHALL be readable by scrolling the details, and in a narrow frame the canvas SHALL lend the height that the strip did not have.
+The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels or more of map width, the strip and the selected task's details SHALL stand side by side in a row of fixed height and scroll inside it. In a narrower map the details SHALL take the strip's place while a task is selected. Nothing SHALL cover the canvas.
 
 #### Scenario: Selecting in a wide frame
 - **WHEN** a card is selected in a wide frame
@@ -114,18 +118,26 @@ The owner MAY give the map a strip to show under the canvas. At 760 CSS pixels o
 - **THEN** its details take all the room beside the part of the strip that stays, and in a narrow frame without touch they end inside the frame
 - **AND** text that goes on below their edge fades there, and can be scrolled to its end clear of the fade
 
+### Requirement: A plan without a timeline has a low row or none
+
+Where a plan has no timeline to draw, the strip SHALL be a low row that names a blocked task, a task in progress and a task that can start, as far as there are any; with none of them there SHALL be no row and no empty box. The details SHALL then take their height from the canvas and give it back, without zooming or moving the cards, except to keep the selected one in view.
+
 #### Scenario: The first timeline
 - **WHEN** a plan has had one report, its map is open and untouched, and the next report brings a timeline in place of the low row
 - **THEN** the cards keep their arrangement, size and place while the canvas gives up the height
 - **AND** where the same report also adds a line above the map, the plan moves up or gets smaller only as far as it must to stay whole
 
-#### Scenario: A long request
-- **WHEN** the reader selects a task that waits for them and whose request is longer than the details are high
-- **THEN** the answer box is whole and in view at once, with the beginning of the request over or beside it, and scrolling the details shows the request to its end
-
 #### Scenario: Nothing to draw or to say
 - **WHEN** a plan without a timeline has no task that is blocked, in progress or ready
 - **THEN** the canvas takes the whole height, and selecting a card shows its details under a lower canvas while the cards stay in place
+
+### Requirement: A request keeps its answer box in view in the details
+
+Where the details hold a request with its answer box, the box SHALL be in view however long the request is, the whole request SHALL be readable by scrolling the details, and in a narrow frame the canvas SHALL lend the height that the strip did not have.
+
+#### Scenario: A long request
+- **WHEN** the reader selects a task that waits for them and whose request is longer than the details are high
+- **THEN** the answer box is whole and in view at once, with the beginning of the request over or beside it, and scrolling the details shows the request to its end
 
 ### Requirement: One help-and-filters control
 
@@ -170,21 +182,25 @@ Dragging, wheel and trackpad panning, pinch zoom, touch taps and every existing 
 - **WHEN** the map bar is shown in English, Russian or Simplified Chinese at 390 CSS pixels
 - **THEN** the button has its translated accessible name and the bar's tools stay on one row
 
-### Requirement: Compact card and selected-task details
+### Requirement: A compact card states what its task is doing
 
-A card SHALL show its state by a mark with its own shape and a tint, the literal title on up to two lines, and one line with who works on it when proven and the reported time, or else the state in words. Its accessible name SHALL always have the state in words and the whole title. A blocked task that is a Needs you item SHALL read as needing the user; any other blocked task SHALL read as blocked. Selecting a card SHALL show compact details with state, what it waits on, what it unlocks, its reported blocker text and a verified Open session for its running sub-agent. The selected card's chain SHALL take the accent colour while other cards recede.
+A card SHALL show its state by a mark with its own shape and a tint, the literal title on up to two lines, and one line with who works on it when proven and the reported time, or else the state in words. Its accessible name SHALL always have the state in words and the whole title. A blocked task that is a Needs you item SHALL read as needing the user; any other blocked task SHALL read as blocked.
 
 #### Scenario: Needs you card
 - **WHEN** a task is blocked with a decision the top-level main session reported
 - **THEN** its card and accessible name say it needs the user
 
-#### Scenario: Sub-agent blocker card
-- **WHEN** a task is blocked with a decision that a sub-agent reported
-- **THEN** its card says blocked, and its details still show the reported reason and next action
-
 #### Scenario: Region and card names
 - **WHEN** a screen reader reaches the map
 - **THEN** the region name states the plan title, task count and counts by state, and each card name states title, state, what it waits on and how many tasks it unlocks
+
+### Requirement: Selecting a card shows its details and its chain
+
+Selecting a card SHALL show compact details with state, what it waits on, what it unlocks, its reported blocker text and a verified Open session for its running sub-agent. The selected card's chain SHALL take the accent colour while other cards recede.
+
+#### Scenario: Sub-agent blocker card
+- **WHEN** a task is blocked with a decision that a sub-agent reported
+- **THEN** its card says blocked, and its details still show the reported reason and next action
 
 ### Requirement: Rail map frame clears the footer bar
 

@@ -7,7 +7,7 @@ Give the rail and board a shared reading order, with the map first when applicab
 
 ### Requirement: Map-first plan reading order
 
-The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a segmented bar led by the count and with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. Document SHALL be offered only when the plan has a linked document, one that could not be read included, or while it is the current view. The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
+The rail and board SHALL show one selected-plan header, with state and whole-plan count together for non-archived plans, a segmented bar led by the count and with an accessible count summary, no counts line, then one segmented control (Map, List, Document, History) and its selected view. Document SHALL be offered only when the plan has a linked document, one that could not be read included, or while it is the current view.
 
 #### Scenario: Plan with prerequisites
 - **WHEN** complete supported detail includes a task-to-task prerequisite in a new reading at least 320 CSS pixels wide
@@ -51,10 +51,6 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 - **THEN** no Document segment is offered
 - **AND** when its document is linked but could not be read, the segment is offered and the view states the failure
 
-#### Scenario: Board sub-agent line
-- **WHEN** the board's selected plan has sub-agent activity, records or notices
-- **THEN** one line under the plan summarizes them and expands in place to the sub-agent cards, the finished and unknown group and the same notices as before, with failed-read lines and retries visible without expanding
-
 #### Scenario: Explicit choice
 - **WHEN** the reader explicitly selects a view while task detail is loading
 - **THEN** the choice holds for the reading and is not persisted; completion does not switch back to the default or turn failure into empty success
@@ -76,6 +72,14 @@ The rail and board SHALL show one selected-plan header, with state and whole-pla
 - **WHEN** the reader moves the slider under the map, plays the replay or chooses an update in History
 - **THEN** map, count and bar show the plan as the last report at that moment had it, the moment is named, and one control returns to now
 - **AND** only reported states are drawn; new reports do not move the reader; reduced motion plays nothing by itself; leaving the view or hiding the frame returns to now
+
+### Requirement: Needs you and sub-agents have one place on each surface
+
+The rail SHALL keep session-scoped Needs you and sub-agents in one footer bar below the view; the board SHALL use its library-level inbox and one expandable sub-agent line under the plan. Incomplete-count indicators SHALL remain available.
+
+#### Scenario: Board sub-agent line
+- **WHEN** the board's selected plan has sub-agent activity, records or notices
+- **THEN** one line under the plan summarizes them and expands in place to the sub-agent cards, the finished and unknown group and the same notices as before, with failed-read lines and retries visible without expanding
 
 ### Requirement: One More menu for secondary content
 
@@ -400,12 +404,7 @@ Destinations longer than 2,048 characters or containing a username or password M
 
 ### Requirement: Library controls belong to the board
 
-The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. The browse list below SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos and Today. Above them a visible two-way switch, Plan | Project plans, SHALL lead to Project plans and back while Project plans is offered. No second search or bank of controls SHALL appear above the rows.
-
-#### Scenario: A plan that waits for the person
-- **WHEN** the Needs you reading holds a blocked task of a listed plan that waits for the person
-- **THEN** the plan's row has the needs-you mark, named Waiting for you, also while other work goes on in it, and its blocked tasks and its count have the needs-you colour
-- **AND** without that reading the row shows only what the plan list itself knows
+The board's top bar SHALL hold the title, a wide plan/task search field when supported and a compact Filters trigger, with the all-plans Needs you entry and Settings at the right on a wide screen. Filters SHALL hold the Hide quiet plans switch. No second search or bank of controls SHALL appear above the rows of the browse list.
 
 #### Scenario: Browse and narrow a multi-project library
 - **WHEN** the reader opens Filters and changes Hide quiet plans, or expands a project's Finished group
@@ -416,6 +415,26 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 - **WHEN** the board uses the narrow picker or displays search results
 - **THEN** the top controls reflow without obscuring input, scope, results or Settings; where the browse list's header row is shown, the Plans menu stays reachable with Select plans under its existing eligibility and the Tidy entry under the cleanup capability
 - **AND** Enter submits search but committing text with an input method does not; changing Hide quiet plans does not run a new search for the user
+
+#### Scenario: Narrow board header
+- **WHEN** the board is below the 820 CSS pixel browse breakpoint
+- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row under the switch, which is not shown while Project plans or a plan opened from it takes the detail column
+- **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
+
+#### Scenario: Search results read like browse rows
+- **WHEN** a submitted search lists plans and tasks
+- **THEN** each result names its plan or task by title with the whole-plan done/total in the same form as a browse row, without a separate whole-plan qualifier
+- **AND** a raw plan or task identifier is shown only for a result that matched on its identifier and not on its title
+- **AND** the idle Filters panel carries no explanatory paragraphs; the search field is named for searching plans and tasks and keeps the matching rule as its accessible description, and a submitted search keeps its one scope line
+
+### Requirement: The board's plans are plain rows under one switch
+
+The browse list below the board's top bar SHALL be plain rows grouped by project, with progress bars, a scoped active count and one Plans menu: Select plans, the Tidy entry, Insights, Plans & to-dos and Today. Above them a visible two-way switch, Plan | Project plans, SHALL lead to Project plans and back while Project plans is offered.
+
+#### Scenario: A plan that waits for the person
+- **WHEN** the Needs you reading holds a blocked task of a listed plan that waits for the person
+- **THEN** the plan's row has the needs-you mark, named Waiting for you, also while other work goes on in it, and its blocked tasks and its count have the needs-you colour
+- **AND** without that reading the row shows only what the plan list itself knows
 
 #### Scenario: Plans menu
 - **WHEN** the reader opens the Plans menu
@@ -439,17 +458,6 @@ The board's top bar SHALL hold the title, a wide plan/task search field when sup
 - **WHEN** Project plans is offered while the library that was read has no plan, or every entry of the Plans menu is unavailable
 - **THEN** the switch is there on its own, and no empty Plans menu is mounted
 - **AND** while the library is loading or has failed the board mounts neither, as before
-
-#### Scenario: Narrow board header
-- **WHEN** the board is below the 820 CSS pixel browse breakpoint
-- **THEN** the plan chooser, showing the selected plan's title, and the Plans menu share one header row under the switch, which is not shown while Project plans or a plan opened from it takes the detail column
-- **AND** any count stated beside the chooser is the browse list's scoped active count with the same plus mark, and the chooser's accessible name states the plan's title and that same count with no position, so every reader gets the same total and a closed plan never reads as a position beyond it
-
-#### Scenario: Search results read like browse rows
-- **WHEN** a submitted search lists plans and tasks
-- **THEN** each result names its plan or task by title with the whole-plan done/total in the same form as a browse row, without a separate whole-plan qualifier
-- **AND** a raw plan or task identifier is shown only for a result that matched on its identifier and not on its title
-- **AND** the idle Filters panel carries no explanatory paragraphs; the search field is named for searching plans and tasks and keeps the matching rule as its accessible description, and a submitted search keeps its one scope line
 
 ### Requirement: A document reader sized to its frame
 
@@ -884,13 +892,17 @@ An opened card SHALL list up to three labelled facts that are never inferred fro
 - **WHEN** a title or handoff contains HTML-looking text
 - **THEN** it is shown as literal text in the collapsed card, the opened facts and the accessible name
 
-### Requirement: Task rows and history rows show facts, not placeholders
+### Requirement: Task rows show facts, not placeholders
 
-A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. A closed row SHALL be one line with the state mark, title, a bar comparing reported time, one time or readiness word and an assignee badge that names the assignee in accessible text. An opened task SHALL say, under About this report, who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session. A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
+A List row SHALL expand from anywhere on the row with its existing keyboard behaviour and expanded state, without a separate chevron. A closed row SHALL be one line with the state mark, title, a bar comparing reported time, one time or readiness word and an assignee badge that names the assignee in accessible text.
 
 #### Scenario: Row without a chevron
 - **WHEN** a keyboard or pointer reader activates a task row
 - **THEN** it expands in place and exposes its expanded state exactly as before, with no separate chevron control or icon
+
+### Requirement: An opened task says who reported it
+
+An opened task SHALL say, under About this report, who reported it in one short line per report and omit the assignee line when there is neither a recorded assignee nor a linked session.
 
 #### Scenario: Reported by
 - **WHEN** an opened task was reported directly by a session
@@ -908,6 +920,10 @@ A List row SHALL expand from anywhere on the row with its existing keyboard beha
 - **THEN** no assignee line is shown
 - **AND** About this report, a fold in the opened task that is closed at first, says "No prerequisites recorded" with its ⓘ for every task that records none, and every other field keeps its existing wording
 - **AND** a linked session without a recorded assignment still says so, and unknown values on a blocked task or a waiting task's prerequisites keep their existing wording
+
+### Requirement: History rows show what changed, not placeholders
+
+A History revision row SHALL show its counted and completed totals in full where no comparable earlier row precedes it, otherwise only what changed, and SHALL keep both totals as accessible text.
 
 #### Scenario: Revision rows
 - **WHEN** History lists retained revisions where one adds a completed task and the next changes neither count

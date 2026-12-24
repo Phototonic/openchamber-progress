@@ -8,17 +8,11 @@ Show OpenSpec changes read-only on the rail and board: their cards in Project pl
 
 ### Requirement: The Project plans list picks a change
 
-The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what needs a person, what is under way, what has open problems, what has not begun, what has no tasks yet, and last what is complete. No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage. Archived changes SHALL be behind the list's one fold.
-
-Small maps SHALL be read after the list is shown, one after another: for the first six cards, and for each other card once its picture is in the frame or within half a frame below it. A card after the sixth SHALL have a picture only in a frame wider than 560 px and not beside an open plan, and no plan SHALL be read for one without a picture, while the frame is hidden, or once 48 plans were read for cards since the list was read. Small maps SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
+The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what needs a person, what is under way, what has open problems, what has not begun, what has no tasks yet, and last what is complete. Archived changes SHALL be behind the list's one fold.
 
 #### Scenario: Two changes at once
 - **WHEN** a worktree holds one change with only a proposal and another with some tasks checked
 - **THEN** the second is listed first and shows how many tasks are done, and the first says that it is still being written
-
-#### Scenario: Cards further down
-- **WHEN** the list has more cards than fit and the reader scrolls
-- **THEN** the cards that come into view get their small maps one after another, each read once, and neither their height nor the scroll position changes
 
 #### Scenario: Archived changes
 - **WHEN** the list opens
@@ -27,10 +21,6 @@ Small maps SHALL be read after the list is shown, one after another: for the fir
 #### Scenario: Stage unknown
 - **WHEN** a change's stage is unknown
 - **THEN** it is listed after the open changes whose stage is known, its accessible name says so, and it stays selectable
-
-#### Scenario: Unusual names
-- **WHEN** a change folder's name does not match the shared name pattern, or holds control or direction-changing characters
-- **THEN** its card shows a cleaned, shortened label without those characters, and the change stays readable through files
 
 #### Scenario: Nothing to list
 - **WHEN** the worktree has no OpenSpec folder, or has one without changes
@@ -50,9 +40,33 @@ Small maps SHALL be read after the list is shown, one after another: for the fir
 - **WHEN** the service does not advertise OpenSpec reading, or the reader hides OpenSpec in Planning tools
 - **THEN** Project plans shows no change, and its entry is absent only when no other planning tool is offered either
 
+### Requirement: A card says which change it is and how far it has come
+
+No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage.
+
+#### Scenario: Unusual names
+- **WHEN** a change folder's name does not match the shared name pattern, or holds control or direction-changing characters
+- **THEN** its card shows a cleaned, shortened label without those characters, and the change stays readable through files
+
+### Requirement: Small maps follow the list and never move it
+
+The small maps of Project plans SHALL be read after the list is shown, one after another: for the first six cards, and for each other card once its picture is in the frame or within half a frame below it. Small maps SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
+
+#### Scenario: Cards further down
+- **WHEN** the list has more cards than fit and the reader scrolls
+- **THEN** the cards that come into view get their small maps one after another, each read once, and neither their height nor the scroll position changes
+
+### Requirement: A card further down has a picture only where there is room
+
+A card after the sixth SHALL have a picture only in a frame wider than 560 px and not beside an open plan, and no plan SHALL be read for one without a picture, while the frame is hidden, or once 48 plans were read for cards since the list was read.
+
+#### Scenario: No room for more pictures
+- **WHEN** the list has more than six cards in a frame of 560 px or less, or beside an open plan
+- **THEN** the cards after the sixth have no picture, and no plan is read for them
+
 ### Requirement: The list takes an existing place on each surface
 
-On the rail Project plans SHALL be a temporary panel under one line with the switch Plan | Project plans and More, without the reported plan's title. On the board it SHALL take the place of the plan list and the plan reading, under the same switch: the whole width while no plan is open, and at or above the 820 CSS pixel browse breakpoint the plan list's column beside an open one. Above its cards it SHALL show that switch, its heading for assistive technology, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open. Explore and Propose SHALL sit side by side on one last card for starting something new, also while there is no change.
+On the rail Project plans SHALL be a temporary panel under one line with the switch Plan | Project plans and More, without the reported plan's title. On the board it SHALL take the place of the plan list and the plan reading, under the same switch: the whole width while no plan is open, and at or above the 820 CSS pixel browse breakpoint the plan list's column beside an open one.
 
 #### Scenario: Rail
 - **WHEN** the reader chooses Project plans in the rail's switch or in its More
@@ -72,9 +86,25 @@ On the rail Project plans SHALL be a temporary panel under one line with the swi
 - **WHEN** the reader chooses Plan in the switch
 - **THEN** the plan list and the plan reading are shown as they were left
 
+### Requirement: One line above the cards holds the controls of the list
+
+Above its cards Project plans SHALL show the switch Plan | Project plans, its heading for assistive technology, the folder choice when there is more than one folder to choose from, and one corner with an information control and one Refresh for every tool. The information SHALL name the folder and say when and how each tool was read and what was not; its control SHALL be marked, also in its accessible name, while something was not read. A failed read SHALL be said in the open.
+
+#### Scenario: One tool was not read
+- **WHEN** one planning tool of the folder could not be read
+- **THEN** the list says so in the open, and the information control is marked, also in its accessible name
+
+### Requirement: One last card starts something new
+
+Explore and Propose SHALL sit side by side on one last card of Project plans for starting something new, also while there is no change.
+
+#### Scenario: No change yet
+- **WHEN** the folder has OpenSpec and no change
+- **THEN** the last card offers Explore and Propose side by side
+
 ### Requirement: The list is scoped to one worktree
 
-On the rail the list SHALL read the selected session's worktree, or the worktree of the change the plan follows. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. The information control SHALL name the folder, and a registered store SHALL be a separate choice labelled with its id. Changes of different worktrees or stores MUST NOT share a list.
+On the rail the list SHALL read the selected session's worktree, or the worktree of the change the plan follows. On the board the reader SHALL choose among the host's current project roots and ready worktrees. Directories SHALL come only from the host's current workspace list, never from recorded text or typed input. Changes of different worktrees or stores MUST NOT share a list.
 
 #### Scenario: The same name in two worktrees
 - **WHEN** two worktrees each hold a change named `add-export` and the reader switches the board from one to the other
@@ -83,6 +113,10 @@ On the rail the list SHALL read the selected session's worktree, or the worktree
 #### Scenario: Session outside the host's list
 - **WHEN** the selected session's directory is neither a project root nor a ready worktree in the host's current list
 - **THEN** the rail says that the worktree is not known to the host and sends no OpenSpec request
+
+### Requirement: The folder is named and a store is a choice of its own
+
+The information control SHALL name the folder, and a registered store SHALL be a separate choice labelled with its id.
 
 #### Scenario: A store with a same-named change
 - **WHEN** the reader chooses the registered store `shared-specs`, which holds a change named like a local one
@@ -116,11 +150,7 @@ A chosen change SHALL open in the same shell as a plan with the existing Map, Li
 
 ### Requirement: Map draws artifact prerequisites and says what unlocks next
 
-For a change, Map SHALL draw one card per artifact with an arrow from each prerequisite, and one card for each group of tasks with its ticks. Arrows to a group SHALL come only from the artifacts the schema requires before the tasks; no order between groups SHALL be drawn or stated. An artifact that is not written SHALL look unwritten. Each card SHALL state its status in words. While no card is selected, the space under the map SHALL show the change's documents as pages that open Document, and what comes next: the first group with unchecked tasks once tasks can be worked on, otherwise the artifact that can be written now and what writing it unlocks. Card text SHALL fit its card at rail and phone widths, with the full text in the accessible name.
-
-#### Scenario: An archived change
-- **WHEN** Map shows an archived change that has no file for one of its artifacts
-- **THEN** that artifact's card says Not written, and neither the card nor the space under the map says that it can be written or waits
+For a change, Map SHALL draw one card per artifact with an arrow from each prerequisite, and one card for each group of tasks with its ticks. Arrows to a group SHALL come only from the artifacts the schema requires before the tasks; no order between groups SHALL be drawn or stated. An artifact that is not written SHALL look unwritten. Each card SHALL state its status in words. Card text SHALL fit its card at rail and phone widths, with the full text in the accessible name.
 
 #### Scenario: Proposal only
 - **WHEN** a default-schema change holds only a proposal
@@ -151,6 +181,14 @@ For a change, Map SHALL draw one card per artifact with an arrow from each prere
 - **THEN** Follow work is not offered, and the Fit control's accessible name and tooltip say artifacts where a plan's say tasks
 - **AND** attribution, session activity, history jumps and the completion preview are absent
 
+### Requirement: The space under a change's map holds its pages and what comes next
+
+While no card is selected, the space under the map SHALL show the change's documents as pages that open Document, and what comes next: the first group with unchecked tasks once tasks can be worked on, otherwise the artifact that can be written now and what writing it unlocks.
+
+#### Scenario: An archived change
+- **WHEN** Map shows an archived change that has no file for one of its artifacts
+- **THEN** that artifact's card says Not written, and neither the card nor the space under the map says that it can be written or waits
+
 ### Requirement: A waiting card counts its prerequisites
 
 For a change, a waiting card SHALL say for how many prerequisites it still waits, in its one line of state. A written or skipped prerequisite SHALL NOT be counted. An arrow SHALL come from every prerequisite, and the card's accessible name SHALL name each one it waits for. A card's title SHALL take two lines at most.
@@ -169,7 +207,7 @@ For a change, a waiting card SHALL say for how many prerequisites it still waits
 
 ### Requirement: List keeps sections and source checkboxes
 
-For a change, List SHALL show the tracked tasks under their file and section headings, each with a drawn box that mirrors the file and its upstream number, and SHALL offer the existing unfinished-only toggle. A group SHALL be one line with a mark, its title and a bar, and SHALL open in place. The boxes MUST NOT be controls: they take no focus, and assistive technology SHALL hear for each task whether it is done and that the boxes cannot be changed. The reader MUST NOT be able to tick, edit or reorder a task. Reported evidence SHALL appear only as a separate, labelled line.
+For a change, List SHALL show the tracked tasks under their file and section headings, each with a drawn box that mirrors the file and its upstream number, and SHALL offer the existing unfinished-only toggle. A group SHALL be one line with a mark, its title and a bar, and SHALL open in place. Reported evidence SHALL appear only as a separate, labelled line.
 
 #### Scenario: Sections
 - **WHEN** a task file has two headings with tasks under each
@@ -187,9 +225,17 @@ For a change, List SHALL show the tracked tasks under their file and section hea
 - **WHEN** the schema has no task tracking, or the task file is not written yet
 - **THEN** List says which of the two it is, in one line
 
+### Requirement: The boxes of a change's tasks cannot be changed
+
+The boxes that List draws for a change's tasks MUST NOT be controls: they take no focus, and assistive technology SHALL hear for each task whether it is done and that the boxes cannot be changed. The reader MUST NOT be able to tick, edit or reorder a task.
+
+#### Scenario: Reading the boxes
+- **WHEN** a keyboard or screen-reader user goes through the tasks of a change in List
+- **THEN** no box takes focus, and each task is heard as done or not done with a box that cannot be changed
+
 ### Requirement: Document shows the proposal, the design, spec deltas and task files
 
-For a change, Document SHALL offer the proposal, the design, each capability's spec delta and each task file as separately selectable read-only documents, rendered by the existing reader with Find. Each SHALL be a page to choose beside the document, or above it when narrow. A task file whose tasks are all known SHALL first be shown as sections with their boxes, a stamp on each finished section, finished sections folded while others are open and all open once everything is done; one control SHALL show the file's plain text with Find instead. With a custom schema it SHALL offer each artifact's files by artifact name. An artifact that is not written SHALL be listed as not written yet, and a file that could not be read as not read.
+For a change, Document SHALL offer the proposal, the design, each capability's spec delta and each task file as separately selectable read-only documents, rendered by the existing reader with Find. Each SHALL be a page to choose beside the document, or above it when narrow. With a custom schema it SHALL offer each artifact's files by artifact name. An artifact that is not written SHALL be listed as not written yet, and a file that could not be read as not read.
 
 #### Scenario: Spec deltas by capability
 - **WHEN** a change holds spec deltas for two capabilities
@@ -207,6 +253,15 @@ For a change, Document SHALL offer the proposal, the design, each capability's s
 #### Scenario: Missing and unreadable documents
 - **WHEN** the design is not written and one spec delta is larger than the document limit
 - **THEN** the pages mark the design as not written yet and that delta as not read, with the reason, and the other documents open normally
+
+### Requirement: A task file opens in Document as its sections
+
+A task file whose tasks are all known SHALL first be shown as sections with their boxes, a stamp on each finished section, finished sections folded while others are open and all open once everything is done; one control SHALL show the file's plain text with Find instead.
+
+#### Scenario: One section finished
+- **WHEN** the reader chooses a task file whose tasks are all known, with one section finished and another open
+- **THEN** its sections stand with their boxes, the finished one stamped and folded
+- **AND** one control shows the plain text of the file with Find instead
 
 ### Requirement: The read route is stated behind the information control
 

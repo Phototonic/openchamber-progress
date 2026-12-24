@@ -352,11 +352,12 @@ test('Deepwork: lanes stand below their label, on lines of their own, or on one 
 test('Deepwork: a lane keeps its key while only its state is written anew', () => {
   const keys = (states: string[]) => states.map(state => deepwork(state).keys.join());
   for (const forms of [
-    ['running', 'done, accepted', 'in review', '(running)', '(done, 42 tests pass)', '— accepted', ''].map(state => `Lanes:\n- [${state === 'done, accepted' ? 'x' : ' '}] Lane A (@fixer): Import of albums ${state}\n  scope: ${state || 'src'}\n`),
+    ['running', 'running now', 'in review now', 'done, accepted', 'in review', '(running)', '(done, 42 tests pass)', '— accepted', ''].map(state => `Lanes:\n- [${state === 'done, accepted' ? 'x' : ' '}] Lane A (@fixer): Import of albums ${state}\n  scope: ${state || 'src'}\n`),
     ['running', 'done: 3 files', 'not started yet', 'is still running'].map(state => `Lanes:\n- @fixer Import — ${state}\n`),
     ['Pass 1: Sketch\nPass 2: Structure', 'Pass 1: Sketch — accepted\nPass 2: Structure (running)'],
   ]) assert.equal(new Set(keys(forms)).size, 1, JSON.stringify(forms.map(form => deepwork(form).items)));
   assert.notEqual(...keys(['Lanes:\n- Import: running', 'Lanes:\n- Export: running']) as [string, string]);
+  assert.deepEqual(deepwork('Lanes:\n- Import running now\n- Import it all\n').items, ['Import', 'Import it all'], 'without a state before it, such a word is the name\u2019s');
 });
 
 test('Deepwork: a status between two passes, or of one that is over, does not say which is current', () => {
