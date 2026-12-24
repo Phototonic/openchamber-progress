@@ -124,6 +124,32 @@ test('an unmeasured frame is only a guess: the first real size decides', () => {
   assert.equal(kept.arrange(logical, NARROW).compact, true);
 });
 
+test('until its map is seen, a frame of another size arranges it as if it opened there', () => {
+  const logical = base(plan()), anew = (o: ArrangeFor) => new MapArrangement().arrange(logical, o).key;
+  // By the rule for a drawn map this one stays down: across is not 25% larger.
+  const [first, second] = [frame(940, 745), frame(940, 520)], drawn = new MapArrangement();
+  drawn.arrange(logical, first);
+  assert.notEqual(drawn.arrange(logical, second).direction, new MapArrangement().arrange(logical, second).direction);
+  const hidden = new MapArrangement(true);
+  assert.equal(hidden.see(), false, 'nothing is there to be seen');
+  hidden.arrange(logical, { ...first, room: null });
+  assert.equal(hidden.see(), false, 'a frame without a size shows nothing');
+  for (const o of [first, second, NARROW, frame(400, 420), second, first]) assert.equal(hidden.arrange(logical, o).key, anew(o), `${o.room!.width}x${o.room!.height}`);
+  // The height settles by a little while the map opens: that is no other opening.
+  const opened = hidden.arrange(logical, frame(940, 715));
+  assert.equal(opened.key, anew(first));
+  assert.equal(hidden.see(), true);
+  assert.equal(hidden.arrange(logical, second).direction, opened.direction, 'seen: only a clear gain turns it');
+  // A plan that is revised before anyone saw it is not a drawn one either.
+  const revised = base([...plan(), task('N', ['B']), task('O')]);
+  assert.notEqual(hidden.arrange(revised, second).key, new MapArrangement().arrange(revised, second).key);
+  const unseen = new MapArrangement(true); unseen.arrange(logical, second);
+  assert.deepEqual(unseen.arrange(revised, second), new MapArrangement().arrange(revised, second));
+  hidden.clear();
+  hidden.arrange(logical, first);
+  assert.equal(hidden.arrange(logical, second).key, anew(second), 'another reading has not been seen');
+});
+
 test('a revised plan keeps the places of the cards that stay on their step', () => {
   const kept = new MapArrangement(), cache = new DependencyMapLayout(), before = kept.arrange(base(plan(), cache), TALL);
   const after = kept.arrange(base([...plan(), task('N', ['B']), task('O')], cache), TALL);

@@ -13,6 +13,7 @@ import { COPY } from './dependency-map-copy.ts';
 import { CARD_METRICS, mapMotionPermitted } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
+import { firstSight } from './dependency-map-sight.ts';
 import type { SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createSuppliedMapFrame } from './dependency-map-supplied-frame.ts';
 import type { MapMoment, ReplayCamera } from './dependency-map-reading.ts';
@@ -106,7 +107,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   const UNMEASURED: MapMeasure = { width: 0, height: 0, room: 0 };
   let measured = UNMEASURED;
   let lastGraph: MapPicture['graph'] | null = null, base: MapLayout | null = null, drawn: MapLayout | null = null;
-  const arrangement = new MapArrangement();
+  const arrangement = new MapArrangement(true);
   let measurementFrame = 0;
   const measureCanvas = () => {
     const now = view.measure();
@@ -125,8 +126,16 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   const canvasObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     if (!measurementFrame) measurementFrame = requestAnimationFrame(() => { measurementFrame = 0; measureCanvas(); });
   }) : null;
+  // The size it is first seen in may not have been measured yet: the map is arranged for that one before it counts as seen.
+  const sight = firstSight(() => {
+    measureCanvas();
+    if (base && latest) arrangement.arrange(base, mapRoom(measured, mapCoarsePointer(latest.device)));
+    const seen = arrangement.see();
+    if (seen) interaction.settle();
+    return seen;
+  });
   const stopMeasuring = () => {
-    canvasObserver?.disconnect();
+    canvasObserver?.disconnect(); sight.pause();
     if (measurementFrame) cancelAnimationFrame(measurementFrame);
     measurementFrame = 0;
   };
@@ -223,7 +232,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   }
   const closeAnswer = (vc: ViewContext<U>) => { vc.env.reply?.kept(null, 'map'); answered = null; };
   let graphKey: string | null = null;
-  const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); arrangement.clear(); interaction.reset(); base = lastGraph = null; measured = UNMEASURED; reveal = null; };
+  const forget = (forgetGraph = true) => { cancelListTransition(); view.clearAnnouncements(); view.clearHelp(); if (forgetGraph) { map.reset(); graphKey = null; } geometry.clear(); arrangement.clear(); sight.forget(); interaction.reset(); base = lastGraph = null; measured = UNMEASURED; reveal = null; };
   addEventListener('resize', () => { if (shown) latest?.invalidate(); });
   // Without a host device hint the coarse presentation follows the pointer media query; repaint when it
   // changes (a hint change already repaints through the ready context).
@@ -283,7 +292,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         try {
           const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
           interaction.reconcile({
-            identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, guidance,
+            identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, seen: arrangement.seen, guidance,
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
@@ -355,6 +364,8 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         measureCanvas();
         // The room for the canvas also changes with what stands around it (a strip that grew, a note that opened).
         for (const node of root.querySelectorAll('[data-testid="map-viewport"],.ap-map-room,.ap-map-under')) canvasObserver?.observe(node);
+        const canvas = drawn && root.querySelector('[data-testid="map-viewport"]');
+        if (canvas) sight.watch(canvas);
         return;
       }
       const r = reveal; if (!r) return;

@@ -37,6 +37,7 @@ export const DRIVERS: BrowserDriver[] = [
   { id: 'dependency-map-attribution', file: 'plan-task-search-qa.ts', args: ['--only', 'dependency-map-attribution'], build: 'guests', seconds: 40, timeout: 240 },
   { id: 'dependency-map-controls', file: 'dependency-map-controls-qa.ts', seconds: 14, timeout: 120 },
   { id: 'dependency-map-final', file: 'plan-task-search-qa.ts', args: ['--only', 'dependency-map-final'], build: 'guests', seconds: 192, timeout: 480 },
+  { id: 'dependency-map-first-shown', file: 'dependency-map-first-shown-qa.ts', seconds: 45, timeout: 240 },
   { id: 'dependency-map-interaction', file: 'plan-task-search-qa.ts', args: ['--only', 'dependency-map-interaction'], build: 'guests', seconds: 106, timeout: 300 },
   { id: 'dependency-map-large', file: 'plan-task-search-qa.ts', args: ['--only', 'dependency-map-large', '--measure'], build: 'guests', alone: 'measures timing', seconds: 193, timeout: 510 },
   { id: 'dependency-map-open', file: 'dependency-map-open-qa.ts', seconds: 10, timeout: 120 },

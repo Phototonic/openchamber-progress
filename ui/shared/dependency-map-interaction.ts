@@ -99,6 +99,8 @@ export interface MapInteractionInput {
   ready: readonly string[];
   /** False for superseded pictures: pending handoffs wait for the matched current picture. */
   current?: boolean;
+  /** False while the canvas has not been on screen yet: every paint opens it anew, for the work and the size of that moment. */
+  seen?: boolean;
   /** False for closed/superseded plans: no readiness recommendation. */
   guidance?: boolean;
   viewport: MapViewport;
@@ -123,6 +125,7 @@ export interface MapInteractionState {
   readonly status: StatusFilter;
   readonly group: string | null;
   readonly following?: boolean;
+  /** The opening view is settled: framed with a current picture in a canvas that has been on screen, or the reader has taken the view over. */
   readonly initialFramingDone: boolean;
   readonly active: boolean;
   readonly generation: number;
@@ -388,6 +391,8 @@ export class DependencyMapInteraction {
   private followed: string | null = null;
   /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
   private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
+  /** The work the last current picture named. */
+  private work: Pick<MapInteractionInput, 'working' | 'needsYou' | 'ready' | 'guidance'> | null = null;
   /** A replay moves the view: where the reader had it, to be put back. Any move or choice of theirs ends it, and the view is theirs. */
   private tour: { home: Transform; framed: { by: 'fit' | 'current'; whole: boolean } | null; stale: boolean } | null = null;
   private sink: (command: MapInteractionCommand) => void;
@@ -418,7 +423,7 @@ export class DependencyMapInteraction {
   }
   reset() {
     this.tour = null; this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
-    this.followed = this.framed = null;
+    this.followed = this.framed = this.work = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
@@ -447,6 +452,7 @@ export class DependencyMapInteraction {
     const previous = this.input, oldOrder = previous?.layout.order ?? [];
     const { selected, roving } = this.state, oldSlot = selected ? previous?.layout.positions.get(selected) : undefined;
     this.input = next; this.state = { ...this.state, status: next.status };
+    if (next.current !== false) this.work = { working: next.working, needsYou: next.needsYou, ready: next.ready, guidance: next.guidance };
     const fallbackFor = (id: string) => {
       const visible = new Set(this.visible), n = oldOrder.indexOf(id);
       return oldOrder.slice(n + 1).find(id => visible.has(id)) ?? oldOrder.slice(0, n).reverse().find(id => visible.has(id)) ?? null;
@@ -473,7 +479,7 @@ export class DependencyMapInteraction {
       // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
       const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && previous.viewport.height - next.viewport.height > SETTLES ? this.lifted(aboveFoot(next.viewport).height) : null;
       if (calm) { const { framed } = this; this.viewport(calm); this.framed = framed; }
-      else if (this.framed.by === 'fit') this.fit(); else this.current();
+      else this.reframe(this.framed.by);
       const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
       if (slot) { this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
     } else if (changed) {
@@ -499,9 +505,13 @@ export class DependencyMapInteraction {
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
-    // Framed as it always opens, and then moved no further than a waiting target needs.
-    if (this.state.active && !this.state.initialFramingDone && next.viewport.width > 0 && next.viewport.height > 0) {
-      this.current(); this.state = { ...this.state, initialFramingDone: true };
+    // Framed as it always opens, and then moved no further than a waiting target needs. A picture that is being checked names
+    // no current work, and nobody has seen a canvas that was never on screen: both are framed for now, and open once that is so.
+    if (this.state.active && !this.state.initialFramingDone && !this.tour && next.viewport.width > 0 && next.viewport.height > 0) {
+      this.current(); this.settle(next.seen);
+      // A card that got the keyboard focus meanwhile does not go out of view.
+      const by = this.ownsFocus && this.focusedTask ? broughtIntoView(next.layout, [this.focusedTask], this.state.transform, next.viewport) : null;
+      if (by) this.viewport({ ...this.state.transform, x: this.state.transform.x + by.x, y: this.state.transform.y + by.y });
     }
     this.consumeTarget();
     this.followWorking();
@@ -516,6 +526,8 @@ export class DependencyMapInteraction {
     this.reconcile({ ...this.input, status: this.state.status, viewport }, held);
     return true;
   }
+  /** The canvas is on screen: a view that was framed with a current picture is now the opening one. */
+  settle(seen = true) { if (seen && this.input && this.input.current !== false) this.state = { ...this.state, initialFramingDone: true }; }
   /** A replay begins to lead the view. One that leads already keeps the place it began from. */
   beginTour() { if (this.state.active && this.input) this.tour ??= { home: this.state.transform, framed: this.framed, stale: false }; }
   /** The reader has the view: it stays where it is. */
@@ -538,7 +550,7 @@ export class DependencyMapInteraction {
   get home(): Transform | null {
     const { tour, state, framed } = this; if (!tour) return null;
     if (!tour.stale || !tour.framed) return tour.home;
-    if (tour.framed.by === 'fit') this.fit(); else this.current();
+    this.reframe(tour.framed.by);
     const home = this.state.transform;
     this.state = { ...this.state, transform: state.transform }; this.framed = framed;
     return home;
@@ -646,9 +658,13 @@ export class DependencyMapInteraction {
     this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax));
     this.framed = { by: 'fit', whole: true };
   }
+  /** Frames the plan again for another canvas. A picture that is being checked names no current work: the view keeps to what was last known. */
+  private reframe(by: 'fit' | 'current') {
+    if (by === 'fit') this.fit(); else this.current(this.input && this.input.current === false && this.work ? { ...this.input, ...this.work } : this.input);
+  }
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
-  private current(): boolean {
-    const i = this.input; if (!i) return false;
+  private current(i = this.input): boolean {
+    if (!i) return false;
     const room = aboveFoot(i.viewport);
     const visible = new Set(this.visible);
     const ordered = (ids: readonly string[]) => i.layout.order.filter(id => ids.includes(id) && visible.has(id));
@@ -699,7 +715,7 @@ export class DependencyMapInteraction {
     const i = this.input;
     const mapKey = e.type === 'key' && e.canvas && !e.modified && !e.editable &&
       ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape','[',']','f','F','+','-'].includes(e.key);
-    if (mapKey || TAKES_OVER.has(e.type)) this.tour = null;
+    if (mapKey || TAKES_OVER.has(e.type)) { this.tour = null; this.state = { ...this.state, initialFramingDone: true }; }
     if (this.state.following && (mapKey || ['select','relation','zoom','pan','fit','current','filters','pointer-down'].includes(e.type))) {
       this.followed = null;
       this.state = { ...this.state, following: false };
