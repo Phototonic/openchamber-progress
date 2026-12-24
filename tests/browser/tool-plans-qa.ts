@@ -100,8 +100,79 @@ async function beside() {
   await page.wait(`!d.querySelector('[data-testid="tool-plan"]')`, `${page.phase}: Escape leaves the plan`);
   done('one row of tools, whole pages, details in view, Escape');
 }
+/** Eighteen plans, of which only some have their card in view. */
+async function many() {
+  const phase = (n: number) => filePlanOf('gsd', `.planning/phases/${n < 10 ? '0' : ''}${n}-step`, `Phase ${n}: Notes`, [item('01-01', 'Build it', { state: 'done' }), item('01-02', 'Try it', { waits: ['01-01'] })], { verification: 'person' });
+  const album = (n: number) => filePlanOf('speckit', `specs/${String(n).padStart(3, '0')}-album`, `Album ${n}`, Array.from({ length: 5 }, (_, at) => item(`T00${at + 1}`, 'Write a page', { state: at < 2 ? 'done' : 'open', waits: at ? [`T00${at}`] : [] })));
+  const world = () => {
+    state.world = beadsWorld(releaseRows(), { custom: RELEASE_CUSTOM }); state.openspec = null; state.answer = null; state.health = { beadsIssues: 1, projectPlans: 1, planningTools: 1 };
+    state.uses = { beads: [PROJECT], gsd: [PROJECT], speckit: [PROJECT] };
+    const files = filePlansWorld([...Array.from({ length: 8 }, (_, n) => phase(n + 1)), ...Array.from({ length: 8 }, (_, n) => album(n + 1))]);
+    // Slow enough to see one after another arrive.
+    state.files = { answer: async (path, body) => { if (path === PROJECT_PLAN_ROUTES.plan) await sleep(40); return files.answer(path, body); } };
+  };
+  const row = '[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]', CARD_ROUTES = ['/v1/beads/graph', PROJECT_PLAN_ROUTES.plan];
+  const heights = () => page.guest<number[]>(`return [...d.querySelectorAll('${row}')].map(n=>n.offsetHeight)`), asked = async () => (await Promise.all(CARD_ROUTES.map(path => page.requests(path)))).flat().map(q => q.body);
+  /** The numbers of the cards with a map, and of those whose picture is in the frame or half a frame below it without being one. */
+  const drawn = () => page.guest<{ maps: number[]; missing: number[] }>(`const all=[...d.querySelectorAll('${row}')].map((n,i)=>[i+1,n.querySelector('.ap-tp-thumb'),!!n.querySelector('.ap-tp-thumb svg')]);
+    return {maps:all.filter(x=>x[2]).map(x=>x[0]),missing:all.filter(([,n,svg])=>{const r=n?.getClientRects()[0];return r&&!svg&&r.bottom>0&&r.top<w.innerHeight*1.5}).map(x=>x[0])}`);
+  const upTo = (n: number) => Array.from({ length: n }, (_, at) => at + 1);
+  say('many cards board');
+  world();
+  await page.fresh({ placement: 'board', width: 1280, height: 600 });
+  await page.openEntry();
+  const tall = await heights(), focus = await page.guest<string>(`const n=d.querySelectorAll('${row}')[1];n.focus({preventScroll:true});return n.dataset.focusKey`);
+  assert.equal(tall.length, 18, page.phase);
+  assert.ok((await drawn()).maps.length < 9, `${page.phase}: the heights were taken before the maps arrived`);
+  await page.shot('many-board-before');
+  await page.drawn();
+  const first = await drawn();
+  assert.deepEqual([first.maps, first.missing], [upTo(12), []], `${page.phase}: three rows are in view or half a frame below`);
+  assert.deepEqual(await heights(), tall, `${page.phase}: neither a map nor a chip that comes with it changes a card`);
+  assert.deepEqual(await page.guest(`return [...d.querySelectorAll('${row}')].map((n,i)=>[i+1,n.querySelector('.ap-tp-person')]).filter(x=>x[1]).map(x=>[x[0],Math.round(x[1].getBoundingClientRect().top-x[1].closest('button').getBoundingClientRect().top)])`), upTo(9).map(n => [n, 139]), `${page.phase}: every chip stands on the edge of its picture`);
+  assert.equal((await page.focused()).key, focus, `${page.phase}: focus stays`);
+  await page.wheel(600, 400, 400); await sleep(500);
+  const stood = await places();
+  assert.ok(stood[0]! > 200, `${page.phase}: the page scrolled ${stood}`);
+  await page.drawn();
+  assert.deepEqual(await drawn(), { maps: upTo(18), missing: [] }, `${page.phase}: the rest came into view`);
+  assert.deepEqual([await places(), await heights()], [stood, tall], `${page.phase}: nothing moves under the reader`);
+  await page.shot('many-board-scrolled');
+  const reads = await asked();
+  assert.deepEqual([reads.length, new Set(reads).size], [18, 18], `${page.phase}: each was read once`);
+  await page.evaluate(`qa.tick(${js(page.surface)})`); await page.guest(`w.scrollTo(0,0);return 1`); await sleep(300);
+  assert.equal((await asked()).length, 18, `${page.phase}: a repaint and the way back read nothing`);
+  await page.shot('many-board');
+  // Beside an open plan only the first six have a picture, whatever was read before.
+  await page.openPlan('speckit', 'Album 3'); await sleep(200);
+  const small = await page.guest<boolean[]>(`return [...d.querySelectorAll('${row} .ap-tp-thumb')].map(n=>n.getClientRects().length>0)`);
+  assert.deepEqual(small, upTo(18).map(n => n <= 6), page.phase);
+  assert.ok(await page.guest(`return [...d.querySelectorAll('${row}')].every(n=>{const c=n.querySelector('.ap-tp-person')?.getBoundingClientRect(),b=n.getBoundingClientRect(),t=n.querySelector('.ap-tp-card-title').getBoundingClientRect(),m=n.querySelector('.ap-blocks').getBoundingClientRect();return !c||c.top>=b.top&&c.bottom<=b.bottom&&(c.bottom<=t.top+1||c.top>=m.bottom)})`), `${page.phase}: a chip covers no word`);
+  await page.shot('many-beside');
+  for (const at of [RAIL, NARROW]) {
+    say(`many cards ${at.placement}`);
+    world();
+    await page.fresh(at); await page.openEntry();
+    const before = await heights();
+    await page.drawn(); await page.guest(`w.scrollTo(0,d.documentElement.scrollHeight);return 1`); await page.drawn();
+    assert.deepEqual([(await drawn()).maps, (await asked()).length], [upTo(6), 6], `${page.phase}: in one column the others are short`);
+    assert.deepEqual(await heights(), before, page.phase);
+    await page.shot(`many-${at.placement}`);
+    if (at !== RAIL) continue;
+    // Made wider, the rail has two columns: the cards in view get their maps without a scroll.
+    await page.guest(`w.scrollTo(0,0);return 1`);
+    await page.browser.page.send('Emulation.setDeviceMetricsOverride', { width: 700, height: 844, deviceScaleFactor: 1, mobile: false });
+    await page.evaluate(`frame('panel').style.width='700px'`);
+    await page.wait(`w.innerWidth===700`, 'the rail is wider'); await page.drawn();
+    const wide = await drawn();
+    assert.ok(wide.maps.length > 6 && wide.maps.length < 18 && !wide.missing.length, `${page.phase}: ${JSON.stringify(wide)}`);
+    await page.shot('many-rail-wide');
+  }
+  done('maps as cards come into view, once each, and nothing moves');
+}
 async function flow() {
   await beside();
+  await many();
   for (const at of [RAIL, BOARD, NARROW]) {
     say(`flow ${at.placement}`);
     everything();
@@ -119,14 +190,15 @@ async function flow() {
     assert.deepEqual([column, last], [false, true], `${page.phase}: one grid, the new card last`);
     assert.ok(room > page.width - 100 && across >= Math.floor(room / 340), `${page.phase}: ${across} columns over ${room} px`);
     const rows = await page.texts(hook('tool-plans-row'));
-    for (const row of ['Offline mode 1/13 Beads Needs you', 'Phase 2: Accounts 0/3 GSD', 'Billing 1/4 Paused Oh My OpenAgent', 'add-export 4/9 OpenSpec', 'Share an album 2/6 Spec Kit', 'Search 1/3 Superpowers']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
+    for (const row of ['Offline mode 1/13 Needs you Beads', 'Phase 2: Accounts 0/3 GSD', 'Billing 1/4 Paused Oh My OpenAgent', 'add-export 4/9 OpenSpec', 'Share an album 2/6 Spec Kit', 'Search 1/3 Superpowers']) assert.ok(rows.includes(row), `${page.phase}: ${row} in ${JSON.stringify(rows)}`);
     assert.ok(rows.some(row => /^Sync Progress not tracked /.test(row)), `${page.phase}: no count is made up for a plan without one ${JSON.stringify(rows)}`);
     assert.equal(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].filter(n=>n.querySelector(".ap-tp-count")&&!n.querySelector('.ap-blocks')).length`), 0, `${page.phase}: every counted plan has its bar`);
     assert.equal((await page.texts('[data-testid$="-refresh"]')).length, 1, `${page.phase}: one Refresh`);
-    // The first cards get their small maps after the list, one after another, and nothing moves when one arrives.
+    // The cards in view get their small maps after the list, one after another, and nothing moves when one arrives. In one column only the first six do.
     assert.deepEqual(await page.guest(`return [...d.querySelectorAll('[data-testid="tool-plans-cards"] [data-testid="tool-plans-row"]')].map(n=>n.offsetHeight)`), tall, `${page.phase}: a drawing moves nothing`);
     const maps = await page.guest<number>(`return d.querySelectorAll('.ap-tp-thumb svg').length`);
-    assert.ok(maps >= 4 && maps <= 6, `${page.phase}: ${maps} small maps`);
+    assert.equal(maps, at === BOARD ? 8 : 6, `${page.phase}: ${maps} small maps`);
+    assert.equal(await page.guest(`return [...d.querySelectorAll('.ap-tp-thumb[data-counted]')].filter(n=>n.getClientRects().length).length`), 0, `${page.phase}: every picture in view is a map`);
     await page.evaluate(`qa.tick(${js(page.surface)})`); await sleep(120);
     assert.equal(await page.reads(), reads, `${page.phase}: a repaint reads nothing`);
 

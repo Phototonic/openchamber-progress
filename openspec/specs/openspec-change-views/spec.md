@@ -10,11 +10,15 @@ Show OpenSpec changes read-only on the rail and board: their cards in Project pl
 
 The rail and the board SHALL show a worktree's changes as cards in the one grid of Project plans, shared by every planning tool, with the same card every tool's plans have. Cards SHALL stand by what is open, the same for every tool: what needs a person, what is under way, what has open problems, what has not begun, what has no tasks yet, and last what is complete. No tool SHALL have a section or heading; the tool's name SHALL stand on a card only while plans of several tools are shown. A card SHALL show the change's name, its done and total tasks with any coverage qualifier, a bar with one part for each task, and a small map once the change was read; its accessible name SHALL also have the stage. Archived changes SHALL be behind the list's one fold.
 
-Small maps SHALL be read for at most the first six cards, one after another, after the list is shown, SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
+Small maps SHALL be read after the list is shown, one after another: for the first six cards, and for each other card once its picture is in the frame or within half a frame below it. A card after the sixth SHALL have a picture only where cards stand side by side, and no plan SHALL be read for one without a picture, while the frame is hidden, or once 48 plans were read for cards since the list was read. Small maps SHALL be kept and dropped with the list's reading, and MUST NOT be read again by a repaint. A read the reader asks for SHALL NOT be refused because of them. A card MUST NOT move or change its size when its small map arrives.
 
 #### Scenario: Two changes at once
 - **WHEN** a worktree holds one change with only a proposal and another with some tasks checked
 - **THEN** the second is listed first and shows how many tasks are done, and the first says that it is still being written
+
+#### Scenario: Cards further down
+- **WHEN** the list has more cards than fit and the reader scrolls
+- **THEN** the cards that come into view get their small maps one after another, each read once, and neither their height nor the scroll position changes
 
 #### Scenario: Archived changes
 - **WHEN** the list opens

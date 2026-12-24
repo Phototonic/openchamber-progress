@@ -109,6 +109,7 @@ export class FilePlansReading implements ToolReading {
   get listBusy(): boolean { return this.open && this.list.busy; }
   get planBusy(): boolean { return this.plan?.read.busy === true; }
   get cardBusy(): boolean { return this.drawingNow !== null; }
+  get cardsAsked(): number { return this.drawingAsked.size; }
   get opened(): { tool: PlanningTool; key: string; row: PlanRow } | null {
     const { plan } = this;
     if (!this.open || !plan) return null;
