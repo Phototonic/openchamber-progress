@@ -496,7 +496,7 @@ export function readSlimRouter(text: string): { slug: string; state: ProjectWork
 /** Longer than any text that is passed on, so that a shortened one still ends in the mark. */
 const SLIM_LINE = 4096;
 /** A line as it is compared: without its list mark, checkbox, bold marks and backticks. */
-const slimWords = (text: string): string => tidy(text).replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, '').replace(/^\[[ xX~]\] /, '').replaceAll('`', '').trim().slice(0, SLIM_LINE);
+const slimWords = (text: string): string => tidy(text).replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, '').replace(/^\[[ xX~]\] /, '').replaceAll('`', '').trim();
 const SLIM_FIELD = /^(status|current pass|pass|(?:pass (?:\d{1,3} )?)?goal|next(?: steps?| actions?| up)?|(?:pass \d{1,3} )?(?:(?:running|active|current|open) )?lanes|constraints|decisions|constraints (?:and|&) decisions|references|known issues|blockers?)( ?\([^()]{0,80}\))?(?: ?: ?(.*))?$/i;
 const SLIM_PASS = /^pass (\d{1,3})(?![\w.]*\w| goal\b| (?:(?:running|active|current|open) )?lanes\b)/i;
 const SLIM_LANE = /^lane (?:[a-z]|[a-z]?\d{1,3}[a-z]?)(?: ?\([^()]{0,200}\))?(?: ?: ?| [-–—]{1,2} )\S/i;
@@ -510,7 +510,7 @@ const SLIM_STATES = new Set(('running active done complete completed finished ac
 const SLIM_STATE_PAIRS = new Set(['in progress', 'in review', 'under review', 'in flight', 'on hold', 'to do']);
 const SLIM_LINKS = new Set('is are was has been being now still currently not yet all'.split(' '));
 /** The passes a status names: one that it says is over is not the current one, and two joined by a word or a mark are both named. */
-const SLIM_STATUS_PASS = /(\bafter )?\bpass (\d{1,3})(?![\d.]*\w)(?: ?(?:and|&|to|or|→|->) ?(\d{1,3})\b|[-–](\d{1,3})\b)?( ?[:,(–—-]? ?(?:(?:is|was|has been|now) )?(?:done|completed?|finished|accepted|approved|committed|merged|shipped)\b)?/gi;
+const SLIM_STATUS_PASS = /(\bafter )?\bpass (\d{1,3})(?![\d.]*\w)(?: ?(?:and|&|to|or|→|->) ?(\d{1,3})\b|[-–](\d{1,3})\b)?( ?[:,(–—-]? ?(?:(?:is|was|are|were|has|have|been|now|already|all|fully) ){0,4}(?:done|completed?|finished|accepted|approved|committed|merged|shipped)\b)?/gi;
 /** The part of a name before it says how far the work is: that changes from one writing to the next, and the name must not. */
 function beforeState(text: string, inside: boolean): string {
   let kept = '';
@@ -571,22 +571,22 @@ export function readSlimProgress(text: string): PlanContent {
   /** A lane that is a heading holds all that stands below it: a goal or a next step there is the lane's own. */
   let laneHead = null as { level: number; said: Said } | null;
   /** Below constraints, decisions, references, known issues or blockers, a list may speak of any pass or lane. */
-  let aside: 'label' | 'heading' | null = null;
+  let aside: { heading: boolean; indent: number; list: boolean } | null = null;
   /** What deeper lines belong to. It answers whether it took the line. */
   let owner: { indent: number; take(words: string, list: boolean): boolean } | null = null;
 
   for (const line of lines) {
-    const words = slimWords(line.level ? line.heading : line.text);
+    const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
     if (words === '' || /^[-*_=]{3,}$/.test(words)) {
       owner = null;
       if (section !== null && section.indent !== null) { if (words === '' && section.list && (section.count === 1 || section.loose)) section.gap = true; else section = null; }
-      if (aside === 'label') aside = null;
+      if (aside && !aside.heading) aside = null;
       continue;
     }
     const indent = line.level ? 0 : /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length, list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text);
     if (owner && !line.level && indent > owner.indent) { if (owner.take(words, list)) continue; } else owner = null;
     if (here && (line.level ? line.level <= here.level || here.level === 0 : here.level === 0 && indent <= here.indent)) here = null;
-    const under: number | null = here?.pass ?? null, nested = list || indent > 0;
+    const under: number | null = here?.pass ?? null;
     if (laneHead && line.level && line.level <= laneHead.level) laneHead = null;
     if (laneHead) { more(laneHead.said, words, list || line.level > 0); continue; }
     const open = section;
@@ -594,19 +594,28 @@ export function readSlimProgress(text: string): PlanContent {
       if (!line.level && indent > open.indent!) { if (open.last) more(open.last, words, list); continue; }
       if (list && indent === open.indent) { open.loose = true; open.gap = false; } else section = null;
     }
-    if (!nested) aside = line.level || aside !== 'heading' ? null : aside;
+    if (aside) {
+      // Its points are its own, whatever they look like. A point beside one that is a label is not.
+      if (indent > aside.indent || (list && !aside.list)) continue;
+      if (line.level || !aside.heading) aside = null;
+    }
 
     const found = SLIM_FIELD.exec(words), label = found?.[1]!.toLowerCase() ?? '', value = found?.[3] ?? '', lanesLabel = label.endsWith('lanes');
     const kind = label === '' ? null : label === 'status' ? 'status' : lanesLabel ? 'lanes' : label === 'goal' ? 'goal' : label.endsWith('goal') ? 'pass goal' : label.startsWith('next') ? 'next' : label.endsWith('pass') ? 'pass' : 'aside';
     if (found && kind !== null && (found[3] !== undefined || line.level) && (!found[2] || kind === 'lanes' || kind === 'aside') && (label !== 'pass' || /^[\p{L}\p{N}]/u.test(value))) {
       need = section = owner = null;
-      if (kind === 'aside') { aside = line.level ? 'heading' : 'label'; continue; }
+      aside = kind === 'aside' ? { heading: line.level > 0, indent, list } : null;
+      if (kind === 'aside') continue;
       if (kind === 'lanes') {
         const of = /\d+/.exec(label), whose: number | null = of ? Number(of[0]) : under;
         // A number alone only counts them.
         if (value === '' || /^\d+$/.test(value)) section = { name: found[1]!, under: whose, indent: null, list: false, count: 0, loose: false, gap: false, last: null };
         else if (SLIM_NO_LANES.test(value)) lanes.push({ form: 2, name: found[1]!, under: whose, said: null });
-        else for (const part of value.split(';')) if (namesLane(part.trim())) lanes.push({ form: 2, name: found[1]!, under: whose, said: saying(part.trim()) });
+        // The line is taken apart before any lane is cut. Lanes past the limit are only counted.
+        else for (const piece of whole.slice(words.length - value.length).split(';')) {
+          const part = piece.trim().slice(0, SLIM_LINE);
+          if (lanes.length < L.itemsPerPlan ? namesLane(part) : part !== '') lanes.push({ form: 2, name: found[1]!, under: whose, said: saying(part) });
+        }
         continue;
       }
       const number = /\d+/.exec(label), put = (words: string) => {
@@ -620,7 +629,7 @@ export function readSlimProgress(text: string): PlanContent {
 
     const pass = SLIM_PASS.exec(words);
     if (need && (!line.level || (pass && need.kind === 'pass'))) { const { put } = need; need = null; put(words); if (!pass) continue; }
-    if (pass && (line.level || (indent < 2 && !(section && list) && !(aside && nested)))) {
+    if (pass && (line.level || (indent < 2 && !(section && list)))) {
       const number = Number(pass[1]), said = saying(words);
       if (!passes.has(number)) passes.set(number, said);
       need = section = null;
@@ -646,7 +655,7 @@ export function readSlimProgress(text: string): PlanContent {
         continue;
       }
     }
-    if (SLIM_LANE.test(words) && !(aside && nested)) { const said = lane(1, words.slice(0, 4), under); if (line.level) laneHead = { level: line.level, said }; }
+    if (SLIM_LANE.test(words)) { const said = lane(1, words.slice(0, 4), under); if (line.level) laneHead = { level: line.level, said }; }
   }
 
   const numberOf = (words: string): number | null => { const at = /^(?:pass )?#?(\d{1,3})(?![\w.]*\w)/i.exec(words); return at && Number(at[1]); };
