@@ -278,6 +278,7 @@ export class FilePlansReading implements ToolReading {
       key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, parts: { stopped, unknown }, person: now.verification === 'person',
       ...(counted || isUntracked(now) ? {} : { noCount: psay('noTasksShort', locale) }),
       rank: asks ?? (plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched),
+      mine: plan.current && plan.sessions.some(id => id === this.hooks.context().session),
       draws: plan.counts.total > 0, ...(card ? { drawing: card.drawing } : {}),
     };
   }
@@ -297,7 +298,7 @@ export class FilePlansReading implements ToolReading {
         ...base, state: 'read', how: psay('byFiles', locale), rows,
         unread: [...unreadFiles(files, locale), ...(gaps.some(gap => gap.reason === 'bound-reached') || (files.length === 0 && plans.some(plan => !plan.complete)) ? [psay('mayBeIncomplete', locale)] : [])],
         empty: rows.length ? null : over.length ? psay('noOpen', locale) : gaps.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
-        facts: hidden ? [psay('hidden', locale, { n: hidden })] : [],
+        facts: hidden ? [psay('hidden', locale, { n: hidden })] : [], openEnded: hidden > 0,
         fold: over.length ? { read: true, busy: false, rows: over.map(plan => this.row(plan, locale)), notes: [], empty: null } : null,
       };
     });

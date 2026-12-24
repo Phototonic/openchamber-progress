@@ -35,6 +35,8 @@ export interface PlanRow {
   /** The tool itself says that a person is needed. */
   person?: boolean;
   rank: number;
+  /** Its tool keeps it as the current plan and recorded the rail's session for it. That says nothing about what the session does now. */
+  mine?: boolean;
   /** Its details can bring a small map: the first cards keep a place for it. */
   draws?: boolean;
   /** The tasks its small map draws. Absent while nothing of them was read; null when there is nothing to draw. */
@@ -70,6 +72,7 @@ export interface ToolSection {
   /** Behind the list's ⓘ: what is not listed here on purpose. */
   facts?: readonly string[];
   rows: readonly PlanRow[];
+  /** The tool has plans that are not listed here. */
   openEnded?: boolean;
   /** Said when there are no plans to show at all. */
   empty: string | null;
