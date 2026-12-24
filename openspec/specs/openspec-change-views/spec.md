@@ -39,7 +39,7 @@ Small maps SHALL be read after the list is shown, one after another: for the fir
 #### Scenario: One unfinished plan
 - **WHEN** the reader opens Project plans, every list was read whole and exactly one plan is unfinished
 - **THEN** that plan opens by itself, with the way back to all plans, and a Refresh or a return to the list does not open it again
-- **AND** after a failure, or while something may be missing from a list, the list is shown instead
+- **AND** after a failure, or while something may be missing from a list or a tool has plans that are not listed, the list is shown instead
 
 #### Scenario: Several unfinished plans
 - **WHEN** the reader opens Project plans on the rail, every list was read whole, several plans are unfinished and exactly one of them is its tool's current plan with the rail's session among those the list has for it

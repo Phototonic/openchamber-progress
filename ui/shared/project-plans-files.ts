@@ -296,7 +296,7 @@ export class FilePlansReading implements ToolReading {
         ...base, state: 'read', how: psay('byFiles', locale), rows,
         unread: [...unreadFiles(files, locale), ...(gaps.some(gap => gap.reason === 'bound-reached') || (files.length === 0 && plans.some(plan => !plan.complete)) ? [psay('mayBeIncomplete', locale)] : [])],
         empty: rows.length ? null : over.length ? psay('noOpen', locale) : gaps.length ? null : psay('noneOf', locale, { tool: TOOL_NAMES[tool] }),
-        facts: hidden ? [psay('hidden', locale, { n: hidden })] : [],
+        facts: hidden ? [psay('hidden', locale, { n: hidden })] : [], openEnded: hidden > 0,
         fold: over.length ? { read: true, busy: false, rows: over.map(plan => this.row(plan, locale)), notes: [], empty: null } : null,
       };
     });

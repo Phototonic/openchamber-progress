@@ -4,7 +4,7 @@
 // synthetic projects and passes the contracts' own parsers. The map is a stand-in: Work Status has none either.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
+import { PROJECT_PLAN_LIMITS, PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
 import { beadsWorld, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
 import { FakeEvent, type FakeElement } from './fake-page.ts';
 import { surfacePage } from './guest.ts';
@@ -355,6 +355,9 @@ test('a card that cannot be read keeps its bar and is not asked for again; a too
   assert.doesNotMatch(text(f.root), /could not be read/, 'a missing drawing is no failure of the list');
 });
 
+/** As many plans of one tool as a list holds: these, and finished ones. */
+const fullList = (tool: 'omo' | 'slim', ...plans: ReturnType<typeof filePlanOf>[]) => [...plans, ...Array.from({ length: PROJECT_PLAN_LIMITS.plansPerTool - plans.length }, (_, n) => filePlanOf(tool, `.${tool}/plans/over-${n}.md`, `Over ${n}`, [item('1', 'Did it', { state: 'done' })]))];
+
 test('exactly one unfinished plan opens at once, with the way back; more than one, or a list that may miss one, does not', async () => {
   const f = fixture({ health: { openspecChanges: 1 }, single: true });
   await f.open();
@@ -380,6 +383,13 @@ test('exactly one unfinished plan opens at once, with the way back; more than on
   gaps.state.files = filePlansWorld(samplePlans().filter(plan => plan.id.tool === 'omo'), { gaps: [{ reason: 'file-unreadable', file: '.omo/plans/locked.md' }] });
   await gaps.open();
   assert.equal(gaps.plans.planOpen, false);
+  // One tool has more plans than are listed: one of the others may be unfinished too.
+  for (const [hidden, opens] of [[0, true], [2, false]] as const) {
+    const full = fixture({ health: { projectPlans: 1 } });
+    full.state.files = filePlansWorld(fullList('omo', filePlanOf('omo', '.omo/plans/open.md', 'Open', [item('1', 'Do it')])), { hidden });
+    await full.open();
+    assert.equal(full.plans.planOpen, opens, `${hidden} not listed`);
+  }
 });
 
 test('of several unfinished plans the rail opens the only current one that its tool recorded for this session', async () => {
@@ -416,6 +426,8 @@ test('of several unfinished plans the rail opens the only current one that its t
   await failed.open();
   assert.equal(opened(failed), null, 'a tool failed');
   assert.equal(opened(await start([other, here], {}, { gaps: [{ reason: 'file-unreadable', file: '.slim/deepwork/locked/progress.md' }] })), null, 'a file was not read');
+  assert.equal(opened(await start(fullList('slim', other, here))), 'Here', 'a full list without others');
+  assert.equal(opened(await start(fullList('slim', other, here), {}, { hidden: 1 })), null, 'a plan is not listed');
   // The place the reader left comes first: another plan, one that is gone, or the list.
   const left = await start([other, here]);
   left.plans.showList(); await left.drawn(); await left.pick('Other');

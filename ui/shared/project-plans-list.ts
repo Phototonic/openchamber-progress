@@ -72,6 +72,7 @@ export interface ToolSection {
   /** Behind the list's ⓘ: what is not listed here on purpose. */
   facts?: readonly string[];
   rows: readonly PlanRow[];
+  /** The tool has plans that are not listed here. */
   openEnded?: boolean;
   /** Said when there are no plans to show at all. */
   empty: string | null;
