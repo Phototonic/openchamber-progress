@@ -1866,7 +1866,7 @@ reads the document once more from its start.
 | Tool | Plans | Items | Beside them |
 | --- | --- | --- | --- |
 | Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
-| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs` |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
 | OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column | the head files of `.slim/deepwork` |
 | GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
@@ -1882,6 +1882,22 @@ reads the document once more from its start.
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
   as done", never that work began. Any other GSD summary says that a plan was carried out;
   whether the result holds is `verification`.
+- **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
+  a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
+  deletes it after a clean final review.
+  - With a record of this plan, a task is `done` when all its boxes are ticked or the record
+    has a line `Task N: complete`, also with parked findings. Every other task is `open`. The
+    evidence is `status` where the record decides. An id that two tasks share is left to
+    their boxes: without a ticked one the task is `unknown`.
+  - Without a record, the boxes decide as soon as one step of any task is ticked. Until then
+    every task is `unknown`, because empty boxes say nothing.
+  - Steps come with `done: null` while no step of the plan is ticked, and for a task that is
+    `unknown` or `done` without all its boxes.
+  - Only a record in the folder that is read counts. A run in another worktree keeps its
+    record there. The last 100 folders by name are looked at. A missing record is no gap; a
+    linked, oversized or unreadable one is.
+  - A plan of loose checkboxes without `Task N` headings is as far as its boxes. Only headings
+    such as "Chunk 1", "Phase 2" or "Part: …" are groups of `Task N` items.
 - **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),
   which may have the project's code in capitals before it: `CK-03-post-feed`. The same
   code may stand before the names of its files. The number finds the phase's title in

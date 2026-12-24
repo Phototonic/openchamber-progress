@@ -191,6 +191,51 @@ test('a list of some tools looks for nothing of the others', { skip: skipWindows
   assert.deepEqual(watched.touched.filter(file => /(?:^|[\\/])(?:\.slim|\.omo|\.sisyphus|\.specify|specs)(?:[\\/]|$)/.test(path.relative(dir, file)) && !path.relative(dir, file).startsWith('docs')), []);
 });
 
+test('Superpowers: the record of a run says which tasks of its own plan are done, and of no other', { skip: skipWindows }, async () => {
+  const plan = (title: string) => `# ${title} Implementation Plan\n### Task 1: One\n- [ ] **Step 1**\n### Task 2: Two\n- [ ] **Step 1**\n`, home = '.superpowers/sdd', at = (name: string) => `docs/superpowers/plans/${name}.md`;
+  const dir = folder({
+    [`${home}/a/progress.md`]: `# SDD ledger — plan: ${at('a')}\nTask 1: complete (commits a..b, review clean)\n`, [`${home}/a/task-1-report.md`]: '# Report', [`${home}/started/notes.md`]: 'no record yet',
+    [`${home}/gone/progress.md`]: `# SDD ledger — plan: ${at('gone')}\nTask 1: complete\nTask 2: complete\n`, [`${home}/mine/progress.md`]: 'Task 1: complete\n', [`${home}/progress.md`]: `# SDD ledger — plan: ${at('c')}\nTask 1: complete\n`,
+    [at('a')]: plan('A'), [at('b')]: plan('B'), [at('c')]: plan('C'),
+  });
+  mkdirSync(path.join(dir, home, 'b')); writeFileSync(path.join(dir, home, 'b/progress.md'), `# SDD ledger — plan: ${path.join(dir, at('b'))}\nTask 1: complete\nTask 2: complete (1 parked)\n`);
+  mkdirSync(path.join(dir, home, 'c')); writeFileSync(path.join(dir, home, 'c/progress.md'), `# SDD ledger — plan: ${path.join(scratch, 'elsewhere', at('c'))}\nTask 1: complete\n`);
+  const before = snapshot(dir), reply = await list(dir);
+  assert.deepEqual(reply.plans.map(found => [found.title, found.counts]).toSorted(), [
+    ['A', { total: 2, done: 1, stopped: 0, unknown: 0 }], ['B', { total: 2, done: 2, stopped: 0, unknown: 0 }], ['C', { total: 2, done: 0, stopped: 0, unknown: 2 }],
+  ]);
+  assert.deepEqual([reply.gaps, reply.plans.find(found => found.title === 'A')!.changedAt], [[], 1_700_000_006_000], 'a missing record is no gap, and one that changes is no change of the plan');
+  const one = (await read(dir, { tool: 'superpowers', path: at('a') }))!;
+  assert.deepEqual([one.items.map(item => [item.state, item.evidence, item.steps[0]!.done]), one.complete, one.documents.map(doc => doc.path)], [[['done', 'status', null], ['open', 'status', null]], true, [at('a')]]);
+  assert.deepEqual(snapshot(dir), before, 'nothing is written');
+  // Nor is any of it opened for the plans of another tool, or where the project has no plan of this one.
+  mkdirSync(path.join(dir, '.omo/plans'), { recursive: true }); writeFileSync(path.join(dir, '.omo/plans/x.md'), '- [ ] x');
+  const watched = watchedDialect(), others = await createProjectPlans({ dialect: watched }).list({ directory: dir, tools: ['omo', 'slim', 'speckit', 'gsd'] });
+  assert.ok(others.ok && others.reply.plans.length === 1);
+  const none = folder({ [`${home}/a/progress.md`]: 'x', 'docs/plans/mine.md': '# Mine\n- [ ] a\n' });
+  assert.ok((await createProjectPlans({ dialect: watched }).list({ directory: none })).ok);
+  assert.deepEqual(watched.touched.filter(file => file.includes('.superpowers')), []);
+});
+
+test('Superpowers: a record that is a link is not followed, and too many are not all read', { skip: skipWindows }, async () => {
+  const at = 'docs/superpowers/plans/a.md', plan = '### Task 1: One\n- [ ] s\n', record = `# SDD ledger — plan: ${at}\nTask 1: complete\n`, home = '.superpowers/sdd';
+  const outside = folder({ 'run/progress.md': record }), dir = folder({ [at]: plan, [`${home}/a/notes.md`]: '' });
+  symlinkSync(path.join(outside, 'run/progress.md'), path.join(dir, home, 'a/progress.md'));
+  symlinkSync(path.join(outside, 'run'), path.join(dir, home, 'b'));
+  const dialect = watchedDialect(), reader = createProjectPlans({ dialect }), reply = await list(dir, reader), files = [`${home}/a/progress.md`, `${home}/b`];
+  assert.deepEqual([reply.plans.map(found => found.counts), reply.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted()], [[{ total: 1, done: 0, stopped: 0, unknown: 1 }], files.map(file => `file-linked ${file}`)]);
+  assert.ok(dialect.opened.every(name => !name.startsWith(outside)), 'nothing outside the folder is opened');
+  const one = (await read(dir, { tool: 'superpowers', path: at }, reader))!;
+  assert.deepEqual([one.items[0]!.state, one.complete], ['unknown', false]);
+  const linked = folder({ [at]: plan, 'elsewhere/sdd/a/progress.md': record });
+  symlinkSync(path.join(linked, 'elsewhere'), path.join(linked, '.superpowers'));
+  const whole = await list(linked);
+  assert.deepEqual([whole.plans[0]!.counts.unknown, whole.gaps], [1, [{ reason: 'file-linked', file: home }]]);
+  // The names start with a date, so the newest records are the last ones.
+  const many = folder({ [at]: plan, ...Object.fromEntries(Array.from({ length: 101 }, (_, n) => [`${home}/r${String(n).padStart(3, '0')}/progress.md`, n === 100 ? record : 'x'])) }), watched = watchedDialect(), most = await list(many, createProjectPlans({ dialect: watched }));
+  assert.deepEqual([most.plans[0]!.counts.done, most.gaps, watched.opened.filter(file => file.endsWith('progress.md')).length], [1, [{ reason: 'bound-reached', file: home }], 100]);
+});
+
 test('only a tool’s own plan files can be asked for', { skip: skipWindows }, async () => {
   const good: [string, string][] = [['speckit', 'specs/001-a'], ['omo', '.omo/plans/a.md'], ['omo', '.sisyphus/plans/a.md'], ['slim', '.slim/deepwork/a'], ['gsd', '.planning/phases/01-a'], ['superpowers', 'docs/plans/a.md']];
   for (const [tool, at] of good) assert.ok(isProjectPlanId({ tool, path: at }), at);

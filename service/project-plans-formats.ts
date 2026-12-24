@@ -232,21 +232,42 @@ export function readSpecKitCurrent(text: string): string | null {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Superpowers: docs/superpowers/plans/<date>-<name>.md
+// Superpowers: docs/superpowers/plans/<date>-<name>.md and .superpowers/sdd/<name>/progress.md
 // ---------------------------------------------------------------------------------------------
 
 /** Its plans tell the agent which of its skills to use. In a folder other tools use too, only that makes a file one of them. */
 export const namesSuperpowers = (text: string): boolean => /\bsuperpowers:[a-z][a-z-]+/.test(text.slice(0, 4096));
-export function readSuperpowersPlan(text: string): PlanContent {
+/** Its own record of a run: which plan, as written, and the ids of the tasks it calls complete, in small letters. */
+export interface SuperpowersLedger { plan: string; done: Set<string> }
+const LEDGER = '# SDD ledger — plan:';
+/** `.superpowers/sdd/<name>/progress.md`. Only its first line says whose record it is; without that it is nobody's. */
+export function readSuperpowersLedger(text: string): SuperpowersLedger | null {
+  const lines = text.split(/\r?\n/), plan = lines[0]!.startsWith(LEDGER) ? lines[0]!.slice(LEDGER.length).trim() : '';
+  if (plan === '') return null;
+  // Every other line, such as one about a round of fixes, says nothing of a whole task.
+  return { plan, done: new Set(lines.flatMap(line => /^(?:[-*] )?Task ([A-Za-z0-9]{1,16}(?:\.[A-Za-z0-9]{1,16}){0,8}): complete\b/.exec(line)?.[1]!.toLowerCase() ?? [])) };
+}
+/** The headings that hold tasks. A plan's header ends with sections of its own, such as "Global Constraints", which hold none. */
+const SUPERPOWERS_GROUP = /^(?:Chunk|Phase|Wave|Stage|Part|Milestone|Batch|Group)(?:\s+[A-Za-z0-9]|\s*[:—–-])/;
+/**
+ * `ledger` is the record of this plan's run, when there is one. The tool never asks its agents to tick a box, so a plan without
+ * a record and without any ticked step says nothing of its progress: its tasks are not known, and its steps have no state.
+ */
+export function readSuperpowersPlan(text: string, ledger: SuperpowersLedger | null = null): PlanContent {
   const lines = linesOf(text), items: RawItem[] = [], loose: RawItem[] = [];
   let task: { item: RawItem; level: number } | null = null, group: string | null = null, files: string[] | null = null;
+  /** The group that `Task N` is in: it goes on below headings of a deeper level that are none. */
+  let part: { name: string; level: number } | null = null;
   const close = () => { if (task && files?.length) task.item.details.push({ name: 'Files', text: clean(files.join('; '), T.detail) }); files = null; };
   for (const line of lines) {
     if (line.level) {
       const found = line.level > 1 ? /^Task\s+([A-Za-z]?\d+(?:\.\d+)*[a-z]?)\s*(?:[:.)—–-]\s*(.*))?$/i.exec(line.heading) : null;
-      if (found) { close(); const item = raw(found[1]!, found[2] || line.heading, 'unknown', 'none'); item.group = group; items.push(item); task = { item, level: line.level }; }
+      if (found) { close(); const item = raw(found[1]!, found[2] || line.heading, 'unknown', 'none'); item.group = part?.name ?? null; items.push(item); task = { item, level: line.level }; }
       else if (task && line.level > task.level) close();
-      else { close(); task = null; group = line.level > 1 ? line.heading : null; }
+      else {
+        close(); task = null; group = line.level > 1 ? line.heading : null;
+        if (group !== null && SUPERPOWERS_GROUP.test(group)) part = { name: group, level: line.level }; else if (part && line.level <= part.level) part = null;
+      }
       continue;
     }
     const box = checkbox(line.text);
@@ -259,7 +280,18 @@ export function readSuperpowersPlan(text: string): PlanContent {
     else if (box.indent === 0) { const item = raw(null, box.text, box.mark, 'checkbox'); item.group = group; loose.push(item); }
   }
   close();
-  for (const item of items) if (item.steps.length) { item.state = item.steps.every(at => at.done) ? 'done' : 'open'; item.evidence = 'steps'; }
+  // Only boxes of tasks: a ticked list elsewhere, such as the author's own review of the plan, is not their progress.
+  const ticked = items.some(item => item.steps.some(at => at.done)), times = new Map<string, number>();
+  for (const { label } of items) times.set(label!.toLowerCase(), (times.get(label!.toLowerCase()) ?? 0) + 1);
+  for (const item of items) {
+    const id = item.label!.toLowerCase(), some = item.steps.some(at => at.done), all = some && item.steps.every(at => at.done);
+    const byLedger = ledger !== null && !all && times.get(id) === 1;
+    if (byLedger) { item.state = ledger.done.has(id) ? 'done' : 'open'; item.evidence = 'status'; }
+    // Without a record, one ticked box shows that boxes are kept here. With one, an id of two tasks has only its own boxes.
+    else if (ledger ? some : ticked && item.steps.length) { item.state = all ? 'done' : 'open'; item.evidence = 'steps'; }
+    // Boxes that nobody ticks have no state, and those of a task that the record calls done would say that it is not.
+    if (!ticked || item.state === 'unknown' || (item.state === 'done' && !all)) for (const at of item.steps) at.done = null;
+  }
   return finish(items.length ? items : loose, { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) });
 }
 

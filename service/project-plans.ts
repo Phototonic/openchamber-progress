@@ -13,7 +13,7 @@ import { canonicalFolder } from './beads-store.ts';
 import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
   gsdFiles, gsdPhase, gsdRoadmapPhase, isGsdCurrent, namesSuperpowers, readGsdCurrent, readGsdPhase, readGsdRoadmap, readGsdVerification,
-  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent,
+  readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger, readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
 } from './project-plans-formats.ts';
 
 export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
@@ -29,6 +29,8 @@ export interface ProjectPlans {
 const TOGETHER = 4;
 /** What one request may read, all its files together. */
 const REQUEST_FILES = 1500, REQUEST_BYTES = 48 * 1024 * 1024;
+/** Run records of Superpowers read in one request. */
+const LEDGERS = 100;
 const EMPTY: PlanContent = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
 const documentId = (path: string): string => `d${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -133,6 +135,20 @@ class Around {
     const named = readSpecKitCurrent(await this.r.text('.specify/feature.json') ?? '');
     return named === null ? null : this.r.below(named);
   }));
+  /** What Superpowers recorded of its runs in this folder, by plan. A run in another worktree keeps its record there. */
+  superpowersLedgers = (): Promise<Map<string, SuperpowersLedger>> => this.once('superpowers', () => this.aside(async () => {
+    const home = '.superpowers/sdd', found = new Map<string, SuperpowersLedger>(), entries = await this.r.folder(home) ?? [];
+    for (const entry of entries) if (entry.kind === 'link') this.r.gap('file-linked', `${home}/${entry.name}`);
+    // They have the names of their plans, which start with a date: the last ones are the newest.
+    const runs = entries.filter(entry => entry.kind === 'directory');
+    if (runs.length > LEDGERS) this.r.gap('bound-reached', home);
+    for (const { name } of runs.slice(-LEDGERS)) {
+      if (this.r.over) break;
+      const ledger = readSuperpowersLedger(await this.r.text(`${home}/${name}/progress.md`) ?? ''), plan = ledger && this.r.below(ledger.plan);
+      if (ledger && plan) found.set(plan, { ...ledger, done: new Set([...found.get(plan)?.done ?? [], ...ledger.done]) });
+    }
+    return found;
+  }));
   omoWorks = (): Promise<(OmoWork & { file: string })[]> => this.once('omo', () => this.aside(async () => {
     const works = [...readOmoWorks(await this.r.text('.sisyphus/boulder.json') ?? ''), ...readOmoWorks(await this.r.text('.omo/boulder.json') ?? '')];
     return works.flatMap(work => {
@@ -167,7 +183,7 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     if (place.tool === 'superpowers') {
       if (place.folder === 'docs/plans' && !namesSuperpowers(text)) return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
-      return { content: readSuperpowersPlan(text), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
+      return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
     }
     if (place.tool === 'slim') return { content: readSlimPlan(text), beside: {}, documents: [path] };
     const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
