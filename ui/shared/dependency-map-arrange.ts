@@ -44,10 +44,12 @@ interface Choice { direction: MapDirection; compact: boolean; wide: boolean; ste
 interface Option { scale: number; choice: Choice }
 interface Kept { base: MapLayout; layout: MapLayout; choice: Choice; room: { width: number; height: number } | null; across: ReadonlyMap<string, number>; loose: readonly string[] }
 
-/** Another direction or card size must be this much larger on screen before a map that is already drawn changes. */
+/** Another arrangement (across, down, or down with cards beside it) must be this much larger on screen before a map that is already drawn changes. */
 const SWITCH = 1.25;
-/** Cards without an arrow leave their rows below the others only where the whole plan is then drawn this much larger. */
+/** Cards without an arrow open beside the others and not in rows below them only where the whole plan is then drawn this much larger. */
 const BESIDE = 1.1;
+/** The compact card with more room for its title is taken where it costs the map no more than this. */
+const WIDER = .95;
 /** From this scale the whole plan is shown at once. An arrangement that no longer reaches it gives way to one that does. */
 const WHOLE = .8;
 /** Below this scale the whole plan cannot be read either way, so turning a drawn map would only move the reader's place in it. */
@@ -194,43 +196,59 @@ const shared = (left: number, gaps: number, most: number) => gaps ? Math.round(M
 
 /** The direction, card size and gaps that show the whole plan largest in this frame. A drawn map changes only for a clear gain. */
 function choose(ranked: Ranked | null, loose: number, room: { width: number; height: number }, o: ArrangeFor, cards: Cards, current: Choice | null): Choice {
-  const optionsOf = (compact: boolean, wide: boolean, sides: boolean): Option[] => {
+  /**
+   * Every way to arrange the plan with cards of one size: across, down, and down with its loose cards beside it. `drawn`: how many
+   * loose cards a row below holds now, which stays where another number would not show the plan larger.
+   */
+  const optionsOf = (compact: boolean, wide: boolean, drawn = 0): Option[] => {
     const size = sizeOf(cards, { compact, wide });
     if (!ranked) return [gridChoice(loose, room, size, compact, wide)];
-    return (['across', 'down'] as const).map(direction => {
+    return (['across', 'down'] as const).flatMap(direction => {
       const down = direction === 'down', card = down ? size.width : size.height, deep = down ? size.height : size.width;
       const step = size.step[direction], side = size.side[direction], steps = ranked.rows.length;
       const breadth = Math.max(...ranked.rows.map(row => breadthOf(row, card, size.lane, side))), length = steps * deep + (steps - 1) * step;
       const gap = size.side.down, width = down ? breadth : length, height = down ? length : breadth;
       // As many loose cards side by side as the linked ones are wide, or as the frame shows at their scale.
       const broad = Math.max(width, room.width / Math.min(size.max, room.width / width, room.height / height));
-      const columns = Math.min(loose, Math.max(1, Math.floor((broad + gap) / (size.width + gap))));
-      const below = loose ? size.step.down + Math.ceil(loose / columns) * (size.height + gap) - gap : 0;
-      const shown = (box: { width: number; height: number }) => Math.min(size.max, room.width / box.width, room.height / box.height);
-      const under = { columns, width: Math.max(width, columns * (size.width + gap) - gap), height: height + below };
-      const aside = down && loose && sides ? besideOf(loose, breadth, length, size) : null;
-      const beside = !!aside && shown(aside) > shown(under) * BESIDE, whole = beside ? aside : under, scale = shown(whole);
-      // Room that is left over goes between the cards, up to a point, so a small plan fills its canvas calmly.
-      const spare = { width: room.width / scale - whole.width, height: room.height / scale - whole.height }, widest = Math.max(...ranked.rows.map(row => row.length));
-      return { scale, choice: { direction, compact, wide, columns: whole.columns, ...(beside ? { beside } : {}), step: step + shared(down ? spare.height : spare.width, steps - 1, size.height * .7), side: side + shared(down ? spare.width : spare.height, widest - 1, size.height * .5) } };
+      const option = (whole: { columns: number; width: number; height: number }, place: Pick<Choice, 'beside'>): Option => {
+        const scale = Math.min(size.max, room.width / whole.width, room.height / whole.height);
+        // Room that is left over goes between the cards, up to a point, so a small plan fills its canvas calmly.
+        const spare = { width: room.width / scale - whole.width, height: room.height / scale - whole.height }, widest = Math.max(...ranked.rows.map(row => row.length));
+        return { scale, choice: { direction, compact, wide, columns: whole.columns, ...place, step: step + shared(down ? spare.height : spare.width, steps - 1, size.height * .7), side: side + shared(down ? spare.width : spare.height, widest - 1, size.height * .5) } };
+      };
+      const below = (columns: number) => option({ columns, width: Math.max(width, columns * (size.width + gap) - gap), height: height + (loose ? size.step.down + Math.ceil(loose / columns) * (size.height + gap) - gap : 0) }, {});
+      const fits = below(Math.min(loose, Math.max(1, Math.floor((broad + gap) / (size.width + gap))))), stands = drawn && loose ? below(Math.min(loose, drawn)) : fits, under = stands.scale >= fits.scale ? stands : fits;
+      return down && loose ? [under, option(besideOf(loose, breadth, length, size), { beside: true })] : [under];
     });
   };
+  /** The largest for a map that opens. `sides`: loose cards may stand beside the plan. */
   const biggest = (compact: boolean, wide: boolean, sides: boolean): Option => {
+    const [across, under, aside] = optionsOf(compact, wide), down = sides && aside && aside.scale > under!.scale * BESIDE ? aside : under;
     // Across is how a plan reads by default: down has to be larger, not equal.
-    const [first, second] = optionsOf(compact, wide, sides), better = second && second.scale > first!.scale * (o.across ?? 1.04) ? second : first!;
-    const held = current?.compact === compact ? [first!, second].find(option => option?.choice.direction === current.direction) : undefined;
-    if (held && ranked && better.scale < FAR) return { scale: held.scale, choice: current! };
-    return held && better.scale < held.scale * SWITCH && (held.scale >= WHOLE || better.scale < WHOLE) ? held : better;
+    return down && down.scale > across!.scale * (o.across ?? 1.04) ? down : across!;
   };
-  const full = biggest(false, false, !!o.beside);
+  /** The one rule for a drawn map: how it is arranged stays, unless `better` is clearly larger or shows the whole plan where it no longer does. */
+  const settled = (better: Option): Option => {
+    if (current?.compact !== better.choice.compact) return better;
+    const asDrawn = (wide: boolean) => optionsOf(current.compact, wide, current.columns).find(({ choice }) => choice.direction === current.direction && !!choice.beside === (!!current.beside && loose > 0));
+    const held = asDrawn(current.wide);
+    if (!held) return better;
+    if (ranked && better.scale < FAR) return { scale: held.scale, choice: current };
+    if (better.scale >= held.scale * SWITCH || held.scale < WHOLE && better.scale >= WHOLE) return better;
+    // It may still get the card with more room for its title in the same places.
+    const wider = cards.wide && current.compact && !current.wide ? asDrawn(true) : undefined;
+    return wider && wider.scale >= held.scale * WIDER ? wider : held;
+  };
   const both = (sides: boolean) => [biggest(true, false, sides), ...(cards.wide ? [biggest(true, true, sides)] : [])] as [Option, Option?];
   const [small, wide] = both(false);
-  let compact = wide && wide.scale >= small.scale * .95 ? wide : small;
+  let compact = wide && wide.scale >= small.scale * WIDER ? wide : small;
   if (o.beside) {
     // Standing beside must cost neither the plan its size nor a title its room: with a smaller scale or a narrower card they stay below.
     const cardOf = (option: Option) => sizeOf(cards, option.choice).width, below = compact;
     for (const option of both(true)) if (option?.choice.beside && option.scale >= below.scale && cardOf(option) >= cardOf(below) && (compact === below || option.scale * cardOf(option) > compact.scale * cardOf(compact))) compact = option;
   }
+  compact = settled(compact);
+  const full = settled(biggest(false, false, !!o.beside));
   // Full cards while their text stays readable; compact ones in a narrow frame, or where they let the whole plan be read at once.
   const limit = o.full * (current ? current.compact ? 1.1 : .9 : 1);
   return (full.scale < limit && (room.width < o.narrow || compact.scale >= (o.compact ?? WHOLE)) ? compact : full).choice;

@@ -22,6 +22,11 @@ import { Store } from '../../shared/store.ts';
 import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
 import { createProjectPlans } from '../../service/project-plans.ts';
 import { createProgressServer } from '../../service/server.ts';
+import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
+import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
+import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
+import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import { SUPPLIED_CARDS, suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
 import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
@@ -529,6 +534,7 @@ async function opening() {
   writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
   done('every kind of plan opens whole or on whole cards');
   await independent();
+  await atRest();
 }
 
 /** A task without an arrow stands beside the others on a rail, where the plan would else be drawn small. */
@@ -554,6 +560,45 @@ async function independent() {
     await page.press('ArrowLeft'); assert.notEqual(await on(), 'T1', `${page.phase}: and back to them`);
   }
   done('a task without an arrow beside the others on a rail, below them on a board and by touch');
+}
+
+/** A plan opens arranged for the canvas the reader gets, never for a size it had on the way; then a resize moves its cards only for a clear gain. */
+async function atRest() {
+  const plan = independentPlan(), logical = new DependencyMapLayout().compute(plan.items.map(({ key, waits }) => ({ id: key, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: waits })), CARD_METRICS, BASE_WIDTH, suppliedGraphItems);
+  /** Where the cards are from the first one, in the map's own px, and the canvas they are in. */
+  const drawn = () => page.guest<{ width: number; height: number; room: number; at: Record<string, [number, number]> }>(`const v=d.querySelector('.ap-map-viewport'),z=new DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform).a,cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n.getAttribute('aria-label').split(' ')[0],n.getBoundingClientRect()]),from=cards.find(([id])=>id==='T1')[1];
+    return {width:v.clientWidth,height:v.clientHeight,room:v.querySelector('.ap-map-room').offsetHeight,at:Object.fromEntries(cards.map(([id,r])=>[id,[Math.round((r.left-from.left)/z),Math.round((r.top-from.top)/z)]]))}`);
+  const arranged = (map: Awaited<ReturnType<typeof drawn>>, kept = new MapArrangement()) => {
+    const { positions } = kept.arrange(logical, { ...mapRoom(map, false, true), cards: SUPPLIED_CARDS }), from = positions.get('T1')!;
+    return Object.fromEntries([...positions].map(([id, slot]) => [id, [slot.x - from.x, slot.y - from.y]]));
+  };
+  /** T1 has no arrow: on the row of the first step it is beside the plan. */
+  const place = (at: Record<string, [number, number]>) => at.T2![1] !== 0 ? 'other' : 'beside';
+  const seen = new Set<string>();
+  for (const height of [560, 640, 720, 790, 810, 900]) for (const late of [false, true]) {
+    say(`at rest ${height}${late ? ' after slow replies' : ''}`);
+    everything(); const files = filePlansWorld([plan]);
+    state.files = late ? { answer: async (path, body) => { await sleep(80); return files.answer(path, body); } } : files;
+    await page.fresh({ placement: 'rail', width: 626, height }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+    const map = await drawn();
+    assert.deepEqual(map.at, arranged(map), `${page.phase}: arranged for ${map.width}x${map.height} at once`);
+    seen.add(place(map.at));
+  }
+  assert.equal(seen.size, 2, `the heights lead to different arrangements: ${[...seen]}`);
+  // One map through these heights of its frame: opened in the last of them it would stand otherwise.
+  say('at rest, then resized');
+  everything(); state.files = filePlansWorld([plan]);
+  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+  const kept = new MapArrangement(), before = await drawn();
+  assert.deepEqual(before.at, arranged(before, kept), `${page.phase}: as it opens`);
+  await page.shot('resized-before');
+  await page.evaluate(`(()=>{frame('panel').style.height='790px';return true})()`); await sleep(400);
+  const after = await drawn();
+  assert.ok(after.height < before.height / 1.2, `${page.phase}: ${before.height} then ${after.height} px`);
+  assert.deepEqual(after.at, arranged(after, kept), page.phase);
+  assert.deepEqual([place(before.at), place(after.at), place(arranged(after) as typeof after.at)], ['other', 'other', 'beside'], `${page.phase}: the task without an arrow stays below the others for a small gain`);
+  await page.shot('resized-after');
+  done('arranged once, for the final canvas, and kept through a small resize');
 }
 
 /** A selected card's details take the room that is free beside what stays under the map, and the open plan's card is in view in its column. */
