@@ -670,6 +670,18 @@ async function atRest() {
   assert.deepEqual(after.at, arranged(after, kept), page.phase);
   assert.deepEqual([place(before.at), place(after.at), place(arranged(after) as typeof after.at)], ['other', 'other', 'beside'], `${page.phase}: the task without an arrow stays below the others for a small gain`);
   await page.shot('resized-after');
+  // The same two heights, but the plan was drawn in a closed rail: nobody saw it before the last of them.
+  say('drawn in a closed rail');
+  everything(); state.files = filePlansWorld([plan]);
+  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry();
+  const rail = (change: string) => page.evaluate(`(()=>{const n=frame('panel');${change};return true})()`);
+  await rail(`n.parentElement.style.contentVisibility='hidden'`); await sleep(100);
+  await page.guest(`d.querySelector(${js(page.planRow('speckit', 'Reminders'))}).click();return 1`); await page.exists('.ap-map-card'); await sleep(250);
+  assert.deepEqual((await drawn()).height, before.height, `${page.phase}: laid out as high as the rail was`);
+  await rail(`n.style.height='790px';n.parentElement.style.contentVisibility=''`); await sleep(400);
+  const opened = await drawn();
+  assert.deepEqual([opened.height, opened.at], [after.height, arranged(opened)], `${page.phase}: as if it opened there`);
+  await page.shot('closed-then-resized');
   done('arranged once, for the final canvas, and kept through a small resize');
 }
 

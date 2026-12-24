@@ -123,6 +123,7 @@ export interface MapInteractionState {
   readonly status: StatusFilter;
   readonly group: string | null;
   readonly following?: boolean;
+  /** The opening view is settled: framed with a current picture, or the reader has taken the view over. */
   readonly initialFramingDone: boolean;
   readonly active: boolean;
   readonly generation: number;
@@ -499,9 +500,10 @@ export class DependencyMapInteraction {
       this.announce({ kind: 'focused-removed' });
       this.focus(fallback); this.focusedTask = fallback;
     }
-    // Framed as it always opens, and then moved no further than a waiting target needs.
-    if (this.state.active && !this.state.initialFramingDone && next.viewport.width > 0 && next.viewport.height > 0) {
-      this.current(); this.state = { ...this.state, initialFramingDone: true };
+    // Framed as it always opens, and then moved no further than a waiting target needs. A picture that is being checked names
+    // no current work: it is framed for now, and opens once the picture is current.
+    if (this.state.active && !this.state.initialFramingDone && !this.tour && next.viewport.width > 0 && next.viewport.height > 0) {
+      this.current(); this.state = { ...this.state, initialFramingDone: next.current !== false };
     }
     this.consumeTarget();
     this.followWorking();
@@ -699,7 +701,7 @@ export class DependencyMapInteraction {
     const i = this.input;
     const mapKey = e.type === 'key' && e.canvas && !e.modified && !e.editable &&
       ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape','[',']','f','F','+','-'].includes(e.key);
-    if (mapKey || TAKES_OVER.has(e.type)) this.tour = null;
+    if (mapKey || TAKES_OVER.has(e.type)) { this.tour = null; this.state = { ...this.state, initialFramingDone: true }; }
     if (this.state.following && (mapKey || ['select','relation','zoom','pan','fit','current','filters','pointer-down'].includes(e.type))) {
       this.followed = null;
       this.state = { ...this.state, following: false };

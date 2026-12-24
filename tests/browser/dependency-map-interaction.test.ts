@@ -192,6 +192,28 @@ test('a map that opens on a waiting target is framed as it always opens', () => 
   assert.equal(at.selected, 'C'); assert.deepEqual(at.transform, plain.transform); assert.ok(at.transform.x > 8 || at.transform.y > 8);
 });
 
+test('a map first shown while its picture is being checked opens on current work once the picture is current', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 };
+  const checking = { ...input, viewport: room, current: false, guidance: false, working: [], ready: [] }, current = { ...input, viewport: room, current: true, guidance: true };
+  const shown = (first: MapInteractionInput) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(first); return c; };
+  const usual = shown(current).value;
+  const c = shown(checking), whole = c.value;
+  assert.equal(whole.initialFramingDone, false); assert.ok(whole.transform.zoom < usual.transform.zoom, 'the whole plan until then');
+  c.reconcile(checking); assert.deepEqual(c.value.transform, whole.transform);
+  c.reconcile(current);
+  assert.deepEqual(c.value.transform, usual.transform); assert.equal(c.value.initialFramingDone, true);
+  // The next check changes nothing.
+  c.reconcile(checking); c.reconcile(current); assert.deepEqual(c.value.transform, usual.transform);
+  // Nor is a view touched that the reader has moved, zoomed or chosen a task in meanwhile.
+  for (const event of [{ type: 'pan', x: 6, y: 4 }, { type: 'zoom', factor: 1.2 }, { type: 'fit' }, { type: 'select', id: 'A' }, { type: 'key', key: '-', canvas: true }, { type: 'pointer-down', pointerId: 1, point: { x: 5, y: 5 }, background: true, primary: true }] as const) {
+    const own = shown(checking); own.dispatch(event); const kept = own.value;
+    own.reconcile(current); assert.deepEqual(own.value.transform, kept.transform, event.type);
+  }
+  // A replay that leads the view is not interrupted, and gives it back first.
+  const led = shown(checking); led.beginTour(); led.reconcile(current); assert.deepEqual(led.value.transform, whole.transform);
+  led.endTour(); led.reconcile(current); assert.deepEqual(led.value.transform, usual.transform);
+});
+
 test('relation reveal keeps an unrelated group filter and clears only hiding predicates', () => {
   const { c, input, cache, update } = setup();
   const grouped = [{ id: 'G', title: 'Group', kind: 'group' as const, status: 'pending' as const }, ...items.map(i => ({ ...i, parentId: 'G' }))];
