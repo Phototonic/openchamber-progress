@@ -298,7 +298,7 @@ test('GSD: a phase is a number, with a letter or the project’s code where it h
   for (const text of ['---\ncurrent_phase: 2-01\n---\nPhase: 2 of 4\n', '---\ncurrent_phase: "GSD-02-01"\n---\n', 'Phase: 2-01 (Foundation)\n\n## Before\nPhase: 2 of 4\n', 'Phase: 2.1-01\n']) assert.equal(readGsdCurrent(text), null, text);
   assert.deepEqual(['Phase: 2-foundation\n', 'Phase: 2 - 24-hour clock\n', 'Phase: 12 — COMPLETE\n'].map(readGsdCurrent), ['2', '2', '12']);
   // The first number of these is a milestone. Which one is the phase is not said, so none is taken for it.
-  for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
+  for (const folder of ['GSD-03-04-01-zeta', 'GSD-03-04-zeta', 'GSD-03-04', 'GSD-03-04.1-zeta', 'GSD-03-04A-zeta', 'GSD-03-04a-zeta', 'GSD-03-04a']) assert.deepEqual([gsdPhase(folder) !== null, title(folder), current('Phase: 3 of 14\n', folder)], [true, null, false], folder);
 });
 
 test('GSD: a prerequisite may have the name of the plan after its id', () => {
@@ -308,6 +308,14 @@ test('GSD: a prerequisite may have the name of the plan after its id', () => {
   assert.deepEqual(waits(readGsdPhase([plan('12A-01'), plan('12A-02', '12a-01-login')], null)), { '12A-02': ['12A-01'] });
   // With a milestone in front the id has three numbers, and one that is not there is not cut to look like another.
   assert.deepEqual(waits(readGsdPhase([plan('02-04-01'), plan('02-04-02', '02-04-01-auth, 02-04-07-gone')], null)), { '02-04-02': ['02-04-01', '?02-04-07-gone'] });
+});
+
+test('GSD: a summary that fits several plans with one id finishes none of them', () => {
+  const plan = (text: string, summary: { text: string; own?: boolean } | null) => ({ id: '02-05', text, summary }), done = '---\nstatus: complete\n---\n';
+  const states = (...plans: ReturnType<typeof plan>[]) => brief(readGsdPhase(plans, null));
+  assert.deepEqual(states(plan('# One', { text: done, own: true }), plan('# Two', { text: done, own: false }), plan('# Three', null)), ['02-05 done One', '02-05 unknown Two', '02-05 open Three']);
+  // A superseded plan is no plan of the phase any more, so the summary is that of the one that is left.
+  assert.deepEqual(states(plan('---\nstatus: superseded\n---\n# One', { text: done, own: false }), plan('# Two', { text: done, own: false })), ['02-05 done Two']);
 });
 
 test('GSD: a comment in the block at the start is no title', () => {
