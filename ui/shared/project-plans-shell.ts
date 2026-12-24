@@ -88,7 +88,7 @@ export class ToolPlans {
   private folded = false;
   /** The frame's folder when the list was opened. */
   private from: string | null = null;
-  /** Project plans was just opened: with one unfinished plan that plan is shown at once. Any move of the reader's ends it. */
+  /** Project plans was just opened: the only unfinished plan, or the only one recorded for this session, is shown at once. Any move of the reader's ends it. */
   private arriving = false;
   /**
    * Where the reader was when they went over to the agents' plans: the folder, the plan if one was open, and whether the finished
@@ -216,8 +216,8 @@ export class ToolPlans {
   }
 
   /**
-   * The plan the reader had left opens as soon as its list has it again. Else, once every list was read whole: exactly one
-   * unfinished plan is opened as if the reader had chosen it.
+   * The plan the reader had left opens as soon as its list has it again. Else, once every list was read whole, one plan is opened
+   * as if the reader had chosen it: the only unfinished one, or of several the only one whose tool recorded this session for it.
    */
   private arrive(): void {
     if (!this.arriving) return;
@@ -232,8 +232,8 @@ export class ToolPlans {
     if (back) { this.returning = null; return; }
     // Where a tool failed, or something may be missing, there may be others: the list says so.
     if (notes.length || unread.length || shown.some(section => section.state === 'failed' || section.openEnded || section.notes.length || section.unread.length)) return;
-    const left = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over);
-    if (left.length === 1) this.reach(left[0]!.tool, left[0]!.row.key);
+    const left = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over), found = left.length === 1 ? left : left.filter(({ row }) => row.mine);
+    if (found.length === 1) this.reach(found[0]!.tool, found[0]!.row.key);
   }
   /** Opens a plan that the reader did not press just now: focus follows only from what this replaces. */
   private reach(tool: PlanningTool, key: string): void {
