@@ -6,6 +6,7 @@ import { BASE_WIDTH, COMPACT_CARD, FULL_CARD, MapArrangement, laneOf, type Arran
 import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import { arrowPaths, CARD_METRICS, PAD } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout, neighbour, type MapLayout } from '../../ui/shared/dependency-map-layout.ts';
+import { SUPPLIED_CARDS } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
 import { generateLargePlan } from '../fixtures/large-plan.ts';
@@ -13,6 +14,22 @@ import { generateLargePlan } from '../fixtures/large-plan.ts';
 const task = (id: string, dependencies: string[] = [], status: ItemView['status'] = 'pending'): ItemView => ({ id, title: id, kind: 'task', status, dependencies });
 const base = (items: ItemView[], cache = new DependencyMapLayout()) => cache.compute(graphItems(items), CARD_METRICS, BASE_WIDTH);
 const frame = (width: number, height: number): ArrangeFor => ({ room: { width, height }, full: .85, narrow: 560 });
+/** The same for a map with supplied states and a mouse: a canvas with 16 px around the plan, or 32 px from 640 px. */
+const supplied = (width: number, height: number, coarse = false): ArrangeFor => { const edge = !coarse && width >= 608 ? 64 : 32; return { ...mapRoom({ width: width + edge, height: height + edge, room: height + edge }, coarse, true), cards: SUPPLIED_CARDS }; };
+/** Seven tasks, one of them without an arrow. */
+const seven = () => [task('T1'), task('T2'), task('T3', ['T2']), task('T4', ['T3']), task('T5', ['T3']), task('T6', ['T4']), task('T7', ['T5', 'T6'])];
+const chain = (n: number, loose: number) => [...Array.from({ length: n }, (_, k) => task(`S${k}`, k ? [`S${k - 1}`] : [])), ...Array.from({ length: loose }, (_, k) => task(`L${k}`))];
+const places = (layout: MapLayout) => layout.order.map(id => { const { x, y } = layout.positions.get(id)!; return [id, x, y]; });
+/** Cards without an arrow stand in list order past the linked ones and every lane, in rows from the top. */
+function beside(layout: MapLayout, name: string) {
+  const linked = new Set(layout.edges.flat()), slots = (own: boolean) => layout.order.filter(id => linked.has(id) === own).map(id => layout.positions.get(id)!), loose = slots(false);
+  const least = Math.min(...loose.map(slot => slot.x));
+  assert.equal(layout.direction, 'down', name);
+  assert.ok(slots(true).every(slot => slot.x + layout.metrics.width < least) && layout.edges.every(([from, to]) => laneOf(layout, from, to).every(x => x < least)), `${name}: beside the linked cards and their arrows`);
+  assert.equal(loose[0]!.y, 0, name);
+  loose.slice(1).forEach((slot, n) => assert.ok(slot.y > loose[n]!.y || slot.y === loose[n]!.y && slot.x > loose[n]!.x, `${name}: in list order`));
+  sound(layout, name);
+}
 const TALL = frame(940, 745), WIDE = frame(1300, 480), NARROW = frame(364, 420);
 /** Ten tasks in five steps, with one arrow that passes a step. */
 const plan = () => [task('A'), task('Z'), task('B', ['A']), task('C', ['B']), task('I', ['Z', 'B']), task('L', ['B']), task('T', ['C', 'I']), task('M', ['C', 'L']), task('H', ['I']), task('R', ['T', 'M', 'H', 'A'])];
@@ -147,4 +164,54 @@ test('large plans stay sound and quick', () => {
     assert.equal(layout.positions.size, layout.order.length);
     sound(layout, `${layout.order.length} cards`);
   }
+});
+
+test('cards without an arrow stand beside a plan that runs down where that shows it clearly larger', () => {
+  const room = supplied(560, 406), layout = new MapArrangement().arrange(base(seven()), room), shown = (at: MapLayout) => Math.min(560 / at.width, 406 / at.height);
+  assert.deepEqual([layout.compact, layout.metrics.width, layout.metrics.height], [true, 148, 60], 'the compact card with room for its title');
+  beside(layout, 'seven');
+  assert.ok(layout.width <= 560 && layout.height <= 406, 'the whole plan at its own size');
+  assert.ok(shown(layout) * layout.metrics.width >= 148);
+  // Several columns of them, no longer than the plan. A chain of three reads across here unless down is asked for.
+  for (const [n, o] of [[3, { ...room, across: .5 }], [4, room]] as const) {
+    const eight = new MapArrangement().arrange(base(chain(n, 8)), o), linked = Math.max(...[...eight.positions].filter(([id]) => id.startsWith('S')).map(([, slot]) => slot.y + eight.metrics.height));
+    beside(eight, `eight beside ${n}`);
+    assert.equal(eight.height, linked);
+  }
+  // Arrows that pass a step may run outside the cards; the column starts past them.
+  beside(new MapArrangement().arrange(base([...Array.from({ length: 5 }, (_, n) => task(`S${n}`, Array.from({ length: n }, (_, k) => `S${k}`))), task('L')]), room), 'long arrows');
+});
+
+test('cards without an arrow stay below without a clear gain, by touch, on a wide canvas and on the map of a plan of agents', () => {
+  const below = (layout: MapLayout) => { const linked = new Set(layout.edges.flat()), of = (own: boolean) => layout.order.filter(id => linked.has(id) === own).map(id => layout.positions.get(id)!.y); return Math.min(...of(false)) > Math.max(...of(true)); };
+  const at = (items: ItemView[], room: ArrangeFor) => new MapArrangement().arrange(base(items), room);
+  // On a very narrow canvas a second column would leave room for the narrower card only, which cuts the titles.
+  const narrow = at(seven(), supplied(314, 362));
+  assert.deepEqual([below(narrow), narrow.metrics.width], [true, 148]);
+  // Beside a chain of ten the plan is 10% larger, beside one of eleven 9%.
+  assert.deepEqual([10, 11].map(n => below(at(chain(n, 1), supplied(560, 406)))), [false, true]);
+  assert.deepEqual([supplied(591, 406), supplied(592, 406), supplied(700, 406), supplied(560, 406, true), mapRoom({ width: 592, height: 438, room: 438 }, false)].map(o => !!o.beside), [true, false, false, false, false]);
+  for (const o of [supplied(592, 406), supplied(560, 406, true), mapRoom({ width: 592, height: 438, room: 438 }, false)]) assert.ok(below(at(seven(), o)));
+  // Without it every card is where it was before there was a second place for them.
+  const { beside: _, ...plain } = supplied(560, 406), before = at(seven(), plain);
+  assert.deepEqual(places(before), [['T1', 264, 187], ['T2', 0, 51], ['T3', 132, 51], ['T4', 264, 0], ['T5', 264, 102], ['T6', 396, 1], ['T7', 528, 43]]);
+  assert.deepEqual([before.direction, before.metrics.width, before.width, before.height], ['across', 106, 634, 247]);
+});
+
+test('cards beside a plan leave it in place, and the arrow keys reach them', () => {
+  const room = supplied(560, 406), kept = new MapArrangement(), cache = new DependencyMapLayout(), before = kept.arrange(base(seven(), cache), room);
+  const after = kept.arrange(base([...seven(), task('T8')], cache), room);
+  beside(after, 'one more');
+  for (const [id, slot] of before.positions) assert.deepEqual([after.positions.get(id)!.x, after.positions.get(id)!.y], [slot.x, slot.y], id);
+  assert.ok(after.positions.get('T8')!.y > after.positions.get('T1')!.y);
+  // What a frame was before does not decide where the cards are.
+  const reshaped = new MapArrangement(), logical = base(seven());
+  reshaped.arrange(logical, supplied(560, 518));
+  assert.deepEqual(places(reshaped.arrange(logical, room)), places(before));
+  const all = new Set(after.order);
+  assert.equal(neighbour(after, 'T2', all, 'right'), 'T1');
+  assert.equal(neighbour(after, 'T1', all, 'down'), 'T8');
+  assert.equal(neighbour(after, 'T8', all, 'up'), 'T1');
+  // Back to the nearest card on that side: it need not be the one the press came from.
+  for (const id of ['T1', 'T8']) assert.equal(neighbour(after, id, all, 'left'), 'T5', id);
 });

@@ -28,7 +28,7 @@ import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixt
 import { countedAssertions } from './counted-assert.ts';
 import { internalCopy } from './interface-copy.ts';
 import { chromiumPath } from './phone-cdp.ts';
-import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
+import { filePlanOf, filePlansWorld, independentPlan, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
 const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'service'] as const;
@@ -528,6 +528,32 @@ async function opening() {
   }
   writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
   done('every kind of plan opens whole or on whole cards');
+  await independent();
+}
+
+/** A task without an arrow stands beside the others on a rail, where the plan would else be drawn small. */
+async function independent() {
+  for (const [at, side] of [[{ placement: 'rail', width: 626, height: 810 }, true], [{ placement: 'rail', width: 626, height: 810, dark: true }, true], [{ placement: 'rail', width: 380, height: 748 }, false], [{ placement: 'board', width: 1280, height: 900 }, false], [{ placement: 'rail', width: 390, height: 844, coarse: true }, false]] as [Case, boolean][]) {
+    const name = `${at.placement}-${at.width}${at.coarse ? '-touch' : ''}-${at.dark ? 'dark' : 'light'}`;
+    say(`independent ${name}`);
+    everything(); state.files = filePlansWorld([independentPlan()]);
+    await page.fresh(at); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+    await page.shot(`independent-${name}`);
+    const map = await page.guest<{ width: number; alone: number; linked: number; cut: string[]; over: number; canvas: string }>(`const v=d.querySelector('.ap-map-viewport').getBoundingClientRect(),cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n.getAttribute('aria-label').split(' ')[0],n.getBoundingClientRect()]),lone=cards.find(([id])=>id==='T1')[1],rest=cards.filter(([id])=>id!=='T1').map(([,r])=>r);
+      return {width:lone.width,alone:lone.left,linked:Math.max(...rest.map(r=>r.right)),cut:cards.filter(([,r])=>r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom).map(([id])=>id),over:cards.filter(([a,p],i)=>cards.slice(i+1).some(([b,q])=>p.left<q.right-1&&q.left<p.right-1&&p.top<q.bottom-1&&q.top<p.bottom-1)).length,canvas:Math.round(v.width)+'x'+Math.round(v.height)}`);
+    assert.equal(map.alone > map.linked, side, `${page.phase}: the task without an arrow stands ${side ? 'beside' : 'below'} the others ${JSON.stringify(map)}`);
+    assert.equal(map.over, 0, `${page.phase}: no card covers another`);
+    if (at.coarse) continue;
+    assert.deepEqual(map.cut, [], `${page.phase}: the plan opens whole ${JSON.stringify(map)}`);
+    if (at.width !== 626) continue;
+    assert.ok(map.width >= 140, `${page.phase}: a card has room for its title ${JSON.stringify(map)}`);
+    // The arrow keys go to it and back.
+    const of = (id: string) => `[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('${id} '))`, on = () => page.focused().then(at => at.name.split(' ')[0]);
+    await page.guest(`${of('T2')}.focus();return 1`);
+    await page.press('ArrowRight'); assert.equal(await on(), 'T1', `${page.phase}: to the task beside the others`);
+    await page.press('ArrowLeft'); assert.notEqual(await on(), 'T1', `${page.phase}: and back to them`);
+  }
+  done('a task without an arrow beside the others on a rail, below them on a board and by touch');
 }
 
 /** A selected card's details take the room that is free beside what stays under the map, and the open plan's card is in view in its column. */
