@@ -166,7 +166,7 @@ export function documentPages(owner: HTMLElement, o: DocumentPages, locale: Inte
   owner.append(view);
 }
 
-const coarse = (prefix: string) => `${prefix} .ap-tp-next-title,${prefix} .ap-tp-part>summary{min-height:44px}`;
+const coarse = (prefix: string) => `${prefix} .ap-tp-next-title,${prefix} .ap-tp-part>summary{min-height:44px}${prefix} .ap-tp-next-head>.ap-icon{align-self:center}`;
 export const PLAN_PAGES_CSS = `
 .ap-tool-plans button.ap-tp-page{display:flex;flex-direction:column;gap:8px;flex:none;box-sizing:border-box;width:104px;margin:0;padding:0;border:0;border-radius:8px;background:none;color:var(--oc-fg);font:inherit;font-size:12px;font-weight:600;text-align:start;cursor:pointer}
 .ap-tool-plans button.ap-tp-page:hover .ap-page{border-color:color-mix(in srgb,var(--oc-fg) 45%,var(--oc-bg))}
@@ -218,6 +218,7 @@ export const PLAN_PAGES_CSS = `
 .ap-tool-plans .ap-tp-page-row>button.ap-tp-page{flex-basis:72px;font-size:11.5px}
 }
 .ap-tool-plans .ap-tp-doc{container:ap-pages/inline-size;display:block}
+.ap-tool-plans .ap-next-row+.ap-tp-doc{margin-top:14px}
 .ap-tp-doc-in{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start;min-width:0}
 .ap-tp-doc-in>.ap-tp-paper:only-child{grid-column:1/-1}
 .ap-tp-page-rail{display:flex;flex-direction:column;gap:18px;position:sticky;top:12px;box-sizing:border-box;max-height:calc(100dvh - 24px);padding:3px;margin:-3px;overflow-y:auto}

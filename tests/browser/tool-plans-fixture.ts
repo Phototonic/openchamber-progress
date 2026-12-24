@@ -28,10 +28,10 @@ export function filePlanOf(tool: ProjectPlanTool, path: string, title: string, i
   const of = (state: ProjectPlanItem['state']) => items.filter(at => at.state === state).length;
   return {
     id: { tool, path }, title, counts: { total: items.length, done: of('done'), stopped: of('stopped'), unknown: of('unknown') }, work: null, current: false, sessions: [], verification: null, changedAt: AT, complete: true,
-    goal: null, dependsOn: null, openspec: null, groups: [], items, documents: documents.map((name, at) => ({ id: `d${(at + 1).toString(16)}`, path: name })), gaps: [], ...rest,
+    goal: null, pass: null, dependsOn: null, openspec: null, groups: [], items, documents: documents.map((name, at) => ({ id: `d${(at + 1).toString(16)}`, path: name })), gaps: [], ...rest,
   };
 }
-const summaryOf = ({ goal: _g, dependsOn: _d, openspec: _o, groups: _r, items: _i, documents: _c, gaps: _p, ...summary }: ProjectPlanReading): ProjectPlanSummary => summary;
+const summaryOf = ({ goal: _g, pass: _s, dependsOn: _d, openspec: _o, groups: _r, items: _i, documents: _c, gaps: _p, ...summary }: ProjectPlanReading): ProjectPlanSummary => summary;
 
 export interface FilePlansOptions { texts?: Record<string, string>; gaps?: ProjectPlanGap[]; hidden?: number; tools?: ProjectPlanTool[] }
 /** The answers of the three routes over these plans. */
@@ -105,7 +105,22 @@ export function samplePlans(): ProjectPlanReading[] {
     ], { current: true, dependsOn: 'Phase 1', documents: ['.planning/phases/02-accounts/02-01-PLAN.md', '.planning/phases/02-accounts/02-CONTEXT.md'] }),
   ];
 }
+/** Runs of OmO-Slim's Deepwork: with lanes, with lanes and several documents, with passes alone, and with nothing but a pass. */
+export function deepworkPlans(): ProjectPlanReading[] {
+  const at = (slug: string, title: string, items: ProjectPlanItem[], over: PlanOver) => filePlanOf('slim', `.slim/deepwork/${slug}`, title, items, { work: 'active', current: true, documents: [`.slim/deepwork/${slug}/progress.md`], ...over });
+  const lane = (title: string, text: string) => item(null, title, { state: 'unknown', evidence: 'none', details: [{ name: 'Running lanes', text }] }), pass = (n: number, title: string) => item(`Pass ${n}`, title, { state: 'unknown', evidence: 'none', details: [{ name: 'Pass', text: `Pass ${n}: ${title}` }] });
+  const lanes = [
+    lane('@fixer Import of old albums', '@fixer Import of old albums: src/import, running, 3 of 5 files'), lane('@designer: Settings screen', '@designer: Settings screen — done, accepted'), lane('Lane C: Names of shared albums', 'Lane C: Names of shared albums (waiting for the import)'),
+  ];
+  return [
+    at('albums', 'Photo albums', lanes, { pass: { name: 'Pass 2: Structure — every flow keeps real data', goal: 'An album survives a restart, and a shared one opens on another device.', next: 'Bring both lanes together, then run the gate of pass 2.' } }),
+    at('reading-list', 'Reading list', lanes.slice(0, 2), { pass: { name: 'Pass 1', goal: null, next: 'Look at the empty list on a phone.' }, documents: ['progress.md', 'decisions.md', 'notes.md'].map(name => `.slim/deepwork/reading-list/${name}`) }),
+    at('calendar', 'Calendar', [pass(1, 'Sketch'), pass(2, 'Structure'), pass(3, 'Polish')], { pass: { name: null, goal: null, next: 'Run the gate of the pass.' } }),
+    at('drafts', 'Kept drafts', [], { pass: { name: 'Pass 3: Polish', goal: 'Nothing jumps while a draft is saved.', next: 'Ask for a last look.' } }),
+  ];
+}
 export const SAMPLE_TEXTS: Record<string, string> = {
+  '.slim/deepwork/drafts/progress.md': 'status: active\nPass 3: Polish\nPass goal: Nothing jumps while a draft is saved.\nNext step: Ask for a last look.\nRunning lanes: none\nConstraints: nothing leaves the device.\n',
   'specs/002-share/spec.md': '# Share an album\n\nA person can open a shared album **without an account**.\n\n- One link for each album\n- The owner can take it back\n',
 };
 export const sampleWorld = (options: FilePlansOptions = {}) => filePlansWorld(samplePlans(), { texts: SAMPLE_TEXTS, ...options });

@@ -19,9 +19,9 @@ export function planDraft(plan: Pick<ProjectPlanReading, 'id' | 'counts'>, local
   if (plan.counts.total > 0 && plan.counts.done === plan.counts.total) return null;
   return draftPath(plan.id.path) ? { text: psay('draftPlanText', locale, { path: plan.id.path }) } : { why: psay('noDraftPath', locale) };
 }
-/** For one task that is not done. An id that names two tasks names none. */
-export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
-  if (item.state === 'done') return null;
+/** For one task that is not done. An id that names two tasks names none. A lane or a pass is no task to be given to a chat. */
+export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items' | 'pass'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
+  if (item.state === 'done' || plan.pass !== null) return null;
   if (!draftPath(plan.id.path)) return { why: psay('noDraftPath', locale) };
   const { label } = item;
   if (label === null || !draftItemId(label) || plan.items.some(other => other !== item && other.label === label)) return { why: psay('noDraftId', locale) };

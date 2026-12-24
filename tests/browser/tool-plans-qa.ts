@@ -29,7 +29,7 @@ import { beadsWorld, fortyRows, RELEASE_CUSTOM, releaseRows } from './beads-fixt
 import { countedAssertions } from './counted-assert.ts';
 import { internalCopy } from './interface-copy.ts';
 import { chromiumPath } from './phone-cdp.ts';
-import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
+import { deepworkPlans, filePlanOf, filePlansWorld, item, openspecWorld, SAMPLE_TEXTS, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
 const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'service'] as const;
@@ -443,9 +443,9 @@ const shortened = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap
 const small = () => page.guest<string[]>(`return [...d.querySelectorAll('.ap-tool-plans :is(button,summary)')].filter(n=>n.getClientRects().length&&!n.closest('.ap-map-viewport')&&!n.closest('.ap-info')).map(n=>[n.closest('[data-testid]')?.dataset.testid+':'+n.textContent.trim().slice(0,20),n.getBoundingClientRect().height]).filter(([,h])=>h<43.5).map(x=>x.join(' '))`);
 
 const LONG = 'Rebuild-the-very-long-synchronisation-pipeline-identifier-without-any-break and then check that it still holds together on a narrow screen';
-const longPlans = () => samplePlans().map(plan => plan.title !== 'Share an album' ? plan : { ...plan, title: `Share an album ${LONG}`, items: plan.items.map(at => at.label === 'T012' ? { ...at, title: LONG } : at) });
+const longPlans = () => [...samplePlans(), ...deepworkPlans()].map(plan => plan.title !== 'Share an album' ? plan : { ...plan, title: `Share an album ${LONG}`, items: plan.items.map(at => at.label === 'T012' ? { ...at, title: LONG } : at) });
 async function fit() {
-  const literals = [...names(PLANNING_TOOLS), LONG, ...samplePlans().flatMap(plan => [plan.title, plan.id.path, plan.goal ?? '', plan.dependsOn ?? '', ...plan.groups, ...plan.sessions, ...plan.items.flatMap(at => [at.title, at.label ?? '', at.waitText ?? '', at.story ?? '', ...at.steps.map(s => s.text), ...at.details.flatMap(d => [d.name, d.text])]), ...plan.documents.map(at => at.path)]),
+  const literals = [...names(PLANNING_TOOLS), LONG, ...[...samplePlans(), ...deepworkPlans()].flatMap(plan => [plan.title, ...Object.values(plan.pass ?? {}).map(at => at ?? ''), plan.id.path, plan.goal ?? '', plan.dependsOn ?? '', ...plan.groups, ...plan.sessions, ...plan.items.flatMap(at => [at.title, at.label ?? '', at.waitText ?? '', at.story ?? '', ...at.steps.map(s => s.text), ...at.details.flatMap(d => [d.name, d.text])]), ...plan.documents.map(at => at.path)]),
     ...releaseRows().flatMap(at => [at.title, at.id]), 'add-export', 'trim-notes', 'shared-specs', 'Alpha', 'robin', 'sam'].filter(Boolean).sort((a, b) => b.length - a.length);
   const cases: Case[] = [{ placement: 'rail', width: 280 }, { placement: 'rail', width: 360, coarse: true }, { placement: 'board-narrow', width: 320, coarse: true }, { placement: 'board', width: 1280 }];
   for (const at of cases) for (const locale of ['en', 'ru', 'zh-CN'] as Locale[]) {
@@ -479,11 +479,26 @@ async function fit() {
     for (const [tool, title] of [['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search']] as const) { await toList(); await page.openPlan(tool, title); await check(title); assert.deepEqual(await shortened(), [], `${page.phase}: the words of the cards of ${title}`); }
     // The one line of a card is there to be read: nothing in it is shortened, in any language.
     for (const [tool, title] of [['beads', 'Offline mode'], ['openspec', 'add-export'], ['openspec', 'trim-notes'], ['omo', 'Billing']] as const) { await toList(); await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(120); assert.deepEqual(await shortened(), [], `${page.phase}: the words of the cards of ${title}`); }
+    // A Deepwork run: its lanes with what the file says of the pass, and the same where it names no lane.
+    for (const title of ['Photo albums', 'Reading list', 'Calendar', 'Kept drafts']) {
+      await toList(); await page.openPlan('slim', title); await page.exists(title === 'Kept drafts' ? hook('tool-plan-pass') : '.ap-map-card'); await check(title); if (at.placement === 'board-narrow') await page.shot(`narrow-${locale}-${title.toLowerCase().replace(' ', '-')}`);
+      const shown = await page.texts(hook('tool-next-open')), { pass } = deepworkPlans().find(plan => plan.title === title)!;
+      assert.deepEqual(shown, title === 'Reading list' ? [pass!.next] : [pass!.name, pass!.next].filter(Boolean), `${page.phase}: ${title}`);
+      if (title === 'Kept drafts') {
+        await page.view('map', 'tool-plan'); await check(`${title} on the map`);
+        assert.deepEqual(await page.texts(hook('tool-plan-no-items')), [psay('noLanes', locale)], page.phase);
+        await page.guest(`d.querySelector('[data-testid="tool-next-open"]').focus();return 1`); await page.press('Enter'); await page.exists(hook('tool-document-body'));
+        await page.about('tool-plan-corner'); await check(`what ${title} says about itself`); await page.press('Escape');
+        continue;
+      }
+      assert.deepEqual(await shortened(), [], `${page.phase}: the words of the cards of ${title}`); assert.deepEqual(await cardsFit(), [], `${page.phase}: ${title}: the words of a card stay in it`);
+      assert.deepEqual(await page.guest(`return ['.ap-map-edge','.ap-map-card-number','[data-testid^="tool-next-draft"]'].map(s=>d.querySelectorAll(s).length)`), [0, 0, 0], `${page.phase}: ${title} has no arrow, number or draft`);
+    }
     done('every view, long names, plain words');
   }
   for (const at of [RAIL, BOARD]) {
     say(`fit forced colours ${at.placement}`);
-    everything();
+    everything(); state.files = filePlansWorld([...samplePlans(), ...deepworkPlans()]);
     await page.media({ 'forced-colors': 'active', 'prefers-reduced-motion': 'reduce' });
     try {
       await page.fresh(at); await page.openEntry();
@@ -495,6 +510,11 @@ async function fit() {
       assert.ok(look.border >= 1, `${page.phase}: a card has an edge`);
       assert.equal(look.running, 0, `${page.phase}: nothing moves`);
       if (page.placement === 'board') assert.notEqual(look.current, 'none', `${page.phase}: the open plan is marked without colour`);
+      await toList(); await page.openPlan('slim', 'Photo albums'); await page.exists(hook('tool-next-open'));
+      await page.guest(`d.querySelector('[data-testid="tool-plan-refresh"],[data-testid="tool-plans-refresh"]').focus();d.querySelector('[data-testid="tool-next-open"]').focus();return 1`); await page.press('Tab');
+      const step = await page.guest<{ id: string; style: string; edge: number }>(`const n=d.activeElement;return {id:n.dataset.testid,style:w.getComputedStyle(n).outlineStyle,edge:parseFloat(w.getComputedStyle(d.querySelector('[data-testid="tool-next"]')).borderTopWidth)}`);
+      assert.ok(step.id === 'tool-next-open' && step.style !== 'none' && step.edge >= 1, `${page.phase}: the next step ${JSON.stringify(step)}`);
+      await page.shot(`forced-${at.placement}-albums`);
       done('forced colours, reduced motion');
     } finally { await page.media({ 'forced-colors': 'none', 'prefers-reduced-motion': 'no-preference' }); }
   }
@@ -510,9 +530,9 @@ async function opening() {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
     say(`opening ${name}`);
     everything();
-    state.world = beadsWorld([...releaseRows(), ...fortyRows()], { custom: RELEASE_CUSTOM }); state.files = filePlansWorld([...samplePlans(), long, plain]);
+    state.world = beadsWorld([...releaseRows(), ...fortyRows()], { custom: RELEASE_CUSTOM }); state.files = filePlansWorld([...samplePlans(), long, plain, ...deepworkPlans()], { texts: SAMPLE_TEXTS });
     await page.fresh({ ...at, dark }); await page.openEntry();
-    for (const [tool, title] of [['beads', 'Offline mode'], ['beads', 'Import from other apps'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['speckit', 'Print an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search'], ['superpowers', 'Help pages']] as const) {
+    for (const [tool, title] of [['beads', 'Offline mode'], ['beads', 'Import from other apps'], ['openspec', 'add-export'], ['speckit', 'Share an album'], ['speckit', 'Print an album'], ['omo', 'Billing'], ['gsd', 'Phase 2: Accounts'], ['slim', 'Sync'], ['superpowers', 'Search'], ['superpowers', 'Help pages'], ['slim', 'Photo albums'], ['slim', 'Reading list'], ['slim', 'Calendar']] as const) {
       await page.openPlan(tool, title); await page.exists('.ap-map-card'); await sleep(250);
       const map = await page.guest<{ cards: number; whole: number; cut: string[]; zoom: number; compact: boolean; frame: string }>(`const box=d.querySelector('.ap-map-viewport').getBoundingClientRect(),cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n,n.getBoundingClientRect()]);
         const part=r=>Math.max(0,Math.min(r.right,box.right)-Math.max(r.left,box.left))*Math.max(0,Math.min(r.bottom,box.bottom)-Math.max(r.top,box.top))/(r.width*r.height);
@@ -526,6 +546,13 @@ async function opening() {
       await page.shot(`${name}-${tool}-${title.toLowerCase().replaceAll(/[^a-z]+/g, '-')}`);
       await toList();
     }
+    // Without a lane there is no map to open on: the pass and the next step stand above the file.
+    await page.openPlan('slim', 'Kept drafts'); await page.exists(hook('document-text')); await sleep(250);
+    const order = await page.guest<number[]>(`const r=id=>d.querySelector('[data-testid="'+id+'"]').getBoundingClientRect();return [r('tool-plan-pass').bottom,r('document-view').top].map(Math.round)`);
+    assert.ok(order[1]! - order[0]! >= 12, `${page.phase}: a gap between the cards and the sheet ${order}`);
+    await page.shot(`${name}-slim-kept-drafts`);
+    await page.view('map', 'tool-plan'); await page.exists(hook('tool-plan-no-items')); await page.shot(`${name}-slim-kept-drafts-map`);
+    await toList();
   }
   writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
   done('every kind of plan opens whole or on whole cards');

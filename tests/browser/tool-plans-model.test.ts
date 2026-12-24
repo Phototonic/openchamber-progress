@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { readSuperpowersLedger, readSuperpowersPlan } from '../../service/project-plans-formats.ts';
 import { PROJECT_PLAN_TOOLS } from '../../shared/project-plans.ts';
 import { internalCopy } from './interface-copy.ts';
-import { filePlanOf, item, samplePlans } from './tool-plans-fixture.ts';
+import { deepworkPlans, filePlanOf, item, samplePlans } from './tool-plans-fixture.ts';
 import { loadUi } from './ui-modules.ts';
 
 const LANGUAGES = ['en', 'ru', 'zh-CN'] as const;
@@ -118,6 +118,34 @@ test('the map has an arrow for each named prerequisite and for nothing else', ()
   assert.match(sync.copy.region, /Progress not tracked/);
   // The ids a card has in the page are its own: nothing of the file enters a selector.
   assert.ok(share.cards.every((card: any) => /^i\d+$/.test(card.id)));
+});
+
+test('lanes and passes stand beside each other: no arrow, no number, no draft, and nothing of them is done', () => {
+  const [albums, several, calendar, drafts_] = deepworkPlans() as [any, any, any, any], opened: string[] = [];
+  const draw = (plan: any, locale = 'en') => filePlanMap({ locale, frame: { placement: 'rail' }, calls: { chooseDocument: (id: string) => opened.push(id) }, state: { key: 'k', id: plan.id, title: plan.title, plan: model.filePlan(plan), selected: null, cards: new Map(plan.items.map((at: any, n: number) => [at.key, `i${n + 1}`])) } });
+  for (const plan of [albums, several, calendar]) {
+    const map = draw(plan);
+    assert.deepEqual(map.cards.map((card: any) => [card.requires.length, 'number' in card, card.mark, card.word, card.settled]), plan.items.map(() => [0, false, 'unknown', 'Not tracked', false]), plan.title);
+    assert.equal(map.copy.arrows, psay('helpLanes', 'en'));
+    for (const at of plan.items) assert.equal(drafts.itemDraft(plan, at, 'en'), null);
+    assert.ok(drafts.planDraft(plan, 'en').text, 'the plan itself can be continued');
+  }
+  // A plan of tasks without prerequisites keeps its numbers.
+  assert.equal(draw(filePlanOf('superpowers', 'docs/superpowers/plans/a.md', 'A', [item(null, 'One')])).cards[0].number, 1);
+
+  const strip = (plan: any, locale = 'en') => { const node = draw(plan, locale).strip; return (node?.hooks('tool-next') ?? []).map((card: any) => [card.querySelector('.ap-tp-next-h').textContent, card.querySelector('.ap-tp-next-title').textContent, card.querySelector('.ap-tp-card-line')?.textContent ?? null, card.querySelectorAll('button').length]); };
+  assert.deepEqual(strip(albums), [['This pass', albums.pass.name, albums.pass.goal, 1], ['Next step', albums.pass.next, null, 1]], 'no button beside the title');
+  assert.deepEqual(strip(several), [['Next step', several.pass.next, null, 1]], 'beside the pages there is room for one');
+  assert.deepEqual(strip({ ...several, pass: { ...several.pass, next: null } }), [['This pass', 'Pass 1', null, 1]]);
+  assert.deepEqual(strip({ ...albums, pass: { name: null, goal: 'Real data', next: null } }), [['This pass', 'Real data', null, 1]], 'the goal stands for a name that is not known');
+  assert.deepEqual(strip({ ...albums, pass: { name: null, goal: null, next: null } }), []);
+  for (const plan of [albums, several]) assert.deepEqual(strip({ ...plan, work: 'completed', current: false }), [], 'nothing comes next once it is finished');
+  for (const l of LANGUAGES) assert.deepEqual(strip(albums, l).map((card: any) => card[0]), [psay('thisPass', l), psay('nextStep', l)]);
+  // A `tasks.md` beside the progress file is not where the lanes come from: it is never shown as made of them.
+  assert.equal(model.taskDocument({ ...albums, documents: [...albums.documents, { id: 'd9', path: `${albums.id.path}/tasks.md` }] }), null);
+  draw(albums).strip.hooks('tool-next-open').forEach((title: any) => title.click());
+  assert.deepEqual(opened, ['d1', 'd1'], 'both lead to the progress file');
+  assert.equal(drafts_.items.length, 0);
 });
 
 test('a draft is one fixed sentence that carries the plan’s path and a task’s id, and nothing else of the project', () => {

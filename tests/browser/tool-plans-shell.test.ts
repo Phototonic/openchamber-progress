@@ -8,7 +8,7 @@ import { PROJECT_PLAN_ROUTES } from '../../shared/project-plans.ts';
 import { beadsWorld, RELEASE_CUSTOM, releaseRows } from './beads-fixture.ts';
 import type { FakeElement } from './fake-page.ts';
 import { surfacePage } from './guest.ts';
-import { filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
+import { deepworkPlans, filePlanOf, filePlansWorld, item, openspecWorld, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { loadUi } from './ui-modules.ts';
 
 const DIR = '/fixture/alpha', OTHER = '/fixture/beta', ALL = ['beads', 'gsd', 'omo', 'slim', 'openspec', 'speckit', 'superpowers'];
@@ -604,6 +604,56 @@ test('a plan of files opens in Map; one that names no prerequisites is numbered,
   await f.refresh();
   assert.equal(text(f.root.hook('tool-plan-gone')), 'This plan is no longer in the project.');
   assert.equal(f.row('Share an album'), undefined);
+});
+
+test('Deepwork: lanes open on the Map; without them the pass and the next step stand above the progress file', async () => {
+  const f = fixture({ surface: 'page' }), [albums, , , drafts] = deepworkPlans(), world = (...plans: ReturnType<typeof deepworkPlans>) => filePlansWorld([...samplePlans(), ...plans]);
+  const pressed = () => f.root.hook('plan-view')!.querySelectorAll('button').filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent), view = (name: string) => { f.root.hook(`plan-view-${name}`)!.querySelector('button')!.click(); f.paint(); };
+  const cards = () => f.root.hook('tool-plan')!.hooks('tool-next').map(card => [text(card.querySelector('.ap-tp-next-h')), text(card.querySelector('.ap-tp-next-title'))]);
+  f.state.files = world(albums!, drafts!);
+  await f.open(); await f.pick('Kept drafts');
+  const both = [['This pass', 'Pass 3: Polish'], ['Next step', 'Ask for a last look.']];
+  assert.deepEqual([pressed(), cards()], [['Document'], both]);
+  view('map');
+  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No current lanes were found in this file.', both]);
+  view('list');
+  assert.deepEqual([text(f.root.hook('tool-plan-no-items')), cards()], ['No current lanes were found in this file.', []]);
+  view('map');
+  f.root.hook('tool-plan')!.hooks('tool-next-open')[1]!.click(); f.paint(); await f.settle(); f.paint();
+  assert.deepEqual([pressed(), f.state.asked.at(-1)!.path], [['Document'], PROJECT_PLAN_ROUTES.document]);
+  assert.match(text(f.root.hook('tool-plan-corner-about')), /This file is written over as work goes on, so it shows only what it says now\./);
+
+  await f.pick('Photo albums');
+  assert.deepEqual(pressed(), ['Map']);
+  view('list');
+  const lane = f.root.hooks('tool-item')[0]!;
+  lane.click(); f.paint();
+  assert.match(text(f.root.hook('tool-item-details')), /Running lanes.*src\/import, running, 3 of 5 files/);
+  assert.equal(f.root.hook('tool-item-draft'), null, 'nothing to do and no reason why');
+  // The lane leaves the file. That is no word about the work, in the plan as in what is read out.
+  const gone = 'That entry is no longer shown here. This does not say whether it was accepted.';
+  f.state.files = world(filePlanOf('slim', albums!.id.path, albums!.title, albums!.items.slice(1), { pass: albums!.pass, documents: albums!.documents.map(at => at.path) }), drafts!);
+  await f.refresh();
+  assert.deepEqual([text(f.root.hook('tool-plan-selection-gone')), f.root.hook('tool-item-details')], [gone, null]);
+  assert.equal(f.root.hook('tool-plan-counts')?.querySelector('.ap-tp-count') ?? null, null, 'and nothing is counted');
+  // The last ones leave too: the plan goes on with its document.
+  f.state.files = world(filePlanOf('slim', albums!.id.path, albums!.title, [], { pass: albums!.pass, work: 'completed', documents: albums!.documents.map(at => at.path) }), drafts!);
+  await f.refresh(); view('document');
+  assert.deepEqual(cards(), [], 'finished: nothing comes next');
+});
+
+test('the words for an entry that is gone are announced too, and other tools keep theirs', async () => {
+  for (const [title, plan, said] of [['Photo albums', deepworkPlans()[0]!, 'That entry is no longer shown here. This does not say whether it was accepted.'], ['Albums', samplePlans()[1]!, 'The task you had open is no longer in this plan.']] as const) {
+    // On the rail the open plan has a Refresh of its own.
+    const f = fixture(), other = filePlanOf('omo', '.omo/plans/other.md', 'Other', [item('1', 'One')]), world = (items: typeof plan.items) => filePlansWorld([{ ...plan, items: items.map(at => ({ ...at, state: 'unknown' as const })), counts: { total: items.length, done: 0, stopped: 0, unknown: items.length } }, other]);
+    f.state.files = world(plan.items);
+    await f.open(); await f.pick(title);
+    f.root.hook('plan-view-list')!.querySelector('button')!.click(); f.paint();
+    f.root.hooks('tool-item')[0]!.click(); f.paint();
+    f.state.files = world(plan.items.slice(1));
+    f.root.hook('tool-plan-refresh')!.click(); await f.settle(); f.paint();
+    assert.deepEqual([f.state.announced.at(-1), text(f.root.hook('tool-plan-selection-gone'))], [said, said]);
+  }
 });
 
 test('a task document is sections with pictures of its boxes; finished ones are folded while others are open; its text is one switch away', async () => {

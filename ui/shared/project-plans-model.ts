@@ -17,6 +17,9 @@ export function isFinished(plan: Pick<ProjectPlanSummary, 'counts' | 'work' | 'v
 /** No task of it has a state in its files. */
 export const isUntracked = (plan: Pick<ProjectPlanSummary, 'counts'>): boolean => plan.counts.total > 0 && plan.counts.unknown === plan.counts.total;
 
+/** Said when the item the reader had open is not in a newer reading. A progress file that is written over drops a lane for any reason, and may still name one that is not shown. */
+export const goneText = (plan: Pick<ProjectPlanReading, 'pass'>, locale: InterfaceLanguage): string => psay(plan.pass ? 'entryGone' : 'selectedGone', locale);
+
 /** The one short word of a plan: what asks for attention first, then what the tool recorded. */
 export function planWord(plan: ProjectPlanSummary, locale: InterfaceLanguage): string | null {
   const over = isFinished(plan);
@@ -138,6 +141,8 @@ export function nextItems(plan: FilePlan, max: number): ProjectPlanItem[] {
 }
 /** The document that holds the plan's tasks: its one file, or `tasks.md` in its folder. Null where the tasks come from several files. */
 export function taskDocument(reading: ProjectPlanReading): ProjectPlanDocument | null {
+  // Lanes come from a page of prose: no document of a Deepwork run is made of them.
+  if (reading.pass !== null) return null;
   return reading.documents.find(at => at.path === reading.id.path) ?? reading.documents.find(at => at.path === `${reading.id.path}/tasks.md`) ?? null;
 }
 /** The parts of a task document: its headings with their tasks, or, where tasks have steps of their own, each task with its steps. */
