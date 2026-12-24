@@ -55,7 +55,7 @@ jobs:
               docs_only=true
               while IFS= read -r file; do
                 case "$file" in
-                  docs/setup.md|docs/tracking.md|openspec/changes/archive/*) docs_only=false ;;
+                  docs/setup.md|docs/tracking.md|openspec/changes/archive/*|openspec/specs/*) docs_only=false ;;
                   docs/*|openspec/*|README.md|CONTRIBUTING.md|AGENTS.md|.github/PULL_REQUEST_TEMPLATE.md) ;;
                   *) docs_only=false ;;
                 esac

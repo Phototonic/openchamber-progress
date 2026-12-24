@@ -8,11 +8,15 @@ Offer Explore, Propose, Apply and Archive as fixed drafts added to the active ch
 
 ### Requirement: Four workflow drafts that the reader sends
 
-The interface SHALL offer Explore and Propose, labelled Explore an idea and Propose a change, on the last card of Project plans, and Apply, labelled Continue in chat, and Archive on an open change. Apply SHALL be the change's main action until every task is checked, and Archive after that. No draft SHALL be offered for one task or task group, whose names are written by others. Activating one SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
+The interface SHALL offer Explore and Propose, labelled Explore an idea and Propose a change, on the last card of Project plans, and Apply, labelled Continue in chat, and Archive on an open change. Apply SHALL be the change's main action until every task is checked, and Archive after that. No draft SHALL be offered for one task or task group, whose names are written by others.
 
 #### Scenario: Apply
 - **WHEN** the reader activates Apply on the change `add-export`
 - **THEN** the composer holds a draft that names the upstream apply workflow and the change, and no message has been sent
+
+### Requirement: A draft is added to the chat and nothing else happens
+
+Activating one of the four drafts SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
 
 #### Scenario: Existing draft text
 - **WHEN** the composer already holds text

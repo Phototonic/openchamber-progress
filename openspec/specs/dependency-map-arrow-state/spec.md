@@ -189,7 +189,7 @@ The dependency map SHALL continue to meet its existing large-plan load, interact
 
 ### Requirement: An earlier moment is shown in place
 
-The map SHALL be able to show the statuses of an earlier time on the painted picture without a new paint, read, layout or animation loop. Arrows SHALL then follow the statuses of that time, with working arrows as whole blue lines and no moving dashes. Session activity, unlock guidance and looping motion SHALL be left out. Ready or a waiting count SHALL appear only where the statuses of that time prove it, and Needs you, who worked on a task and how long only where the reports up to that time prove them.
+The map SHALL be able to show the statuses of an earlier time on the painted picture without a new paint, read, layout or animation loop. Arrows SHALL then follow the statuses of that time, with working arrows as whole blue lines and no moving dashes. Session activity, unlock guidance and looping motion SHALL be left out.
 
 #### Scenario: Replay runs
 - **WHEN** a replay changes the moment many times a second
@@ -198,10 +198,14 @@ The map SHALL be able to show the statuses of an earlier time on the painted pic
 - **AND** nothing is announced for each change, while a deliberate step to the next update or back to now is announced once
 - **AND** card names carry the time shown, and no name or description keeps a count or unlock guidance of now
 
-#### Scenario: Task added later
-- **WHEN** a task was not in the plan at the moment shown
-- **THEN** its card and its arrows are faint and the card has a plain ring, never a status it did not have
-
 #### Scenario: Back to now
 - **WHEN** the moment ends
 - **THEN** the map shows the current picture exactly as before, with its overlays and permitted motion
+
+### Requirement: An earlier moment shows only what its reports prove
+
+While the map shows the statuses of an earlier time, Ready or a waiting count SHALL appear only where the statuses of that time prove it, and Needs you, who worked on a task and how long only where the reports up to that time prove them.
+
+#### Scenario: Task added later
+- **WHEN** a task was not in the plan at the moment shown
+- **THEN** its card and its arrows are faint and the card has a plain ring, never a status it did not have
