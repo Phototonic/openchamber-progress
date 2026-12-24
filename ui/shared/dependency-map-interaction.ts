@@ -391,6 +391,8 @@ export class DependencyMapInteraction {
   private followed: string | null = null;
   /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
   private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
+  /** The work the last current picture named. */
+  private work: Pick<MapInteractionInput, 'working' | 'needsYou' | 'ready' | 'guidance'> | null = null;
   /** A replay moves the view: where the reader had it, to be put back. Any move or choice of theirs ends it, and the view is theirs. */
   private tour: { home: Transform; framed: { by: 'fit' | 'current'; whole: boolean } | null; stale: boolean } | null = null;
   private sink: (command: MapInteractionCommand) => void;
@@ -421,7 +423,7 @@ export class DependencyMapInteraction {
   }
   reset() {
     this.tour = null; this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
-    this.followed = this.framed = null;
+    this.followed = this.framed = this.work = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
@@ -450,6 +452,7 @@ export class DependencyMapInteraction {
     const previous = this.input, oldOrder = previous?.layout.order ?? [];
     const { selected, roving } = this.state, oldSlot = selected ? previous?.layout.positions.get(selected) : undefined;
     this.input = next; this.state = { ...this.state, status: next.status };
+    if (next.current !== false) this.work = { working: next.working, needsYou: next.needsYou, ready: next.ready, guidance: next.guidance };
     const fallbackFor = (id: string) => {
       const visible = new Set(this.visible), n = oldOrder.indexOf(id);
       return oldOrder.slice(n + 1).find(id => visible.has(id)) ?? oldOrder.slice(0, n).reverse().find(id => visible.has(id)) ?? null;
@@ -476,7 +479,7 @@ export class DependencyMapInteraction {
       // A view the reader has not moved since it was framed stays framed: the whole plan stays whole as the frame or the plan grows.
       const calm = this.framed.whole && previous.layout === next.layout && previous.viewport.width === next.viewport.width && previous.viewport.height - next.viewport.height > SETTLES ? this.lifted(aboveFoot(next.viewport).height) : null;
       if (calm) { const { framed } = this; this.viewport(calm); this.framed = framed; }
-      else if (this.framed.by === 'fit') this.fit(); else this.current();
+      else this.reframe(this.framed.by);
       const slot = this.state.selected ? next.layout.positions.get(this.state.selected) : undefined, framed = this.framed;
       if (slot) { this.viewport(anchorSelection(undefined, slot, this.state.transform, next.layout.metrics, next.viewport)); this.framed = framed; }
     } else if (changed) {
@@ -547,7 +550,7 @@ export class DependencyMapInteraction {
   get home(): Transform | null {
     const { tour, state, framed } = this; if (!tour) return null;
     if (!tour.stale || !tour.framed) return tour.home;
-    if (tour.framed.by === 'fit') this.fit(); else this.current();
+    this.reframe(tour.framed.by);
     const home = this.state.transform;
     this.state = { ...this.state, transform: state.transform }; this.framed = framed;
     return home;
@@ -655,9 +658,13 @@ export class DependencyMapInteraction {
     this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax));
     this.framed = { by: 'fit', whole: true };
   }
+  /** Frames the plan again for another canvas. A picture that is being checked names no current work: the view keeps to what was last known. */
+  private reframe(by: 'fit' | 'current') {
+    if (by === 'fit') this.fit(); else this.current(this.input && this.input.current === false && this.work ? { ...this.input, ...this.work } : this.input);
+  }
   /** Returns false when there was no current-work target, so the view only fitted the overview. */
-  private current(): boolean {
-    const i = this.input; if (!i) return false;
+  private current(i = this.input): boolean {
+    if (!i) return false;
     const room = aboveFoot(i.viewport);
     const visible = new Set(this.visible);
     const ordered = (ids: readonly string[]) => i.layout.order.filter(id => ids.includes(id) && visible.has(id));

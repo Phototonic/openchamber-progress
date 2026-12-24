@@ -232,6 +232,19 @@ test('a map that has not been on screen opens on the work of the moment it is fi
   early.reconcile(at(last, true)); assert.deepEqual(early.value.transform, opened(last)); assert.equal(early.value.initialFramingDone, true);
 });
 
+test('a map at rest keeps its work in view when its canvas changes while the picture is being checked', () => {
+  const { input } = setup(360), room = { width: 360, height: 300 }, other = { width: 340, height: 280 };
+  const working = [input.layout.order[0]!], current: MapInteractionInput = { ...input, viewport: room, current: true, guidance: true, working, ready: [] };
+  const checking: MapInteractionInput = { ...input, viewport: other, current: false, guidance: false, working: [], ready: [] };
+  const opened = (first: MapInteractionInput) => { const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false); c.reconcile(first); return c; };
+  const usual = opened({ ...current, viewport: other }).value.transform;
+  const c = opened(current); assert.notDeepEqual(c.value.transform, usual);
+  c.reconcile(checking); assert.deepEqual(c.value.transform, usual, 'framed for the work that was last known');
+  c.reconcile({ ...current, viewport: other }); assert.deepEqual(c.value.transform, usual);
+  // Asked for it, the map knows of no current work and shows the whole plan.
+  c.reconcile(checking); c.dispatch({ type: 'current' }); assert.ok(c.value.transform.zoom < usual.zoom);
+});
+
 test('a card with the keyboard focus stays in view when the map opens after its picture is current', () => {
   const { input } = setup(360), room = { width: 360, height: 300 }, [id, work] = [input.layout.order[0]!, input.layout.order.at(-1)!];
   const c = new DependencyMapInteraction(); c.identify(input.identity); c.enter(false);

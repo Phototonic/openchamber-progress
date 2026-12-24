@@ -107,6 +107,18 @@ try {
       await shot(`${name}-opened`);
       check(`${name}:shown-while-a-report-is-read-opens-on-current-work`, checking.current !== 'true' && usual.zoom >= .8 && opened.zoom === usual.zoom && opened.whole.includes('M-3-0'), { usual: facts(usual), checking: facts(checking), opened: facts(opened) });
 
+      // A map in view, not moved since: its canvas changes a little while the next report is being read.
+      await evaluate(`qa.holds.push({tag:'late',path:'/v1/plan-graph',frame:${js(surface)}});true`);
+      report();
+      await wait(surface, `qa.held.length===1&&${region}.dataset.current!=='true'`);
+      await show(surface, width - 12); await frames(8);
+      await evaluate(`qa.release('late');true`);
+      await wait(surface, `${region}.dataset.current==='true'`); await frames(8);
+      const narrower = await drawn(surface);
+      await shot(`${name}-resized-while-read`);
+      check(`${name}:resized-while-a-report-is-read-stays-on-current-work`, narrower.width === opened.width - 12 && narrower.zoom >= .8 && narrower.whole.length > 0, facts(narrower));
+      await show(surface, width); await frames(8);
+
       // From then on it is the reader's, also when that happens again.
       await guest(surface, `d.querySelector('[data-testid="map-zoom-out"]').click();return true`); await frames(3);
       const moved = await drawn(surface);
