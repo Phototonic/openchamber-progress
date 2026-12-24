@@ -298,6 +298,123 @@ test('a GSD phase with more plans than are read still counts all of them, so it 
   assert.equal(phase.items.length, most);
 });
 
+test('GSD: a summary that may belong to a plan past the limit finishes none', async () => {
+  const most = PROJECT_PLAN_LIMITS.filesPerPlan / 2, files: Record<string, string> = { '.planning/phases/01-a/01-900-SUMMARY.md': 'done', '.planning/phases/01-a/01-900-a-PLAN.md': '# Read', '.planning/phases/01-a/01-900-b-PLAN.md': '# Not read' };
+  for (let n = 1; n < most; n++) files[`.planning/phases/01-a/01-${String(n).padStart(3, '0')}-PLAN.md`] = `# Plan ${n}`;
+  const phase = (await read(folder(files), { tool: 'gsd', path: '.planning/phases/01-a' }))!;
+  assert.deepEqual([phase.items.length, phase.items.at(-1)!.title, phase.items.at(-1)!.state], [most, 'Read', 'unknown']);
+  assert.deepEqual(phase.counts, { total: most + 1, done: 0, stopped: 0, unknown: 2 });
+});
+
+test('GSD: a phase is found by its number whatever stands around it, and its files with it', async () => {
+  const done = '---\nstatus: complete\n---\n', dir = folder({
+    '.planning/ROADMAP.md': '### Phase 1: Clock\n### Phase 3: Post feed\n### Phase 12: Later\n### Phase 12A: Hotfix\n', '.planning/STATE.md': '---\ncurrent_phase: 12A\n---\n',
+    '.planning/phases/CK-03-post-feed/03-01-PLAN.md': '# Feed', '.planning/phases/CK-03-post-feed/CK-03-02-paging-PLAN.md': '---\ndepends_on: [03-01-feed]\n---\n# Paging', '.planning/phases/CK-03-post-feed/CK-03-02-SUMMARY.md': done, '.planning/phases/CK-03-post-feed/CK-03-VERIFICATION.md': '---\nstatus: passed\n---\n',
+    '.planning/phases/12A-hotfix/12A-01-PLAN.md': '# Patch', '.planning/phases/12A-hotfix/12A-01-SUMMARY.md': done, '.planning/phases/12A-hotfix/12a-VERIFICATION.md': '---\nstatus: gaps_found\n---\n',
+    '.planning/phases/01-24-hour-clock/01-01-plan.md': '# Hands', '.planning/phases/notes-2-x/02-CONTEXT.md': '# Not a phase',
+    // Its two plans have an id each, so the summary of one does not finish the other.
+    '.planning/phases/GSD-03-04-zeta/03-04-01-PLAN.md': '# One', '.planning/phases/GSD-03-04-zeta/03-04-01-SUMMARY.md': done, '.planning/phases/GSD-03-04-zeta/03-04-02-two-PLAN.md': '---\ndepends_on: ["01"]\n---\n# Two',
+    '.planning/phases/GSD-03-04-zeta/03-04-01-VERIFICATION.md': done, '.planning/phases/GSD-03-04-zeta/03-04-VERIFICATION.md': '---\nstatus: human_needed\n---\n',
+  }), reply = await list(dir);
+  assert.deepEqual(reply.plans.map(plan => [plan.id.path.slice('.planning/phases/'.length), plan.title, `${plan.counts.done}/${plan.counts.total}`, plan.current, plan.verification]).toSorted(), [
+    ['01-24-hour-clock', 'Phase 1: Clock', '0/1', false, 'none'],
+    ['12A-hotfix', 'Phase 12A: Hotfix', '1/1', true, 'gaps'],
+    ['CK-03-post-feed', 'Phase 3: Post feed', '1/2', false, 'passed'],
+    ['GSD-03-04-zeta', 'GSD-03-04-zeta', '1/2', false, 'person'],
+  ]);
+  assert.deepEqual([reply.hidden, reply.gaps], [0, []]);
+  const shape = (plan: ProjectPlanReading | null) => plan!.items.map(item => [item.label, item.title, item.state, item.waits.map(key => plan!.items.find(at => at.key === key)!.label).join()]);
+  assert.deepEqual(shape(await read(dir, { tool: 'gsd', path: '.planning/phases/CK-03-post-feed' })), [['03-01', 'Feed', 'open', ''], ['03-02', 'Paging', 'done', '03-01']]);
+  assert.deepEqual(shape(await read(dir, { tool: 'gsd', path: '.planning/phases/GSD-03-04-zeta' })), [['03-04-01', 'One', 'done', ''], ['03-04-02', 'Two', 'open', '03-04-01']]);
+});
+
+/** The phases of a folder by name: what is done, the title and the report of each. */
+async function phases(files: Record<string, string>): Promise<Record<string, string>> {
+  const reply = await list(folder(Object.fromEntries(Object.entries(files).map(([name, text]) => [`.planning/${name}`, text]))));
+  assert.deepEqual([reply.hidden, reply.gaps], [0, []]);
+  return Object.fromEntries(reply.plans.map(plan => [plan.id.path.slice('.planning/phases/'.length), `${plan.counts.done}/${plan.counts.total}${plan.counts.unknown ? ` ?${plan.counts.unknown}` : ''} ${plan.verification} ${plan.title}`]));
+}
+const report = (status: string) => `---\nstatus: ${status}\n---\n`;
+
+test('GSD: only the report of the phase itself says whether its result holds', async () => {
+  const passed = report('passed'), person = report('human_needed'), plan = '# Plan';
+  assert.deepEqual(await phases({
+    // With the project's code, the name of the phase's own report is longer than that of one plan.
+    'phases/GSD-03-04-both/03-04-01-PLAN.md': plan, 'phases/GSD-03-04-both/03-04-01-VERIFICATION.md': passed, 'phases/GSD-03-04-both/GSD-03-04-VERIFICATION.md': person,
+    'phases/GSD-03-05-plan/03-05-01-PLAN.md': plan, 'phases/GSD-03-05-plan/03-05-01-VERIFICATION.md': passed,
+    'phases/GSD-03-06-other/03-06-01-PLAN.md': plan, 'phases/GSD-03-06-other/03-VERIFICATION.md': passed, 'phases/GSD-03-06-other/03-05-VERIFICATION.md': passed,
+    'phases/GSD-3-07A-zeros/03-07a-01-PLAN.md': plan, 'phases/GSD-3-07A-zeros/03-07a-VERIFICATION.md': person,
+    // The 24 is in the name of phase 3 here, which only the numbers of its plans tell.
+    'phases/CK-03-24-hour-clock/03-01-PLAN.md': plan, 'phases/CK-03-24-hour-clock/03-24-PLAN.md': plan, 'phases/CK-03-24-hour-clock/03-24-VERIFICATION.md': passed,
+    'phases/CK-04-24-hour-clock/04-01-PLAN.md': plan, 'phases/CK-04-24-hour-clock/04-24-VERIFICATION.md': passed, 'phases/CK-04-24-hour-clock/CK-04-VERIFICATION.md': person,
+    'phases/01-plan/01-02-PLAN.md': plan, 'phases/01-plan/01-02-VERIFICATION.md': passed,
+    'phases/02-other/02-01-PLAN.md': plan, 'phases/02-other/01-VERIFICATION.md': passed, 'phases/02-other/02.1-VERIFICATION.md': passed,
+    'phases/02.1-inserted/02.1-01-PLAN.md': plan, 'phases/02.1-inserted/02-VERIFICATION.md': passed, 'phases/02.1-inserted/02.1-VERIFICATION.md': person,
+    'phases/5-short/05-01-PLAN.md': plan, 'phases/5-short/05-VERIFICATION.md': passed,
+  }), {
+    'GSD-03-04-both': '0/1 person GSD-03-04-both', 'GSD-03-05-plan': '0/1 none GSD-03-05-plan', 'GSD-03-06-other': '0/1 none GSD-03-06-other', 'GSD-3-07A-zeros': '0/1 person GSD-3-07A-zeros',
+    'CK-03-24-hour-clock': '0/2 none CK-03-24-hour-clock', 'CK-04-24-hour-clock': '0/1 person CK-04-24-hour-clock',
+    '01-plan': '0/1 none 01-plan', '02-other': '0/1 none 02-other', '02.1-inserted': '0/1 person 02.1-inserted', '5-short': '0/1 passed 5-short',
+  });
+});
+
+test('GSD: a phase with a milestone may have its letter in either case, and each of its plans an id of its own', async () => {
+  const files = (letter: string) => ({
+    'ROADMAP.md': '### Phase 3: Not this one\n', 'STATE.md': 'Phase: 3 of 4\n', [`phases/GSD-03-04${letter}-zeta/03-04${letter}-01-PLAN.md`]: '# One', [`phases/GSD-03-04${letter}-zeta/03-04${letter}-01-SUMMARY.md`]: report('complete'), [`phases/GSD-03-04${letter}-zeta/03-04${letter}-02-PLAN.md`]: '# Two',
+  });
+  for (const letter of ['a', 'A']) assert.deepEqual(await phases(files(letter)), { [`GSD-03-04${letter}-zeta`]: `1/2 none GSD-03-04${letter}-zeta` });
+  // The code of the project stays in capitals.
+  assert.deepEqual(await phases({ 'phases/01-a/01-01-PLAN.md': '# One', 'phases/gsd-03-04a-zeta/notes.md': '# Notes' }), { '01-a': '0/1 none 01-a' });
+});
+
+test('GSD: one summary never finishes two plans, whatever their files are called', async () => {
+  const done = report('complete'), plan = '# Plan';
+  assert.deepEqual(await phases({
+    // Without the project's code a milestone cannot be told from phase 2, and every plan has the id 02-05.
+    'phases/02-05-name/02-05-01-PLAN.md': plan, 'phases/02-05-name/02-05-01-SUMMARY.md': done, 'phases/02-05-name/02-05-02-PLAN.md': plan,
+    'phases/02-06-named/02-06-01-setup-PLAN.md': plan, 'phases/02-06-named/02-06-01-SUMMARY.md': done, 'phases/02-06-named/02-06-02-mail-PLAN.md': plan,
+    // This summary may be about either of the two.
+    'phases/CK-03-feed/03-01-a-PLAN.md': plan, 'phases/CK-03-feed/03-01-b-PLAN.md': plan, 'phases/CK-03-feed/03-01-SUMMARY.md': done,
+    'phases/CK-04-code/CK-04-01-PLAN.md': plan, 'phases/CK-04-code/04-01-setup-SUMMARY.md': done, 'phases/CK-04-code/04-02-mail-PLAN.md': plan, 'phases/CK-04-code/CK-04-02-SUMMARY.md': done,
+    // A summary of the whole phase is none of its only plan.
+    'phases/GSD-03-04-zeta/03-04-01-PLAN.md': plan, 'phases/GSD-03-04-zeta/03-04-SUMMARY.md': done,
+  }), {
+    '02-05-name': '1/2 none 02-05-name', '02-06-named': '1/2 none 02-06-named', 'CK-03-feed': '0/2 ?2 none CK-03-feed', 'CK-04-code': '2/2 none CK-04-code', 'GSD-03-04-zeta': '0/1 none GSD-03-04-zeta',
+  });
+});
+
+test('GSD: a superseded plan is left out of the count of its phase and stays one of its documents', async () => {
+  const at = '.planning/phases/01-a', dir = folder({ [`${at}/01-01-PLAN.md`]: '# One', [`${at}/01-01-SUMMARY.md`]: 'done', [`${at}/01-02-PLAN.md`]: '---\nstatus: superseded\n---\n# Two', [`${at}/01-03-PLAN.md`]: '---\ndepends_on: [01-02]\n---\n# Three', [`${at}/01-03-SUMMARY.md`]: '---\nstatus: blocked\n---\n' });
+  const listed = (await list(dir)).plans[0]!, phase = (await read(dir, listed.id))!;
+  for (const plan of [listed, phase]) assert.deepEqual([plan.counts, plan.complete], [{ total: 2, done: 1, stopped: 1, unknown: 0 }, true]);
+  assert.deepEqual(phase.items.map(item => [item.label, item.state, item.unresolved]), [['01-01', 'done', []], ['01-03', 'stopped', ['01-02']]]);
+  assert.ok(phase.documents.some(doc => doc.path === `${at}/01-02-PLAN.md`));
+});
+
+test('GSD: a folder of phases that is not recognised is said only when it has a plan', { skip: skipWindows }, async () => {
+  const dir = folder({
+    '.planning/phases/01-a/01-01-PLAN.md': '# One', '.planning/phases/GSD.01-03-b/03-01-PLAN.md': '# Two', '.planning/phases/billing/PLAN.md': '# Three',
+    '.planning/phases/notes-2-x/notes.md': '# Notes', '.planning/phases/archive/01-old/01-01-PLAN.md': '# Old', '.planning/phases/.cache/PLAN.md': '# Hidden', '.planning/phases/odd.PLAN.md': '# A file',
+  }), reply = await list(dir);
+  assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.hidden], [['.planning/phases/01-a'], 0]);
+  assert.deepEqual(reply.gaps, [{ reason: 'file-unreadable', file: '.planning/phases/GSD.01-03-b' }, { reason: 'file-unreadable', file: '.planning/phases/billing' }]);
+});
+
+test('GSD: a folder of phases that is not recognised and cannot be looked at to its end is said', { skip: skipWindows }, async () => {
+  const many = Object.fromEntries(Array.from({ length: PROJECT_PLAN_LIMITS.folderEntries }, (_, n) => [`.planning/phases/billing/${n}.txt`, '']));
+  const dir = folder({ '.planning/phases/01-a/01-01-PLAN.md': '# One', '.planning/phases/billing/PLAN.md': '# Two', ...many, '.planning/phases/locked/PLAN.md': '# Three', '.planning/phases/notes/notes.md': '# Notes' });
+  const dialect = watchedDialect({
+    entries: (directory, real) => {
+      if (path.basename(directory) === 'locked') throw Object.assign(new Error('refused'), { code: 'EACCES' });
+      // Folders have no order of their own: here the plan comes after all that is looked at.
+      return path.basename(directory) !== 'billing' ? real() : (async function* () { const last = []; for await (const entry of real()) if (entry.name === 'PLAN.md') last.push(entry); else yield entry; yield* last; })();
+    },
+  });
+  const reply = await list(dir, createProjectPlans({ dialect }));
+  assert.deepEqual(reply.plans.map(plan => plan.id.path), ['.planning/phases/01-a']);
+  assert.deepEqual(reply.gaps, [{ reason: 'bound-reached', file: '.planning/phases/billing' }, { reason: 'file-unreadable', file: '.planning/phases/locked' }]);
+});
+
 test('a linked file inside a plan is not followed and not taken for a missing one', { skip: skipWindows }, async () => {
   const outside = folder({ 'tasks.md': '- [x] T001 secret\n', 'done.md': '---\nstatus: complete\n---\n', 'progress.md': '# secret\n' });
   const dir = folder({ '.specify/feature.json': '{}', 'specs/001-a/spec.md': '# Spec', '.planning/phases/01-a/01-01-PLAN.md': '<objective>\nBuild\n</objective>', '.slim/deepwork/tidy/notes.md': '# Notes' });

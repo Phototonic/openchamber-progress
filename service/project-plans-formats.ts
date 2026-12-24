@@ -313,7 +313,8 @@ export function readOmoPlan(text: string): PlanContent {
         if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
         continue;
       }
-      const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z][^:*|`]{1,80}?)\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
+      // The template explains some names in brackets, at more length than a name has.
+      const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z](?:[^:*|`]{1,80}?|[^:*|`()]{1,80}\([^:*|`()]{0,300}\)))\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
       const depth = /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length;
       const list = /^[-*]\s/.test(body);
       if (detail) margin ??= { depth, list };
@@ -478,16 +479,74 @@ export function frontmatter(text: string): Map<string, string | string[]> {
   // The block never ended: it is not one.
   return new Map();
 }
+/** The text after such a block. In the block, `#` starts a comment and not a heading. */
+function afterFrontmatter(text: string): string {
+  const lines = text.split(/\r?\n/), end = lines[0]!.trim() === '---' ? lines.findIndex((line, n) => n > 0 && line.trim() === '---') : -1;
+  return end < 0 ? text : lines.slice(end + 1).join('\n');
+}
 const word = (keys: Map<string, string | string[]>, name: string): string => { const value = keys.get(name); return typeof value === 'string' ? value : ''; };
 
-/** `01-02-PLAN.md`, with an optional name after the number. */
-export const GSD_PLAN_FILE = /^(\d+(?:\.\d+)*-\d+[a-z]?)(?:-[A-Za-z0-9._-]+?)?-PLAN\.md$/i;
-export const GSD_SUMMARY_FILE = /^(\d+(?:\.\d+)*-\d+[a-z]?)(?:-[A-Za-z0-9._-]+?)?-SUMMARY\.md$/i;
-export const GSD_VERIFICATION_FILE = /^\d+(?:\.\d+)*-VERIFICATION\.md$/i;
-/** The number a phase folder starts with: `02.1` of `02.1-critical-fix`. */
-export const gsdPhase = (folder: string): string | null => /^(\d+(?:\.\d+)*)(?:-|$)/.exec(folder)?.[1] ?? null;
-const phaseKey = (number: string): string => number.split('.').map(part => String(Number(part))).join('.');
+/** The project's code, which GSD puts before a number (`CK-03`). It is in capitals: `notes-2-x` is a name, not a phase. */
+const GSD_CODE = '(?:[A-Z][A-Z0-9_]*-)?';
+/** The number of a phase: `3`, `03`, `2.1` or `12A`. */
+const GSD_NUMBER = '\\d+[A-Za-z]?(?:\\.\\d+)*';
+const GSD_PLAN_ID = `${GSD_NUMBER}-\\d+[A-Za-z]?`;
+/** The files of a phase. The first group is the plan's id, and a name may follow it: `01-02-accounts-PLAN.md`. */
+export interface GsdFiles { plan: RegExp; summary: RegExp; /** The report of the phase itself, never that of one of its plans. */ verification: RegExp }
+// The code is in capitals only, the rest of the name in any case.
+const eitherCase = (text: string): string => text.replace(/[A-Z]/g, at => `[${at}${at.toLowerCase()}]`);
+const gsdEnding = (word: string): string => `-${eitherCase(word)}\\.[Mm][Dd]$`;
+function gsdForms(plan: string): Pick<GsdFiles, 'plan' | 'summary'> {
+  const numbered = (word: string) => new RegExp(`^${GSD_CODE}(${plan})(?:-[A-Za-z0-9._-]+?)?${gsdEnding(word)}`);
+  return { plan: numbered('PLAN'), summary: numbered('SUMMARY') };
+}
+const GSD_FILES = gsdForms(GSD_PLAN_ID);
+/** There a plan's id is all the numbers its file starts with. Cut after two, every plan of the folder would have the same. */
+const GSD_MILESTONE_RUN = '\\d+(?:-\\d{2}[A-Za-z]?(?:\\.\\d+)*)+';
+const GSD_MILESTONE_FILES = gsdForms(GSD_MILESTONE_RUN);
+/**
+ * `GSD-03-04-01-zeta`: the first number is a milestone, so no single one of them is the phase. Such a folder goes by its own name.
+ * `CK-03-24-hour-clock` has the same form, and nothing in it says which of the two is meant.
+ */
+const GSD_MILESTONE = new RegExp(`^[A-Z][A-Z0-9_]*-(${GSD_MILESTONE_RUN})(?:-|$)`);
+const GSD_FOLDER = new RegExp(`^${GSD_CODE}(${GSD_NUMBER})(?:-|$)`);
+/** The number a phase folder starts with: `02.1` of `02.1-critical-fix`. Null for a folder that is not one. */
+export const gsdPhase = (folder: string): string | null => GSD_FOLDER.exec(folder)?.[1] ?? null;
+/** The same for `03` and `3`, and for `12a` and `12A`. */
+const phaseKey = (number: string): string => number.toUpperCase().replace(/(^|[.-])0+(?=\d)/g, '$1');
+/** The number by which the roadmap and the state name the phase of a folder; none for one with a milestone in front. */
+const phaseOfFolder = (folder: string): string | null => { const number = GSD_MILESTONE.test(folder) ? null : gsdPhase(folder); return number === null ? null : phaseKey(number); };
+/** The forms of the files in a phase folder, which has these. */
+export function gsdFiles(folder: string, files: readonly string[]): GsdFiles {
+  const run = GSD_MILESTONE.exec(folder)?.[1], forms = run === undefined ? GSD_FILES : GSD_MILESTONE_FILES;
+  let own = phaseKey(run ?? gsdPhase(folder) ?? '');
+  // Of `CK-03-24-hour-clock` the 24 is in the name when the folder has a plan 03-01: then `03-24` is a plan too, not the phase.
+  const ids = run === undefined ? [] : files.flatMap(name => { const id = forms.plan.exec(name)?.[1]; return id === undefined ? [] : [phaseKey(id)]; });
+  for (let cut = own.lastIndexOf('-'); cut > 0 && ids.some(id => id.startsWith(own.slice(0, cut + 1)) && id !== own && !id.startsWith(`${own}-`)); cut = own.lastIndexOf('-')) own = own.slice(0, cut);
+  // The number may have other noughts in front than the folder's, and its letter the other case.
+  const number = eitherCase(own.replaceAll('.', '\\.').replace(/\d+/g, '0*$&'));
+  return { ...forms, verification: new RegExp(`^${GSD_CODE}${number}${gsdEnding('VERIFICATION')}`) };
+}
+const GSD_CODED = new RegExp(`^${GSD_CODE}`);
+/**
+ * The summary of each plan of a folder, by the names alone. Files with other numbers than the folder's, or with two names for one
+ * number, may share an id. So a summary with the name of a plan, or the beginning of only one plan's, is that plan's `own`. Any
+ * other is there for every plan that has its id.
+ */
+export function gsdSummaries(forms: GsdFiles, files: readonly string[]): (plan: string) => { file: string; own: boolean } | null {
+  const named = (form: RegExp, ending: string) => files.flatMap(file => { const id = form.exec(file)?.[1]; return id === undefined ? [] : [{ file, id: id.toLowerCase(), name: file.slice(0, -ending.length).replace(GSD_CODED, '').toLowerCase() }]; });
+  const plans = named(forms.plan, '-PLAN.md'), own = new Map<string, string>(), others = new Map<string, string>();
+  for (const { file, id, name } of named(forms.summary, '-SUMMARY.md')) {
+    const same = plans.filter(plan => plan.name === name), of = same.length ? same : plans.filter(plan => plan.id === id && plan.name.startsWith(`${name}-`));
+    if (of.length !== 1) others.set(id, file); else if (same.length || !own.has(of[0]!.file)) own.set(of[0]!.file, file);
+  }
+  const ids = new Map(plans.map(plan => [plan.file, plan.id]));
+  return plan => { const mine = own.get(plan), other = others.get(ids.get(plan) ?? ''); return mine !== undefined ? { file: mine, own: true } : other !== undefined ? { file: other, own: false } : null; };
+}
 
+// `Phase 26 (Cluster B): Title`. A dash before a digit does not end the number: `Phase 2-01` is a phase of milestone 2, not phase 2.
+const GSD_HEADING = new RegExp(`^\\W*(?:[Pp]hase|PHASE)\\s+${GSD_CODE}(${GSD_NUMBER})(?:\\s*\\([^)]{0,200}\\))?\\s*(?::|[—–-](?!\\d))\\s*(.+)$`);
+const GSD_ROADMAP_PLAN = new RegExp(`^\`?${GSD_CODE}(${GSD_PLAN_ID})(?:-[Pp][Ll][Aa][Nn]\\.[Mm][Dd])?\`?\\s*[:—–-]\\s*(.+)$`);
 export interface GsdPhase { title: string; goal: string | null; dependsOn: string | null; plans: Map<string, string> }
 /** `ROADMAP.md`: each phase's name, goal and stated dependency, and the short name of each plan. */
 export function readGsdRoadmap(text: string): Map<string, GsdPhase> {
@@ -495,7 +554,7 @@ export function readGsdRoadmap(text: string): Map<string, GsdPhase> {
   let phase: GsdPhase | null = null;
   for (const line of linesOf(text)) {
     if (line.level) {
-      const found = /^\W*Phase\s+(\d+(?:\.\d+)*)\s*[:—–-]\s*(.+)$/i.exec(line.heading);
+      const found = GSD_HEADING.exec(line.heading);
       phase = found ? { title: clean(`Phase ${found[1]}: ${found[2]}`, T.title), goal: null, dependsOn: null, plans: new Map() } : null;
       if (found && phase) phases.set(phaseKey(found[1]!), phase);
       continue;
@@ -503,43 +562,63 @@ export function readGsdRoadmap(text: string): Map<string, GsdPhase> {
     if (!phase) continue;
     phase.goal ??= named([line], 'Goal');
     phase.dependsOn ??= named([line], 'Depends on');
-    const plan = checkbox(line.text), entry = plan && /^`?(\d+(?:\.\d+)*-\d+[a-z]?)(?:-PLAN\.md)?`?\s*[:—–-]\s*(.+)$/i.exec(tidy(plan.text));
+    const plan = checkbox(line.text), entry = plan && GSD_ROADMAP_PLAN.exec(tidy(plan.text));
     if (entry) phase.plans.set(entry[1]!.toLowerCase(), entry[2]!);
   }
   return phases;
 }
-export const gsdRoadmapPhase = (roadmap: Map<string, GsdPhase> | null, folder: string): GsdPhase | null => { const number = gsdPhase(folder); return number === null ? null : roadmap?.get(phaseKey(number)) ?? null; };
-/** `STATE.md`: the number of the phase GSD is on. */
+export const gsdRoadmapPhase = (roadmap: Map<string, GsdPhase> | null, folder: string): GsdPhase | null => { const key = phaseOfFolder(folder); return key === null ? null : roadmap?.get(key) ?? null; };
+/** With `2-01` the second number is matched too: that is a phase of milestone 2, not phase 2. */
+const GSD_AT = `${GSD_CODE}(${GSD_NUMBER})\\b(-\\d)?`;
+const GSD_CURRENT = new RegExp(`^${GSD_AT}`), GSD_CURRENT_LINE = new RegExp(`^[ \\t]*(?:\\*\\*)?(?:(?:[Cc]urrent|CURRENT) )?(?:[Pp]hase|PHASE):(?:\\*\\*)?[ \\t]*${GSD_AT}`, 'm');
+/** `STATE.md`: the number of the phase GSD is on. Null when it is named with its milestone, as the folders of such phases are matched with none. */
 export function readGsdCurrent(text: string): string | null {
-  const number = /^(\d+(?:\.\d+)*)\b/.exec(word(frontmatter(text), 'current_phase'))?.[1] ?? /^[ \t]*(?:\*\*)?(?:Current )?Phase:(?:\*\*)?[ \t]*(\d+(?:\.\d+)*)\b/mi.exec(text)?.[1];
-  return number === undefined ? null : phaseKey(number);
+  const found = GSD_CURRENT.exec(word(frontmatter(text), 'current_phase')) ?? GSD_CURRENT_LINE.exec(text);
+  return found === null || found[2] !== undefined ? null : phaseKey(found[1]!);
 }
-export const isGsdCurrent = (current: string | null, folder: string): boolean => { const number = gsdPhase(folder); return current !== null && number !== null && phaseKey(number) === current; };
+export const isGsdCurrent = (current: string | null, folder: string): boolean => current !== null && phaseOfFolder(folder) === current;
 export function readGsdVerification(text: string): ProjectVerification {
   const status = word(frontmatter(text), 'status').toLowerCase();
   return status === 'passed' ? 'passed' : status === 'gaps_found' ? 'gaps' : status === 'human_needed' ? 'person' : 'other';
 }
 
-/** A plan file; `summary` is null when it was not written. A file that could not be read has no text. */
-export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null } | null }
+/** A plan file; `summary` is null when it was not written, and not `own` when its name fits other plans too. A file that could not be read has no text. */
+export interface GsdPlanFile { id: string; text: string | null; summary: { text: string | null; own?: boolean } | null }
 const SHORT_REF = /^(\d+)([a-z]?)$/i;
-export function readGsdPhase(files: readonly GsdPlanFile[], phase: GsdPhase | null): PlanContent {
-  const names = new Set<string>();
+/** The id at the start of `01-01-auth-hardening`: with a milestone in front, and as everywhere else. */
+const GSD_REFS = [GSD_MILESTONE_RUN, GSD_PLAN_ID].map(id => new RegExp(`^${GSD_CODE}(${id})(?=-|$)`));
+/** `beyond`: the ids of the plans that were not read. Whether one of them is superseded is not known, so each may share a summary. */
+export function readGsdPhase(all: readonly GsdPlanFile[], phase: GsdPhase | null, beyond: readonly string[] = []): PlanContent {
+  // Another plan took over the work of a superseded one, which never gets a summary. GSD counts it neither as a plan nor as done.
+  const files = all.filter(({ text }) => word(frontmatter(text ?? ''), 'status').toLowerCase() !== 'superseded');
+  const names = new Set<string>(), ids = new Set<string>(), shared = new Set<string>();
+  for (const { id } of files) { const at = id.toLowerCase(); if (ids.has(at)) shared.add(at); ids.add(at); }
+  for (const id of beyond) shared.add(id.toLowerCase());
   /** `02` in a plan of phase 03 is that phase's plan 03-02. */
   const phaseOf = (id: string): string => id.slice(0, id.lastIndexOf('-') + 1);
   const place = (own: string, number: RegExpExecArray): string => `${own}${Number(number[1])}${number[2]!.toLowerCase()}`, places = new Map<string, string>();
   for (const { id } of files) { const own = phaseOf(id), number = SHORT_REF.exec(id.slice(own.length)); if (number && !places.has(place(own, number))) places.set(place(own, number), id); }
   const inPhase = (ref: string, id: string): string => { const number = SHORT_REF.exec(ref), own = phaseOf(id); return number ? places.get(place(own, number)) ?? own + ref : ref; };
-  const items = files.map(({ id, text, summary }) => {
+  /** A prerequisite is named by the plan's id, which may have the plan's name after it. */
+  const named = (ref: string, id: string): string => {
+    if (ids.has(ref.toLowerCase())) return ref;
+    const cut = GSD_REFS.flatMap(form => form.exec(ref)?.[1] ?? []);
+    // Where a third number may belong to the id or to the name, an id that is not in the phase stays as it is written.
+    return cut.find(at => ids.has(at.toLowerCase())) ?? (new Set(cut).size === 1 ? cut[0]! : inPhase(ref, id));
+  };
+  const items = files.map(({ id, text, summary: found }) => {
+    // Which of several plans with one id such a summary is about is not known, so it finishes none of them.
+    const summary = found !== null && !found.own && shared.has(id.toLowerCase()) ? { text: null } : found;
     const keys = frontmatter(text ?? ''), objective = /<objective>\s*([^<]*)/i.exec(text ?? '')?.[1]?.split(/\r?\n\s*\r?\n/)[0];
-    const halted = summary !== null && word(frontmatter(summary.text ?? ''), 'status').toLowerCase() === 'halted';
+    // A blocked summary records that the plan could not be finished, a halted one that it was stopped.
+    const stopped = summary !== null && ['halted', 'blocked'].includes(word(frontmatter(summary.text ?? ''), 'status').toLowerCase());
     // A summary is written when a plan was carried out. It says nothing about whether the result is right.
-    const item = raw(id, phase?.plans.get(id.toLowerCase()) ?? said(objective, T.title) ?? said(/^#[ \t]+(?:Plan[ \t]+[\w.-]+[ \t]*:[ \t]*)?(.+)$/m.exec(text ?? '')?.[1], T.title) ?? id, summary === null ? 'open' : summary.text === null ? 'unknown' : halted ? 'stopped' : 'done', summary === null || summary.text === null ? 'none' : 'summary');
+    const item = raw(id, phase?.plans.get(id.toLowerCase()) ?? said(objective, T.title) ?? said(/^#[ \t]+(?:Plan[ \t]+[\w.-]+[ \t]*:[ \t]*)?(.+)$/m.exec(afterFrontmatter(text ?? ''))?.[1], T.title) ?? id, summary === null ? 'open' : summary.text === null ? 'unknown' : stopped ? 'stopped' : 'done', summary === null || summary.text === null ? 'none' : 'summary');
     item.kind = 'plan';
     const wave = Number(word(keys, 'wave'));
     if (word(keys, 'wave') !== '' && Number.isSafeInteger(wave) && wave >= 0) item.wave = wave;
     const needs = keys.get('depends_on'), list = typeof needs === 'string' ? needs.split(',') : needs ?? [];
-    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)).map(at => inPhase(at, id)))];
+    item.refs = [...new Set(list.map(at => at.trim().replace(/-PLAN(?:\.md)?$/i, '')).filter(at => !NOTHING.test(at)).map(at => named(at, id)))];
     // Each piece runs from one opening tag to the next, so no text is looked at twice.
     for (const piece of (text ?? '').split(/<task(?=[\s>])/i).slice(1)) {
       const tag = piece.indexOf('>'), end = piece.search(/<\/task>/i);
