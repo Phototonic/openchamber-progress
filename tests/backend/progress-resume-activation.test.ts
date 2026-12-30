@@ -1116,13 +1116,18 @@ test('a second copy of the companion code finds the notes of the first; another 
     const host: any = { location: { directory: `${f.root}/project` }, session: { hook, get: async ({ sessionID }: any) => f.info(sessionID) }, tool: { hook }, event: { subscribe: ({ signal }: any) => { const stream = new Events(); signal.addEventListener('abort', () => stream.close(), { once: true }); return stream; } } };
     const refusals = (sessionId: string) => ({ sourceId: 'source-fixture', sessionId, complete: true, refusals: [{ plan: 'P-alpha', reason: 'conflict', recovery: 'redeclare-or-link' as const, declaration: { oid: 'd1', coordinatorSessionId: sessionId, taskIds: ['I1'], declaredRevision: 1, dispatch: null } }] });
     const dispose = await register(host, { id: 'source-fixture', verified: true }, enabled, { storeId, read: () => null, refusals, identity: async (sessionId: string) => ({ sourceId: 'source-fixture', sessionId, parentId: null, ancestry: [] }) } as any);
-    return { dispose, send: async (messages: any[]) => { const c = context('ses_M'); c.messages = [...messages]; await hooks.get('context')(c); return c.messages.map((m: any, i: number) => JSON.stringify(m) === JSON.stringify(messages[i]) ? 0 : 1).join(''); } };
+    return { dispose, reuse: async (event: any) => { await hooks.get('context')(event); return event; }, send: async (messages: any[]) => { const c = context('ses_M'); c.messages = [...messages]; await hooks.get('context')(c); return c.messages.map((m: any, i: number) => JSON.stringify(m) === JSON.stringify(messages[i]) ? 0 : 1).join(''); } };
   };
   const one = [{ role: 'user', id: 'msg_1', content: [textPart('First')] }], two = [...one, { role: 'user', id: 'msg_2', content: [textPart('Second')] }];
   const a = await start(registerActivation); assert.equal(await a.send(one), '1'); await a.dispose();
   const other = await start(copy.registerActivation, 'another-store'); assert.equal(await other.send(two), '01', 'a conversation of another Store has notes of its own'); await other.dispose();
   const unknown = await start(copy.registerActivation, f.binding.storeId, () => undefined); assert.equal(await unknown.send(two), '00', 'no guidance while the control cannot be read'); await unknown.dispose();
   const b = await start(copy.registerActivation); assert.equal(await b.send(two), '10', 'the note is still on the first message'); await b.dispose();
+  // The host may also pass on the very messages and system parts the first copy had already changed.
+  const c = await start(registerActivation), event: any = { ...context('ses_M'), messages: [...one] }; await c.reuse(event); await c.dispose();
+  const before = JSON.stringify([event.system, event.messages]);
+  const d = await start(copy.registerActivation); await d.reuse(event); await d.dispose();
+  assert.equal(JSON.stringify([event.system, event.messages]), before, 'one section and one note');
 }));
 
 test('a conversation in use without the report tool is not the first one dropped', async () => fixture(async f => {

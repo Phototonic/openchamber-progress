@@ -60,7 +60,8 @@ function hintText(reasons: number) {
  * position and a digest of its original content.
  */
 const CODE_MODE_TOOL = 'execute';
-const restored = Symbol('agent-progress-note');
+// Shared by every loaded copy of this code, like the notes: the next one must recognise what the last one added.
+const restored = Symbol.for('openchamber-agent-progress.note.v1');
 interface Carrier { index: number; key: string; id?: string; apply: (text: string) => Record<string, any> }
 /** Binary parts are hashed by their raw bytes, never stringified element by element. */
 function digest(value: unknown) {
@@ -317,7 +318,7 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
   // Without a Store nothing identifies the notes to another instance.
   const delivered: DeliveredNotes = recovery ? deliveredNotes() : { sessions: new Map(), capsules: 0 };
   const memories = delivered.sessions;
-  const owned = Symbol('agent-progress-section');
+  const owned = Symbol.for('openchamber-agent-progress.section.v1');
   // The section is fixed text: it must be byte-identical on every request, or
   // a provider's prompt cache misses from this point on. Anything that varies
   // per request rides a message instead and stays there (see `carrierAt`).

@@ -108,6 +108,11 @@ test('a refusal of a plan that has finished is over',async()=>fixture(async f=>{
   assert.equal(read().refusals.length,1);
   f.store.apply({op:'finish',plan:'plan-alpha',oid:'finish',rev:1,outcome:'cancelled'},f.actor());
   assert.deepEqual(read(),{sourceId:f.source.id,sessionId:'A',complete:true,refusals:[]});
+  // A state that cannot be read does not prove the plan has finished.
+  for(const damage of ["json_remove(snapshot,'$.lifecycle')","json_set(snapshot,'$.lifecycle','unknown')"]){
+    f.store.db.exec(`UPDATE plans SET snapshot=${damage} WHERE id='plan-alpha'`);
+    assert.equal(read().complete,false);assert.equal(read().refusals.length,1);
+  }
 }));
 
 test('evidence that is out of reach is reported as incomplete',async()=>fixture(async f=>{
@@ -123,6 +128,11 @@ test('evidence that is out of reach is reported as incomplete',async()=>fixture(
   f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.padding',?) WHERE id='plan-large'").run('x'.repeat(DELEGATION_VIEW_LIMITS.inputBytes));
   assert.deepEqual(f.store.delegationRefusals(f.source.id,'A'),{sourceId:f.source.id,sessionId:'A',complete:false,refusals:[]});
   assert.equal(f.store.delegationRefusals(f.source.id,'S').complete,false);
+  // A plan that does not fit is not read, also when it is the only one left to search.
+  const {row}=f.store.db.prepare('SELECT rowid AS row FROM plans WHERE id=?').get('plan-alpha')!;
+  f.store.db.exec("UPDATE plans SET rowid=1000000 WHERE id='plan-alpha'");
+  assert.equal(f.store.delegationRefusals(f.source.id,'S').complete,false,'the last plan is over the budget');
+  f.store.db.prepare("UPDATE plans SET rowid=? WHERE id='plan-alpha'").run(row!);
   // An older plan that is still in use is found through its recent declaration.
   f.store.db.exec("DELETE FROM receipts WHERE oid LIKE 'far-%'");
   const found=f.store.delegationRefusals(f.source.id,'A');

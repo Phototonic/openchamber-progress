@@ -130,13 +130,13 @@ export interface DelegationRefusals {
  * Recovery suppresses a note, never grants authority or changes a receipt. */
 export function delegationAssignmentRecovery(db:DatabaseSync,sourceId:string,plan:string,sessionId:string,a:DelegationDeclaration,budget:number) {
   const current=db.prepare('SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?').get(Math.max(0,budget),sourceId,plan);
-  const result={bytes:Number(current?.bytes??0),complete:true,recovered:false,finished:false};
+  const result={bytes:Number(current?.bytes??0),complete:true,recovered:false,finished:false as boolean|null};
   if(!current)return result;
   if(typeof current.snapshot!=='string'){result.complete=false;return result;}
   try{
     const p=JSON.parse(current.snapshot);
     if(p.sourceId!==sourceId||p.id!==plan||p.sessionId!==sessionId||!Number.isSafeInteger(p.revision)||!Array.isArray(p.items)||!Array.isArray(p.links))result.complete=false;
-    else{result.finished=p.lifecycle!=='active';result.recovered=p.revision>a.declaredRevision&&a.taskIds.length>0&&a.taskIds.every(id=>{
+    else{result.finished=p.lifecycle==='active'?false:['finished','failed','cancelled'].includes(p.lifecycle)?true:null;result.recovered=p.revision>a.declaredRevision&&a.taskIds.length>0&&a.taskIds.every(id=>{
       const item=p.items.find((i:any)=>i?.id===id);
       return item?.kind==='task'&&identifier(item.assigneeSessionId)&&item.assigneeSessionId!==sessionId&&p.links.some((l:any)=>l?.sessionId===item.assigneeSessionId&&Array.isArray(l.itemIds)&&l.itemIds.includes(id));
     });}
@@ -145,13 +145,13 @@ export function delegationAssignmentRecovery(db:DatabaseSync,sourceId:string,pla
 }
 /** The plans this session coordinates. Only a plan's own session can declare for it and a plan never changes its
  * session, so receipts of every other plan are irrelevant to it. Where the newest plans do not cover the source, the
- * latest declarations name older plans still in use. Counts and bytes bound the read, never time: the same Store must give the same answer, or a note built from it would change by itself. */
+ * latest declarations name older plans still in use. Counts and bytes bound the read, never time: the same Store must
+ * give the same answer, or a note built from it would change by itself. */
 function coordinatedPlans(db:DatabaseSync,sourceId:string,sessionId:string):{ids:string[];complete:boolean} {
   const rows=db.prepare('SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?').all(sourceId,DELEGATION_VIEW_LIMITS.plans+1);
   let bytes=0,admitted=0;
-  while(admitted<rows.length&&admitted<DELEGATION_VIEW_LIMITS.plans&&bytes<=DELEGATION_VIEW_LIMITS.inputBytes)bytes+=Number(rows[admitted++]!.bytes);
-  if(!admitted)return {ids:[],complete:true};
-  const owned=db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
+  while(admitted<rows.length&&admitted<DELEGATION_VIEW_LIMITS.plans&&bytes+Number(rows[admitted]!.bytes)<=DELEGATION_VIEW_LIMITS.inputBytes)bytes+=Number(rows[admitted++]!.bytes);
+  const owned=!admitted?[]:db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
     WHERE owner=? OR owner IS NULL`).all(sourceId,rows[admitted-1]!.row!,sessionId);
   const ids=new Set(owned.filter(r=>r.owner!==null).map(r=>String(r.id))), covered=admitted===rows.length;
   if(!covered)for(const r of db.prepare(`SELECT DISTINCT plan FROM (SELECT source,plan,receipt FROM receipts ORDER BY rowid DESC LIMIT ?)
@@ -221,7 +221,7 @@ export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:s
     // assignment instead; historical refusals and their exact retries stay intact.
     const recovery=delegationAssignmentRecovery(db,sourceId,r.plan,sessionId,a,DELEGATION_VIEW_LIMITS.inputBytes-bytes);
     bytes+=recovery.bytes;
-    if(!recovery.complete)result.complete=false;
+    if(!recovery.complete||recovery.finished===null)result.complete=false;
     // Nothing is left to hand out in a finished plan. Only closing it with a declaration still waiting is worth a note.
     if(recovery.recovered||recovery.finished&&reason!=='closed')continue;
     if(result.refusals.length===3){result.complete=false;continue;}
