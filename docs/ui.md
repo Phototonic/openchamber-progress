@@ -9,17 +9,18 @@ Read [shared rules](ui/shared.md) first, then the guide for the part you change.
 | Refresh, polling, caches, repaint, focus restoration, storage, source trust, failure states, menus, overlays, test hooks | [Shared rules](ui/shared.md) |
 | Title line, **From plan**, state word, quiet plans, turn note, Finish as cancelled, sidebar marks | [Plan header and status](ui/plan-header.md) |
 | Rail scope, plan choice, More menu, footer bar and sheets | [Right rail](ui/rail.md) |
-| Plan list, projects, Filters, Plans menu, Insights, Plans & to-dos | [Board](ui/board.md) |
+| Plan list, projects, Filters, Plans menu, Insights, Plans & to-dos, Today | [Board](ui/board.md) |
 | Search form, scope, results and freshness | [Board search](ui/search.md) |
 | Compact card, Automatic choice, height | [Work Status](ui/work-status.md) |
 | Task rows, readiness, assignments, motion, elapsed time and durations | [Tasks](ui/tasks.md) |
 | Map layout, arrows, gestures, keyboard, child plans, completion preview | [Dependency map](ui/map.md) |
-| Document, Find, capture comparison, History, digests, Since you last looked | [Document and History](ui/document-history.md) |
+| Document, Find, capture comparison, History, Timeline, digests, Since you last looked | [Document and History](ui/document-history.md) |
 | Inbox membership and counts, Hide, blockers, device records | [Needs you and Blocked](ui/needs-you.md) |
 | Sub-agent cards, delegation notes, the plus on counts | [Sub-agents and count qualification](ui/subagents.md) |
 | OpenChamber's workflow runs of a session, opening one | [Workflow runs](ui/workflow-runs.md) |
 | Copy update, Handoff note, composer text, session menu, linked work | [Summaries and sessions](ui/summaries-sessions.md) |
-| Stage board, change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
+| The one list of all planning tools' plans, and plans kept in files | [Project plans](ui/project-plans.md) |
+| Change views, workflow drafts, change map | [OpenSpec changes](ui/openspec.md) |
 | Beads epics, their issues in Map and List, what waits and what is released | [Beads issues](ui/beads.md) |
 | Setup, migration, Troubleshooting | [Setup screens](ui/setup.md) |
 | Archive, restore, delete, Tidy, Select, Undo | [Closed-plan cleanup](ui/cleanup.md) |
@@ -51,6 +52,7 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `paint-hold.ts`, `reading-continuity.ts`, `focus-handoff.ts`, `focus-targets.ts` | What a repaint must not disturb |
 | `adapter.ts`, `source.ts` | Wire validation (only here) and paged reads |
 | `model.ts`, `progress-projection.ts`, `dependency-derivation.ts`, `readiness.ts` | Pure view model and readiness |
+| `clipboard.ts` | The one way to copy text, through the host |
 | `components.ts`, `primitives.ts`, `overlay.ts`, `*style.ts`, `phone-layout.ts` | Small DOM pieces and styles |
 | `progress-shell.ts`, `reading-ui.ts` | Frame around a plan: menus, panels, open explanations |
 | `plan-pane.ts` | One builder of Map, List, Document and History for the rail and the board |
@@ -61,10 +63,12 @@ The rules behind this are in [composer text and session actions](ui/summaries-se
 | `host-reads.ts` | OpenChamber's own project knowledge and workflow runs |
 | `project-knowledge.ts`, `session-plan-link.ts` | The project knowledge a frame follows, and the **From plan** line. The board's view of it is `ui/page/project-plans.ts` |
 | `workflow-runs*.ts` | The runs of the session on screen: state, then rail sheet and board line |
+| `observed-waits*.ts` | Sub-agents and runs that wait for the person: what they are and how they count, then their rows in Needs you |
 | `dependency-map*.ts` | Map logic, layout, interaction and renderer |
 | `search*.ts`, `cleanup*.ts`, `inbox*.ts`, `change-digest*.ts`, `capture-comparison*.ts`, `return-summary*.ts`, `summary.ts` | One feature each: logic, and its view where split |
-| `openspec*.ts` | OpenSpec model, shell and its four views |
-| `beads*.ts` | Beads model, words, shell and views ([modules](ui/beads.md#modules)) |
+| `project-plans-*.ts` | Project plans: shell, list, shared parts and the reader of plans kept in files ([modules](ui/project-plans.md#modules)) |
+| `openspec*.ts` | OpenSpec model, reader and its four views |
+| `beads*.ts` | Beads model, words, reader and views ([modules](ui/beads.md#modules)) |
 | `setup*.ts`, `managed-copy.ts`, `storage-care.ts`, `reporting-health*.ts` | Setup, its Storage part and Troubleshooting |
 | `i18n.ts`, `language.ts`, `format.ts` | Language and formatting |
 

@@ -22,7 +22,10 @@ function mapAnnouncer(doc: Document) {
   return node;
 }
 
+/** Where focus lands on the map when what had it is not in this paint: a preview's control, or the update of History that led here. */
 export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLElement | null {
+  // An update with a task gives focus to its card afterwards; for any other one the slider says the moment.
+  if (id.startsWith('update-') && root.querySelector('[data-testid="map-host"]')) return root.querySelector<HTMLElement>('[data-testid="replay-range"]:not(:disabled)') ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
   if (!id.startsWith('map-preview-')) return null;
   return root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
     ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
@@ -34,7 +37,8 @@ export function restoreCardSpeech(card: HTMLButtonElement) {
   if (!deferred) return;
   // Keep the entry until the once-only blur listener runs; an explicit selection
   // can release the text before blur and another refresh may defer it again.
-  if (card.isConnected) {
+  // At an earlier moment they are not true; back at now the map puts them on every card itself.
+  if (card.isConnected && !card.closest('[data-moment]')) {
     if (deferred.description) card.setAttribute('aria-description', deferred.description);
     if (deferred.label) card.setAttribute('aria-label', deferred.label);
   }

@@ -58,6 +58,8 @@ interface Visit {
   key: string; claim: RunsClaim; state: RunsState; read: RunRead | null; more: RunRow[];
   cursor: string | null; phase: 'useful' | 'history' | 'done'; paging: boolean; pageError: boolean;
   shown: number; loading: boolean; epoch: number; pageEpoch: number; reconciling: boolean; failure: ReadFailure | null; baselines: ExecutionBaselines;
+  /** The history request is over; it counts as under way until the next read shows what it left. */
+  settling: boolean;
   mutationEpoch: number; controlEpoch: number; lossDismissal: LossDismissalState; lossDismissalFailure: ReadFailure | null;
   inFlight?: Promise<boolean | null>;
 }
@@ -81,7 +83,7 @@ export class RunsController {
   endPaint() { if (!this.claimed) this.retire(); }
   retire() { this.visit = null; }
   /** Hidden frame: in-flight replies are dropped; data stays for the next visible paint. */
-  hidden() { if (this.visit) { this.visit.epoch++; this.visit.pageEpoch++; this.visit.mutationEpoch++; this.visit.controlEpoch++; this.visit.lossDismissal = 'idle'; this.visit.lossDismissalFailure = null; this.visit.loading = false; this.visit.inFlight = undefined; this.visit.paging = false; this.visit.reconciling = false; } }
+  hidden() { if (this.visit) { this.visit.epoch++; this.visit.pageEpoch++; this.visit.mutationEpoch++; this.visit.controlEpoch++; this.visit.lossDismissal = 'idle'; this.visit.lossDismissalFailure = null; this.visit.loading = false; this.visit.inFlight = undefined; this.visit.paging = false; this.visit.settling = this.visit.reconciling; } }
   /** The frame's visible list poll: re-read the first useful page of the current visit. */
   poll() { const v = this.visit; if (v && v.claim.capable && !v.loading && this.host.visible()) void this.load(v); }
 
@@ -89,7 +91,7 @@ export class RunsController {
     this.claimed = true;
     const key = JSON.stringify([c.owner, c.request, c.capable, c.captureEnabled]);
     if (!this.visit || this.visit.key !== key) {
-      this.visit = { key, claim: c, state: c.capable ? 'loading' : 'unavailable', read: null, more: [], cursor: null, phase: 'useful', paging: false, pageError: false, shown: 0, loading: false, epoch: 0, pageEpoch: 0, reconciling: false, failure: null, baselines: new ExecutionBaselines(), mutationEpoch: 0, controlEpoch: 0, lossDismissal: 'idle', lossDismissalFailure: null };
+      this.visit = { key, claim: c, state: c.capable ? 'loading' : 'unavailable', read: null, more: [], cursor: null, phase: 'useful', paging: false, pageError: false, shown: 0, loading: false, epoch: 0, pageEpoch: 0, reconciling: false, settling: false, failure: null, baselines: new ExecutionBaselines(), mutationEpoch: 0, controlEpoch: 0, lossDismissal: 'idle', lossDismissalFailure: null };
       if (c.capable && this.host.visible()) void this.load(this.visit);
     }
     const v = this.visit;
@@ -139,6 +141,8 @@ export class RunsController {
     const r = await readRuns(this.host.service(own), v.claim.request);
     if (!own()) return null;
     v.loading = false;
+    // Repaints even for a failed or identical read: the painted section still says that history is being requested.
+    if (v.settling) { v.settling = v.reconciling = false; this.host.changed(); }
     if (!r.ok) {
       // A missing root or plan relation is not zero runs: there are just no run facts to show.
       const state: RunsState = r.failure.kind === 'not-found' ? 'not-found' : v.read ? v.state : 'error';
@@ -229,7 +233,7 @@ export class RunsController {
     else if (manual || !TRANSIENT.has(r.failure.kind) || a.attempts >= AUTO_ATTEMPTS) a.state = 'failed';
     else { a.state = 'waiting'; a.skip = 2 ** (a.attempts - 1); }
     if (!own()) return;
-    v.reconciling = false;
+    v.settling = r.ok; v.reconciling = r.ok;
     if (r.ok) void this.load(v); else this.host.changed();
   }
 

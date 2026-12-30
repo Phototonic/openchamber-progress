@@ -50,6 +50,8 @@ export async function checkReadingSurfaces(
     await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await c.send('Emulation.setEmulatedMedia', { features: [{name:'prefers-reduced-motion',value:'reduce'}] });
     await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+    // On a busy machine the address answers before the page has run its scripts.
+    await run(`(async()=>{while(document.readyState!=='complete')await new Promise(r=>setTimeout(r,20))})()`);
     await wait('d.body != null');
     await run(`qa.show(['page','panel'],${display.width});qa.railPreferences={'rail-plan:M':'source-alpha/P-map'};qa.reload('panel');qa.context('M')`);
     await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');

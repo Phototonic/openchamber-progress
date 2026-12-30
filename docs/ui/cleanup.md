@@ -4,13 +4,13 @@ Archive, restore and permanent deletion on the rail and board. The requests, rec
 
 ## One plan
 
-- Actions sit below the selected plan. **Archive** is for a closed plan (Finished, Cancelled or Failed). It hides the plan from ordinary lists and keeps its tasks, counts, document and history. An archived plan accepts no reports until restored. **Restore** keeps lifecycle and history.
+- The actions end the selected plan's **More** menu. The question before a deletion stands under the plan's header. **Archive** is for a closed plan (Finished, Cancelled or Failed). It hides the plan from ordinary lists and keeps its tasks, counts, document and history. An archived plan accepts no reports until restored. **Restore** keeps lifecycle and history.
 - A visible in-progress plan has no per-plan cleanup action; it can be acted on only through selection on the board. Deleting any in-progress plan needs `planCleanupActive: 1`.
-- **Delete permanently…** opens an inline confirmation that names the plan, what is removed (tasks, history, copied document), what stays (the original file), that it cannot be undone, the minimal replay guard, and that this is not secure erasure of backups or recovery files. Opening and cancelling send nothing. Cancel has first focus; Enter there or Escape cancels and returns focus.
+- **Delete permanently…** opens an inline confirmation that names the plan, what is removed (tasks, history, copied document), what stays (the original file), that it cannot be undone, the minimal replay guard, and that this is not secure erasure of backups or recovery files. Opening and cancelling send nothing. Cancel has first focus; Enter there or Escape cancels and returns focus to More.
 - **Binding.** The confirmation holds store, source, plan, progress revision and cleanup generation. A change to these, the account or the selection invalidates it. An old callback cannot act on a newer dialog. The controller checks again before sending, and the server stays the authority. Duplicate submissions are refused.
 - The busy state belongs to its own request. An account, store or binding change releases it, and the late answer can neither complete, release nor reset a newer one.
 
-![Archived synthetic plan with Restore, a separate Delete permanently action and a note that restoring preserves its status and history](../images/archived-plan-actions.png)
+![The More menu of an archived synthetic plan, with Restore and Delete permanently at its end](../images/archived-plan-actions.png)
 
 ## Tidy
 

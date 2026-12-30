@@ -8,13 +8,16 @@ const items = [item('D1', 'done'), item('D2', 'done'), item('D3', 'done'), item(
 const detail = (xs = items): PlanDetail => ({ key: plan.key, revision: plan.revision, items: xs, contributions: [], links: [] });
 const reading = (patch: Partial<ReadingState> = {}): ReadingState => ({ status: 'all', participant: { kind: 'all' }, cursor: { working: null, blocked: null }, ...patch });
 
-test('canonical attention groups are exclusive, stable recorded order, whole-plan state counts and folded Done', () => {
+test('canonical attention groups are exclusive, stable recorded order, whole-plan state counts, and Done folds only in a long plan', () => {
   const p = progressProjection(plan, detail(), reading())!;
   assert.deepEqual(p.groups.map(g => [g.id, g.rows.map(r => r.item.id)]), [['now', ['W1', 'W2']], ['needs-you', ['B1']], ['up-next', ['R1', 'Q1']], ['done', ['D1', 'D2', 'D3']], ['skipped', []]]);
   assert.equal(new Set(p.order.map(i => i.id)).size, 8);
   assert.equal(p.order.length, 8);
   assert.equal(p.counts.get('done'), 3); assert.equal(p.counts.get('ready'), 1); assert.equal(p.counts.get('waiting'), 1);
-  assert.equal(p.groups.find(g => g.id === 'done')!.folded, true);
+  const folded = (xs: ItemView[], patch: Partial<ReadingState> = {}) => progressProjection(plan, detail(xs), reading(patch))!.groups.find(g => g.id === 'done')!.folded;
+  const long = [...items, ...Array.from({ length: 13 }, (_, i) => item(`L${i}`))];
+  assert.deepEqual([folded(items), folded(long)], [false, true]);
+  assert.deepEqual([folded(items, { doneOpen: false }), folded(long, { doneOpen: true })], [true, false], 'the reader\'s own choice wins');
 });
 
 test('filters retain active blockers and ancestor context without claiming they match', () => {

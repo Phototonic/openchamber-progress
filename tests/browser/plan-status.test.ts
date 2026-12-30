@@ -32,7 +32,7 @@ const rowB = { ...row, rowKey: 'source/b/task-0', planKey: planB.key, plan: plan
 function inbox(needsYou: InboxRowView[], counted = needsYou.length) {
   const model: InboxModel = {
     availability: 'ready', needsYou, alsoBlocked: [], counts: { needsYou: counted, alsoBlocked: 0 }, complete: false,
-    gapped: false, captureEnabled: true, timing: false, canContinue: true, loadingMore: false, moreFailed: null,
+    gapped: false, skipped: 0, captureEnabled: true, timing: false, canContinue: true, loadingMore: false, moreFailed: null,
     restarted: false, expanded: false, rechecking: counted < needsYou.length,
   };
   return { model, storeId: 'store' };

@@ -106,7 +106,7 @@ async function setupCompanion(ctx: Plugin.Context, read: () => Binding | undefin
         // snapshots callbacks before this deferred registration was admitted.
         // Recurring guidance checks read only the capture control row, never plan snapshots.
         const control=store.db.prepare('SELECT enabled FROM meta WHERE singleton=1');
-        deactivate=await registerActivation(ctx,b.source,()=>{try{guard();return control.get()?.enabled===1;}catch{return false;}},{
+        deactivate=await registerActivation(ctx,b.source,()=>{try{guard();return control.get()?.enabled===1;}catch{return undefined;/* unknown is not off */}},{
           storeId:b.storeId,read:request=>store!.resumePlans(request),
           refusals:sessionID=>store!.delegationRefusals(b.source.id,sessionID),
           identity:(sessionID,alive,signal)=>identity(sessionID,'unknown',{alive,signal}),

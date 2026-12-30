@@ -41,10 +41,6 @@ Action-scoped reads and selection SHALL require the explicit session, verified s
 
 The pinned-scope label SHALL offer a visible, keyboard-accessible localized **Show current session** control even for an unavailable target. Reset SHALL retire the pinned reading and return to current-session scope without writing progress, stored host state or preferences. The panel MUST NOT infer an ordinary opening from visibility, elapsed time or a host-version check.
 
-A session action ties the open rail to the clicked session, which the host then names as its current session. While the host names the pinned session or no session, or the pinned target is unreadable, reset SHALL ask the host to open this panel (`host.openSurface`), as its rail icon does, and SHALL keep the pinned scope until the host clears the item. It MUST NOT claim to show the current session before that. When the host answers without clearing the item, or refuses, the control SHALL give way to a line that tells the user to close and reopen the panel.
-
-When the host names another session than the pinned one, and for a plan opened from a mention or a report card, reset SHALL apply at once in this frame without a host call. Replaying the same item MUST NOT undo that reset in that frame.
-
 #### Scenario: Host still supplies the action item
 - **WHEN** the panel is shown while B is current and the host still supplies A's item
 - **THEN** the panel honestly labels A as the pinned scope and offers the reset control
@@ -53,23 +49,6 @@ When the host names another session than the pinned one, and for a plan opened f
 - **WHEN** the user opens session A's Progress, closes the rail and ordinarily reopens it while B is current
 - **THEN** the host-cleared item returns the panel to B without showing A's pinned scope or plan
 - **AND** a new action for A can pin it again
-
-#### Scenario: User explicitly returns to the current session
-- **WHEN** the user activates the reset control while the open rail is tied to A and B is the chat on screen
-- **THEN** the panel asks the host to open it again and stays pinned to A until the host clears the item
-- **AND** it then retires old pinned responses, shows B through the ordinary scope/selection rules and moves focus to the resulting heading
-- **AND** no task mutation or draft change occurs
-
-#### Scenario: Host keeps the clicked session
-- **WHEN** the user activates the reset control for a pinned session of another project, or the host refuses the call
-- **THEN** the panel stays on the pinned session and says to close and reopen the panel to follow the active chat
-- **AND** it does not claim to show the current session
-
-#### Scenario: Reset within the frame
-- **WHEN** the user activates the reset control while the host names B and the pinned scope is A, or the plan was opened from a mention or a report card
-- **THEN** old pinned responses are retired and the panel shows the host's current session at once
-- **AND** repeated delivery of the same item does not pin the frame again
-- **AND** another click that supplies identical item data remains indistinguishable from replay until the host clears or changes the item, as it does when the rail closes
 
 #### Scenario: Current session is absent or the pin is unavailable
 - **WHEN** the user resets an unavailable pinned target and the host has no current session
@@ -85,6 +64,35 @@ When the host names another session than the pinned one, and for a plan opened f
 - **WHEN** the user activates the localized reset control by keyboard, including with Russian selected
 - **THEN** the control is operable with visible focus and its removal leaves focus on the resulting scope heading or state through the existing focus handoff
 - **AND** ordinary refreshes do not steal focus or undo the selected scope
+
+### Requirement: Reset asks the host while it still names the pinned session
+
+A session action ties the open rail to the clicked session, which the host then names as its current session. While the host names the pinned session or no session, or the pinned target is unreadable, reset SHALL ask the host to open this panel (`host.openSurface`), as its rail icon does, and SHALL keep the pinned scope until the host clears the item. It MUST NOT claim to show the current session before that.
+
+#### Scenario: User explicitly returns to the current session
+- **WHEN** the user activates the reset control while the open rail is tied to A and B is the chat on screen
+- **THEN** the panel asks the host to open it again and stays pinned to A until the host clears the item
+- **AND** it then retires old pinned responses, shows B through the ordinary scope/selection rules and moves focus to the resulting heading
+- **AND** no task mutation or draft change occurs
+
+### Requirement: A reset the host does not carry out says what to do
+
+When the host answers a reset without clearing the item, or refuses, the control SHALL give way to a line that tells the user to close and reopen the panel.
+
+#### Scenario: Host keeps the clicked session
+- **WHEN** the user activates the reset control for a pinned session of another project, or the host refuses the call
+- **THEN** the panel stays on the pinned session and says to close and reopen the panel to follow the active chat
+- **AND** it does not claim to show the current session
+
+### Requirement: Reset applies in the frame when the host names another session
+
+When the host names another session than the pinned one, and for a plan opened from a mention or a report card, reset SHALL apply at once in this frame without a host call. Replaying the same item MUST NOT undo that reset in that frame.
+
+#### Scenario: Reset within the frame
+- **WHEN** the user activates the reset control while the host names B and the pinned scope is A, or the plan was opened from a mention or a report card
+- **THEN** old pinned responses are retired and the panel shows the host's current session at once
+- **AND** repeated delivery of the same item does not pin the frame again
+- **AND** another click that supplies identical item data remains indistinguishable from replay until the host clears or changes the item, as it does when the rail closes
 
 ### Requirement: Explicit empty and multiple-plan handling
 

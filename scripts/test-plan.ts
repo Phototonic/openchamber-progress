@@ -6,11 +6,12 @@
  * one serial `--test-concurrency=1` invocation (see `scripts/ci-backend.ts`). It is
  * a chain of requests, each starting a worker thread, with a few deliberate
  * deadline waits, so it is bound by latency rather than by the number of cores. No
- * other group acquires those ports (checked with a probe on the acquisition call),
- * so the other groups run beside it rather than before it. */
+ * other group may acquire those ports (`test-port-guard.ts` refuses them there), so
+ * the other groups run beside it rather than before it. */
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { availableParallelism } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { backendTestCommands, nativeOnlyTests } from './ci-backend.ts';
 import type { Lane } from './test-lanes.ts';
 
@@ -40,13 +41,16 @@ export function freshCompileCache(root = process.cwd()): Record<string, string> 
 export function portableLanes(options: { fenced: boolean; env?: Record<string, string>; cpus?: number; environment?: NodeJS.ProcessEnv }): Lane[] {
   const env = options.env ?? {};
   const backend = testFiles('tests/backend').filter(f => !nativeOnlyTests.includes(f.split('/').at(-1)!));
-  const [parallel, serial] = backendTestCommands(backend, options.environment ?? process.env);
+  const environment = options.environment ?? process.env;
+  const [parallel, serial] = backendTestCommands(backend, environment);
+  const guard = `--import=${pathToFileURL(resolve(import.meta.dirname, 'test-port-guard.ts')).href}`;
+  const guarded = { ...env, NODE_OPTIONS: [environment.NODE_OPTIONS, guard].filter(Boolean).join(' ') };
   // The serial group's chain keeps about two cores busy (its main thread and the
   // workers it starts). Leave them free so its timing assertions keep their
   // headroom, and run this lane under `nice` as well.
   const workers = `--test-concurrency=${Math.max(1, (options.cpus ?? availableParallelism()) - 2)}`;
   const withWorkers = (args: string[]) => [...args.slice(0, 2), workers, ...args.slice(2)];
-  const node = (label: string, args: string[]) => ({ label, command: 'node', args, env });
+  const node = (label: string, args: string[], env: Record<string, string> = guarded) => ({ label, command: 'node', args, env });
   const types = [
     { label: 'root typecheck', command: 'bun', args: ['run', 'typecheck'], env },
     { label: 'UI typecheck', command: './node_modules/.bin/tsc', args: ['-p', 'ui/tsconfig.json', '--noEmit'], env },
@@ -59,7 +63,7 @@ export function portableLanes(options: { fenced: boolean; env?: Record<string, s
   const yielding = [...types, ...rest].map(step => ({ ...step, lowPriority: true }));
   return options.fenced
     ? [
-      { name: 'port-bound backend', steps: [node('backend tests (serial group, Setup ports)', serial)] },
+      { name: 'port-bound backend', steps: [node('backend tests (serial group, Setup ports)', serial, env)] },
       { name: 'everything else', steps: yielding },
     ]
     : [

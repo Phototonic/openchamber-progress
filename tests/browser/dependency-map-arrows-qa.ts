@@ -44,17 +44,18 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   await media();
 
   /** Facts of the painted map: gate, fallback reason, counts, cues and running animations. */
-  const state = (s: string) => guest<any>(s, `const r=d.querySelector('${REGION}');if(!r)return null;const anims=r.getAnimations({subtree:true});return {
+  const state = (s: string) => guest<any>(s, `const r=d.querySelector('${REGION}');if(!r)return null;const all=r.getAnimations({subtree:true}),loops=all.filter(a=>a.animationName),anims=loops.filter(a=>a.animationName==='ap-map-flow');return {
     state:r.dataset.state,current:r.dataset.current,motion:r.dataset.motion??null,fallback:r.dataset.motionFallback??null,flows:Number(r.dataset.flows??0),edges:Number(r.dataset.edges),
     paths:r.querySelectorAll('path[data-from][data-to]').length,cues:Object.fromEntries([...r.querySelectorAll('path[data-from][data-to]')].map(p=>[p.dataset.from+'>'+p.dataset.to,p.dataset.arrow??''])),
     beads:[...r.querySelectorAll('.ap-map-bead')].map(b=>b.dataset.flowFrom+'>'+b.dataset.flowTo).sort(),moving:[...r.querySelectorAll('.ap-map-flows .ap-map-bead')].map(b=>b.dataset.flowFrom+'>'+b.dataset.flowTo).sort(),
-    running:anims.filter(a=>a.playState==='running').length,animations:anims.length,names:[...new Set(anims.map(a=>a.animationName))],
-    phase:anims.every(a=>a.startTime===0&&a.effect.getTiming().duration===2400&&a.effect.getTiming().easing==='linear'&&a.effect.getTiming().iterations===Infinity),
-    targets:anims.every(a=>a.effect.target?.matches?.('.ap-map-flows .ap-map-bead')),
+    running:anims.filter(a=>a.playState==='running').length,turning:loops.length-anims.length,animations:all.length,names:[...new Set(loops.map(a=>a.animationName))].sort(),
+    phase:loops.every(a=>a.startTime===0&&a.effect.getTiming().duration===2400&&a.effect.getTiming().easing==='linear'&&a.effect.getTiming().iterations===Infinity),
+    targets:loops.every(a=>a.effect.target?.matches?.('.ap-map-flows .ap-map-bead,.ap-map-card[data-mark="working"]>.ap-map-mark circle')),
     zoom:parseFloat(d.querySelector('[data-testid="map-zoom-level"]')?.textContent??'0')}`);
   const names = (s: string) => guest<string>(s, `return JSON.stringify([...d.querySelectorAll('${REGION} .ap-map-card')].map(n=>n.getAttribute('aria-label')))`);
   const wait4 = (s: string, cond: string, what: string) => wait(s, `(()=>{const r=d.querySelector('${REGION}');return !!r&&(${cond})})()`, what);
-  const moving = (s: string, n?: number) => wait4(s, `r.dataset.motion==='on'&&r.getAnimations({subtree:true}).length${n === undefined ? '>0' : `===${n}`}`, `arrow motion${n === undefined ? '' : ` (${n})`}`);
+  // An animation joins the shared phase with its own start event, one frame after it exists.
+  const moving = (s: string, n?: number) => wait4(s, `r.dataset.motion==='on'&&r.getAnimations({subtree:true}).filter(a=>a.animationName==='ap-map-flow').length${n === undefined ? '>0' : `===${n}`}&&r.getAnimations({subtree:true}).filter(a=>a.animationName).every(a=>a.startTime===0)`, `arrow motion${n === undefined ? '' : ` (${n})`}`);
   // Zero map animations. (Reduced motion keeps the region's gate attribute, like the list's: the
   // global stylesheet rule removes the animation itself.)
   const still = (s: string) => wait4(s, `r.getAnimations({subtree:true}).length===0`, 'no arrow motion');
@@ -71,52 +72,52 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
     await guest(s, `for(const a of d.querySelector('${REGION}').getAnimations({subtree:true})){a.play();a.startTime=0}return true`);
   };
 
-  // ── Board: state table, beads/bar, permitted motion on the shared phase
+  // ── Board: state table, dashes/bar, permitted motion on the shared phase
   await h.list('page'); await h.pickBoard('P-arrows'); await h.open('page'); await moving('page');
   let st = await state('page');
   facts.small = st;
   const sorted = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
   check('arrows:board:state-table', sorted(st.cues) === sorted(ARROW_SMALL_CUES), undefined, st.cues);
-  check('arrows:board:canonical-edges-not-doubled', st.paths === st.edges && st.edges === 16 && JSON.stringify(st.beads) === JSON.stringify(['T4>K', 'T4>T10', 'T4>T8', 'T4>T9']), undefined, st);
-  check('arrows:board:flow-runs-on-shared-phase', st.motion === 'on' && st.flows === 4 && st.running === 4 && st.phase && st.targets && JSON.stringify(st.names) === '["ap-map-flow"]', undefined, st);
+  check('arrows:board:canonical-edges-not-doubled', st.paths === st.edges && st.edges === 16 && JSON.stringify(st.beads) === JSON.stringify(['T3>T4', 'T4>T9']), undefined, st);
+  check('arrows:board:flow-runs-on-shared-phase', st.motion === 'on' && st.flows === 2 && st.running === 2 && st.turning === 3 && st.phase && st.targets && JSON.stringify(st.names) === '["ap-map-flow","ap-map-turn"]', undefined, st);
   const offsets = await guest<string[]>('page', `const b=d.querySelector('.ap-map-flows .ap-map-bead');const a=getComputedStyle(b).strokeDashoffset;return new Promise(r=>setTimeout(()=>r([a,getComputedStyle(b).strokeDashoffset]),300))`);
   check('arrows:board:dash-offset-changes', offsets[0] !== offsets[1], undefined, offsets);
   check('arrows:board:blocked-static-with-stop-bar', await guest('page', `const ps=[...d.querySelectorAll('path[data-arrow="blocked"]')];return ps.length===2&&ps.every(p=>p.getAnimations().length===0&&d.querySelector(p.getAttribute('marker-end').slice(4,-1)+' .ap-map-stopbar'))&&!d.querySelector('path[data-arrow="working"] ~ .ap-map-stopbar')`));
   check('arrows:board:decorative-and-non-intercepting', await guest('page', `const layers=[...d.querySelectorAll('${REGION} svg.ap-map-edges')];return layers.length===2&&layers.every(s=>s.getAttribute('aria-hidden')==='true'&&s.getAttribute('focusable')==='false'&&getComputedStyle(s).pointerEvents==='none')&&[...d.querySelectorAll('.ap-map-bead')].every(b=>getComputedStyle(b).pointerEvents==='none'&&!b.hasAttribute('data-from'))`));
-  check('arrows:board:help-arrow-key', await guest('page', `const t=d.querySelector('[data-testid="map-arrow-key"]')?.textContent??'';return /Beads.*work in progress as reported/.test(t)&&/not progress made/.test(t)&&!/\\brunning\\b/i.test(t)&&/Bar: blocked/.test(t)&&/Dash: skipped/.test(t)&&/Faint: done/.test(t)&&!!d.querySelector('[data-testid="map-arrow-key"]').closest('[data-testid="map-help"]')`));
+  check('arrows:board:help-arrow-key', await guest('page', `const t=d.querySelector('[data-testid="map-arrow-key"]')?.textContent??'';return /Blue dashes: in progress as reported, not progress made/.test(t)&&!/\\brunning\\b/i.test(t)&&/Bar: blocked/.test(t)&&/Grey dashes: skipped/.test(t)&&/Green: done/.test(t)&&!!d.querySelector('[data-testid="map-arrow-key"]').closest('[data-testid="map-help"]')`));
   // The waiting task's prerequisite rows carry each reported state (T8), and a skipped one says so (K);
   // no extra sentence repeats them.
-  const prerequisiteRows = `return [...d.querySelectorAll('[data-testid="map-inspector"] [data-testid="map-prerequisites"] li')].map(n=>({title:n.querySelector('.ap-map-rel-title')?.textContent,state:n.querySelector('.ap-map-rel-sub')?.textContent??''}))`;
+  const prerequisiteRows = `return [...d.querySelectorAll('[data-testid="map-inspector"] [data-testid="map-prerequisites"] li')].map(n=>({title:n.querySelector('.ap-map-rel-title')?.textContent,state:(n.querySelector('.ap-sr')?.textContent??'').replace(/^[, ]+/,'')}))`;
   const quiet = `!d.querySelector('[data-testid="map-inspector"] .ap-note')`;
   await h.select('page', 'T8');
   const waitingRows = await guest<{ title: string; state: string }[]>('page', prerequisiteRows);
   check('arrows:inspector:waiting-row-states', waitingRows.length === 4 && waitingRows.filter(r => r.state.startsWith('In progress')).length === 1 && waitingRows.filter(r => /^(Blocked|Needs you)/.test(r.state)).length === 1 && await guest('page', `return ${quiet}`), undefined, waitingRows);
-  // Selection: chain beads may move, chain bar stays, off-chain beads are stationary and fade.
+  // Selection: chain dashes may move, chain bar stays, off-chain dashes are stationary and fade.
   st = await state('page'); facts.selected = st;
-  check('arrows:selection:chain-moves-off-chain-still', st.motion === 'on' && JSON.stringify(st.moving) === '["T4>T8"]' && st.running === 1 && st.phase && await guest('page', `const off=[...d.querySelectorAll('.ap-map-edges:not(.ap-map-flows) .ap-map-bead')];return off.length===3&&off.every(b=>!b.dataset.chain&&getComputedStyle(b).opacity==='0.3'&&b.getAnimations().length===0)&&d.querySelector('path[data-from="T5"][data-to="T8"]').dataset.path==='upstream'&&d.querySelector('path[data-from="T5"][data-to="T8"]').getAttribute('marker-end').includes('blocked-path')`), undefined, st);
+  check('arrows:selection:chain-moves-off-chain-still', st.motion === 'on' && JSON.stringify(st.moving) === '["T3>T4"]' && st.running === 1 && st.turning === 1 && st.phase && await guest('page', `const off=[...d.querySelectorAll('.ap-map-edges:not(.ap-map-flows) .ap-map-bead')];return off.length===1&&off.every(b=>!b.dataset.chain&&getComputedStyle(b).opacity==='0.28'&&b.getAnimations().length===0)&&d.querySelector('path[data-from="T5"][data-to="T8"]').dataset.path==='upstream'&&d.querySelector('path[data-from="T5"][data-to="T8"]').getAttribute('marker-end').includes('blocked-path')`), undefined, st);
   await h.select('page', 'K');
   const skippedRows = await guest<{ title: string; state: string }[]>('page', prerequisiteRows);
   check('arrows:inspector:skipped-row-kept', skippedRows.some(r => r.title === 'Optional benchmark' && r.state.startsWith('Skipped')) && skippedRows.filter(r => r.state.startsWith('In progress')).length === 1 &&
     await guest('page', `return d.querySelector('[data-testid="map-inspector"] .ap-map-card-status')?.textContent==='Waiting on a skipped task'&&${quiet}`), undefined, skippedRows);
   const beforeClear = await h.coords('page');
   await guest('page', `d.querySelector('[data-testid="map-card-K"]').focus();return true`); await key('Escape'); await frames2();
-  await moving('page', 4); st = await state('page');
-  check('arrows:selection:clear-restores-motion-same-geometry', st.phase && st.running === 4 && JSON.stringify(beforeClear) === JSON.stringify(await h.coords('page')), undefined, st);
+  await moving('page', 2); st = await state('page');
+  check('arrows:selection:clear-restores-motion-same-geometry', st.phase && st.running === 2 && JSON.stringify(beforeClear) === JSON.stringify(await h.coords('page')), undefined, st);
   // Repaint (status refresh): a new bead node, still on the document phase; no restart.
   await guest('page', `w.__bead=d.querySelector('.ap-map-flows .ap-map-bead');return true`);
   const rev = Number(await guest('page', `return d.querySelector('${REGION}').dataset.revision`));
   report('P-arrows', { op: 'change', changes: [{ id: 'T11', status: 'skipped' }] });
   await wait4('page', `r.dataset.revision==='${rev + 1}'&&r.dataset.current==='true'&&r.dataset.motion==='on'`, 'status refresh repaint'); st = await state('page');
-  check('arrows:repaint-keeps-shared-phase', st.phase && st.running === 4 && await guest('page', `return w.__bead!==d.querySelector('.ap-map-flows .ap-map-bead')`), undefined, st);
+  check('arrows:repaint-keeps-shared-phase', st.phase && st.running === 2 && await guest('page', `return w.__bead!==d.querySelector('.ap-map-flows .ap-map-bead')`), undefined, st);
   // Motion is silent and leaves names alone.
   await h.observeSpeech('page'); const namesMoving = await names('page');
   await media({ reduce: true }); await still('page'); st = await state('page');
-  check('arrows:reduced-motion-stationary-cues', st.animations === 0 && st.beads.length === 4 && Object.values(st.cues).filter(v => v === 'blocked').length === 2 && await guest('page', `return [...d.querySelectorAll('${REGION} *')].every(n=>getComputedStyle(n).animationName==='none'&&getComputedStyle(n).transitionDuration.split(',').every(t=>parseFloat(t)===0))`), undefined, st);
+  check('arrows:reduced-motion-stationary-cues', st.animations === 0 && st.beads.length === 2 && Object.values(st.cues).filter(v => v === 'blocked').length === 2 && await guest('page', `return [...d.querySelectorAll('${REGION} *')].every(n=>getComputedStyle(n).animationName==='none'&&getComputedStyle(n).transitionDuration.split(',').every(t=>parseFloat(t)===0))`), undefined, st);
   check('arrows:motion-changes-names-and-speech-unchanged', namesMoving === await names('page') && !(await h.speech('page')).length);
-  await media(); await moving('page', 4);
+  await media(); await moving('page', 2);
 
   // ── Captures: board 1920 dark, 1100 light selected, frame sequence
-  await wide(true); await d.theme('dark'); await h.activate('page', 'map-fit-all'); await moving('page', 4);
+  await wide(true); await d.theme('dark'); await h.activate('page', 'map-fit-all'); await moving('page', 2);
   await d.shot('motion-board1920-dark', REGION, 6, 1100, 'page');
   await sequence('board1920-dark', 'page');
   await wide(false); await d.theme('light'); await h.select('page', 'T8'); await d.shot('motion-board1100-light-selected', REGION, 6, 1500, 'page');
@@ -127,12 +128,12 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   await media({ reduce: true, forced: true }); await h.select('page', 'T8');
   const forced = await guest<any>('page', `const css=n=>getComputedStyle(n);const bead=d.querySelector('.ap-map-bead[data-chain]'),off=d.querySelector('.ap-map-bead:not([data-chain])'),blocked=d.querySelector('path[data-arrow="blocked"]:not([data-path])'),chainBlocked=d.querySelector('path[data-arrow="blocked"][data-path]'),skipped=d.querySelector('path[data-skipped]'),plain=d.querySelector('path[data-from="T5"][data-to="T11"]:not([data-path])');return {forced:w.matchMedia('(forced-colors: active)').matches,bead:[css(bead).stroke,css(bead).strokeLinecap,css(bead).strokeDasharray],off:css(off).stroke,blocked:[css(blocked).stroke,css(blocked).strokeWidth],chainBlocked:[css(chainBlocked).stroke,css(chainBlocked).strokeWidth],skipped:css(skipped).strokeDasharray,plain:css(plain).strokeWidth,bar:!!d.querySelector(chainBlocked.getAttribute('marker-end').slice(4,-1)+' .ap-map-stopbar'),animations:d.querySelector('${REGION}').getAnimations({subtree:true}).length}`);
   facts.forced = forced;
-  check('arrows:forced-colours-shapes', forced.forced && forced.bead[1] === 'round' && /^0(px)?,? 10(px)?$/.test(forced.bead[2].replace(/\s+/g, ' ').replace(', ', ' ')) && forced.bead[0] !== forced.off && parseFloat(forced.blocked[1]) > parseFloat(forced.plain) && forced.chainBlocked[0] === forced.bead[0] && forced.bar && forced.skipped !== 'none' && forced.animations === 0, undefined, forced);
+  check('arrows:forced-colours-shapes', forced.forced && forced.bead[1] === 'round' && /^7(px)?,? 6(px)?$/.test(forced.bead[2].replace(/\s+/g, ' ').replace(', ', ' ')) && forced.bead[0] !== forced.off && parseFloat(forced.blocked[1]) > parseFloat(forced.plain) && forced.chainBlocked[0] === forced.bead[0] && forced.bar && forced.skipped !== 'none' && forced.animations === 0, undefined, forced);
   await d.shot('motion-forced-selected', '[data-testid="map-viewport"]', 0, 1100, 'page');
   await media(); await guest('page', `d.querySelector('[data-testid="map-card-T8"]').focus();return true`); await key('Escape'); await frames2();
   await wide(false);
   for (let step = 0; step < 40 && (await state('page')).zoom < 80; step++) await h.activate('page', 'map-zoom-in');
-  await moving('page', 4);
+  await moving('page', 2);
   // 200%/400% reflow (CSS zoom of the embedding section, as the accessibility mode does).
   for (const factor of [2, 4]) {
     await evaluate(`(()=>{const n=document.querySelector('section[data-frame=page]');n.style.width='${1100 / factor}px';n.style.zoom='${factor}';frame('page').style.height='${850 / factor}px';return true})()`);
@@ -145,20 +146,20 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   // ── Freshness gates
   await fx.setCapture(false); await h.polls('page');
   await wait4('page', `r.dataset.current==='true'&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`, 'capture off stops motion'); st = await state('page');
-  check('arrows:capture-off-static-cues', st.current === 'true' && st.beads.length === 4 && Object.values(st.cues).filter(v => v).length === 6 && st.animations === 0 && await guest('page', `return !!d.querySelector('[data-testid="capture-off"]')`), undefined, st);
-  await fx.setCapture(true); await h.polls('page'); await moving('page', 4); st = await state('page');
-  check('arrows:capture-on-resumes-on-phase', st.phase && st.running === 4, undefined, st);
+  check('arrows:capture-off-static-cues', st.current === 'true' && st.beads.length === 2 && Object.values(st.cues).filter(v => v).length === 4 && st.animations === 0 && await guest('page', `return !!d.querySelector('[data-testid="capture-off"]')`), undefined, st);
+  await fx.setCapture(true); await h.polls('page'); await moving('page', 2); st = await state('page');
+  check('arrows:capture-on-resumes-on-phase', st.phase && st.running === 2, undefined, st);
   await evaluate(`qa.fail.push({path:'/v1/plans',frame:'page',status:503});true`);
   await wait4('page', `r.dataset.state==='error'`, 'failed read'); st = await state('page');
   check('arrows:failed-read-removes-cues', st.current === 'false' && !st.beads.length && !Object.values(st.cues).some(v => v) && st.animations === 0 && await guest('page', `return d.querySelector('[data-testid="map-state"]').dataset.tone==='warning'&&d.querySelector('[data-testid="map-card-T5"]').dataset.mark==='blocked'`), undefined, st);
-  await evaluate(`qa.fail=[];true`); await moving('page', 4);
+  await evaluate(`qa.fail=[];true`); await moving('page', 2);
   await evaluate(`qa.holds.push({tag:'arrow-graph',path:'/v1/plan-graph',frame:'page'});true`);
-  // T9 done also ends the working → working flow T4 → T9: three flows from here on.
+  // T9 done ends the flow T4 → T9: one flow from here on.
   report('P-arrows', { op: 'change', changes: [{ id: 'T9', status: 'done' }] });
   await wait('page', `qa.held.some(h=>h.tag==='arrow-graph')`, 'held newer graph');
   await wait4('page', `r.dataset.state==='updating'`, 'superseded picture'); st = await state('page');
   check('arrows:superseded-picture-removes-cues', st.current === 'false' && !st.beads.length && !Object.values(st.cues).some(v => v) && st.animations === 0, undefined, st);
-  await evaluate(`qa.release('arrow-graph');true`); await moving('page', 3);
+  await evaluate(`qa.release('arrow-graph');true`); await moving('page', 1);
   // The finished T9 keeps exactly one plain T4 → T9 path: no cue and no bead overlay (moving or still).
   check('arrows:working-to-done-edge-stays-plain', await guest('page', `const r=d.querySelector('${REGION}');const p=r.querySelectorAll('path[data-from="T4"][data-to="T9"]');return r.dataset.current==='true'&&p.length===1&&!p[0].hasAttribute('data-arrow')&&!r.querySelector('.ap-map-bead[data-flow-from="T4"][data-flow-to="T9"]')`));
   // Hidden: revoked in place; on show, held revalidation cannot let the old DOM restart flow.
@@ -172,10 +173,10 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   await wait('page', `qa.held.some(h=>h.tag==='arrow-show')`, 'held revalidation after show'); await frames2();
   const showHolds = await evaluate<number>(`qa.held.filter(h=>h.tag==='arrow-show').length`);
   check('arrows:shown-without-revalidation-stays-still', await guest('page', `const r=d.querySelector('${REGION}');return !d.documentElement.hasAttribute('data-ap-hidden')&&r.dataset.motion!=='on'&&r.getAnimations({subtree:true}).length===0`), undefined, { graphReadsHeld: showHolds });
-  await evaluate(`qa.holds=qa.holds.filter(h=>h.tag!=='arrow-show');qa.release('arrow-show');true`); await moving('page', 3); st = await state('page');
-  check('arrows:revalidated-show-resumes-on-phase', st.phase && st.running === 3, undefined, st);
+  await evaluate(`qa.holds=qa.holds.filter(h=>h.tag!=='arrow-show');qa.release('arrow-show');true`); await moving('page', 1); st = await state('page');
+  check('arrows:revalidated-show-resumes-on-phase', st.phase && st.running === 1, undefined, st);
   await h.list('page'); check('arrows:left-map-no-animation', await guest('page', `return !d.querySelector('${REGION}')&&!d.getAnimations().some(a=>a.animationName==='ap-map-flow')`));
-  await h.open('page'); await moving('page', 3);
+  await h.open('page'); await moving('page', 1);
 
   // ── Closed plan: existing static styles only
   await h.list('page'); await h.pickBoard('P-arrows-closed'); await h.open('page'); st = await state('page');
@@ -201,13 +202,13 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
   check('arrows:bound:filter-cannot-bypass-arrow-ceiling', st.fallback === 'arrows' && st.animations === 0 && st.paths === 1, undefined, st);
   await group('*');
   // Zoom: below the minimum stops everything; back above resumes on the phase without new reads.
-  await plan('P-arrows'); await moving('page', 3);
+  await plan('P-arrows'); await moving('page', 1);
   const reads = () => evaluate<number>(`qa.requests.filter(r=>r.frame==='page'&&['/v1/plan','/v1/plan-graph'].includes(r.path)).length`);
   const before = await reads(); const zooms: number[] = [];
   for (let i = 0; i < 8 && (await state('page')).zoom >= 50; i++) { await h.activate('page', 'map-zoom-out'); zooms.push((await state('page')).zoom); }
   st = await state('page'); facts.zoomOut = { zooms, st };
-  check('arrows:bound:zoom-below-minimum-still', st.zoom < 50 && st.fallback === 'zoom' && st.motion === null && st.animations === 0 && st.beads.length === 3, undefined, { zooms, st });
-  await h.activate('page', 'map-zoom-in'); await moving('page', 3); st = await state('page');
+  check('arrows:bound:zoom-below-minimum-still', st.zoom < 50 && st.fallback === 'zoom' && st.motion === null && st.animations === 0 && st.beads.length === 1, undefined, { zooms, st });
+  await h.activate('page', 'map-zoom-in'); await moving('page', 1); st = await state('page');
   check('arrows:bound:zoom-back-resumes-without-reads', st.zoom >= 50 && st.phase && await reads() === before, undefined, { st, reads: [before, await reads()] });
   // Reference mid-size plan (100 tasks, 180 arrows, 12 flows) animates at a readable zoom.
   st = await plan('P-arrows-mid'); facts.midBoard = st;
@@ -216,8 +217,8 @@ export async function arrowMotionQa(d: Driver, h: ArrowQaHelpers) {
 
   // ── Rail: the same renderer and gates in its own frame
   await d.show(['panel'], 360); await evaluate(`qa.visibility('panel',true);frame('panel').style.height='850px';true`);
-  await h.list('panel'); await h.pickRail(SMALL); await h.open('panel'); await moving('panel', 3); st = await state('panel'); facts.rail = st;
-  check('arrows:rail:same-state-and-motion', JSON.stringify(st.beads) === JSON.stringify(['T4>K', 'T4>T10', 'T4>T8']) && st.running === 3 && st.phase, undefined, st);
+  await h.list('panel'); await h.pickRail(SMALL); await h.open('panel'); await moving('panel', 1); st = await state('panel'); facts.rail = st;
+  check('arrows:rail:same-state-and-motion', JSON.stringify(st.beads) === JSON.stringify(['T3>T4']) && st.running === 1 && st.phase, undefined, st);
   await d.theme('dark'); await d.shot('motion-rail360-dark', REGION, 6, 1500, 'panel');
   await sequence('rail360-dark', 'panel');
   await d.show(['panel'], 600); await d.theme('light'); await h.select('panel', 'T8'); await d.shot('motion-rail600-light-selected', REGION, 6, 1700, 'panel');

@@ -12,16 +12,21 @@ import { ProgressShell } from '../shared/progress-shell.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { recovers } from '../shared/focus-handoff.ts';
+import { Replies } from '../shared/needs-you-reply.ts';
+import { NEEDS_YOU_SHEET } from '../shared/inbox.ts';
 import { CompactInbox, railInbox, revealInboxTask, type FooterPart, type FooterRetry } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
 import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts';
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
-import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
+import { cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { railSubagents, runClaim, SUBAGENT_SHEET } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
+import { observedWaits } from '../shared/observed-waits.ts';
+import { observedList } from '../shared/observed-waits-view.ts';
+import type { RosterInput } from '../shared/subagents.ts';
 import { railWorkflows, runName, WORKFLOW_ENTRY, WORKFLOW_SHEET } from '../shared/workflow-runs-view.ts';
 import { createMapFrame } from '../shared/dependency-map-frame.ts';
 import { missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-speech.ts';
@@ -33,6 +38,7 @@ import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 import { sessionPlanLink } from '../shared/session-plan-link.ts';
 import type { OpenPlanOutcome } from '../shared/openspec-shell.ts';
+import { RailDot, watchShown } from '../shared/rail-dot.ts';
 
 const messages = {
   en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', setUp: 'Set up', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
@@ -73,11 +79,16 @@ let restoredChoice: { key: string; generation: number } | null = null;
 /** The rail hosts the full map itself (the host can't open the board from here). View as list stays in this frame. */
 const viewChoice = new DefaultViewChoice();
 const chooseView = (vc: ViewContext<Ui>, mode: DetailView) => { const plan = current(vc); if (plan && vc.session) viewChoice.choose(viewReadingKey(vc, `rail:${vc.session.id}`, plan), mode); vc.setUi({ presentation: mode }); };
-const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'));
+// A sheet lies over the details of the task: it closes when the reader chooses one on the map, whose card keeps the focus.
+const railMap = createMapFrame<Ui>('rail', (vc) => chooseView(vc, 'list'), vc => { if (vc.overlay.current()?.kind === 'sheet') vc.overlay.close(undefined, false); });
 const shell = new ProgressShell();
 const compactInbox = new CompactInbox();
 let frame: ViewContext<Ui> | null = null;
-const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copy: async text => { await navigator.clipboard.writeText(text); } });
+// The mark on the closed panel's icon. Only this frame writes it: the host keeps one number for the whole extension.
+const railDot = new RailDot({ setBadge: count => frame!.host.setBadge(count) });
+const unwatchShown = watchShown(railDot);
+const markIcon = (vc: ViewContext<Ui>, inbox = vc.inbox) => railDot.update(JSON.stringify([vc.ctx.connection?.account ?? '', vc.identity]), inbox);
+const reporting = new ReportingHealth({ service: current => frame!.service(current), visible: () => document.visibilityState !== 'hidden', changed: () => frame?.invalidate(), copyText: text => frame!.copyText(text) });
 /** The session has shown no plan so far, so its first one replaces nothing. Plans that are only hidden do count. */
 function awaitingPlans(vc: ViewContext<Ui>, plan: PlanView | null) {
   if (plan) return false;
@@ -92,10 +103,12 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   const chooser = el('div', 'ap-rail-chooser');
   if (pick) chooser.append(pick);
   bar.append(chooser);
-  root.prepend(bar);
+  // After the hidden heading of the surface, so that the plan's name, state and count are read in a row.
+  const lead = root.firstElementChild;
+  if (lead?.tagName === 'H1') lead.after(bar); else root.prepend(bar);
   const notice = quietNotice(vc); if (notice) bar.after(notice);
-  // A plan opened from the OpenSpec reading is the rail's selection when this session lists it.
-  vc.openspec?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
+  // A plan opened from an OpenSpec change is the rail's selection when this session lists it.
+  vc.toolPlans?.attach({ openPlan: ref => openPlanFromOpenSpec(vc, ref) });
   const from = originSession(vc), origin = from && sessionPlanLink(vc, from.id, originProject(vc));
   // Without a reported plan there is no header to hold it: the line stands on its own under the bar.
   if (origin && !plan) (notice ?? bar).after(origin);
@@ -105,11 +118,14 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
       if (kind === 'setup') vc.requestSetup();
       if (kind === 'troubleshooting') { const p = claim(); if (!p.open) p.toggle(); else p.refresh(); }
     },
-    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'openspec') vc.openspec?.close(); if (kind === 'beads') vc.beads?.close(); },
+    closePanel: kind => { if (kind === 'setup') retireSetupSteps(); if (kind === 'tool-plans') vc.toolPlans?.close(); },
     renderPanel: kind => {
-      if (kind === 'setup') return setupBlock(vc);
-      if (kind === 'openspec') return vc.openspec?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
-      if (kind === 'beads') return vc.beads?.render(resolveLanguage('auto', vc.env.locale))?.detail ?? el('div');
+      if (kind === 'setup') return setupBlock(vc, { showPlans: () => { vc.handoff({ heading: recoveredHeading }); shell.showView(vc); } });
+      if (kind === 'tool-plans') {
+        const parts = vc.toolPlans?.render(resolveLanguage('auto', vc.env.locale));
+        if (parts?.corner) chooser.querySelector('[data-testid="reading-switch"]')?.after(parts.corner);
+        return parts?.detail ?? el('div');
+      }
       if (kind === 'troubleshooting') {
         const p = claim(); if (!p.open) p.toggle();
         const content = advancedDetails(vc, plan, [[messages[resolveLanguage('auto', vc.env.locale)].watched, String(vc.sessionSubscriptions)], ...failureFacts(vc.failure, vc.env.locale)]);
@@ -121,10 +137,10 @@ function surface(root: HTMLElement, vc: ViewContext<Ui>, plan: PlanView | null, 
   });
 }
 /** Setup not done: say so and offer one Set up action that opens Setup, a status read only (no setup mutation).
- * Hidden while Setup is already open, so the rail never shows a button that does nothing. */
+ * Not painted while Setup is open: Setup then says it. */
 function setupNeeded(vc: ViewContext<Ui>, t: (typeof messages)[InterfaceLanguage]) {
   const open = shell.panelOpener(vc, 'setup', () => vc.requestSetup());
-  return emptyBlock('setup-needed', t.setup, t.connect, true, shell.activePanel === 'setup' ? undefined : { label: t.setUp, onClick: open });
+  return emptyBlock('setup-needed', t.setup, t.connect, true, { label: t.setUp, onClick: open });
 }
 /**
  * The painted bar's height as `--ap-rail-footer-height` on the document, so an open sheet above it
@@ -274,6 +290,7 @@ startView<Ui>({
   initialUi: () => ({ selected: null, setup: initialSetupUi(), presentation: 'list' }),
   // Source-wide Needs you rows with waiting times, on the ordinary list read.
   needsYou: 'rows',
+  reply: deps => new Replies(deps),
   prepareUi: (vc) => {
     const restored = restoredChoice; restoredChoice = null;
     if (restored) queueMicrotask(() => { if (restored.generation === selectionGeneration) vc.setUi({ selected: restored.key }); });
@@ -325,13 +342,19 @@ startView<Ui>({
     if (vc.mentionReading?.state === 'ready') return { plan: vc.mentionReading.value.plan.key, scope: 'mention' };
     const p = current(vc); return p && vc.session ? { plan: p.key, scope: `rail:${vc.session.id}` } : null;
   },
-  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller); no hook without a shown map.
-  get refreshed() { return railMap.refreshed; },
+  // An unsettled map re-pins its graph on the existing refresh cadence (no extra poller), while a map is shown.
+  // The mark on the closed panel's icon is decided from the same reading.
+  get refreshed() {
+    const map = railMap.refreshed;
+    return (vc: ViewContext<Ui>) => { map?.(vc); markIcon(vc); };
+  },
+  // A list in several windows with an unreadable plan is settled only here: each refresh starts to check it again.
+  inboxMoved: (vc) => markIcon(vc),
   retire: (reason) => {
     // Cache invalidation also runs on a refresh within the same reading. The
     // footer's reading key and context guard, not that reset, own its actions.
     if (reason !== 'reset') retireFooter();
-    if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); }
+    if (reason === 'hidden') shell.replay.retire(); else { viewChoice.reset(); shell.reset(reason === 'reset'); if (reason === 'dispose') { shell.replay.leave(); unwatchShown(); } }
     reporting.retire();
     railMap.retire(reason);
   },
@@ -344,6 +367,7 @@ startView<Ui>({
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
+    markIcon(vc, null); // the previous account's mark goes now: the next read may fail
     if (vc.mentionReading) { contextSession = undefined; return; }
     const id = vc.session?.id ?? null;
     if (contextAction !== !!vc.progressAction) { contextSession = undefined; contextAction = !!vc.progressAction; }
@@ -421,10 +445,11 @@ startView<Ui>({
     const notice = cleanupNotice(vc); if (notice) root.append(notice);
     if (!read) {
       if (vc.progressAction && failure?.code === 'ACTION_CONTEXT') root.append(testid(el('p', 'ap-note', ACTION_READ_REFUSED[language]), 'session-action-read-refused'));
-      if (!vc.session?.id) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
+      // Setup comes before a session: without it there is nothing a session could show.
+      if (!vc.session?.id && (failure || !vc.health || vc.health.ready)) root.append(emptyBlock('unscoped-state', t.noSession, t.openProgress));
       if (failure) root.append(failureBlock(failure, retryRead(vc), env.locale, true));
       else if (vc.health && !vc.health.ready) {
-        root.append(setupNeeded(vc, t));
+        if (shell.activePanel !== 'setup') root.append(setupNeeded(vc, t));
       } else if (vc.session?.id) root.append(loadingBlock(env.locale));
       surface(root, vc, null);
       // No read, no entries: an open sheet closes rather than staying open unpainted.
@@ -455,7 +480,7 @@ startView<Ui>({
       // Plan view: List / Map, first (also with one plan), like the board's tabs above its detail.
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
-      if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); leaveFooter(vc); return; }
+      if (surface(root, vc, plan, choose?.(true) ?? null)) { leaveFooter(vc); return; }
       const summary = vc.returnSummary(choices);
       const returnBlock = summary && returnSummaryBlock(summary, {
         language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
@@ -464,6 +489,7 @@ startView<Ui>({
       if (plan) planPane(root, vc, plan, {
         view: vc.ui.presentation, choose: view => chooseView(vc, view),
         pending: viewChoice.current.pending, shell, map: railMap, mapShown, switchable: !!session, scope: `rail:${session}`,
+        answering: () => vc.overlay.isOpen(NEEDS_YOU_SHEET) ? compactInbox.opened : null,
         compareSession: scope.kind === 'session' ? scope.sessionId : null,
         runs: runRequest ? { request: runRequest.request, panel: runs } : null,
         census: () => censusFor(session!, vc.directory, vc.live),
@@ -477,24 +503,29 @@ startView<Ui>({
     const retries = new Set<string>();
     const { workflows } = vc;
     let subagents: ReadonlySet<string> = new Set();
-    if (shown && session && verified) {
+    const roster: RosterInput | null = shown && session && verified ? {
+      surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
+      runs, verified: true, currentSession: session, liveSeq: vc.live.seq,
+    } : null;
+    if (roster) {
       const sub = railSubagents({
-        surface: 'panel', plan: shown, census: censusFor(session, vc.directory, vc.live), facts: planFacts(shown, vc.detail(shown), env.boundSource),
-        runs, verified: true, currentSession: session, liveSeq: vc.live.seq, env,
+        ...roster, surface: 'panel', env,
         workflow: workflows ? { nameOf: id => { const run = workflows.runOf(id); return run && runName(run, env.locale); }, show: () => { vc.overlay.open({ id: WORKFLOW_SHEET, kind: 'sheet', opener: 'subagent-entry' }); } } : undefined,
       }, vc.overlay, footerRetry(vc, visit, 'subagent-entry', retries));
       if (sub) { parts.push(sub); subagents = sub.sessions; }
     }
+    const runActions = { announce: (text: (language: InterfaceLanguage) => string) => vc.announce(text, vc.currentContext), offerSession: !!vc.progressAction };
     if (workflows) parts.push(railWorkflows(workflows, env, vc.overlay, {
-      subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); },
-      announce: text => vc.announce(text, vc.currentContext), offerSession: !!vc.progressAction,
+      subagents, showSubagents: () => { vc.overlay.open({ id: SUBAGENT_SHEET, kind: 'sheet', opener: WORKFLOW_ENTRY }); }, ...runActions,
     }));
+    const waits = observedWaits(roster, { panel: workflows, mayMiss: vc.workflowsMayMiss }, language);
     // Needs-you owner: scoped, compact rows. Its state belongs to this reading: a change of plan,
     // session or account starts it again and retires replies still in flight.
     const inbox = vc.inbox && railInbox(vc.inbox, env, {
+      observed: observedList(waits, 'panel', env, workflows, runActions),
       open: row => openInbox(vc, row), stale: failure && vc.lastGoodAt ? vc.lastGoodAt : null,
       state: compactInbox, keys: new Set(session ? read.plans.map(p => p.key) : []), scopeComplete: !read.truncated,
-      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), plans: read.plans, shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
+      identity: vc.overlay.reading ?? JSON.stringify([vc.identity, session]), shownPlan: shown?.key, changed: () => vc.setUi({}), retry: vc.retry,
       focus: hook => vc.handoff({ to: hook }), overlay: vc.overlay,
       retryFeedback: footerRetry(vc, visit, 'needs-you-toggle', retries), retryProgress: vc.retryInbox,
       hideFeedback: { current: () => footerVisit === visit && vc.currentContext() && !shell.activePanel, handoff: vc.handoff, announce: vc.announce },

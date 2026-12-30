@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 interface Part {
   id: string; path: string;
@@ -35,7 +36,7 @@ await checkReadingSurfaces(fx => {
   const missed: string[] = [], passed: string[] = [];
   let reports = 0;
   const report = () => fx.recordDocument('P-map', `# Plan ${++reports}\n\n- [x] First\n`);
-  const view = async (id: string) => { await click(`${hook(`plan-view-${id}`)} button`); };
+  const view = async (id: string) => { await click(`${hook(`plan-view-${id}`)} button`); if (id === 'history') await wait(FULL_HISTORY); };
   const parts: Part[] = [
     { id: 'task details', path: '/v1/plan', retry: `${hook('detail-loading')} button`, waiting: 'detail-loading', landing: 'plan-title', clears: 'refresh' },
     { id: 'document', path: '/v1/document', view: 'document', retry: `${hook('document-loading')} button`, waiting: 'document-loading', landing: 'plan-title', clears: 'report' },

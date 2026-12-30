@@ -12,7 +12,7 @@
 // - no receipt times: when this window received a snapshot is never shown as activity time.
 // - bounds (A5): 2,000 records visited, depth 32, 128 retained rows; any cap is a visible gap.
 import { directoryKey } from './path.ts';
-import { planProject, type Activity, type LiveProject, type LiveSession, type LiveSnapshot } from './live.ts';
+import { planProject, sessionsCurrent, type Activity, type LiveProject, type LiveSession, type LiveSnapshot } from './live.ts';
 import type { PlanDetail, PlanView } from './model.ts';
 
 export const CENSUS_LIMITS = { records: 2000, depth: 32, rows: 128 } as const;
@@ -50,7 +50,7 @@ export type Census =
   /** The host refused the stream, or the root's project is outside the watched set. */
   | { state: 'unavailable'; rootId: string; reason: 'error' | 'not-watched' | 'no-project' }
   /** The root's project stream is ready but does not list this session (or lists it ambiguously). */
-  | { state: 'not-seen'; rootId: string; project: LiveProject }
+  | { state: 'not-seen'; rootId: string; project: LiveProject; /** Present when the list may still hold it: it is not fully read, or names it ambiguously. */ unsure?: true }
   | { state: 'ready'; rootId: string; project: LiveProject; root: ObservedRow; rows: ObservedRow[]; omitted: number; gaps: CensusGap[] };
 
 export const isComplete = (c: Census) => c.state === 'ready' && c.gaps.length === 0;
@@ -77,11 +77,7 @@ export function censusFor(rootId: string | null | undefined, directory: string |
   if (!entry || (entry.state === 'loading' && !entry.records.length)) return { state: 'loading', rootId };
   if (entry.state === 'error') return { state: 'unavailable', rootId, reason: 'error' };
   const gaps = new Set<CensusGap>();
-  // Current: a ready snapshot with complete coverage, or the host's periodic loading → ready reload
-  // of the same subscription keeping rows of such a snapshot, while no directory reports failure.
-  // A failed or absent coverage, an incomplete retained snapshot or a refused stream is a gap.
-  const reloadOfComplete = entry.state === 'loading' && entry.reload?.complete === true && !!entry.coverage && !entry.coverage.some((c) => c.state === 'error');
-  if (!reloadOfComplete && (entry.state !== 'ready' || !entry.coverage || entry.coverage.some((c) => c.state !== 'ready'))) gaps.add('coverage');
+  if (!sessionsCurrent(entry)) gaps.add('coverage');
   let records = entry.records;
   if (records.length > CENSUS_LIMITS.records) { gaps.add('records'); records = records.slice(0, CENSUS_LIMITS.records); }
   const byId = new Map<string, LiveSession | null>();
@@ -92,7 +88,7 @@ export function censusFor(rootId: string | null | undefined, directory: string |
   const others = new Map<string, LiveSession[]>();
   for (const [pid, e] of live.sessions) if (pid !== project.id) for (const r of e.records) if (byId.has(r.id)) others.set(r.id, [...(others.get(r.id) ?? []), r]);
   const conflicted = (r: LiveSession) => r.projectId !== project.id || (others.get(r.id) ?? []).some((o) => o.projectId !== r.projectId || directoryKey(o.directory) !== directoryKey(r.directory));
-  if (!rootRecord || conflicted(rootRecord)) return { state: 'not-seen', rootId, project };
+  if (!rootRecord || conflicted(rootRecord)) return { state: 'not-seen', rootId, project, ...(gaps.size || byId.has(rootId) ? { unsure: true } : {}) };
   // The root's own parent chain must not loop back to it (self-parent included): in a cyclic
   // component no parent link ends at a real root, so no descendant is verified.
   const up = new Set<string>();

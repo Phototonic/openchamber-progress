@@ -16,7 +16,7 @@ import { partState } from './notices.ts';
 import { planHeader, progressBlock, type PlanAction } from './plan-header.ts';
 import { peopleBlock } from './plan-links.ts';
 import { articleIn, closeOtherPanel, closePanel, escapeCloses, openPanel, panel, plainPanel, type Attribution, type Paint } from './reading-ui.ts';
-import { articleOf, CLEARED, READINGS, revealTask, STATE_WORD, taskRow, treeRow } from './task-rows.ts';
+import { longestTime, articleOf, CLEARED, READINGS, revealTask, STATE_WORD, taskRow, treeRow } from './task-rows.ts';
 import { countText, displayCount, say, taskCount, type CopyKey } from './view-copy.ts';
 
 const participantKey = (f: ParticipantFilter) => (f.kind === 'session' ? `s:${f.sessionId}` : f.kind);
@@ -202,6 +202,8 @@ function taskList(p: Paint) {
   // Group-only plans and Plan order show the recorded hierarchy; otherwise attention groups.
   const plan = p.reading?.order === 'plan' || !taskCount;
   ul.dataset.order = plan ? 'plan' : 'attention';
+  // Without one recorded time there is nothing to compare, and no column for it.
+  if (!p.longest) ul.dataset.times = 'none';
   if (plan) {
     ul.setAttribute('aria-label', say('Tasks in {title}, in plan order', p.env.locale, { title: p.plan.title }));
     const { branches } = taskProjection(p.detail.items, p.proj.filtered ? i => { const v = p.proj.rows.get(i.id)?.visibility; return v === 'match' || v === 'retained'; } : null);
@@ -325,7 +327,7 @@ export function planDetail(plan: PlanView, env: Env, hooks: DetailHooks, options
       taskHistory: hooks.taskHistory, discoveries, plan, detail: ready, env, proj, reading, compareSession: options.compareSession ?? null,
       byId: new Map(ready.items.map((i) => [i.id, i])), entries,
       dependencyTasks: proj.guidance && plan.cleanup?.state !== 'archived' ? dependencyTasksOf(plan, ready) : null,
-      assignmentLines: assignmentStates(plan, ready, env),
+      assignmentLines: assignmentStates(plan, ready, env), longest: longestTime(ready, env),
       who: reading && index ? { filter: reading.participant, index } : null,
       label: recordedLabel(plan, env), trusted: trustedSource(plan, env),
       intent: currentIntent(plan, ready),

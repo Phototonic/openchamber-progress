@@ -3,7 +3,7 @@ import type { AttentionPlanIdentity } from './needs-you.ts';
 
 /** Read admission only, not new storage limits or a replacement for transaction-local proof. */
 export const DELEGATION_VIEW_LIMITS = Object.freeze({
-  receipts: 128, tasks: 50, identifierCodeUnits: 200, reasonCodeUnits: BLOCKER_LIMITS.textCodeUnits,
+  receipts: 128, plans: 2048, planReceipts: 4096, tasks: 50, identifierCodeUnits: 200, reasonCodeUnits: BLOCKER_LIMITS.textCodeUnits,
   inputBytes: SEARCH_LIMITS.inputBytes, responseBytes: SEARCH_LIMITS.responseBytes,
   tokenBytes: SEARCH_LIMITS.cursorBytes,
 });

@@ -104,6 +104,34 @@ Both need OpenChamber 2.10.2 and one new approval; see
 - Step progress of a plan that an agent edits as a file appears on the next change in Project knowledge,
   window focus or reconnect.
 
+### Answers in Needs you
+
+[Answering](ui/needs-you.md#answering) needs no new permission and no newer host than 2.10.2. Measured in isolated
+OpenChamber 2.10.2 and 2.11.1 (web build, headless Chromium), first with a probe and then with the finished feature:
+
+- A draft added after the host names the opened chat as visible lands there, after a draft that is already in it.
+- The full page closes 20 to 30 ms after it opens a chat. A draft it adds later is lost; one added earlier lands in the chat before.
+  An item handed to the side panel arrives, several times, whether the panel was open, closed or never opened.
+- On desktop the side panel reloads when a chat of another project or worktree opens, and a draft added then is lost without an error.
+- A sub-agent chat has no message box. The host keeps the draft and puts it into the next chat that is opened.
+- OpenChamber selects the text of a message box some 60 ms after it opens the chat, also without the extension. A draft added 250 ms after the chat is visible leaves no selection.
+- A side panel in its own window gets no session list: it stays on loading. The reported plan works there, but the panel does not know which folder it stands in, so **Project plans** is not offered, no running sub-agent is counted, and **Counts may be incomplete** and a plus at **Needs you** stay. A draft added there is reported as added and reaches no chat.
+- After a reload of the app, a side panel tied to a session names that session whatever chat opens, until the panel is opened without options.
+- The extension's frames have no clipboard permission; the host's `writeClipboard` works. It takes 32,000 characters; one more and it neither copies nor answers. Every copy button therefore [goes through it](ui/summaries-sessions.md#preview-and-copy).
+- Hosts with the page guard (`pageDirtyGuard`) ask before they leave a full page that holds an unsent answer.
+
+### Mark on the side panel's icon
+
+The [dot for items that newly need the person](ui/needs-you.md#mark-on-the-closed-panels-icon) uses the host's `setBadge`. It
+needs no permission, manifest entry or newer host than 2.10.2. Read in the source of OpenChamber 2.10.2 and 2.11.2, where it is the same, and
+seen on isolated 2.10.2 and 2.11.1 (web build, headless Chromium): the dot and **1 item** on the closed panel's icon, and none after an answer or on opening the panel.
+
+- The host draws a 6 px dot, not the number. The tooltip and the accessible name add **1 item** or **2 items**; an extension cannot choose the words. The phone's drawer reads the same number.
+- It draws the dot only while the panel is not the shown one, and clears the number on a click on the icon and when a panel frame loads. It does not clear it when a panel that was kept is opened another way, or when items are resolved, so the extension does.
+- There is one number per extension, in memory only, and the last writer wins. A background frame lives only for one action and a service has no such call, so only an open frame can write it.
+- A panel that was opened once stays loaded after it is closed or covered, and its document still says it is visible. Closed, it keeps its width and is cut off, which an `IntersectionObserver` in the frame sees. In 2.10.2 an open Work Status leaves some 300 px of it in the window, so the frame counts as shown only with its whole width; a panel hardly wider than that never counts as closed there. Covered by another tab, it is transparent but keeps its place. Chromium's `isVisible` cannot tell that from an open panel: the host's resize handle lies over the panel's edge, so it says not visible of both.
+- After a switch to a folder where the panel was not opened, nothing can lower the number until the icon is clicked or the panel opened.
+
 ### Turn observation approval
 
 An update from a version without the turn subscription widens **Run a local service**: OpenChamber may
@@ -377,7 +405,7 @@ never run, and the page says why files were used. Shims are known only by the fo
 - Run folders are created with mode 0700 on POSIX. The check requires the right owner and no write access
   for group or others, not exactly 0700. Listing a run folder uses its path after `lstat`. Abusing these
   limits needs write access to the user's own private folders.
-- Each page of the stage board runs about ten commands. A page that runs out of time says so.
+- Each page of the OpenSpec changes in Project plans runs about ten commands. A page that runs out of time says so.
 - Evidence attaches too little on purpose when an agent paraphrased a task or the worktree is gone.
 
 ## Beads issue reading
@@ -405,6 +433,39 @@ with official `bd` 1.4.2 and made-up projects:
 
 `bun run verify:host --beads` [repeats this](../CONTRIBUTING.md#beads-issues-on-a-real-host). **Not verified:** a desktop
 session, macOS, a phone, and Beads on a Windows host.
+
+## Plans kept in files
+
+How these files are read is in the [contract](contracts.md#project-plan-reading-additive-v2-read-revision-1). The table
+says with which release of each tool the reader was last compared. **It is a record, not a gate:** the files do not say
+which release wrote them, and those of any other release are read all the same.
+
+| Tool | Release and commit | Checked | Compared | Not read |
+| --- | --- | --- | --- | --- |
+| Spec Kit ([github/spec-kit](https://github.com/github/spec-kit)) | v1.5.1, `76b80b5f439b7413978c2b28c752a09f92918b3e` | 2026-12-24 | the tasks template, `feature.json` | nothing known |
+| Superpowers ([obra/superpowers](https://github.com/obra/superpowers)) | v7.1.0, `522986dabe61efd8bee711a6ffe30df679cf6195` | 2026-12-24 | the skills that write and carry out a plan, the record of a run in `.superpowers/sdd` | the briefs, reports and rulings beside that record, plans outside the [places that are looked in](contracts.md#superpowers-plans-in-other-places) |
+| Oh My OpenAgent ([code-yeongyu/oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent)) | v5.1.188, `c51872786ef640cf78891a02993d959c366bd72d` | 2026-12-24 | the plan template, `boulder.json` | the graph of a `mass-ulw` workflow run ([why](ui/project-plans.md#plans-kept-in-files)) |
+| OmO-Slim ([alvinunreal/oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)) | v3.0.10, `623eb319b13be2dd62f36cf89874f24b17b178f1` | 2026-12-24 | the deepwork skill: pass, next step and lanes in `progress.md` | lanes in a table, or several on one line with commas between them |
+| GSD Core ([open-gsd/gsd-core](https://github.com/open-gsd/gsd-core)) | v1.25.0, `5365a9354b15c454167748b730aa17e7079d4d76` | 2026-12-24 | the plan format, names of folders and files, its own scan of a phase | see below |
+
+- **GSD.** Not read: ids in brackets (`[GSD.02] 05`, folder `GSD.02-05-name`), custom phase names, the phases of a
+  workstream (`.planning/workstreams/<name>/phases`), plans in a folder of their own (`plans/PLAN-01.md`), a bare
+  `PLAN.md` and other plan names without the numbers of phase and plan in front (`03-PLAN.md`, `01-PLAN-02.md`). A phase
+  with a milestone before its number is listed under its folder's name when the folder has the project's code
+  (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
+  for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`. A summary still finishes
+  only the plan it is named after. The report `02-05-VERIFICATION.md` stays a document, as it does not name phase 2.
+- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. The
+  skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
+  be read in the document itself.
+
+**The next check**, for one tool at a time:
+
+1. Take its newest release. Compare its plan template, and its own parser where it has one, with
+   `service/project-plans-formats.ts`.
+2. Fill in the template in a temporary folder and read it with `createProjectPlans()` of `service/project-plans.ts`.
+3. Fix what is read wrongly, with a synthetic test for each form. Nothing is copied from the tool.
+4. Update the row, also when nothing had to change.
 
 ## Native Windows verification
 

@@ -6,11 +6,11 @@
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 // This module is what a frame uses: it holds the last input and hands each paint to the plan drawing or the one with supplied states.
 // The canvas (dependency-map-canvas.ts) keeps everything that outlives a paint.
-import { createMapCanvas } from './dependency-map-canvas.ts';
+import { createMapCanvas, type MapMeasure } from './dependency-map-canvas.ts';
 import { paintSupplied, type SuppliedMapInput } from './dependency-map-supplied.ts';
 import type { MapInteractionCommand } from './dependency-map-interaction.ts';
 import { createPlanPaint } from './dependency-map-plan.ts';
-import type { DependencyMapViewInput } from './dependency-map-reading.ts';
+import type { DependencyMapViewInput, MapMoment } from './dependency-map-reading.ts';
 import { MAP_CSS } from './dependency-map-style.ts';
 
 export interface DependencyMapView {
@@ -18,6 +18,8 @@ export interface DependencyMapView {
   render: (host: HTMLElement, input: DependencyMapViewInput) => void;
   /** One paint of a map with supplied states into a (possibly new) host; `update` and `mount` repaint whichever was given last. */
   renderSupplied: (host: HTMLElement, input: SuppliedMapInput) => void;
+  /** Shows the controller's selection on the painted supplied map, without a paint. False: none is painted. */
+  reselect: () => boolean;
   /** Rebind after root replacement (paints with the last input). */
   mount: (host: HTMLElement) => void;
   update: (input: DependencyMapViewInput) => void;
@@ -30,6 +32,10 @@ export interface DependencyMapView {
   /** Hidden, left or disposed: revoke the stored and painted arrow-motion permission in place
    * (no repaint). Only a later paint with fresh permission can restore it. */
   revokeMotion: () => void;
+  /** Puts the painted plan at an earlier time (null: now) without a paint. False: no plan's map is painted. */
+  showMoment: (moment: MapMoment | null) => boolean;
+  /** The painted canvas and the height left for it; null while it is not on screen. */
+  measure: () => MapMeasure | null;
   dispose: () => void;
 }
 /** QA vocabulary: map-region data-{state,current,revision,tasks,edges,highlight}; map-card-ID
@@ -39,7 +45,7 @@ export interface DependencyMapView {
  * map-announcer outside the root; plan-view, plan-view-{list,map}. Attribution (S4): card
  * data-{attribution,live}, map-card-who-ID, map-card-live-ID; inspector map-attribution
  * data-{assignment,live} with map-attribution-live, present only for proven session activity.
- * Wide board: map-inspector data-placement="over" (hidden without a selection) and map-inspector-close.
+ * Under the canvas: map-under, with the owner's strip and map-inspector (hidden without a selection) with map-inspector-close.
  * No data-reading article.
  * These describe semantic facts, not styling or incidental DOM nesting.
  */
@@ -60,7 +66,7 @@ function ensureMapStyle(doc: Document) {
 export function createDependencyMapView(): DependencyMapView {
   let host: HTMLElement | null = null, input: DependencyMapViewInput | null = null;
   // A map with supplied states (`renderSupplied`) paints through the same view; only one of the two inputs is held at a time.
-  let supplied: SuppliedMapInput | null = null;
+  let supplied: SuppliedMapInput | null = null, select: (() => void) | null = null;
   const canvas = createMapCanvas({
     binding: () => input?.interaction ?? supplied?.interaction ?? null,
     language: () => (input ?? supplied)?.language ?? 'en',
@@ -69,28 +75,35 @@ export function createDependencyMapView(): DependencyMapView {
   });
   const plan = createPlanPaint(canvas);
   function paint() {
-    plan.release();
+    plan.release(); select = null;
     canvas.beginPaint(input || supplied ? host : null);
     if (!host) return;
-    if (supplied) paintSupplied(canvas, host, supplied);
+    if (supplied) select = paintSupplied(canvas, host, supplied);
     else if (input) plan.paint(host, input);
   }
 
   return {
     render(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = nextInput; supplied = null; paint(); },
     renderSupplied(next, nextInput) { ensureMapStyle(next.ownerDocument); host = next; input = null; supplied = nextInput; paint(); },
+    reselect() { select?.(); return !!select; },
     mount(next) { ensureMapStyle(next.ownerDocument); host = next; paint(); },
     update(next) { input = next; supplied = null; paint(); },
     command: canvas.command,
+    measure: canvas.measure,
     clearAnnouncements: canvas.clearAnnouncements,
     clearHelp: canvas.clearHelp,
     revokeMotion() {
       if (input?.motion) input = { ...input, motion: false };
       canvas.revokeMotion();
     },
+    showMoment(moment) {
+      if (!input || !plan.showMoment(moment, input.motion === true)) return false;
+      input = { ...input, moment };
+      return true;
+    },
     dispose() {
       plan.release(); canvas.dispose();
-      host = null; input = null; supplied = null;
+      host = null; input = null; supplied = select = null;
     },
   };
 }
