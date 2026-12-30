@@ -67,10 +67,19 @@ test('a task finished again on a later day belongs to that day alone', () => {
     assert.deepEqual(rows(day)[0]![1], ['T2@12T05:00', 'T3@12T05:00 open']);
     assert.deepEqual([day.plans[0]!.finishedCount, day.plans[0]!.partial], [1, false]);
     assert.deepEqual(rows(after)[0]![1], ['T4@13T07:00', 'T1@13T06:00']);
+    // Reopened on the day itself, or open again after the later finish: the later day has it all the same.
+    f.start(at('10:00', 10), 'Q', 'Other', tasks(3));
+    f.change(at('05:00'), 'Q', { T1: 'done', T2: 'done' });
+    f.change(at('06:00'), 'Q', { T1: 'working' });
+    f.change(at('05:00', 13), 'Q', { T1: 'done', T2: 'pending' });
+    f.change(at('06:00', 13), 'Q', { T2: 'done' });
+    f.change(at('07:00', 13), 'Q', { T2: 'working' });
+    assert.deepEqual(rows(f.read(...DAY))[1], ['Q', [], null], 'it is here for the work under way');
+    assert.deepEqual(rows(f.read(...AFTER))[1]![1], ['T2@13T06:00 open', 'T1@13T05:00']);
     // A restructuring names no task: it can reopen one as well.
     f.report(at('08:00', 13), 'P', { op: 'revise', items: tasks(4).map(t => ({ ...t, status: t.id === 'T2' ? 'working' : 'done' })) });
     f.change(at('09:00', 13), 'P', { T2: 'done' });
-    assert.deepEqual(rows(f.read(...DAY)), []);
+    assert.deepEqual(rows(f.read(...DAY)), [['Q', [], null]]);
   } finally { f.cleanup(); }
 });
 

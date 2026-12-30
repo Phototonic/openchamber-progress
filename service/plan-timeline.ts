@@ -2,7 +2,7 @@
 import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
 import { isNeedsYou } from '../shared/needs-you.ts';
-import { PLAN_TIMELINE, TIMELINE_LIMITS, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineSpan } from '../shared/plan-timeline.ts';
+import { PLAN_TIMELINE, TIMELINE_LIMITS, waitsOf, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineSpan } from '../shared/plan-timeline.ts';
 import { identifier, LIMITS, requireProgress as need, validBlockerAnnotation, type Item, type Lifecycle, type Status } from '../shared/progress.ts';
 import type { Store } from '../shared/store.ts';
 import { timelineRuns } from '../shared/subagent-runs.ts';
@@ -11,7 +11,7 @@ import { USER_CANCEL_ACTOR } from '../shared/user-cancel.ts';
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 const STATUSES: readonly Status[] = ['pending', 'working', 'blocked', 'done', 'skipped'];
 const LIFECYCLES: readonly Lifecycle[] = ['active', 'finished', 'cancelled', 'failed'];
-interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; wiring: Map<string, string>; links: string[]; owner: string | null }
+interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; waits: Map<string, string>; links: string[]; owner: string | null }
 
 const cut = (text: string, most: number = TIMELINE_LIMITS.title) => text.length > most ? `${[...text].slice(0, most - 1).join('')}…` : text;
 /** A reply above what the service may send has shorter words, never fewer facts. */
@@ -26,6 +26,7 @@ function fit(page: TimelinePage): TimelinePage {
   }
   return page;
 }
+const cost = (span: TimelineSpan) => 40 + (span[3]?.length ?? 0) + Buffer.byteLength(span[4] ?? '');
 const idle = (spans: readonly TimelineSpan[]) => spans.every(([, , status, assignee]) => status === spans[0][2] && status !== 'working' && status !== 'blocked' && !(status === 'pending' && assignee));
 
 /** The facts a timeline draws, or null when this revision cannot be trusted for them. */
@@ -35,14 +36,14 @@ function snapshot(text: string, r: TimelineRequest, revision: number, user: bool
     if (p?.id !== r.plan || p.sourceId !== r.source || p.revision !== revision || !LIFECYCLES.includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems) return null;
     const time = typeof p.reportedAt === 'string' ? Date.parse(p.reportedAt) : NaN;
     if (!Number.isFinite(time) || new Date(time).toISOString() !== p.reportedAt) return null;
-    const wiring = new Map<string, string>(), tasks: Item[] = [];
+    const ids = new Set<string>(), tasks: Item[] = [];
     for (const i of p.items) {
-      if (!identifier(i?.id) || wiring.has(i.id) || typeof i.title !== 'string' || i.title.length > 512 || !STATUSES.includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId)) return null;
-      wiring.set(i.id, JSON.stringify([i.parentId ?? null, Array.isArray(i.dependencies) ? [...new Set(i.dependencies)].sort() : []]));
+      if (!identifier(i?.id) || ids.has(i.id) || typeof i.title !== 'string' || i.title.length > 512 || !STATUSES.includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId)) return null;
+      ids.add(i.id);
       if (i.kind === 'task') tasks.push(i); else if (i.kind !== 'group') return null;
     }
     const links = Array.isArray(p.links) ? p.links.map((l: { sessionId?: unknown }) => l?.sessionId).filter(identifier) : [];
-    return { time, tasks, wiring, links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
+    return { time, tasks, waits: waitsOf(p.items), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
   } catch { return null; }
 }
 
@@ -75,10 +76,13 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
     const tasks = new Map<string, { title: string; spans: TimelineSpan[]; seen: number; sent: boolean }>();
     const kinds = new Map<string, ReturnType<Store['mainSessionKind']>>();
     const kindOf = (session: string) => { let kind = kinds.get(session); if (!kind) kinds.set(session, kind = store.mainSessionKind(r.source, session)); return kind; };
-    const rewired = new Map<string, number>();
-    let head: Snapshot | null = null, after: Snapshot['wiring'] | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
+    /** What each task waited for in the last revision looked at that holds it. */
+    const rewired = new Map<string, number>(), waits: Snapshot['waits'] = new Map();
+    /** Spans of tasks that the reply leaves out so far, beyond their first: one that is sent after all brings them along. */
+    let held = 0;
+    let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
     for (let revision = r.from; revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
-      if (output > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
+      if (output + held > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
       const remaining = TIMELINE_LIMITS.bytes - bytes;
       const row = load.get(userCancelActor, Math.min(remaining, TIMELINE_LIMITS.snapshotBytes), r.source, r.plan, revision);
       // This one fits a reply of its own: the next reply starts at the neighbour already read.
@@ -92,8 +96,11 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       if (revision === r.revision) head = p;
       const joined = last === revision + 1;
       newer = p.time; last = revision; reports.push(p.report);
-      if (after) for (const id of new Set([...after.keys(), ...p.wiring.keys()])) if (!rewired.has(id) && after.get(id) !== p.wiring.get(id)) { rewired.set(id, revision); output += id.length + 12; }
-      after = p.wiring;
+      for (const [id, now] of p.waits) {
+        // One that joins the reply later was not in its newest revision: the reply before may know it by other prerequisites.
+        if (!rewired.has(id) && reports.length > 1 && waits.get(id) !== now) { rewired.set(id, revision); output += id.length + 12; }
+        waits.set(id, now);
+      }
       for (const item of p.tasks) {
         let task = tasks.get(item.id);
         if (!task) tasks.set(item.id, task = { title: cut(item.title), spans: [], seen: 0, sent: false });
@@ -104,13 +111,13 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
         if (joined && span && span[0] === revision + 1 && span[2] === item.status && span[3] === assignee && (span[4] ?? undefined) === reason && !!span[5] === asks) span[0] = revision;
         else {
           task.spans.push([revision, revision, item.status, assignee, ...(asks ? [reason ?? null, true] : reason === undefined ? [] : [reason])] as TimelineSpan);
-          if (task.sent) output += 40 + (assignee?.length ?? 0) + Buffer.byteLength(reason ?? '');
+          if (task.sent) output += cost(task.spans.at(-1)!); else if (task.spans.length > 1) held += cost(task.spans.at(-1)!);
         }
       }
       // What the reply below sends: also a task that kept one state but was not in the plan all the time.
       for (const [id, task] of tasks) if (!task.sent && (task.seen < reports.length || !idle(task.spans))) {
         task.sent = true; output += Buffer.byteLength(task.title) + id.length + 40;
-        for (const span of task.spans) output += 40 + (span[3]?.length ?? 0) + Buffer.byteLength(span[4] ?? '');
+        task.spans.forEach((span, n) => { output += cost(span); if (n) held -= cost(span); });
       }
     }
     return fit({

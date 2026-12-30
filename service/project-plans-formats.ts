@@ -57,12 +57,24 @@ function headingText(text: string): string {
 const oneLine = (line: string): string => line.replace(/[\r\u2028\u2029]/g, ' ');
 interface Line { text: string; /** Marks of a heading, or 0. */ level: number; heading: string }
 /** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
-/** The places of a line inside inline code: from one run of backticks to the next of the same length. */
-function codeSpans(line: string): [from: number, to: number][] {
-  const runs = [...line.matchAll(/`+/g)], next = new Map<number, number>(), ends: (number | undefined)[] = [], spans: [number, number][] = [];
+/**
+ * Where the next comment of a line opens, or -1. Inside inline code, from one run of backticks to the next of the same length,
+ * `<!--` is text; backticks inside a comment that was left out begin no code. One call goes on where the last one ended.
+ */
+function commentsOf(line: string): (from: number) => number {
+  const runs = [...line.matchAll(/`+/g)], next = new Map<number, number>(), ends: (number | undefined)[] = [];
   for (let n = runs.length - 1; n >= 0; n--) { const size = runs[n]![0].length; ends[n] = next.get(size); next.set(size, n); }
-  for (let n = 0; n < runs.length; n++) { const end = ends[n]; if (end !== undefined) { spans.push([runs[n]!.index, runs[end]!.index]); n = end; } }
-  return spans;
+  let run = 0;
+  return from => {
+    let start = line.indexOf('<!--', from);
+    for (; start >= 0 && run < runs.length && runs[run]!.index < start; run++) {
+      const end = ends[run];
+      if (runs[run]!.index < from || end === undefined) continue;
+      run = end;
+      if (runs[end]!.index > start) start = line.indexOf('<!--', runs[end]!.index);
+    }
+    return start;
+  };
 }
 function linesOf(text: string, comments = false): Line[] {
   const found: Line[] = [];
@@ -74,17 +86,7 @@ function linesOf(text: string, comments = false): Line[] {
     if (!comments) {
       let at = 0, kept = '';
       if (inside) { const end = line.indexOf('-->'); if (end < 0) continue; at = end + 3; inside = false; }
-      // Inside inline code it opens no comment: what follows on the next lines is not hidden.
-      const code = line.includes('<!--', at) && line.includes('`') ? codeSpans(line) : [];
-      let span = 0;
-      const opens = (from: number): number => {
-        let start = line.indexOf('<!--', from);
-        for (; start >= 0; start = line.indexOf('<!--', start + 4)) {
-          while (span < code.length && code[span]![1] < start) span++;
-          if (span === code.length || start < code[span]![0]) break;
-        }
-        return start;
-      };
+      const opens = line.includes('<!--', at) ? commentsOf(line) : () => -1;
       for (let start = opens(at); start >= 0; start = opens(at)) {
         kept += line.slice(at, start);
         const end = line.indexOf('-->', start + 4);
@@ -134,21 +136,35 @@ const NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|block
 const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
 /** Numbers a range such as T010-T014 may stand for, and all the ranges of one text together. */
 const RANGE = 50, RANGES = L.itemsPerPlan;
-/** A wave or phase is an order and not a task, and so is the number after it; `8 tasks` is a count. */
-const PLACE = String.raw`\b(?:waves|phases|groups|stages|rounds|batches)\s+#?\d+(?:\s*(?:,|&|\band\b|\bto\b|-|–|—)\s*#?\d+)*(?![\w.]\w)|\b(?:wave|phase|group|stage|round|batch)\s+#?\d+(?:\.\d+)*\b|\b\d+\s+(?:tasks|todos|units|items|others)\b`;
-/** Where a text goes on to say something else than what the task waits for. Every id after it belongs to that. */
-const otherwise = (id: RegExp) => new RegExp(String.raw`(?:^|[,;|.]\s*|\b(?:and|but|also|which|that|it)\s+)\**(?:un)?block(?:s|ing)?\b|\b(?:(?:un)?block(?:s|ing)?|unlocks?|enables?|precedes?|(?:needed|required)\s+(?:by|for|before)|(?:not|no longer|except|without|instead of|rather than)(?:\s+(?:on|for))?)[\s:*]*(?:(?:tasks?|todos?|units?)\s+)?["'#[\x60]*(?:${id.source})(?![\w-])|\bin parallel\b|\bparallel (?:with|to)\b|\balongside\b`, 'i');
+/** A wave or phase is an order and not a task, and so are the numbers after it; `8 tasks` is a count. After one wave, a comma begins something else. */
+const NUMBER = String.raw`#?\d+(?:\.\d+)*(?!\w|\.\w)`, JOIN = String.raw`(?:and|or|to|through|[-–—&+/])`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
+const plural = (word: string) => word === 'batch' ? 'batches' : `${word}s`;
+/** Not the last number of a list, as in `2, 3 tasks`. */
+const COUNT = String.raw`(?<!\d\s?(?:[,&–-]|\band|\bto)\s?)(?<![\w.-])\d+\s+(?:tasks|todos|units|items|others)\b`;
+/** `own`: what the rows of the table are. A number after that word is the id of a row. */
+const placesOf = (own: string | null): string => {
+  const words = PLACES.filter(word => word !== own);
+  return String.raw`\b(?:${words.map(plural).join('|')})\s+${NUMBER}(?:\s*(?:,\s*(?:(?:and|or|&)\s+)?|${JOIN}\s*)${NUMBER})*|\b(?:${words.join('|')})\s+${NUMBER}(?:\s*${JOIN}\s*${NUMBER})*`;
+};
+/** Where a text goes on to say what other tasks wait for. Every id after it belongs to that. */
+const forOthers = (id: string): string => String.raw`(?<=[,;]\s?)\bblocking\s+(?=${id})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${id})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`;
 /**
  * The ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
  * the text is more than a list: its wording is kept beside whatever ids it names.
  */
-function prerequisites(source: string, id: RegExp): { refs: string[]; text: string | null } {
-  const whole = tidy(source), listed = new RegExp(`(?<![\\w.-])(?:${id.source})(?:\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(?:${id.source}))?(?![\\w-]|\\.\\w)`, 'gi');
-  // An id that is itself written like a place (`Phase 1` of a table) stays one; else only the word is left, which is no id.
-  const placed = (text: string) => text.replace(new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)(?!\\s+(?:tasks|todos|units|items|others)\\b)|(${PLACE})`, 'gi'), (all, place?: string) => place === undefined ? all : ' (wave) ');
+function prerequisites(source: string, id: RegExp, own: string | null = null): { refs: string[]; text: string | null } {
+  const whole = tidy(source), before = String.raw`(?<![\w.-])`, after = String.raw`(?![\w-]|\.\w)`, one = `${before}(?:${id.source})${after}`;
+  const listed = String.raw`${before}(?:${id.source})(?:\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*(?:${id.source}))?${after}`;
+  // Whatever is an id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
+  // `not T003` takes out what it names; a wave or a count leaves only its word.
+  const denied = String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?${listed}(?:\s*(?:\bor\b|\bnor\b|\band\b|/)\s*${listed})*`;
+  const placed = whole.replace(new RegExp(`(?:${COUNT})()|${one}|(${denied})|(${placesOf(own)})`, 'gi'), (found, count?: string, not?: string, place?: string) => count !== undefined || place !== undefined ? ' (wave) ' : not !== undefined ? ' other ' : found);
   // The tasks of a wave may be named in brackets after it.
-  const named = placed(whole).replace(/\(wave\)\s*\(([^()]*)\)/g, (all, inner: string) => inner.trim() !== '' && inner.replace(listed, ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ');
-  const all = named.replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' '), end = otherwise(id).exec(all)?.index ?? all.length, text = all.slice(0, end);
+  const all = placed.replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(new RegExp(listed, 'gi'), ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
+    .replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' ');
+  let end = all.length;
+  for (const found of all.matchAll(new RegExp(`${one}|(${forOthers(id.source)})`, 'gi'))) if (found[1] !== undefined) { end = found.index; break; }
+  const text = all.slice(0, end);
   if (NOTHING.test(all.trim())) return { refs: [], text: null };
   // The whole of an id counts: U1.3 is not U1.
   const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
@@ -239,7 +255,7 @@ export function readSpecKitTasks(text: string): PlanContent {
       rest = rest.slice(mark[0].length);
     }
     // "Does not depend on" names no prerequisite.
-    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|(?<=[\s,;:—–-]))depends?(?<!(?:\b(?:not|never|no longer|nothing|none|neither|nor)|n['’]t)\s+(?:[a-z]+\s+)?depends?)\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
+    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|(?<=[\s,;:—–-]))depends?(?<!(?:\b(?:not|never|no longer|nothing|none|neither|nor)|n['’]t)\s+(?:(?:directly|strictly|actually|really|currently|itself|yet)\s+)?depends?)\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
     if (clause) {
       const named = prerequisites(clause[1] ?? '', SPECKIT_ID);
       item.refs = named.refs; item.waitText = named.text;
@@ -483,13 +499,15 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
 const SLIM_DONE = /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)(?![\p{L}\p{N}])/u;
 /** What a finished row may add without taking anything back: the same said twice, a pull request, a commit, or all of a count. */
-const SLIM_PROOF = /\b(?:pr|pull request)s? ?#?\d+\b|\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
+const SLIM_PROOF = /\b(?:pr|pull request)s? ?#?\d+\b(?! ?(?:\/|of) ?\d)|\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
 export function readSlimPlan(text: string): PlanContent {
   const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
   const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
   if (!table) return finish([], about);
   const needs = table.head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
   const titled = table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && /^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i.test(name));
+  // A table without another name column may number its phases: then `Phase 1` is its row 1.
+  const own = titled < 0 ? PLACES.find(word => table.head.some(name => new RegExp(`^${word}s?$`, 'i').test(name))) ?? null : null;
   const rows = table.rows.flatMap(row => {
     const first = tidy((row[0] ?? '').replaceAll('`', '')), split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first);
     // The first column may be a name of several words: then the whole of it is the id.
@@ -512,7 +530,7 @@ export function readSlimPlan(text: string): PlanContent {
     const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status');
     // A row past the limit is only counted.
     if (at >= L.itemsPerPlan) return item;
-    const named = prerequisites(row[needs] ?? '', id);
+    const named = prerequisites(row[needs] ?? '', id, own);
     // In a sentence, a bare number that is no id of the table is only a number.
     item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
     item.waitText = named.text; item.group = table.group;

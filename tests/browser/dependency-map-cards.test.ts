@@ -151,6 +151,9 @@ test('an earlier moment says ready or waiting only where the prerequisites were 
   show('d');
   assert.deepEqual([m.card('b').dataset.mark, m.card('d').dataset.mark, arrow('a', 'b'), arrow('a', 'd')], ['ready', 'pending', false, true]);
   assert.match(m.card('d').getAttribute('aria-label')!, /Not started\. Earlier/);
+  // The details follow, though no status differs.
+  statuses.a = 'done'; void m.paint({ selected: 'd' }); show(); assert.match(m.get('map-inspector').textContent!, /Ready/);
+  show('d'); assert.doesNotMatch(m.get('map-inspector').textContent!, /Ready/); show(); assert.match(m.get('map-inspector').textContent!, /Ready/);
   statuses.a = 'pending'; show('b');
   assert.deepEqual([m.card('b').dataset.mark, m.card('d').dataset.mark], ['pending', 'waiting']);
   await settled();

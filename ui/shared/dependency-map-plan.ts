@@ -474,7 +474,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         if (!changed || changed.ids.length > MAP_MOTION_LIMITS.flows) return;
         const ids = new Set(changed.ids), done = new Set(changed.done);
         for (const { node, item } of cards) if (ids.has(item.id)) node.dataset.changed = node.dataset.changed === '1' ? '2' : '1';
-        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && moment && read.sameWaits(node.dataset.to!, moment) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
+        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && !moment?.rewired(node.dataset.to!) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
         if (opened.length <= MAP_MOTION_LIMITS.flows) for (const { node } of opened) {
           const light = document.createElementNS(SVG, 'path');
           light.setAttribute('class', 'ap-map-light'); light.setAttribute('d', node.getAttribute('d')!); light.setAttribute('pathLength', '100');
@@ -507,7 +507,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         for (const { node, tone, arrow, skipped, marker } of arrows) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
           // An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites.
-          node.toggleAttribute('data-absent', !!moment && !(from && to && read.sameWaits(node.dataset.to!, moment)));
+          node.toggleAttribute('data-absent', !!moment && !(from && to && !moment.rewired(node.dataset.to!)));
           node.dataset.tone = moment ? from === 'done' ? 'quiet' : 'open' : tone;
           if (cue) node.dataset.arrow = cue; else delete node.dataset.arrow;
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;
@@ -517,7 +517,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         asking = moment ? tasks.every(i => moment.statusOf(i.id) !== 'blocked' || shownState(i, moment).needs) : askingNow;
         const kinds = [...new Set(cards.filter(card => !card.node.hasAttribute('data-absent')).map(card => card.node.dataset.mark!))].sort(), now = `${kinds} ${asking}`;
         if (now !== keyed) { keyed = now; key(kinds); }
-        const said = moment ? near.map(id => `${moment.statusOf(id) ?? '-'} ${id === selected!.id ? JSON.stringify(moment.task?.(id) ?? null) : ''}`).join() : '';
+        const said = moment ? near.map(id => `${moment.statusOf(id) ?? '-'} ${moment.rewired(id)} ${id === selected!.id ? JSON.stringify(moment.task?.(id) ?? null) : ''}`).join() : '';
         if (selected && said !== detailed) {
           detailed = said;
           // The details follow; a control in them that has focus keeps it.

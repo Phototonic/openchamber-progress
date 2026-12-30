@@ -66,7 +66,7 @@ export interface TimelineData {
   oldest: number;
   reports: TimelineReport[];
   tasks: Map<string, TimelineTask>;
-  /** Per task or group, the newest revision whose prerequisites need not be those of the revision this timeline was read for. */
+  /** Per task, the newest revision whose prerequisites need not be those of the revision this timeline was read for. */
   rewired: ReadonlyMap<string, number>;
   runs: TimelineRuns | null;
 }
@@ -299,7 +299,7 @@ export interface TimelineMoments {
   states(index: number): ReadonlyMap<string, Status>;
   /** What else that report proves about one task. */
   task(index: number, id: string): MomentTask;
-  /** The prerequisites of a task or group at that report need not be those of the newest revision. */
+  /** The prerequisites of a task at that report need not be those of the newest revision. */
   rewired(index: number, id: string): boolean;
 }
 /** Everything is null or false where the reports do not say it. */

@@ -868,6 +868,12 @@ test('a task document whose tasks are not all known is only its text', async () 
   f.root.hook('plan-view-document')!.querySelector('button')!.click(); f.paint(); await f.settle(); f.paint();
   assert.ok(f.root.hook('document-text'));
   assert.deepEqual([f.root.hook('tool-document-sheet'), f.root.hook('tool-document-mode-sections')], [null, null]);
+  // Something else that could not be read, such as a linked folder, leaves out no task.
+  const g = fixture({ surface: 'page', health: { projectPlans: 1 } });
+  g.state.files = filePlansWorld([{ ...cut, complete: false }, ...samplePlans().filter(plan => plan.title === 'Sync')]);
+  await g.open(); await g.pick('Search');
+  g.root.hook('plan-view-document')!.querySelector('button')!.click(); g.paint();
+  assert.ok(g.root.hook('tool-document-sheet'));
 });
 
 test('a document reply from before a Refresh is late: choosing the document again reads it again', async () => {

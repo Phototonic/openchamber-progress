@@ -53,6 +53,20 @@ test('the service announces the timeline and answers one plan with its reports, 
   } finally { server.close(); server.closeAllConnections(); f.cleanup(); }
 });
 
+test('sorting tasks into a group that waits for nothing changes no prerequisite, and a task that was away is known again', () => {
+  const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'group', title: id, dependencies, ...more });
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: [task('api'), task('ship', ['api']), task('away', ['api'])] });
+    f.report(50, { op: 'revise', items: [group('g'), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'g' })] });
+    f.report(40, { op: 'revise', items: [group('g'), group('h', [], { parentId: 'g' }), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'h' }), task('away', ['api'])] });
+    assert.deepEqual(read(f).rewired, []);
+    // Here the newest revision of the reply does not hold it: nothing ties it to the reply before.
+    assert.deepEqual(read(f, { from: 2 }).rewired, [['away', 1]]);
+    f.report(30, { op: 'revise', items: [group('g', ['away']), group('h', [], { parentId: 'g' }), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'h' }), task('away')] });
+    assert.deepEqual(read(f).rewired.sort(), [['api', 3], ['away', 3], ['ship', 3]], 'a group further out counts');
+  } finally { f.cleanup(); }
+});
+
 test('the timeline says until when a task or group had other prerequisites', () => {
   const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (dependencies: string[] = []) => ({ id: 'g', kind: 'group', title: 'g', dependencies });
   try {
@@ -63,9 +77,9 @@ test('the timeline says until when a task or group had other prerequisites', () 
     f.report(20, { op: 'revise', items: [group(['api']), task('api', [], { status: 'done' }), task('names', [], { status: 'working' }), task('docs', ['names']), task('ship', [], { parentId: 'g' }), task('steady', ['api', 'ship'])] });
     f.change(10, { id: 'names', status: 'done' });
     const page = read(f);
-    assert.deepEqual([...page.rewired].sort(), [['docs', 2], ['g', 4], ['names', 2], ['ship', 4]]);
+    assert.deepEqual([...page.rewired].sort(), [['docs', 2], ['ship', 4]]);
     assert.equal(page.tasks.some(t => t.id === 'docs'), false, 'also for a task that kept one state');
-    assert.deepEqual(read(f, { from: 4 }).rewired.sort(), [['docs', 2], ['names', 2], ['ship', 2]]);
+    assert.deepEqual(read(f, { from: 4 }).rewired.sort(), [['docs', 2], ['ship', 2]]);
     assert.deepEqual(read(f, { after: 5 }).rewired, []);
   } finally { f.cleanup(); }
 });
@@ -84,6 +98,16 @@ test('a reply stays below what the service may send, whatever the plan holds', (
     assert.ok(size(first) < LIMITS.responseBytes && first.next !== null, `${size(first)} bytes, then a next reply`);
     const { data } = all(f);
     assert.deepEqual([data.reports.length, data.tasks.size], [6, 6000]);
+    // Gaps cut the one state of many tasks into spans. They come along when an older revision does not hold those tasks.
+    const cut = timelineFixture();
+    try {
+      cut.report(100, { op: 'start', title: 'Gaps', items: [{ id: 'a', kind: 'task', title: 'A' }] });
+      for (let n = 1; n < 60; n++) cut.change(100 - n, { id: 'a', status: n % 2 ? 'working' : 'pending' });
+      for (let n = 2; n <= 60; n++) for (const table of n === 60 ? ['plans', 'revisions'] : ['revisions']) cut.store.db.prepare(`UPDATE ${table} SET snapshot=json_set(snapshot,'$.items',json(?)) WHERE ${table === 'plans' ? 'id' : 'plan'}=? AND revision=?`).run(n % 2 ? '[{"id":7}]' : JSON.stringify(many(0, { status: 'done', dependencies: [] })), cut.plan, n);
+      let from: number | null = 60, pages = 0;
+      while (from !== null) { const page = read(cut, { from }); assert.ok(size(page) <= LIMITS.responseBytes, `${size(page)} bytes from ${from}`); from = page.next; pages++; }
+      assert.ok(pages > 1 && pages < 20, `${pages} replies`);
+    } finally { cut.cleanup(); }
     // One revision alone is too large: its words are shorter, its facts are all there.
     const blocker = (n: number) => ({ category: 'external', reason: `${n} ${'等'.repeat(500)}`, reporterSessionId: f.actor.sessionId, attributedSessionId: f.actor.sessionId, mode: 'direct', reportedAt: new Date(0).toISOString(), reportedRevision: 6, validAtRevision: 6 });
     write(6, many(6, {}).map((item, n) => ({ ...item, status: 'blocked', blocker: blocker(n) })));

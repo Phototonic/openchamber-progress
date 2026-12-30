@@ -53,10 +53,26 @@ export interface TimelinePage {
   /** A task is left out only when every readable revision here holds it in one state that is neither in progress nor blocked. */
   tasks: TimelineTask[];
   /**
-   * `[id, revision]`: up to this readable revision the task or group did not have the same prerequisites and the same group as in the
-   * one listed after it, or was not in one of the two. Only the newest such revision here.
+   * `[task, revision]`: in this readable revision the task did not have the prerequisites (`waitsOf`) that it had in the next one
+   * listed here that holds it, or this reply cannot tell. Only the newest such revision.
    */
   rewired: [id: string, revision: number][];
   /** Null on a continuation, for an unverified source, and in a store without run records. */
   runs: TimelineRuns | null;
+}
+
+/** What each task waits for by its own prerequisites and those of the groups around it, as a text to compare. Which group it is in does not matter. */
+export function waitsOf(items: readonly { id: string; kind: string; parentId?: string | null; dependencies?: readonly string[] }[]): Map<string, string> {
+  const byId = new Map(items.map(i => [i.id, i])), own = (i: { dependencies?: readonly string[] }) => Array.isArray(i.dependencies) ? [...new Set(i.dependencies)].sort() : [];
+  const around = new Map<string, string[]>();
+  /** The prerequisites of a group and those around it. */
+  const above = (id: string | null | undefined): string[] => {
+    const path: string[] = [];
+    let at = id;
+    for (; at && !around.has(at) && !path.includes(at) && byId.has(at); at = byId.get(at)!.parentId) path.push(at);
+    let sum = at ? around.get(at) ?? [] : [];
+    for (const group of path.reverse()) around.set(group, sum = own(byId.get(group)!).length ? [...new Set([...sum, ...own(byId.get(group)!)])].sort() : sum);
+    return sum;
+  };
+  return new Map(items.filter(i => i.kind === 'task').map(i => [i.id, JSON.stringify([own(i), above(i.parentId)])]));
 }

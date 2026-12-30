@@ -5,6 +5,7 @@ import { el, testid } from './components.ts';
 import { SHORT_TEXT } from './dependency-map-copy.ts';
 import { formatCount } from './format.ts';
 import { planChange } from './history-updates.ts';
+import { waitsOf } from '../../shared/plan-timeline.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { MapMoment, ReplayCamera } from './dependency-map-reading.ts';
 import { statusLabel, summaryText, type ItemStatus, type PlanDetail, type PlanSummary, type PlanView } from './model.ts';
@@ -73,8 +74,6 @@ const newsOf = (u: TimelineUpdate) => [...new Set([...(newsFirst(u) ? [newsFirst
 const HOME_MS = 500;
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown']);
 
-/** The group and the prerequisites of every item, to be compared. */
-const wiringOf = (detail: PlanDetail): Map<string, string> => new Map(detail.items.map(i => [i.id, JSON.stringify([i.parentId ?? null, [...new Set(i.dependencies)].sort()])]));
 
 export class PlanReplay {
   private scope: string | null = null;
@@ -95,7 +94,7 @@ export class PlanReplay {
   private drawn: Drawn | null = null;
   private painted = false;
   /** `map`: the tasks the timeline leaves out. `tasks`: every task of that detail, in its order. */
-  private steady: { scope: string; map: ReadonlyMap<string, ItemStatus>; tasks: readonly { id: string; title: string }[]; revision: number; wiring: ReadonlyMap<string, string> } | null = null;
+  private steady: { scope: string; map: ReadonlyMap<string, ItemStatus>; tasks: readonly { id: string; title: string }[]; revision: number; waits: ReadonlyMap<string, string> } | null = null;
   /** What on screen has other prerequisites than in the revision the timeline was read for. Null: that is not known. */
   private rewired: ReadonlySet<string> | null = null;
   private memo: { data: TimelineData; steady: unknown; moments: TimelineMoments } | null = null;
@@ -113,14 +112,14 @@ export class PlanReplay {
     if (!timeline || !data) return null;
     if (detail?.revision === data.revision && (this.steady?.scope !== timeline.scope || this.steady.revision !== data.revision)) {
       const tasks = detail.items.filter(i => i.kind === 'task');
-      this.steady = { scope: timeline.scope, revision: data.revision, wiring: wiringOf(detail), tasks: tasks.map(({ id, title }) => ({ id, title })), map: new Map(tasks.filter(i => !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
+      this.steady = { scope: timeline.scope, revision: data.revision, waits: waitsOf(detail.items), tasks: tasks.map(({ id, title }) => ({ id, title })), map: new Map(tasks.filter(i => !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
     }
     // Newer reports arrive before the timeline is read again: what was constant until then still was.
     if (this.steady?.scope !== timeline.scope) return null;
     // A window that was read again leaves out other tasks: one that is in neither has a state here that nothing tells yet, and
     // one from before every report of this window may have changed since.
-    const { map, tasks, revision, wiring } = this.steady;
-    this.rewired = !detail || revision !== data.revision ? null : detail.revision === revision ? new Set() : new Set([...wiringOf(detail)].filter(([id, at]) => wiring.get(id) !== at).map(([id]) => id));
+    const { map, tasks, revision, waits } = this.steady;
+    this.rewired = !detail || revision !== data.revision ? null : detail.revision === revision ? new Set() : new Set([...waitsOf(detail.items)].filter(([id, at]) => waits.get(id) !== at).map(([id]) => id));
     if (revision !== data.revision && ((data.reports.at(-1)?.revision ?? Infinity) > revision || tasks.some(({ id }) => !map.has(id) && !data.tasks.has(id)))) return null;
     if (this.memo?.data !== data || this.memo.steady !== this.steady.map) this.memo = { data, steady: this.steady.map, moments: timelineMoments(data, this.steady.map) };
     return this.memo.moments;

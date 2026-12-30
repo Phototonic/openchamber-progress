@@ -230,15 +230,17 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   if (gap && order.forward) for (const [task, now] of after) {
     if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !settled.has(task)) found.set(task, { id: task, title: now.title, at: null });
   }
-  // Reopened after the day and done again now: the last finish is a later one, and that day has it.
-  const again = new Set([...found.keys()].filter(task => head.items.some(i => i.id === task && i.status === 'done')));
-  for (let revision = slot.revision - 1; revision > last && again.size; revision--) {
-    const named = report.get(source, id, revision)?.ids, ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && !ids.some(x => again.has(String(x)))) continue;
-    const later = read(revision);
-    if (later === FULL) return FULL;
-    if (typeof later === 'string') { gap ??= later; break; }
-    for (const task of again) if (later.items.get(task)?.status !== 'done') { again.delete(task); found.delete(task); }
+  // Reopened after its finish and finished again after the day: the last finish is the later one, and that day has it.
+  const watched = new Set(found.keys()), isDone = (items: Statuses, task: string) => items.get(task)?.status === 'done';
+  let next = statuses(head);
+  for (let revision = slot.revision - 1; revision >= last && watched.size; revision--) {
+    const named = revision === last ? undefined : report.get(source, id, revision)?.ids, ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
+    if (Array.isArray(ids) && ids.length && !ids.some(x => watched.has(String(x)))) continue;
+    const at = revision === last ? edge : read(revision);
+    if (at === FULL) return FULL;
+    if (typeof at === 'string') { gap ??= at; break; }
+    for (const task of watched) if (isDone(next, task) && !isDone(at.items, task)) { watched.delete(task); found.delete(task); }
+    next = at.items;
   }
   return { found: [...found.values()], closed, gap };
 }
