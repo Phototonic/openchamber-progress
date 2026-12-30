@@ -63,6 +63,7 @@ test('pull requests that only change documentation or OpenSpec text skip CI and 
       ['docs and code', () => { write('docs/ui.md', 'again\n'); write('src/a.ts', 'again\n'); }, true],
       ['packaged setup guide', () => write('docs/setup.md', 'changed\n'), true],
       ['archived change read by tests', () => write('openspec/changes/archive/old/tasks.md', 'changed\n'), true],
+      ['main spec read by tests', () => write('openspec/specs/x/spec.md', 'changed\n'), true],
       ['tracked runtime Markdown', () => write('build/companion/SKILL.md', 'changed\n'), true],
       ['code moved into docs', () => git(repo, 'mv', 'src/a.ts', 'docs/a.ts'), true],
     ];

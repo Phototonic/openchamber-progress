@@ -25,13 +25,13 @@ Inbox reads SHALL be read-only, bounded and continuable through every eligible t
 
 #### Scenario: Eligible task beyond the first read window
 - **WHEN** bounded traversal has found some items and has not reached an eligible task yet
-- **THEN** the count carries a plus mark, the incomplete-count indicator is available and continuation reaches that task automatically or through Load more
+- **THEN** the count carries a plus mark, the incomplete-count indicator is available once no first read of sub-agent runs is under way, and continuation reaches that task automatically or through Load more
 - **AND** the UI does not claim a complete zero, lose the task at a window boundary or display it twice
 
 #### Scenario: Nothing found yet
 - **WHEN** bounded traversal has found no item and has not covered every eligible plan
 - **THEN** the Needs you line shows no number and no plus mark, and does not state that nothing needs the user
-- **AND** the incomplete-count indicator is available and continuation proceeds as for a positive count
+- **AND** the incomplete-count indicator is available, and continuation proceeds, as for a positive count
 
 #### Scenario: Plan rows
 - **WHEN** the board lists plans while the traversal is incomplete
@@ -131,25 +131,96 @@ The board SHALL expose one inbox disclosure at its top-bar count; the rail SHALL
 - **WHEN** a complete successful read finds nothing that needs the reader anywhere in the verified source
 - **THEN** the board's top-bar entry reads Needs you with no number and no badge, in every language
 
-### Requirement: Open session and Copy reply never resolve an item
+### Requirement: One answer field with one button
 
-An opened item SHALL offer Open session, which asks the host to open the plan's main session, and Copy reply, which copies a short reply frame naming the task and plan. Neither action SHALL send a message, change a task, mark an item resolved or remove it. An item SHALL leave only when a later report changes it.
+An opened item SHALL offer one answer field and one button that names what it does. Where the message box of the session that asked cannot be filled safely, the text SHALL be copied for the reader instead.
 
-#### Scenario: Open session
-- **WHEN** the user chooses Open session for an item whose main session the host lists for the verified source
+#### Scenario: Open without text
+- **WHEN** the reader presses the button of an empty field for a session the host lists for the verified source
 - **THEN** the host is asked to open that session and nothing is sent, drafted or reported
 
-#### Scenario: Session cannot be opened
-- **WHEN** the main session is not listed by the host or the open gate does not hold
-- **THEN** Open session is not offered, one plain line says why, and Copy reply remains
+#### Scenario: A long request in the rail's sheet
+- **WHEN** the reader opens an item whose request is longer than the sheet, in a frame at least 560 CSS pixels high
+- **THEN** the answer field and its button are in view at once and the request scrolls behind them
+- **AND** the page behind the sheet does not become longer, and nothing of it shows between the sheet and the footer bar
 
-#### Scenario: Copy reply
-- **WHEN** the user chooses Copy reply
-- **THEN** the clipboard receives the reply frame with the agent's task and plan titles unchanged, and the control confirms only after the clipboard accepts
-- **AND** on a clipboard failure the same text is shown for manual selection
+#### Scenario: Answer on the map
+- **WHEN** the reader selects a task on the map that is in Needs you, while its item there is closed
+- **THEN** its details show the same answer field and button beside the request, with the words typed for it on this surface, and no second button that opens the session
+- **AND** no field is shown there while the item is open in Needs you, or while the map shows an earlier moment, and the words are kept
+- **AND** on a phone with its keyboard up, one tap on the button is enough
+
+#### Scenario: Another folder
+- **WHEN** the frame lists the session, but in another project or worktree, or as a sub-agent session
+- **THEN** the button says that it copies and opens, and the session opens only after the copy succeeded
+
+#### Scenario: Copy refused
+- **WHEN** the clipboard refuses the answer
+- **THEN** no session opens, the text stays in the field and the reader is told
+
+#### Scenario: Session unavailable
+- **WHEN** the main session is not listed by the host or the source is not verified
+- **THEN** one plain line says so and the button only copies
+
+### Requirement: An answer is added once to the chat of the session that asked
+
+With text in the answer field, its button SHALL add the answer, after a line naming the task and plan with their reported titles unchanged except that control, line-break and invisible format characters (except the joiners U+200C and U+200D) become a space, to the message box of the session that asked, as an unsent draft, once, and only after the host names that session as the visible one and has finished focusing its message box.
+
+#### Scenario: Add an answer
+- **WHEN** the reader types an answer and adds it, with that session's chat elsewhere in the same folder or already visible
+- **THEN** the chat is visible with the answer in its message box after any earlier draft, unsent, and the rail's list closes
+- **AND** the item says that the answer was added and that the reader sends it, never that it was sent, in words that stay true after the reader pressed Send
+- **AND** a phone's sheet keeps its height between the touch and the click, so that one tap is enough
+
+#### Scenario: Add from the board
+- **WHEN** the reader adds an answer on the board
+- **THEN** the board hands it to the side panel, which opens the chat and adds it once however often the host delivers it
+- **AND** when the side panel cannot be reached the answer is copied and the session opens, and the button says from then on that it copies
+- **AND** an inbox read that began before the answer arrived neither clears nor changes it
+
+#### Scenario: Edited after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader edits it on the same open board and adds it again
+- **THEN** the edited answer replaces the earlier text in the side panel, which never shows the earlier text as unsent
+- **AND** words the reader typed in the side panel itself are kept, once if they equal the board's
+
+#### Scenario: Another answer after a failed hand-over
+- **WHEN** the side panel could not add an answer of the board, and the reader opens the board again and adds another answer for the same task
+- **THEN** the new answer is added
+- **AND** the first one stays in the side panel as an unsent answer
+
+#### Scenario: Side panel without a chat
+- **WHEN** the side panel is in its own window, which has no chat, and the board hands it an answer
+- **THEN** nothing is added, a notice there says so and offers the answer to copy, and the row is marked
+
+#### Scenario: Side panel tied to another session
+- **WHEN** the side panel is still tied to one session after a reload of the app and the reader answers a request of another
+- **THEN** the tie ends and the answer reaches the chat of the session that asked
+
+#### Scenario: Reader stays on the board
+- **WHEN** the board holds another unsent answer and the reader chooses to stay when the host asks
+- **THEN** both texts stay, the pressed one is offered to add again, and one notice says that it is not in the chat
+- **AND** the board and the side panel say the same of it, also when the host reports a failure of the hand-over or the other text is cleared meanwhile
+
+#### Scenario: Chat not visible in time
+- **WHEN** the host does not name the session as visible within five seconds, or refuses to open it
+- **THEN** nothing is added to any chat, not even later, and the text stays in the field with a line that says so
+
+### Requirement: Answering or opening never resolves an item
+
+No action SHALL send a message, change a task, mark an item resolved or remove it, and the typed text MUST NOT be stored or passed to the service. An item SHALL leave only when a later report changes it.
+
+#### Scenario: Request changed
+- **WHEN** the main session reports new details for an item that holds typed text
+- **THEN** the text stays, a line asks the reader to check it, and a press made before the new request was shown adds nothing
+
+#### Scenario: Item left while typing
+- **WHEN** a complete read no longer holds an item whose open field has text
+- **THEN** its row stays in place, uncounted, says that it no longer waits, which is announced once, and offers the text to copy until the reader closes it
+- **AND** focus on its field or button stays there
+- **AND** when the answer stands in the map's details and the task itself leaves the plan, a notice offers the text to copy before the box goes
 
 #### Scenario: After acting
-- **WHEN** the user has opened the session or copied a reply and no new report has arrived
+- **WHEN** the reader has opened the session, or added or copied an answer, and no new report has arrived
 - **THEN** the item is still listed and counted
 
 ### Requirement: Hide an item on this device until its reported state changes
@@ -174,11 +245,58 @@ An opened item SHALL offer Hide where device storage is supported. Hidden items 
 
 ### Requirement: Automatic inbox continuation adds no polling
 
-Continuation MAY run automatically within the existing per-window bounds, at most one window per existing refresh cycle and a fixed number per traversal. Refresh SHALL add no polling loop, per-task polling, notification or inference.
+Continuation MAY run automatically within the existing per-window bounds, at most one window per existing refresh cycle and a fixed number per traversal. Refresh SHALL add no polling loop, per-task polling, inference or notification; the silent mark for new items on a closed panel's icon is not one.
 
 #### Scenario: Refresh of an incomplete inbox
 - **WHEN** a refresh runs while the inbox is incomplete
 - **THEN** it starts no polling loop, per-task polling, notification or inference beyond the bounded continuation
+
+### Requirement: A closed panel's icon marks new items silently
+
+While the side panel is closed, its frame SHALL give the host, for the panel's icon, only the number of Needs you items new since the panel was last shown. This silent mark SHALL follow each settled reading made anyway, without another request, timer, permission or stored value. The first settled reading is the baseline; an unsettled or failed one MUST NOT change the mark. Items hidden on this device MUST NOT count. The board and Work Status MUST NOT write it.
+
+#### Scenario: A plan newly asks
+- **WHEN** the panel was shown and is closed, and a later settled reading holds two items it did not hold then
+- **THEN** the host is given the number 2 once, with no sound, message or focus change
+- **AND** new blocker details of an item seen before count as new, while an unrelated report of its plan does not
+
+#### Scenario: Items leave
+- **WHEN** one of the two marked items is resolved, archived or hidden on this device
+- **THEN** the next settled reading lowers the number to 1, and no number remains when the last one leaves
+
+#### Scenario: Panel shown again
+- **WHEN** the panel is shown again, or its account or verified source changes
+- **THEN** the mark is cleared and the next settled reading is the new baseline
+- **AND** a change of account clears it at once, even if every read for the new account fails
+
+#### Scenario: Nothing to compare with
+- **WHEN** the panel has not been opened, or its list is not settled
+- **THEN** no item is taken for new and no surface says that nothing waits
+
+#### Scenario: Behind another tab
+- **WHEN** the panel is only covered by another tab, which its frame cannot tell from being shown
+- **THEN** it counts as shown and new items make no mark
+
+#### Scenario: Observed waits
+- **WHEN** only a wait that OpenChamber itself shows appears while the panel is closed
+- **THEN** the mark does not change
+
+### Requirement: Unreadable plans prove nothing gone for the icon's mark
+
+For the mark, a reading with unreadable plans MAY add items but MUST NOT count as proof that an item it lacks is gone. Items seen before SHALL stay seen, in bounded memory, until a complete reading replaces them.
+
+#### Scenario: Seen item of a plan that cannot be read for a while
+- **WHEN** a plan with a seen item is unreadable in a reading while the panel is shown, and readable again after the panel is closed
+- **THEN** its unchanged item makes no mark
+
+#### Scenario: Marked item missing from a reading with unreadable plans
+- **WHEN** more plans are unreadable than when the marked item was last read
+- **THEN** the mark keeps counting it, because its plan may be one of them
+- **AND** when no more plans are unreadable than then, it is taken as answered and no longer counts
+
+#### Scenario: Long list with an unreadable plan
+- **WHEN** the list is read in several windows, one plan is unreadable, and a continuation or recheck ends with a new item or without a marked one
+- **THEN** the mark changes then, with no further request or timer
 
 ### Requirement: Board attention is global and rail attention is session-first
 

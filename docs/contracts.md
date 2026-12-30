@@ -9,7 +9,7 @@ extension stays off until it is approved again; see
 
 | Grant | What it is used for |
 | --- | --- |
-| `sessions` | Names, places and activity of projects, worktrees and sessions |
+| `sessions` | Names, places and activity of projects, worktrees and sessions, with the name and file of a running session's latest tool call; starting a session for [Continue in new session](ui/summaries-sessions.md#continue-in-new-session) and [Use steps in new session](ui/summaries-sessions.md#steps-again); opening the session that asked, to add [an answer](ui/needs-you.md#answering) to its message box |
 | `knowledge` | Plans and to-dos in OpenChamber's Project knowledge, and opening a plan there |
 | `workflows` | Workflow run summaries of a session, and opening a run in OpenChamber |
 | `service`, `opencodePlugin`, `marks` | The progress service, the companion and the sidebar marks |
@@ -797,11 +797,16 @@ has one, else by its position and a digest of its original content) and adds the
 same text in the same place on every later request whose messages still hold that
 carrier. Each request's messages therefore begin with the previous request's
 messages byte for byte, and a later note on a carrier follows the earlier ones
-without rewriting them. The memory is process-local and bounded: 128 sessions,
-least recently used first, and per session 256 carriers and 128 KiB of note text,
-dropping carriers absent from the latest request first, then the oldest. An
-evicted carrier, a restart or a fork loses its note once, which changes the prefix
-once from that message on.
+without rewriting them. The host can dispose of the companion and load it again
+while conversations go on, for example after a configuration change or an idle
+project, so the memory belongs to the OpenCode process and not to one instance: the
+next instance, also one from a newly imported copy of the code, finds the notes
+under the same Store, source and session. It is never written to disk and is
+bounded: 512 sessions and 16 MiB of note text in the process, least recently used
+session first, and per session 256 carriers and 128 KiB of note text, dropping
+carriers absent from the latest request first, then the oldest. An evicted carrier,
+a restart of OpenCode or a fork loses its note once, which changes the prefix once
+from that message on.
 
 A resume capsule or refusal note is delivered again only when its text differs from
 the last one delivered in the session, or when the carrier of that delivery is not
@@ -812,10 +817,11 @@ history after it stops applying, so one fixed line is delivered in the same way:
 `Agent Progress note (delegation): the earlier delegation refusal no longer
 applies; read the current plan before you declare or link.` It is delivered only
 after a successful, complete refusal read that finds no refusal while the last
-refusal delivered is still in the request with its note; a read that fails or is
-incomplete adds no cleared line, and an incomplete read with no refusal still
-delivers the existing omission text, which is not a refusal and does not open the
-cleared-line gate. It counts as the last refusal delivered, so the same refusal
+refusal delivered is still in the request with its note. A read that fails, or is
+incomplete and finds no refusal, adds nothing: it neither clears a refusal nor
+announces that evidence may be missing, because there is nothing to act on. A
+refusal from an incomplete read ends with the line `Additional refusal evidence may
+be unavailable or omitted.` The cleared line counts as the last refusal delivered, so the same refusal
 returning is delivered again, and it is delivered again when that refusal is still
 in the request with its note and the cleared line's carrier is not. The exception
 to unchanged replay is a successful, complete read for the same verified child,
@@ -828,12 +834,26 @@ unchanged. A skipped, failed, incomplete or abridged lookup does not retire a
 capsule. The outgoing message prefix changes from the first removed capsule,
 so cache reuse and thinking bound to the old prefix are not guaranteed there.
 
-Every path that removes the section (capture off, report tool unavailable, source
-unverified, caller lookup failed, an epoch change, disposal, a failure in the hook)
-also removes every added note from that request. The memory is cleared only when
-capture is off or unavailable, the source binding changes or the companion is disposed; a
-transient failure, or a request without the report tool, keeps it and the notes
-return with the section.
+The refusal read looks only at the delegation receipts of the plans the session
+coordinates. Only a plan's own session can declare for it, and a plan never changes
+its session, so receipts of other plans, and ordinary reports, take no part of the
+window of 128. It searches the newest 2,048 plans of the source, up to 8 MiB of plan
+text, and the newest 4,096 receipts of the session's plans; reaching a bound makes
+the read incomplete. Where a source has more plans, the plans the session declared
+for in the newest 4,096 receipts of the Store are read as well, so a plan that is
+old but in use is found. A refusal of a plan that has since finished is left out,
+unless closing the plan was itself the reason. No bound is a time, so an unchanged Store gives an unchanged
+note.
+
+A request without the report tool, as from another agent of the same conversation,
+or with a failed caller lookup, has no section and gets nothing new, but keeps the
+notes already delivered: taking them out would change messages the provider already
+has. Every other path that removes the section (capture off or unavailable, source
+unverified, an epoch change, disposal, a failure in the hook) also removes every
+added note from that request. The memory of a Store and source is cleared only when
+capture is read as off. A control that cannot be read, a transient failure, disposal
+and a companion bound to another Store or source keep it: the notes return with the
+section, and only under the Store and source that delivered them.
 
 Hints also travel in completed tool results, independently of forwarded system
 text. The latest verified eligible context must expose both the report tool and
@@ -929,8 +949,9 @@ observations is not guaranteed to be observed. The final authoritative Store rea
 excludes closed, archived, deleted or no-longer-assigned work. Already dispatched
 text cannot be retracted and remains last-known, subject to the unchanged explicit
 read/expected-revision mutation protocol. No plan payload is cached across turns;
-the companion keeps delivered note text in memory, never on disk, bounded to 128
-sessions, 256 carriers and 128 KiB of note text per session.
+the companion keeps delivered note text in the memory of the OpenCode process, never
+on disk, bounded to 512 sessions, 256 carriers and 128 KiB of note text per session,
+and 16 MiB in all.
 Unavailable recovery observation or lookup suppresses the capsule without
 suppressing otherwise eligible generic guidance or possible-plan-file hints.
 
@@ -975,8 +996,13 @@ text is returned. Validation bounds remain **1000** items and **64** links per p
 SQLite passes over closed plans (finished, cancelled, failed, archived or deleted)
 before a slot is spent or text is returned, so retained history cannot use up the
 slots. Closed plans are not validated: damage in one does not reject the lookup.
-A plan that is not provably closed (unknown lifecycle, unreadable JSON, over 8 MiB)
-stays open, takes a slot and is still rejected as corrupt.
+A plan counts as closed without a full parse only when its first 2,048 characters
+are the Store's own fields for exactly that row (ID, source, revision and a closed
+lifecycle) and its last 2,048 bytes hold the document reference, the Store's last
+field, through to a complete end. A row that was cut short therefore never passes
+this way. Every other row up to 8 MiB is parsed as a whole. A plan that neither check
+proves closed (unknown lifecycle, unreadable JSON, over 8 MiB) stays open, takes a
+slot and is still rejected as corrupt.
 The result includes `work:{planSlots,snapshots,inputBytes}` and fixed `limit`
 metadata (`slots`, `bytes`, `time`, `candidates` or null). The counters cover open
 plans and the exhaustion lookup, not closed plans passed over. They are diagnostic,
@@ -1402,12 +1428,19 @@ turn the refusal into a version-check failure or a coverage gap.
   `~`; for the archived list `a:` plus base64url of the last entry name. The
   command route's are `c1.` plus the same as after `c:`; a file listing that stood in for a command listing
   carries `f1.<reason>.` in front so that following it keeps the route line. A
-  file listing shown because the root's files were refused continues in the
-  command's form, and the next page makes the check again. A
+  file listing shown because the root's files were refused, or because the command
+  failed, continues in the command's form, and the next page makes the check and
+  tries the command again. So every change stays reachable while the command keeps
+  failing, each page says so by its reason, and the command takes over once it
+  works. A page whose command fails or becomes unusable starts where that page was
+  to start, never at the first change. A
   command listing whose own folder listing was cut at the reader's bound is
   marked `bound-reached`. A
   continuation that is not the route's own is `invalid` or `conflict`, never a
-  page from the start. A document continuation is `p` plus an offset.
+  page from the start. A document continuation is `p` plus an offset, `~` and a
+  mark of the text it is a page of. When the file has changed since, the page is
+  not read (`file-unreadable`), so no text is put together from two versions; the
+  interface then reads the document once more from its start.
 
 ### Confinement
 
@@ -1791,25 +1824,42 @@ checkbox, a count, a stage or a file.
 ## Planning tools in use (additive v2 read, revision 1)
 
 Ready `/health` advertises `planningTools:1` only when the service has this route;
-protocol and schema stay 2. The interface uses it to leave out the OpenSpec and
-Beads entries where no project uses the tool. Without the flag it leaves out
+protocol and schema stay 2. The interface uses it to leave out planning tools that
+no project uses. Without the flag it leaves out
 nothing and asks nothing. Vocabulary, limits and parsers are in
 `shared/planning-tools.ts`.
 
 | Route | Body | Reply |
 | --- | --- | --- |
-| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or both of `openspec`, `beads`, each once) | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
+| `POST /v1/planning-tools` | `directories` (1–64 absolute directories), `tools` (one or more of `openspec`, `beads`, `speckit`, `superpowers`, `omo`, `slim`, `gsd`, each once), optional `elsewhere: true` | `{used:{<tool>:[place, …]}}` for exactly the tools asked for |
 
 A place is the position in `directories` of a folder that uses the tool, in
 rising order. A reply names no folder and says nothing else about one.
 
 - **What counts as use.** For OpenSpec, an entry `openspec` in the folder that is
   not a plain file. For Beads, an entry `.beads` in the folder or, for a linked
-  worktree, in its main checkout ([Finding the store](#finding-the-store)).
+  worktree, in its main checkout ([Finding the store](#finding-the-store)). For the
+  others, a folder in this one: `.specify` (Spec Kit), `docs/superpowers/plans`
+  (Superpowers), `.omo/plans` or `.sisyphus/plans` (Oh My OpenAgent), `.slim/plans`
+  or `.slim/deepwork` (OmO-Slim), `.planning` (GSD).
+- **Superpowers without that folder** is in use when a file in `docs/plans` begins as
+  one of its plans. With `elsewhere: true` a plan in the other places of
+  [Project plan reading](#superpowers-plans-in-other-places) counts too. An interface sends the key
+  only where ready `/health` advertises `superpowersElsewhere:1`: an older service
+  refuses it, and an older interface could not show those plans.
+- A service that does not advertise `projectPlans:1` knows only `openspec` and
+  `beads` and refuses the rest, so the interface asks it only about those two.
 - **What the look does.** It asks the file system whether those names are there,
-  and reads the small `.git` file of a worktree to find its main checkout. It opens
-  no file of either tool, starts no process, writes nothing, keeps nothing and
-  logs nothing. It says that a folder is there, not that it can be read.
+  and reads the small `.git` file of a worktree to find its main checkout. Of the tools'
+  files it opens only the beginnings of possible Superpowers plans: the first 4,096 bytes
+  of the Markdown files in the shared folders above, never through a link. It starts no
+  process, writes nothing, keeps nothing and logs nothing. It says that a folder or a
+  plan is there, not that all of it can be read.
+- **That look comes last**, after the names of all tools, and may take a second of the
+  request's three. It stops at a project's first plan and reads at most 40 beginnings in
+  each folder, the last names first. What was not reached in time counts as not
+  used, and the answers for the other tools still go out. The same holds for a project that
+  is still waiting for a file that does not open.
 - A folder that is missing or cannot be looked at counts as not using the tool.
 - OpenSpec used only through a registered store, with no `openspec` folder in the
   project, is not seen. **Always show** offers the entry there.
@@ -1819,6 +1869,193 @@ rising order. A reply names no folder and says nothing else about one.
 
 The interface sends only folders the host lists, and only the tools whose
 setting is Automatic ([Planning tools](ui/shared.md#planning-tools)).
+
+## Project plan reading (additive v2 read, revision 1)
+
+Ready `/health` advertises `projectPlans:1` when the service has these routes;
+protocol and schema stay 2. They read the plan files of Spec Kit, Superpowers,
+Oh My OpenAgent, OmO-Slim and GSD Core as one shape. OpenSpec and Beads have reads
+of their own, because each has a program that knows more than its files do.
+Vocabulary, limits and parsers are in `shared/project-plans.ts`, the meaning of each
+format in `service/project-plans-formats.ts`.
+
+| Route | Body | Reply |
+| --- | --- | --- |
+| `POST /v1/project-plans/list` | `directory`, optional `tools`, optional `elsewhere: true` | `{tools, plans, hidden, gaps}` |
+| `POST /v1/project-plans/plan` | `directory`, `id` | `{plan}`; null when it is gone |
+| `POST /v1/project-plans/document` | `directory`, `id`, `document`, optional `cursor` | `{page, reason}`; both null when the plan has no such document |
+
+The `tools` of a list request are at least one of the five, each once: only their
+folders are looked at. Without it all five are. The interface asks for those that its
+settings offer and the folder may use, so a hidden tool's files are never opened.
+
+An `id` is `{tool, path}`. The path is below the project folder and must have the
+form of that tool's plans, so a request can name no other file. For Superpowers these
+forms include the names in the places [below](#superpowers-plans-in-other-places), and a file there is
+answered for only when it begins as one of its plans. A document is
+asked for by an id from the plan's own listing, which is made again for each page.
+Its `cursor` carries a mark of the text. When the file has changed since the page
+before, the reply has no page and the reason `file-unreadable`, and the interface
+reads the document once more from its start.
+
+| Tool | Plans | Items | Beside them |
+| --- | --- | --- | --- |
+| Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
+| Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill; [other places](#superpowers-plans-in-other-places) | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
+| Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
+| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column; for Deepwork the lanes of `progress.md`, or its passes when it names no lane | the head files of `.slim/deepwork` |
+| GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
+
+- **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
+  Oh My OpenAgent: "Blocked by" of a task, else its row in the dependency table.
+  OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
+  order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
+  missing or given twice is `unresolved`. Wording that is more than ids comes along
+  as `waitText`, beside the ids it names. The ids of the plan come first, whatever they
+  read like. Else the numbers after "wave" or "phase" and a count (`8 tasks`) are none,
+  except in a table whose rows are the phases; the ids in brackets after a wave are.
+  What follows on "blocks", "required by" or "in parallel with" is about other tasks, and
+  so is an id after "not". "Does not depend on" names nothing. A row of the dependency table counts for every task in its first cell
+  (`4, 5`, `F1-F4`), but a row for one task alone says more than such a row, wherever the two stand.
+- **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
+  status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
+  `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
+  as done", never that work began. A status column of OmO-Slim that adds more to `done` than when, by what change
+  or that all of it was accepted (`completed except the export`) is `unknown`, and its words are in the details. Any other GSD summary says that a plan was carried out;
+  whether the result holds is `verification`.
+- **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
+  a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
+  deletes it after a clean final review.
+  - With a record of this plan, a task is `done` when all its boxes are ticked or the record
+    has a line `Task N: complete`, also with parked findings. Every other task is `open`. The
+    evidence is `status` where the record decides, and the interface then names the record as
+    its source. Two records of one plan count as one. An id that two tasks share is left to
+    their boxes: without a ticked one the task is `unknown`.
+  - Without a record, the boxes decide as soon as one step of any task is ticked. Until then
+    every task is `unknown`, because empty boxes say nothing.
+  - Steps come with `done: null` while no step of the plan is ticked, and for a task that is
+    `unknown` or `done` without all its boxes.
+  - Only a record in the folder that is read counts. A run in another worktree keeps its
+    record there. The last 100 folders by name are looked at. A missing record is no gap; a
+    linked, oversized or unreadable one is. Of one plan's records at most 1,000 task ids are
+    kept, as many as a plan may have tasks. Past that there is a gap, and a task that the kept
+    part does not name is `unknown`.
+  - A plan of loose checkboxes without `Task N` headings is as far as its boxes. Only headings
+    such as "Chunk 1", "Phase 2" or "Part: …" are groups of `Task N` items.
+- **GSD phases.** A folder is a phase when it starts with a number (`3`, `02.1`, `12A`),
+  which may have the project's code in capitals before it: `CK-03-post-feed`. The same
+  code may stand before the names of its files. The number finds the phase's title in
+  `ROADMAP.md` and the current phase in `STATE.md`. Where one of these names a phase
+  with its milestone (`2-01`), it is not taken for phase 2. With the code and two numbers
+  (`GSD-03-04-zeta`) the first is a milestone: the plan has the folder's name, is never
+  matched with either file, and a plan's id is all the numbers its file starts with. The
+  letter of a phase may be in either case, there too (`GSD-03-04a-zeta`). Any
+  other folder there that holds a `*PLAN.md` file is a `file-unreadable` gap; one without
+  is passed over. One that cannot be looked at, or not to its end, leaves the gap that says
+  so. `depends_on` may have the plan's name after the id.
+- **A GSD phase is verified by its own report only.** The `*-VERIFICATION.md` file must have
+  exactly the numbers of the phase, with or without the project's code: in `GSD-03-04-zeta`
+  that is `03-04-VERIFICATION.md`, in `01-base` it is `01-VERIFICATION.md`. A nought in front
+  and the case of a letter make no difference. The report of one plan
+  (`03-04-01-VERIFICATION.md`) or of another phase stays a document and says nothing about
+  this one. Without its own report `verification` is `none`. Where the name of a folder goes
+  on with a number (`CK-03-24-hour-clock`), a plan `03-01` in it tells that the phase is 03.
+- **A GSD summary finishes one plan.** It is the plan's with the same name, or the only one
+  whose name begins with it, or else the only one with its id. When several plans share that
+  id, which of them it is about is not known, and each is `unknown`. This also holds when one
+  of them is past the 60 plan files that are read.
+- **A superseded GSD plan** (`status: superseded` at its start) is in neither count of its
+  phase, as in GSD itself. It stays a document, and a plan that depends on it has it as
+  `unresolved`. Past the 60 plan files that are read, plans are counted by name only, so a
+  superseded one there still counts.
+- **Deepwork (OmO-Slim).** `progress.md` is prose without a template that the agent writes over at its
+  own times, not after every lane. The plan reply has `pass: {name, goal, next}` for it, each at most 1,024
+  characters in the file's own words, or null. Every other plan has `pass: null`, and a reply without the
+  field, as an older service sends it, is read the same way; no health flag announces it.
+  - **Fields** are lines `Label: value`, or a heading or label with its value on the next line: status, current
+    pass, pass goal, goal, next step, lanes. A dash may stand for the colon, and a heading, or a line that is bold as
+    a whole, needs neither. The first value counts; of next steps in a list, the first that is not ticked. The
+    current pass is the one the file states, else the one its status names, else the only one there is. With several
+    and no such statement `name` is null, as it is when the status names two, or only one of several that it says is
+    over. The value of the current pass is never one of the passes itself. A number beside the label, as in `Current pass
+    (2 of 3): Structure`, counts unless the value names another pass.
+  - **What stands below belongs to what is above it.** That is a deeper line or point, and all lines up to the next
+    heading of the same level. A blank line, a bold mark, a tab or another line ending changes nothing in it.
+    Below a lane, a point that is not understood, or notes, nothing is said of the plan. Notes are constraints,
+    decisions, references, known issues and blockers, alone or together, and labels such as risks, open questions, notes,
+    history or the next pass. The points below a next step name no lane or pass. What stands below a pass, or below the
+    label of the current one, is said of that pass. A list right below a line that names a pass or a lane is its own too.
+  - **A field that is repeated** after several passes, lanes or headings, without standing below them, is their
+    own. One that stands there once is the plan's.
+  - **Lanes** are read in the first form the file has, or, where the current pass is not known and all of them stand
+    below passes, in the first form each pass has: a list or lines directly below a label such as `Running
+    lanes`, lines or headings `Lane A: …`, or one line `Lanes: a; b`. Tables and commas are not taken apart. A list
+    whose items have blank lines between them is one list. A sentence that leads to the list, a count (`3 of 5 done`) or
+    a word about the state names no lane. Words about the state alone, such as `Running` and `Done`, may divide the lanes from
+    the start. A line of text names a lane by a letter, by a name in bold or by its agent (`Import (@fixer)`); other text beside
+    such lines is none. One line that names several lanes goes before lines `Lane A: …` elsewhere, unless those name more. A
+    semicolon in brackets separates nothing. A lane with a letter or number that is told of again is not another one. A lane
+    below a pass that is not the current one, or below a label such as `Pass 1 lanes`, is left out. That there are none is said
+    of the pass it stands below, or of the plan. A second list
+    after a paragraph or another label below the heading of the lanes, and what stands below a subheading that is not
+    understood, may be something else: it is not read, and the reading is not complete.
+  - **Limits.** Of one file at most 4,000 lanes are kept, those of every pass together, and at most 4,000 fields, the
+    first of each kind and place; past that the reading is not complete. A pass has a number below 1,000.
+  - **A lane or a pass has no state.** It is always `unknown` with the evidence `none`, whatever box or word
+    stands beside it, and has no prerequisites. No progress is made from lanes. Its title is only its name, so that
+    its key stays when the words about its state change (`done and accepted`); the whole line is a detail.
+  - **Readings are never kept or compared.** A lane that is no longer in the file is not taken for done.
+  - `work` comes from the head file. Only when no head names the folder does a `progress.md` that begins with
+    `status: completed` make it `completed`; an open status says nothing then, because it may be old. Neither does a
+    line that goes on with more than a date or that all was accepted, such as `completed 3 of 5 lanes`, and a head
+    file with such a line is not finished either. A head file that
+    could not be read may name the folder, so then `work` stays null.
+- `work` and `sessions` are the tool's own record and never claim that a session
+  runs. A work that belongs to another worktree is left out.
+- **What a read does.** It opens regular text files of at most 256 KiB through the
+  same confined reader as OpenSpec changes: no link or hard link is followed, no
+  process is started, nothing is written or kept, and no absolute path is in a
+  reply. A path a tool wrote down counts only when it lies in this folder.
+- **Limits.** 40 plans of a tool, the last changed first, by a plan's files. `hidden` counts
+  the rest; entries not known to be plans, as in `docs/plans`, make a gap instead,
+  and so does a file there that cannot be read;
+  1,000 items of a plan and 60 plan files of a GSD phase, whose counts still include the rest; 1,500 files and 48 MiB for one
+  request; four requests at once; 512 KiB for a reply, which loses details first,
+  then steps, then items. Whatever was left out makes `complete` false or stands in
+  `gaps`.
+- **Hostile text.** The files are parsed on the service's own thread, which no
+  deadline can interrupt. The work on a file therefore grows with its length alone,
+  whatever it holds, here and in the OpenSpec and Beads readers. A path a tool wrote
+  down that is longer than 4,096 characters names nothing and is not resolved, and in
+  an OmO-Slim table a first cell of more than 256 is no id that another row can name.
+- **One plan never takes another with it.** A plan that cannot be made out, for
+  whatever reason, is a `file-unreadable` gap; the list still has all the others.
+- Refusals: `400 invalid`, `404 not-found` for a folder that is not there,
+  `405 wrong-method`, `503 busy`, and `503 unavailable` after 10 seconds.
+
+### Superpowers plans in other places
+
+Its users may name a folder of their own. The service looks in a fixed list,
+`SUPERPOWERS_ELSEWHERE`: the Markdown files directly in `plans`, `.agents/plans` and
+`specs/plans`, and those with "plan" in their name directly in `docs` and in the project
+folder. Folders in them and dotfiles are left out. The tool's own `plan-path` pointer is
+not followed, because it can name any file.
+
+- **The header.** Every Superpowers plan must begin with a line that names the skill to
+  carry it out. A file in these places is a plan only when its first 4,096 bytes
+  contain `superpowers:executing-plans` or `superpowers:subagent-driven-development`. For
+  any other file all three routes answer as if it were not there.
+- **The key and the flag.** A list has these plans only for a request with
+  `elsewhere: true`, because an older interface refuses a whole reply with an id it does
+  not know. Ready `/health` advertises `superpowersElsewhere:1`, and an interface sends
+  the key only then, because an older service refuses it. An `id` needs no key.
+- **Limits.** At most 200 beginnings are read for one list, in each folder the last names
+  first, and for at most a quarter of its time, also when a file does not open. The list
+  then has what was found before, and the project is not searched again until that file has
+  opened; with three such projects waiting none is. A folder that was not looked through to
+  its end is a `bound-reached` gap, without a name when it is the project folder. A folder
+  that is missing, linked or cannot be read, a link, and a file whose beginning cannot be
+  read are passed over: they may be anyone's.
 
 ## Beads issue reading (additive v2 read, revision 1)
 
@@ -2258,8 +2495,8 @@ source/session-keyed recorded identity lookup per plan. Missing, malformed or
 unreadable parent identity is `unknown`, not top-level. Snapshots and stored
 reports are never rewritten, migrated or deleted for this rule.
 
-Person-facing membership uses the shared `isNeedsYou` predicate: valid current
-decision/review details, reported by the plan's main session, whose recorded
+Person-facing membership of reported tasks uses the shared `isNeedsYou`
+predicate: valid current decision/review details, reported by the plan's main session, whose recorded
 identity positively establishes no parent. A top-level main-session relay counts;
 a sub-agent's direct or handoff report does not, even for its own plan. Unknown
 parent status does not count. Excluded tasks remain blocked with their literal
@@ -2269,15 +2506,27 @@ counts. Missing row facts from older services make Needs you unavailable with
 update-together guidance, never a guessed empty. Older guests ignore this
 additive fact and retain their earlier behavior; capability revision stays 1.
 
+Guests also list and count sub-agents and workflow runs that OpenChamber shows
+waiting for the person, from the host reads they already hold for the session on
+screen. These are observations, not reports: they are labelled apart, never
+enter this window, `isNeedsYou`, a plan's state, counts or badges, session marks,
+handoffs or storage, and cannot be hidden. One wait is counted once, joined only
+by exact session ID. See [waits OpenChamber shows](ui/needs-you.md#waits-openchamber-shows).
+
 Absent/invalid annotations contain no text;
 future categories preserve only validated prose/provenance with `unclassified`.
 Optional timing is reported blocked time, exact or lower-bound, never activity;
 missing timing is unknown/unavailable, not zero. Annotation text remains bounded
 to 512 code units per field and is never interpreted as markup.
 
-Each read transaction admits at most 64 raw plan-slot attempts (including an
+Each read transaction admits at most 256 open-plan slot attempts (including an
 exhaustion lookup), 1,000 items per plan, 8 MiB snapshot input, 50 rows and 256 KiB
-encoded output. Timing for displayed rows shares one budget of 128 snapshot
+encoded output. Closed plans (finished, cancelled, failed, archived or deleted) are
+passed over by the check the [resume lookup](#adopted-bounds--compatibility--progress-resume)
+uses. They take no slot, appear in no `work` counter, are not validated and are no gap,
+because nothing in them can wait for anyone. One window passes over at most 4,096 of
+them and 256 MiB of their stored text, then continues from its cursor. These limits are
+counts, not time, so two reads of the same data end at the same cursor. Timing for displayed rows shares one budget of 128 snapshot
 visits and 8 MiB history input across the entire window, not per task or plan.
 No timing scan is performed for a count-only window. The service has no full-table
 count, background job, cache or automatic continuation.
@@ -2312,10 +2561,14 @@ expanded value per rail/board and one incomplete-indicator dismissal identity
 per rail/board. Failed/malformed reads are not repaired; failed writes are never
 confirmed. Other frames converge through existing refreshes. Shared browser
 profiles/installations share preferences, not isolated authenticated-user state.
-Open session uses the existing verified-source/host-listed-session gate; Copy
-reply copies literal task/plan titles in a localized reply frame, with selectable
-fallback on failure. Neither sends a message, drafts one, changes a task or
-removes an item.
+An answer typed in an item goes, only on the person's press, into the message
+box of the session that asked, as an unsent draft with a localized first line
+that names task and plan. It is added once, only after the host names that
+session as the visible one and this frame lists it. Where that box cannot be filled safely (another
+folder, a sub-agent session, a tied rail, a session that is not listed) the text
+is copied for the person instead. Nothing is sent, no task changes, no item is
+removed, and the text is never stored or passed to the service. An empty answer
+only opens a session that the verified source and the host list.
 
 ## Plan graph revision 1 (additive v2 read)
 
@@ -4040,8 +4293,22 @@ store-wide; its age or acknowledgement cannot establish unaffected history.
 A complete recorded completed-run count is not qualified merely because the
 host census or a row page is incomplete; complete map/task counts remain exact.
 Needs you remains qualified while its scope's traversal or session plan list
-is incomplete. The selected-plan inbox conservatively uses the source-wide
-traversal's completeness because independent per-plan coverage is unavailable.
+is incomplete, or a host read that adds waiting sub-agents or workflow runs may
+lack one. A host read that is off, refused or unsupported adds nothing. The
+selected-plan inbox conservatively uses the source-wide traversal's completeness
+because independent per-plan coverage is unavailable.
+
+A read under way is not a finding. While the painted sub-agent section's first
+read, or a history request, is unanswered, the note and its reopen link are
+neither drawn nor announced, unless one already stands for that store; it then
+stays until the read ends. Plus marks, reasons and the support summary do not
+wait, a failed read keeps its own line, and a host census that is still loading
+does not hold the note back. No empty space is reserved for it. A history request
+counts as unanswered until the run read after it has ended, also when the frame
+was hidden meanwhile. A pass that this read still reports as pending or running
+no longer holds the note back; a later poll may then remove it. A note stands
+until a paint of the reading without it: Settings or Project plans shown in
+between does not end it.
 
 Dismissal uses only the existing bounded device view record, separately for rail
 and board, keyed by store, the canonical reason set and recording-gap detection
@@ -4194,3 +4461,37 @@ Ready health advertises taskHistory revision 1. Supply source, plan, item and th
 ## Closed-plan insights
 
 Ready health advertises planInsights revision 1. The history route accepts source, plan, through and insights=1 for a closed plan. The response pins the identity and oldest proved revision, and returns reported span and blocked task time in milliseconds. Unknown values are null.
+
+## Today (additive v2 read)
+
+Ready health advertises `planToday` revision 1. Protocol and schema stay 2, and nothing is stored. A service without it answers 404, and a page that does not see it offers no Today.
+
+Authenticated, body-free **GET `/v1/today`** accepts only `storeId`, `binding`, `source`, `start`, `end`, and either `cursor` or `known`. `start` and `end` are exact UTC instants in ISO form with milliseconds, `end` after `start` and at most 48 hours later. The service never guesses a time zone or a day. It reads only the verified bound source: another store, an unverified binding, another source or a cursor of another request is `409 conflict`. A malformed value is `400 invalid`.
+
+`TodayWindow` in `shared/today.ts` holds the plans of that source which finished work in the range, closed in it, or have a task in progress or blocked now, in plan ID order:
+
+- **Finished.** A task counts when its last step to done lies in the range, in revision order. It appears once, with the time of that report. `now` says whether it is still `done`, was reopened (`open`), was `skipped` or was `removed`; only `done` is in `finishedCount`. Tasks a plan was started with as done were recorded as done then. The recorded times decide, also where the computer's clock was set back: a finish with a time outside the range is not the range's, and one inside it is found wherever it stands in the history. `at` is null when the reports of the day could not all be read.
+- **Closed.** `closed` is set when the closing that still holds lies in the range, including when the person cancelled the plan. An earlier closing that a reopening undid is not sent. An archived plan is sent only then, and a deleted plan never.
+- **Working.** The report that last named the task gives `at`, `sessionId` and, for a direct report, `agent`. When a later restructuring could have set the state without naming the task, or no such report is within the last 200, `at` is null and only the plan's own `reportedAt` is known. `sessionId` is then the assigned or last reporting session.
+- **Blocked** only says that the plan has such a task, so that a page can name the project of a [Needs you](#needs-you-inbox-revision-1-additive-v2-read) row. That read alone decides what waits for the person.
+
+A window ends after 5,000 plans, 16 MiB of snapshots, 256 KiB of reply, or the first plan after 250 ms, whichever comes first, and `nextCursor` goes on. One plan reads at most 512 snapshots or 8 MiB for a day, looks at no more than its newest 5,000 reports for a later finish, and sends at most 100 finished and 50 working tasks within 96 KiB; `finishedMore` and `workingMore` count the rest. `coverage.complete` is true only at the end of a traversal without gaps. Gaps are `invalid-snapshot`, `oversized-snapshot`, `missing-revision`, `revision-bound` and, beyond 20,000 plans, `plan-bound`. `partial` marks the plan they belong to. `otherSources` says that plans of another source exist and are left out; nothing else about them is sent.
+
+`stamp` changes when any plan of the source gets a report, or is archived, restored or deleted. A request with `known` set to the current stamp is answered with the identity and `unchanged: true` only. Windows are observations, not one atomic census: a page keeps the stamp of the first window, so a change during the traversal is read again on the next refresh.
+
+## Plan timeline
+
+Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when each task of one plan was recorded in progress, blocked or in another state, revision by revision, and the sub-agent runs recorded beside it. It is an additive read: it writes nothing, creates no schema object and is never cached. A service without the flag answers 404, and a page without support never asks.
+
+**Request.** `storeId`, `binding` (as on the other pinned reads), `source`, `plan`, `cleanupRev` and `revision`, the revision the reader shows; optional `from` (default `revision`) and `after` (default 1), with `after <= from <= revision`. A store, binding or cleanup mismatch, or a `revision` above the live one, is 409/conflict. A later live revision is not a conflict: stored revisions do not change. A missing or deleted plan is 404/not-found, an unknown field 404, a malformed value 400.
+
+**Reply.** One reply walks from `from` down towards `after` and stops after 128 revisions, 8 MiB of snapshot text or about 256 KiB of output, whichever comes first, but never before its second revision. `oldest` is the last revision it looked at. `next` is the `from` of the next reply, or null once `after` was reached. Neighbouring replies share one revision, so a change between them is never lost.
+
+- `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
+- `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?, needsYou?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason. `needsYou` is only ever `true`: these reports blocked the task on a `decision` or `review`, the plan's own session reported it, and that session is a top-level one, the rule of [Needs you](ui/needs-you.md). `reason` is then null if none was given.
+- `rewired`: `[task, revision]` for a task whose prerequisites, its own or those of a group around it, changed inside this reply. The revision is the newest listed one that differs from the next one that holds the task. A task that `from` does not hold is listed at the newest revision that does, because this reply cannot tell. Later listed revisions have the prerequisites of `from`. Tasks that are left out of `tasks` are here too.
+- `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
+
+A reply that would be larger than the service may send has its titles, reasons and descriptions cut shorter, with spaces for control characters, never fewer entries.
+
+The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

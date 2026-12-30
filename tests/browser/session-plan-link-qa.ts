@@ -56,7 +56,7 @@ await w.run(async () => {
   assert.deepEqual(await w.texts(link), [many.path_alpha!.plans[0]!.title]);
   assert.equal(await w.text(more), '+4 more');
   assert.ok(await w.guest(`return ${w.by(line)}.getBoundingClientRect().height<24`), 'folded, the plans take one line');
-  assert.ok(await w.guest(`const l=${w.by(line)}.getBoundingClientRect(),above=${w.by('.ap-plan-status-line')}?.getBoundingClientRect(),below=${w.by(hook('progress-bar'))}?.getBoundingClientRect();return (!above||above.bottom>l.top||l.top-above.bottom>=4)&&(!below||below.top<l.top||below.top-l.bottom>=6)`), 'the line keeps its distance from the badge and the bar');
+  assert.ok(await w.guest(`const l=${w.by(line)}.getBoundingClientRect(),above=${w.by(hook('state-word'))}?.getBoundingClientRect(),below=${w.by(hook('progress-bar'))}?.getBoundingClientRect();return (!above||above.bottom>l.top||l.top-above.bottom>=4)&&(!below||below.top<l.top||below.top-l.bottom>=6)`), 'the line keeps its distance from the badge and the bar');
   assert.equal(await w.guest(`return ${w.by(more)}.getAttribute('aria-expanded')`), 'false');
   await w.fits(line); await w.shot('panel-280-several');
   await w.focus(more); await w.press('Enter');

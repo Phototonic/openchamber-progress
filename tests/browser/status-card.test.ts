@@ -157,19 +157,35 @@ test('an unchanged successful refresh turns In progress into Idle at seven days,
   assert.equal(h.invalidations(), 1, 'later unchanged polls do not keep repainting');
 });
 
-test('running/waiting are roster facts, not task-working counts; partial wording survives', () => {
+/** The host lists the selected session and one child of it. */
+const listed = (activity: string) => ({ projectsState: 'ready', projects: [{ id: 'alpha', name: 'Alpha', directory: '/fixture/Alpha' }], worktrees: new Map(), capped: [], seq: 0,
+  sessions: new Map([['alpha', { state: 'ready', coverage: [{ directory: '/fixture/Alpha', state: 'ready' }], records: [S.M, 'child'].map((id, i) => (
+    { id, title: id, projectId: 'alpha', directory: '/fixture/Alpha', parentId: i ? S.M : null, archivedAt: null, worktree: null, activity: i ? activity : 'idle', outcome: null })) }]]) });
+const request = (id: string, planKey = plan.key) => ({ planKey, source: plan.sourceId, plan: plan.id, task: { id }, blocker: { state: 'reported', reportedRevision: 1 } });
+
+test('running is a roster fact, not a task-working count, and a sub-agent that waits is in the one Needs you count', () => {
   const h = harness();
-  h.vc.runs = () => ({ roster: { summary: [
-    { kind: 'waiting', text: '1 waiting on you' }, { kind: 'running', text: '2+ running' }, { kind: 'finished', text: '9 finished' },
-  ] } });
-  assert.equal(h.paint().hook('status-activity')!.textContent, '2+ running · 1 waiting on you');
+  const child = { sessionId: 'child', title: 'child', ran: { kind: 'waiting' }, now: null, accepted: null, openable: true };
+  const roster = { featured: [child], earlier: [], livePartial: false, summary: [
+    { kind: 'waiting', text: '1 waiting for you' }, { kind: 'running', text: '2+ running' }, { kind: 'finished', text: '9 finished' },
+  ] };
+  h.vc.live = listed('waiting-question');
+  h.vc.runs = () => ({ roster });
+  h.vc.inbox = { model: { availability: 'ready', needsYou: [request('visible')], alsoBlocked: [], counts: { needsYou: 1, alsoBlocked: 0 }, complete: true }, storeId: 'store' };
+  assert.equal(h.paint().hook('status-activity')!.textContent, '2+ running · 2 needs you');
+  roster.livePartial = true;
+  assert.equal(h.paint().hook('needs-you-count')!.textContent, '2+ needs you', 'either source can make it a lower bound');
+  h.vc.inbox.model = { ...h.vc.inbox.model, availability: 'invalid', needsYou: [], counts: { needsYou: 0, alsoBlocked: 0 } };
+  roster.livePartial = false;
+  const root = h.paint();
+  assert.equal(root.hook('needs-you-count')!.textContent, '1+ needs you', 'a failed plan check hides no wait');
+  assert.ok(root.hook('status-inbox-error'));
 });
 
 test('Needs you is scoped across session plans and hidden before counting; zero has no badge', () => {
   const h = harness();
-  const row = (id: string, planKey = plan.key) => ({
-    planKey, source: plan.sourceId, plan: plan.id, task: { id }, blocker: { state: 'reported', reportedRevision: 1 },
-  });
+  h.vc.live = listed('idle');
+  const row = request;
   h.vc.inbox = {
     model: { availability: 'ready', needsYou: [row('visible'), row('hidden'), row('foreign', 'other/key')], alsoBlocked: [], counts: { needsYou: 3, alsoBlocked: 0 }, complete: true },
     device: { hidden: (key: string) => key.includes('"hidden"') }, storeId: 'store',

@@ -12,6 +12,7 @@ import { placeOf, type Place } from '../shared/scope.ts';
 import { cleanupNotice } from '../shared/cleanup-view.ts';
 import { icon, segmentedBar, statusMark, type MarkStatus } from '../shared/primitives.ts';
 import { inboxCopy } from '../shared/inbox-view.ts';
+import { planStatusLabel } from '../shared/plan-status.ts';
 import { InboxPartition, partitionInbox, planInboxComplete } from '../shared/inbox.ts';
 import { quietDays } from '../shared/quiet-plans.ts';
 import { copy } from './board-copy.ts';
@@ -32,6 +33,11 @@ function rowAttention(p: PlanView) {
   const inbox = frame?.inbox, part = rowInbox.get(p.key);
   const detail = frame?.detail(p);
   return { count: part?.counts.needsYou ?? 0, complete: !!inbox && !frame?.failure && planInboxComplete(inbox.model, p, part, detail?.state === 'ready' ? detail.value : null, inbox.device, inbox.storeId) };
+}
+/** The blocked tasks the Needs you reading holds for a plan. The list's own read has no count of them. */
+function waitingTasks(p: PlanView) {
+  const counts = frame?.inbox?.model.availability === 'ready' ? rowInbox.get(p.key)?.counts : undefined;
+  return { needsYou: counts?.needsYou ?? 0, all: (counts?.needsYou ?? 0) + (counts?.alsoBlocked ?? 0) };
 }
 type PlanOptions = Parameters<typeof mountList>[1]['items'];
 const rowCache = new Map<string, { signature: string; holder: HTMLElement; env: Env; options?: PlanOptions; reorder?: string[] }>();
@@ -68,11 +74,13 @@ export function activeCount(plans: PlanView[], env: Env) {
 
 /** A plan's status at a glance: one mark shape per lifecycle (and reported work), named. */
 function paintPlanMark(row: HTMLElement, p: PlanView, locale: string) {
-  const kind: MarkStatus = p.lifecycle === 'completed' ? 'done' : p.lifecycle === 'cancelled' ? 'skipped' : p.lifecycle === 'failed' ? 'blocked' : p.working.length ? 'working' : 'pending';
+  // A plan that waits for the person says so before what else goes on in it, as the open plan's header does.
+  const waits = p.lifecycle === 'active' && waitingTasks(p).needsYou > 0;
+  const kind: MarkStatus = waits ? 'blocked' : p.lifecycle === 'completed' ? 'done' : p.lifecycle === 'cancelled' ? 'skipped' : p.lifecycle === 'failed' ? 'blocked' : p.working.length ? 'working' : 'pending';
   const old = row.querySelector<HTMLElement>('.ap-plan-mark');
   if (old?.dataset.status === kind && old.dataset.plan === p.lifecycle) return;
   const t = copy(locale);
-  const label = p.lifecycle === 'active' ? (p.working.length ? t.inProgress : t.active) : lifecycleLabel(p.lifecycle, resolveLanguage('auto', locale));
+  const label = waits ? planStatusLabel('waiting-for-you', resolveLanguage('auto', locale)) : p.lifecycle === 'active' ? (p.working.length ? t.inProgress : t.active) : lifecycleLabel(p.lifecycle, resolveLanguage('auto', locale));
   const mark = statusMark(kind, { label, className: 'ap-plan-mark', locale });
   mark.dataset.plan = p.lifecycle;
   if (old) old.replaceWith(mark); else row.prepend(mark);
@@ -213,9 +221,9 @@ function paintPlanOption(row: HTMLElement, p: PlanView, option: PlanOptions[numb
 function paintPlanMiniBar(main: HTMLElement, plan: PlanView) {
   const old = main.querySelector<HTMLElement>('.ap-mini-bar');
   if (!plan.counts?.total) { old?.remove(); return; }
-  const counts = `${planOptionMeta(plan)}/${plan.working.length}`;
+  const s = summarize(plan), blocked = Math.min(waitingTasks(plan).all, Math.max(0, s.remaining - s.working)), counts = `${planOptionMeta(plan)}/${s.working}/${blocked}`;
   if (old?.dataset.counts === counts) return;
-  const bar = segmentedBar(summarize(plan), '');
+  const bar = segmentedBar({ ...s, blocked }, '');
   if (!bar) return;
   // Decorative: the row's done/total says it; no second progress-bar hook per row.
   delete bar.dataset.testid;
@@ -243,7 +251,7 @@ function paintRowAttention(row: HTMLElement, plan: PlanView, locale: string) {
   const { count, complete } = rowAttention(plan);
   let badge = row.querySelector<HTMLElement>('[data-testid="plan-needs-you-count"]');
   if (frame?.inbox?.model.availability !== 'ready' || count === 0) { badge?.remove(); return; }
-  if (!badge) { badge = testid(el('span', 'ap-inbox-count'), 'plan-needs-you-count'); row.append(badge); }
+  if (!badge) { badge = testid(el('span', 'ap-inbox-count'), 'plan-needs-you-count'); badge.dataset.tone = 'attention'; row.append(badge); }
   const text = `${count}${complete ? '' : '+'}`;
   if (badge.textContent !== text) badge.textContent = text;
   const name = `${inboxCopy(locale).heading}: ${text}`;

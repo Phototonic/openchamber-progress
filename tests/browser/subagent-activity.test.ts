@@ -59,6 +59,9 @@ test('census: directory only picks the stream; a root it does not list is not se
   // Directory hint of Beta cannot place A there; A is found by exact ID in Alpha.
   assert.equal(ready(censusFor('A', beta.directory, snap())).project.id, alpha.id);
   assert.equal(censusFor('ghost', alpha.directory, snap()).state, 'not-seen');
+  // The list may still hold it: not fully read, or named twice.
+  const unsure = (id: string, live: LiveSnapshot) => { const c = censusFor(id, alpha.directory, live); return c.state === 'not-seen' && !!c.unsure; };
+  assert.deepEqual([unsure('ghost', snap()), unsure('ghost', snap(ALPHA, {}, null)), unsure('A', snap([...ALPHA, rec('A', null)]))], [false, true, true]);
   assert.deepEqual(censusFor('ghost', '/elsewhere', snap()), { state: 'unavailable', rootId: 'ghost', reason: 'no-project' });
   // The same ID listed by two projects is not this host's session.
   const twice = snap(); twice.sessions.get(beta.id)!.records.push(rec('A', null, { projectId: beta.id, directory: beta.directory }));
@@ -632,6 +635,7 @@ test('P2: a terminal run with the SDK still holding that execution\'s Running sn
   const done = run('succeeded', { childSessionId: 'K1' });
   let { r, e } = entry([done]);
   assert.deepEqual([e.ran.label, e.now], ['Finished', null], 'no "again" without post-terminal evidence');
+  assert.equal(e.running, null, 'and no latest tool call of a session that may not be running');
   assert.deepEqual(r.summary.map((s) => s.text), ['1 finished'], 'and not counted as running');
   emit('running'); ({ r, e } = entry([done]));
   assert.equal(e.now, null, 'an unchanged running callback is not a resume');
@@ -639,6 +643,7 @@ test('P2: a terminal run with the SDK still holding that execution\'s Running sn
   emit('idle', 'completed'); ({ r, e } = entry([done])); assert.equal(e.now, null);
   emit('running'); ({ r, e } = entry([done]));
   assert.deepEqual([e.ran.label, e.now], ['Finished', { kind: 'active', label: 'Running' }]);
+  assert.deepEqual(e.running, { project: alpha.id, session: 'K1' });
   assert.deepEqual(r.summary.map((s) => s.text), ['1 running', '1 finished']);
   emit('waiting-question'); ({ r } = entry([done])); assert.equal(r.summary[0].text, '1 waiting for you');
   emit('idle'); ({ r, e } = entry([done]));
@@ -657,6 +662,7 @@ test('coverage gate: retained host rows during a reload or incomplete coverage g
   // Full coverage: the host words are current.
   const full = roster([{ directory: alpha.directory, state: 'ready' }]);
   assert.deepEqual(full.summary.map((s) => s.text), ['2 waiting for you', '1 running']);
+  assert.deepEqual([...full.featured, ...full.earlier].filter((e) => e.running).map((e) => e.sessionId), ['H1'], 'only the running child, not one waiting for an answer');
   assert.ok(!full.notes.some((n) => n.kind === 'host-activity-unavailable'), 'no note in the normal state');
   for (const coverage of [[{ directory: alpha.directory, state: 'loading' as const }], [{ directory: alpha.directory, state: 'error' as const }], null]) {
     const r = roster(coverage);
@@ -665,6 +671,7 @@ test('coverage gate: retained host rows during a reload or incomplete coverage g
     assert.deepEqual(r.summary.map((s) => s.text), ['1+ running'], 'only the recorded Running fact is counted, with incomplete current activity qualified');
     const k1 = all.find((e) => e.runId === live.id)!;
     assert.deepEqual([k1.ran.kind, k1.ran.label], ['active', 'Running'], 'the recorded Running fact does not expire');
+    assert.ok(all.every((e) => !e.running), 'without current coverage no card shows a latest tool call');
     assert.equal(all.find((e) => e.sessionId === 'W1'), undefined, 'a host-only waiting child is not shown as current');
     assert.equal(all.find((e) => e.sessionId === 'H1'), undefined, 'a host-only running child is not shown as current');
     assert.ok(r.notes.some((n) => n.kind === 'host-activity-unavailable'), 'withheld activity is disclosed');
@@ -766,6 +773,36 @@ function historyHarness(posts: { status: number; error?: string }[]) {
   return { paint, poll, posted, flush };
 }
 const notesOf = (p: RunsPanel) => rosterFor(input({ runs: p }))!.notes.map((n) => n.kind);
+
+test('runs controller: a history request is under way until the read that shows its result', async () => {
+  const unasked = readOf([run('succeeded')], {}, { recovery: { state: 'not-requested', reason: null, token: null }, coverage: { scope: 'retained', complete: false, reasons: ['history-not-reconciled'] } });
+  const { paint, take, reply, paints } = lossHarness(unasked);
+  paint(); await reply(take(), unasked);
+  assert.equal(paint().reconciling, true, 'requested at once');
+  await reply(take('POST'), { state: 'pending', coalesced: false });
+  assert.equal(paint().reconciling, true, 'the painted record still predates the request');
+  let before = paints();
+  await reply(take(), { ...unasked, recovery: { state: 'complete', reason: null, token: null }, coverage: { scope: 'retained', complete: true, reasons: [] } });
+  assert.equal(paint().reconciling, false); assert.equal(paint().read!.recovery.state, 'complete'); assert(paints() > before);
+  // A re-read that fails, or that answers with the very same record, ends it as well, and says so with a repaint.
+  for (const [value, status] of [[{ error: 'busy' }, 503], [unasked, 200]] as const) {
+    const h = lossHarness(unasked);
+    h.paint(); await h.reply(h.take(), unasked); await h.reply(h.take('POST'), { state: 'pending', coalesced: false });
+    before = h.paints(); await h.reply(h.take(), value, status);
+    assert.equal(h.paint().reconciling, false); assert(h.paints() > before);
+  }
+});
+
+test('runs controller: a history request dropped with a hidden frame ends with the next visible read, even an identical one', async () => {
+  const unasked = readOf([run('succeeded')], {}, { recovery: { state: 'not-requested', reason: null, token: null }, coverage: { scope: 'retained', complete: false, reasons: ['history-not-reconciled'] } });
+  const h = lossHarness(unasked);
+  h.paint(); await h.reply(h.take(), unasked); assert.equal(h.paint().reconciling, true);
+  h.hide(); await h.reply(h.take('POST'), { error: 'refused' }, 403); h.show();
+  const before = h.paints();
+  h.ctl.poll(); await h.reply(h.take(), unasked);
+  assert(h.paints() > before, 'the screen still says that history is being requested');
+  assert.equal(h.paint().reconciling, false);
+});
 
 // Recording-gap protocol and visit races: all service replies are explicitly released, never timed.
 function lossRead(sequence = 1, dismissedThrough = 0, age = 0): RunRead {
@@ -1054,9 +1091,7 @@ test('the Russian rail entry qualifies a lower bound and groups later counts wit
   const r = rosterFor(input({ census, runs: panel(read) }), 'ru')!;
   assert.deepEqual(r.summary.map(({ count, partial }) => [count, partial]), [[1, true], [1000, true]]);
   const words = subagentEntryText(r.summary, r.livePartial, 'ru').map(s => s.text);
-  assert.match(words[0], /1\+ субагентов/);
-  assert.doesNotMatch(words[0], /ждёт/);
-  assert.match(words[1], /1\u00a0000\+/);
+  assert.deepEqual(words, ['1\u00a0000+ субагентов выполняются']);
 });
 
 test('summary: a resumed child on an unloaded page shows as Running, so the running count never reads as nothing', () => {

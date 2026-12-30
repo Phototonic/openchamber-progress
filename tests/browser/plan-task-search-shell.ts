@@ -34,6 +34,7 @@ import { seedMapAttribution } from '../fixtures/dependency-map-attribution.ts';
 import { seedDesignFixture } from '../fixtures/design-refactor.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
 import { freshSetupFixture } from './fresh-setup-fixture.ts';
+import { GUEST_PERMISSIONS, HOST_CLIPBOARD } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 
 const LIGHT = { mode: 'light', tokens: { background: '#fafafa', elevated: '#ffffff', foreground: '#202124', muted: '#64676e', subtle: '#74777e', border: '#dedfe3', hover: '#f0f1f3', selection: '#e7eefb', focus: '#376bc4', primary: '#316ac3', mutedSurface: '#f3f4f6', elevatedForeground: '#202124', active: '#e7e9ed', selectionForeground: '#173964', primaryForeground: '#ffffff', primaryText: '#24579e', successText: '#237044', warningText: '#855900', errorText: '#ad3030', infoText: '#24579e', success: '#27824d', warning: '#a66c00', error: '#c23d3d', info: '#316ac3', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' } };
@@ -43,6 +44,7 @@ export const FRAMES = ['page', 'panel', 'status'] as const;
 export const PROJECTS = [{ id: 'alpha', name: 'Alpha', directory: '/fixture/main' }, { id: 'other', name: 'Other', directory: '/fixture/other' }];
 
 const script = `
+${HOST_CLIPBOARD}
 const light=${javascriptLiteral(LIGHT)},dark=${javascriptLiteral(DARK)},theme=JSON.parse(JSON.stringify(light));
 const frames=${javascriptLiteral(FRAMES)}.filter(f=>!window.__documentMarkdown||f!=='status'),frame=f=>document.querySelector('iframe[data-frame="'+f+'"]');
 const send=(f,m)=>frame(f).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
@@ -82,6 +84,7 @@ addEventListener('message',async e=>{
  const result=payload=>{send(f,{type:'result',id:m.id,ok:true,payload});if(m.type==='storage'&&m.payload.op==='get'&&m.payload.key?.startsWith('rail-plan:')){const ticket=qa.preferenceReplies.length;qa.preferenceReplies.push({frame:f,key:m.payload.key,consumed:false});send(f,{channel:'qa.preference-barrier',ticket})}};
  const fail=(code,error)=>send(f,{type:'result',id:m.id,ok:false,code,error});
  qa.messages.push({frame:f,type:m.type,at:performance.now()});
+ if(hostClipboard.answer(m,reply=>send(f,reply)))return;
  if(m.type==='hello')ready(f);
  else if(m.type==='workspace-subscribe'){result();const q=m.payload.query;qa.subs.push({frame:f,id:m.payload.subscriptionId,kind:q.kind,projectId:q.projectId});send(f,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:q.kind==='projects'?projectsSnapshot():q.kind==='sessions'?sessionsSnapshot(q.projectId):worktreesSnapshot(q.projectId)}})}
  else if(m.type==='workspace-unsubscribe'){qa.subs=qa.subs.filter(s=>s.id!==m.payload?.subscriptionId);result()}
@@ -330,7 +333,7 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
         else throw Error('Unknown fixture step');
         res.end('{}');
       }
-      else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); const isPreview = previewRoot && /^\/ui\/(page|panel)\/main.js$/.test(url.pathname); let body = (isPreview ? previewPrefix : '') + (sourceAssets?.read(url.pathname) ?? readFileSync(isPreview ? `${previewRoot}/main.js` : path.join(design.guestRoot ?? '.', url.pathname.slice(1)), 'utf8')); if (url.pathname.endsWith('.html')) {
+      else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) { res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); const isPreview = previewRoot && /^\/ui\/(page|panel)\/main.js$/.test(url.pathname); let body = (isPreview ? previewPrefix : '') + (sourceAssets?.read(url.pathname) ?? readFileSync(isPreview ? `${previewRoot}/main.js` : path.join(design.guestRoot ?? '.', url.pathname.slice(1)), 'utf8')); if (url.pathname.endsWith('.html')) {
         if (measure) body = body.replace('<head>', `<head><script>Object.defineProperty(document,"visibilityState",{configurable:true,get:()=>${JSON.stringify(url.pathname.includes('/' + measure.surface + '/'))}?"visible":"hidden"});</script>`);
         body = body.replace('</body>', guestBarriers + '</body>');
       } res.end(body); }
@@ -428,11 +431,14 @@ export async function startSearchShell(built = false, reportingSetup = false, mo
     },
     /** Explicit synthetic document report for the capture-comparison QA; no source file read. */
     recordDocument: (plan:string,text:string,source='/fixture/plan.md',state:'captured'|'denied'='captured') => {
-      f.store.apply({op:'bind',plan,rev:f.store.get(f.alpha.id,plan)!.revision,oid:`capture-qa-${++oid}`,source,confirm:false},f.actor,{state,path:source,canonicalPath:source,text,hash:digest(text),checkedAt:new Date().toISOString()});
+      const current=f.store.get(f.alpha.id,plan)!;
+      f.store.apply({op:'bind',plan,rev:current.revision,oid:`capture-qa-${++oid}`,source,confirm:false},{...f.actor,sessionId:current.sessionId},{state,path:source,canonicalPath:source,text,hash:digest(text),checkedAt:new Date().toISOString()});
       return f.store.get(f.alpha.id,plan)!.document.captureId!;
     },
     /** Keyboard-focus mode: a synthetic report by the `KF` session (production write path). */
-    reportKeyboard: (plan: string, request: Record<string, unknown>) => { f.apply(plan, request, { ...f.actor, sessionId: KEYBOARD_SESSION }); },
+    reportKeyboard: (plan: string, request: Record<string, unknown>) => {
+      f.store.apply({ plan, rev: f.store.get(f.alpha.id, plan)!.revision, oid: `keyboard-qa-${++oid}`, ...request }, { ...f.actor, sessionId: KEYBOARD_SESSION }, recordedCapture(plan));
+    },
     /** Map preview: another client's ordinary report, to exercise retained-picture refreshes. */
     reportMap: (plan: string, request: Record<string, unknown>) => { if (!map) throw Error('Map fixture required'); f.apply(plan, request); },
     exists: (plan: string) => !!f.store.get(f.alpha.id, plan),

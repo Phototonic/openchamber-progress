@@ -115,15 +115,15 @@ const renderedHealth = (locale: string, facts: unknown) => {
 };
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const HEALTH_PINS: Record<string, string> = {
-  'en/configured': 'ce169a3c083efa3ccfd3e643843ab39de1864cbdd594bc27cfb2e92495cfb3c9',
-  'en/different': 'f6fd02fa7ddaf2c194534ad1ddfe1fead9c2e80137efce01fd40aa0b8e6ccc16',
-  'en/matching': '69619b9c8cd2fa4973d2d5645ba30a3e9964b2572e21306ffbbcf722ebcf07b2',
-  'ru/configured': 'd3239142cf219f11701ab80b4c9a945615ff69387ac495b316439be1b0fdd510',
-  'ru/different': 'babfade305b5ed81bd93a837b8aad429c2243effc3f9650aa45ecdf08149cef1',
-  'ru/matching': '15071eb4ccf5ded476df95d30683c991d9233fe935cbfd38b8d03c03e1433559',
-  'zh-CN/configured': 'd0b9b8c8028afb072c92d7894c2928abe6b29c5222f81bae4d5f49b75d1225b0',
-  'zh-CN/different': '3cfa615853399a2f91682b374dd43eeb737bdfbd806d3cf44cd917e6dbd676fa',
-  'zh-CN/matching': 'a8deeb4f6d0459bff58f569c3f3aeda94c63eeaf8510245708beb87fbe138ca6',
+  'en/configured': '2c4a16802659fc67a35c5eed2a65dbce46721701ee359889618acd415163373e',
+  'en/different': '26aa84e4db013710cf136d5424c339cbc819b1589aebea3b2ecd829810d3dedf',
+  'en/matching': '91f2de71c6474b9afeecaff27057ff128ca58963c09d55d453a97e3b41172552',
+  'ru/configured': 'c65c4a04fe9b69e7750e243bbed44d359468403a573e09f5416ea280c1b79bb3',
+  'ru/different': 'f930834ce16496485c1140df6dd37d9d9f92a24b8135ccf85b4d31182074c557',
+  'ru/matching': '4b7a4ed1dc836d2cddbed433bf2c6b918ed16f06ba2e98789802114db27d5790',
+  'zh-CN/configured': '32428102b3947105ecf630fa3db1bd367effd80cbb70a1680bcc1de1b6542545',
+  'zh-CN/different': 'f1bd3258e8b409edab63e324dbddd3c67486f8bb07431b12276757e4d510f93d',
+  'zh-CN/matching': 'f9da7105077981d41a569e257e66ad98f1ac2a45c66fccc664a020971209e681',
 };
 for (const locale of LOCALES) for (const [name, facts] of Object.entries(FACT_SETS)) test(`Reporting health ${locale}/${name}: everything below the introduction is unchanged`, () => {
   const text = renderedHealth(locale, facts);

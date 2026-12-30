@@ -10146,7 +10146,7 @@ function readManagedBinding(env = process.env) {
 }
 
 // shared/release.ts
-var RELEASE = "1.14.0";
+var RELEASE = "2.0.0";
 
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
@@ -10965,18 +10965,53 @@ function searchState(db, binding, storeId, keys) {
 
 // shared/open-plan-scan.ts
 var LIFECYCLE_BYTES = 8 * 1024 * 1024;
+var HEAD_CHARACTERS = 2048;
+var TAIL_BYTES = 2048;
+var TEXT = String.raw`"(?:[^"\\]|\\.)*"`;
+var HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+var LAST_FIELD = ',"document":{"';
+function headLifecycle(head, source, id, revision) {
+  const m = HEAD.exec(head);
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+}
+function endsWhole(tail) {
+  const at = tail.indexOf(LAST_FIELD);
+  if (at < 0)
+    return false;
+  try {
+    JSON.parse(`{${tail.slice(at + 1)}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function openPlanScan(db, source, cleanupInstalled) {
-  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes, CASE
-      ${cleanupInstalled ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 1" : ""}
-      WHEN octet_length(p.snapshot)>${LIFECYCLE_BYTES} THEN 0
-      WHEN NOT json_valid(p.snapshot) THEN 0
-      WHEN json_extract(p.snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
-      ELSE 0 END AS closed
+  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes,
+      ${cleanupInstalled ? "EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible')" : "0"} AS hidden,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN substr(p.snapshot,1,${HEAD_CHARACTERS}) END AS head,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN CAST(substr(CAST(p.snapshot AS BLOB),-${TAIL_BYTES}) AS TEXT) END AS tail
     FROM plans p WHERE p.source=? ${bound} ORDER BY p.id LIMIT 1`);
   const first = row(""), next = row("AND p.id>?");
+  const whole = db.prepare(`SELECT CASE WHEN NOT json_valid(snapshot) THEN 0
+      WHEN json_extract(snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
+      ELSE 0 END AS closed FROM plans WHERE source=? AND id=?`);
   return (after) => {
     const r = after === null ? first.get(source) : next.get(source, after);
-    return r && { id: r.id, revision: r.revision, bytes: r.bytes, closed: r.closed === 1 && typeof r.id === "string" };
+    if (!r)
+      return;
+    const plan = (closed) => ({ id: r.id, revision: r.revision, bytes: r.bytes, closed });
+    if (typeof r.id !== "string")
+      return plan(false);
+    if (r.hidden === 1)
+      return plan(true);
+    if (typeof r.head !== "string" || typeof r.tail !== "string")
+      return plan(false);
+    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    if (lifecycle === "active")
+      return plan(false);
+    if (lifecycle && endsWhole(r.tail))
+      return plan(true);
+    return plan(whole.get(source, r.id)?.closed === 1);
   };
 }
 
@@ -11518,6 +11553,8 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 // shared/delegation-view.ts
 var DELEGATION_VIEW_LIMITS = Object.freeze({
   receipts: 128,
+  plans: 2048,
+  planReceipts: 4096,
   tasks: 50,
   identifierCodeUnits: 200,
   reasonCodeUnits: BLOCKER_LIMITS.textCodeUnits,
@@ -11658,7 +11695,7 @@ function settleIntent(db, i, receipt, reason) {
 }
 function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) {
   const current = db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(Math.max(0, budget), sourceId, plan);
-  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false };
+  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false, finished: false };
   if (!current)
     return result;
   if (typeof current.snapshot !== "string") {
@@ -11669,15 +11706,31 @@ function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) 
     const p = JSON.parse(current.snapshot);
     if (p.sourceId !== sourceId || p.id !== plan || p.sessionId !== sessionId || !Number.isSafeInteger(p.revision) || !Array.isArray(p.items) || !Array.isArray(p.links))
       result.complete = false;
-    else
+    else {
+      result.finished = p.lifecycle === "active" ? false : ["finished", "failed", "cancelled"].includes(p.lifecycle) ? true : null;
       result.recovered = p.revision > a.declaredRevision && a.taskIds.length > 0 && a.taskIds.every((id) => {
         const item = p.items.find((i) => i?.id === id);
         return item?.kind === "task" && identifier2(item.assigneeSessionId) && item.assigneeSessionId !== sessionId && p.links.some((l) => l?.sessionId === item.assigneeSessionId && Array.isArray(l.itemIds) && l.itemIds.includes(id));
       });
+    }
   } catch {
     result.complete = false;
   }
   return result;
+}
+function coordinatedPlans(db, sourceId, sessionId) {
+  const rows = db.prepare("SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.plans + 1);
+  let bytes = 0, admitted = 0;
+  while (admitted < rows.length && admitted < DELEGATION_VIEW_LIMITS.plans && bytes + Number(rows[admitted].bytes) <= DELEGATION_VIEW_LIMITS.inputBytes)
+    bytes += Number(rows[admitted++].bytes);
+  const owned = !admitted ? [] : db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
+    WHERE owner=? OR owner IS NULL`).all(sourceId, rows[admitted - 1].row, sessionId);
+  const ids = new Set(owned.filter((r) => r.owner !== null).map((r) => String(r.id))), covered = admitted === rows.length;
+  if (!covered)
+    for (const r of db.prepare(`SELECT DISTINCT plan FROM (SELECT source,plan,receipt FROM receipts ORDER BY rowid DESC LIMIT ?)
+    WHERE source=? AND json_valid(receipt) AND ? IN (json_extract(receipt,'$.delegation.declaration.coordinatorSessionId'),json_extract(receipt,'$.labelledDelegation.declaration.coordinatorSessionId'))`).all(DELEGATION_VIEW_LIMITS.planReceipts, sourceId, sessionId))
+      ids.add(String(r.plan));
+  return { ids: [...ids], complete: covered && owned.every((r) => r.owner !== null) };
 }
 function delegationRefusals(db, binding, sourceId, sessionId) {
   requireProgress(identifier2(sourceId) && identifier2(sessionId));
@@ -11691,8 +11744,17 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     result.complete = false;
     return result;
   }
-  const rows = db.prepare("SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.receipts + 1);
-  result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
+  const plans = coordinatedPlans(db, sourceId, sessionId);
+  result.complete = plans.complete;
+  if (!plans.ids.length)
+    return result;
+  const own = JSON.stringify(plans.ids), scope = "FROM receipts WHERE source=? AND plan IN (SELECT value FROM json_each(?))";
+  const beyond = db.prepare(`SELECT rowid AS row ${scope} ORDER BY rowid DESC LIMIT 1 OFFSET ?`).get(sourceId, own, DELEGATION_VIEW_LIMITS.planReceipts);
+  const rows = db.prepare(`SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt ${scope} AND rowid>?
+    AND CASE WHEN json_valid(receipt) THEN json_type(receipt,'$.delegation') IS NOT NULL OR json_type(receipt,'$.labelledDelegation') IS NOT NULL ELSE 1 END
+    ORDER BY rowid DESC LIMIT ?`).all(sourceId, own, beyond?.row ?? -1, DELEGATION_VIEW_LIMITS.receipts + 1);
+  if (beyond || rows.length > DELEGATION_VIEW_LIMITS.receipts)
+    result.complete = false;
   let bytes = 0;
   const seen = new Set, unreadablePlans = new Set;
   for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
@@ -11759,9 +11821,9 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       continue;
     const recovery = delegationAssignmentRecovery(db, sourceId, r.plan, sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes - bytes);
     bytes += recovery.bytes;
-    if (!recovery.complete)
+    if (!recovery.complete || recovery.finished === null)
       result.complete = false;
-    if (recovery.recovered)
+    if (recovery.recovered || recovery.finished && reason !== "closed")
       continue;
     if (result.refusals.length === 3) {
       result.complete = false;
@@ -15288,7 +15350,7 @@ function hintText(reasons) {
   return [reasons & PLAN ? PLAN_OBSERVATION : "", reasons & DISPATCH ? `${DISPATCH_OBSERVATION} ${DISPATCH_HINT}` : "", reasons & TRACKER ? TRACKER_OBSERVATION : "", HINT_CONDITION].filter(Boolean).join(" ");
 }
 var CODE_MODE_TOOL = "execute";
-var restored = Symbol("agent-progress-note");
+var restored = Symbol.for("openchamber-agent-progress.note.v1");
 function digest2(value) {
   const text = JSON.stringify(value, function(name, current) {
     const original = this?.[name];
@@ -15339,9 +15401,10 @@ var CLEARED_ASSIGNMENT = "Agent Progress note: the earlier assignment note is no
 var NOTE_SEPARATOR = `
 
 `;
-var MAX_NOTE_SESSIONS = 128;
+var MAX_NOTE_SESSIONS = 512;
 var MAX_NOTE_CARRIERS = 256;
 var MAX_NOTE_BYTES = 128 * 1024;
+var MAX_PROCESS_NOTE_BYTES = 16 * 1024 * 1024;
 function withoutChildCapsules(text, spans, replacement) {
   const kept = [];
   let from = 0;
@@ -15358,6 +15421,11 @@ function withoutChildCapsules(text, spans, replacement) {
   return kept.join(NOTE_SEPARATOR);
 }
 var REFUSAL_HEADER = "## Delegation not applied";
+var DELIVERED = Symbol.for("openchamber-agent-progress.delivered-notes.v1");
+function deliveredNotes() {
+  const process2 = globalThis;
+  return process2[DELIVERED] ??= { sessions: new Map, capsules: 0 };
+}
 var record4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var boundedID = (value) => typeof value === "string" && value.length > 0 && value.length <= 512;
 var uuid = (value) => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
@@ -15458,7 +15526,7 @@ var REFUSAL_REASONS = {
 };
 function delegationRefusalText(selection) {
   if (!selection.refusals.length)
-    return selection.complete ? "" : "Additional refusal evidence may be unavailable or omitted.";
+    return "";
   const header = "## Delegation not applied";
   const recovery = "Read current state. To recover, re-declare at the current revision before a new dispatch (include [ap:LABEL] in the native description for a labelled declaration), or explicitly link the verified returned child session to its tasks. A refusal grants no assignment and changes no task status.";
   const lines = [];
@@ -15513,9 +15581,9 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
   const recent = new Set;
   const eligibility = new Map;
   const noted = new Set;
-  const memories = new Map;
-  let capsuleDelivery = 0;
-  const owned = Symbol("agent-progress-section");
+  const delivered = recovery ? deliveredNotes() : { sessions: new Map, capsules: 0 };
+  const memories = delivered.sessions;
+  const owned = Symbol.for("openchamber-agent-progress.section.v1");
   function section() {
     const part = { type: "text", text: ACTIVATION_GUIDANCE };
     Object.defineProperty(part, owned, { value: true });
@@ -15538,25 +15606,35 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
     compactions.clear();
     held?.abort();
   }
+  const owner = () => JSON.stringify([recovery?.storeId, source.id]);
+  function forgetNotes(of) {
+    for (const [sessionKey, memory] of memories)
+      if (memory.owner === of)
+        memories.delete(sessionKey);
+  }
   function control() {
     const current = JSON.stringify([source.id, source.verified, recovery?.storeId]);
     if (current !== binding) {
+      const [id, , storeId] = JSON.parse(binding);
+      forgetNotes(JSON.stringify([storeId, id]));
       binding = current;
       retireRecovery();
       pending.clear();
       eligibility.clear();
       noted.clear();
-      memories.clear();
       disableEpoch++;
     }
+    let on;
     try {
-      if (enabled() === true)
-        return true;
+      on = enabled();
     } catch {}
+    if (on === true)
+      return true;
+    if (on === false)
+      forgetNotes(owner());
     pending.clear();
     eligibility.clear();
     noted.clear();
-    memories.clear();
     retireRecovery();
     disableEpoch++;
     return false;
@@ -15572,6 +15650,7 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
       pending.delete(pending.keys().next().value);
   }
   const key = (sessionID) => JSON.stringify([source.id, sessionID]);
+  const notesKey = (sessionID) => JSON.stringify([recovery?.storeId, source.id, sessionID]);
   function retain(sessionKey, attempt, created) {
     compactions.delete(sessionKey);
     compactions.set(sessionKey, attempt);
@@ -15611,7 +15690,6 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
     recent.clear();
     eligibility.clear();
     noted.clear();
-    memories.clear();
     retireRecovery();
     replay.clear();
     await stopRecovery?.();
@@ -15666,12 +15744,43 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
         }
       } catch {}
     }));
+    const placeNotes = (messages, notes) => {
+      const ids = new Map, placed = new Map;
+      if (Array.isArray(messages))
+        messages.forEach((message, i) => {
+          if (record4(message) && message.role === "user" && boundedID(message.id) && !ids.has(message.id))
+            ids.set(message.id, i);
+        });
+      for (const note of notes.values()) {
+        const at = note.id === undefined ? note.index : Array.isArray(messages) && record4(messages[note.index]) && messages[note.index].id === note.id ? note.index : ids.get(note.id) ?? -1;
+        const found = carrierAt(messages, at);
+        if (found?.key === note.key)
+          placed.set(note.key, found);
+      }
+      return placed;
+    };
+    const applyNotes = (messages, placed, notes) => {
+      for (const [noteKey, carrier] of placed)
+        messages[carrier.index] = carrier.apply(notes.get(noteKey).text);
+    };
     const context = async (event) => {
-      const removeOwned = () => {
+      const removeSection = () => {
         for (let i = event.system.length - 1;i >= 0; i--)
           if (Object.prototype.hasOwnProperty.call(event.system[i], owned))
             event.system.splice(i, 1);
+      };
+      const removeOwned = () => {
+        removeSection();
         restoreNotes(event.messages);
+      };
+      const onlyDelivered = () => {
+        removeOwned();
+        const memory = memories.get(notesKey(event.sessionID));
+        if (!memory)
+          return;
+        memories.delete(notesKey(event.sessionID));
+        memories.set(notesKey(event.sessionID), memory);
+        applyNotes(event.messages, placeNotes(event.messages, memory.notes), memory.notes);
       };
       try {
         restoreNotes(event.messages);
@@ -15697,20 +15806,33 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
         attempt.fence = Math.max(attempt.fence, Date.now());
         if (recovery && active)
           retain(sessionKey, attempt, attempt.fence);
-        if (!source.verified || !Object.prototype.hasOwnProperty.call(event.tools, REPORT_TOOL) || !active) {
+        if (!source.verified || !active) {
           pending.delete(sessionKey);
           removeOwned();
           return;
         }
+        if (!Object.prototype.hasOwnProperty.call(event.tools, REPORT_TOOL)) {
+          pending.delete(sessionKey);
+          onlyDelivered();
+          return;
+        }
         const epoch = disableEpoch;
-        const caller = await session(event.sessionID);
+        let caller;
+        try {
+          caller = await session(event.sessionID);
+        } catch {}
         if (disposed || epoch !== disableEpoch) {
           removeOwned();
           return;
         }
-        if (!caller || !control()) {
+        if (!control() || !source.verified) {
           pending.delete(sessionKey);
           removeOwned();
+          return;
+        }
+        if (!caller) {
+          pending.delete(sessionKey);
+          onlyDelivered();
           return;
         }
         let capsule = "";
@@ -15775,7 +15897,7 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
           const selection = carried ? recovery?.refusals?.(event.sessionID) : undefined;
           if (selection?.sourceId === source.id && selection.sessionId === event.sessionID) {
             refusal = delegationRefusalText(selection);
-            refusalRead = refusal ? "read" : "cleared";
+            refusalRead = refusal ? "read" : selection.complete ? "cleared" : "failed";
           }
         } catch {
           refusal = "";
@@ -15798,22 +15920,10 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
         const hint = (pending.get(sessionKey) ?? 0) & 7;
         const messages = event.messages;
         restoreNotes(messages);
-        const current = memories.get(sessionKey);
+        const current = memories.get(notesKey(event.sessionID));
         const notes = new Map(current?.notes);
         let { capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared } = current ?? {};
-        const ids = new Map;
-        if (Array.isArray(messages))
-          messages.forEach((message, i) => {
-            if (record4(message) && message.role === "user" && boundedID(message.id) && !ids.has(message.id))
-              ids.set(message.id, i);
-          });
-        const placed = new Map;
-        for (const note of notes.values()) {
-          const at = note.id === undefined ? note.index : record4(messages?.[note.index]) && messages[note.index].id === note.id ? note.index : ids.get(note.id) ?? -1;
-          const found = carrierAt(messages, at);
-          if (found?.key === note.key)
-            placed.set(note.key, found);
-        }
+        const placed = placeNotes(messages, notes);
         let latest = Array.isArray(messages) ? carrierAt(messages, messages.length - 1) : undefined;
         if (latest?.id !== undefined && placed.has(latest.key) && placed.get(latest.key).index !== latest.index)
           latest = carrierAt(messages, messages.length - 1, true);
@@ -15859,7 +15969,7 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
           if (!due.length || Buffer.byteLength(text) <= MAX_NOTE_BYTES) {
             if (due.length) {
               const capsuleStart = (before ? before.text.length + NOTE_SEPARATOR.length : 0) + (hintNote ? hintNote.length + NOTE_SEPARATOR.length : 0);
-              const childCapsules = capsuleDue && childCapsule ? [...before?.childCapsules ?? [], { start: capsuleStart, end: capsuleStart + capsule.length, delivery: ++capsuleDelivery }] : before?.childCapsules;
+              const childCapsules = capsuleDue && childCapsule ? [...before?.childCapsules ?? [], { start: capsuleStart, end: capsuleStart + capsule.length, delivery: ++delivered.capsules }] : before?.childCapsules;
               notes.delete(latest.key);
               notes.set(latest.key, { key: latest.key, id: latest.id, index: latest.index, text, childCapsules });
               placed.set(latest.key, latest);
@@ -15889,13 +15999,19 @@ async function registerActivation(ctx, source, enabled, recovery, onContext) {
           placed.delete(victim.key);
           bytes -= Buffer.byteLength(victim.text);
         }
-        for (const [noteKey, carrier] of placed)
-          messages[carrier.index] = carrier.apply(notes.get(noteKey).text);
+        applyNotes(messages, placed, notes);
         if (current || recorded) {
-          memories.delete(sessionKey);
-          memories.set(sessionKey, { notes, capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared });
-          if (memories.size > MAX_NOTE_SESSIONS)
-            memories.delete(memories.keys().next().value);
+          memories.delete(notesKey(event.sessionID));
+          memories.set(notesKey(event.sessionID), { owner: owner(), bytes, notes, capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared });
+          let held = 0;
+          for (const memory of memories.values())
+            held += memory.bytes;
+          for (const [oldest, memory] of memories) {
+            if (memories.size <= MAX_NOTE_SESSIONS && held <= MAX_PROCESS_NOTE_BYTES)
+              break;
+            memories.delete(oldest);
+            held -= memory.bytes;
+          }
         }
         if (consumed) {
           const remaining = (pending.get(sessionKey) ?? 0) & ~7;
@@ -16607,7 +16723,7 @@ async function setupCompanion(ctx, read, managed) {
             guard();
             return control.get()?.enabled === 1;
           } catch {
-            return false;
+            return;
           }
         }, {
           storeId: b.storeId,

@@ -30,13 +30,19 @@ import {managedDiagnostic} from '../setup/managed-diagnostic.ts';
 import { CompactionRefusal } from './compact-store.ts';
 import { needsYou } from './needs-you.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../shared/needs-you.ts';
+import { today } from './today.ts';
+import { PLAN_TODAY, TODAY_LIMITS, TODAY_ROUTE, type TodayRequest } from '../shared/today.ts';
 import { delegationView } from './delegation-view.ts';
+import { parseTimelineRequest, planTimeline } from './plan-timeline.ts';
+import { PLAN_TIMELINE, PLAN_TIMELINE_ROUTE, TIMELINE_LIMITS } from '../shared/plan-timeline.ts';
 import { OPENSPEC_HEALTH_FLAG, OPENSPEC_FLAG_REVISION, OPENSPEC_ROUTES, type OpenSpecDependencies, type RefusalCode } from '../shared/openspec.ts';
 import { createReadingFacade, parseOpenSpecRequest, type FacadeOptions, type OpenSpecRouteName } from './openspec-read.ts';
 import { BEADS_FLAG_REVISION, BEADS_HEALTH_FLAG, BEADS_ROUTES, parseBeadsGraphRequest, parseBeadsRootsRequest } from '../shared/beads.ts';
 import type { BeadsService } from './beads-read.ts';
 import { PLANNING_TOOLS_FLAG_REVISION, PLANNING_TOOLS_HEALTH_FLAG, PLANNING_TOOLS_ROUTE, parsePlanningToolsRequest } from '../shared/planning-tools.ts';
 import type { PlanningToolsCheck } from './planning-tools.ts';
+import { PROJECT_PLANS_FLAG_REVISION, PROJECT_PLANS_HEALTH_FLAG, PROJECT_PLAN_ROUTES, SUPERPOWERS_ELSEWHERE_FLAG_REVISION, SUPERPOWERS_ELSEWHERE_HEALTH_FLAG, parseProjectPlanDocumentRequest, parseProjectPlanListRequest, parseProjectPlanRequest } from '../shared/project-plans.ts';
+import type { ProjectPlans } from './project-plans.ts';
 
 // Both step envelopes and compatibility routes retain the same setup refusals.
 // In particular the retained configuration lock is a conflict, not worker busy.
@@ -54,7 +60,7 @@ const READ_HTTP_STATUS:Record<RefusalCode,number>={invalid:400,unauthorized:401,
 export function managedStepHttpStatus(code:string):number {return SETUP_HTTP_STATUS.get(code)??503;}
 
 /** Only fixed routes. No store path, token or SQL from request bodies. */
-export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions, beads?: BeadsService, planningTools?: PlanningToolsCheck) {
+export function createProgressServer(store: Store | undefined, token: string, unavailableCode?: Code, setup?: SetupController, onTurnEvent?: OnTurnEvent, turnObservations?: TurnObservations, openspec?: OpenSpecDependencies, openspecOptions?: FacadeOptions, beads?: BeadsService, planningTools?: PlanningToolsCheck, projectPlans?: ProjectPlans) {
   if (!token) throw new ProgressError('binding');
   // Built once and held: the facade owns the in-flight reads of the service run. Without the dependencies the routes do not exist and health has no flag.
   const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
@@ -110,7 +116,8 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const openspecRoute=openspecFacade?OPENSPEC_PATHS.get(url.pathname):undefined;
       const beadsRoute=beads&&(url.pathname===BEADS_ROUTES.roots||url.pathname===BEADS_ROUTES.graph);
       const toolsRoute=planningTools&&url.pathname===PLANNING_TOOLS_ROUTE;
-      if(openspecRoute||beadsRoute||toolsRoute){
+      const plansRoute=projectPlans&&Object.values<string>(PROJECT_PLAN_ROUTES).includes(url.pathname);
+      if(openspecRoute||beadsRoute||toolsRoute||plansRoute){
         const refuse=(code:RefusalCode)=>answer(READ_HTTP_STATUS[code],{error:code});
         if(url.origin!=='http://127.0.0.1')return refuse('not-found');
         if(req.method!=='POST')return refuse('wrong-method');
@@ -122,6 +129,15 @@ export function createProgressServer(store: Store | undefined, token: string, un
           const parsed=parsePlanningToolsRequest(body);if(parsed===null)return refuse('invalid');
           let reply;try{reply=await planningTools(parsed);}catch{reply=null;}
           return reply===null?refuse('unavailable'):answer(200,reply);
+        }
+        if(plansRoute){
+          let result;
+          try{
+            if(url.pathname===PROJECT_PLAN_ROUTES.list){const parsed=parseProjectPlanListRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.list(parsed);}
+            else if(url.pathname===PROJECT_PLAN_ROUTES.plan){const parsed=parseProjectPlanRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.plan(parsed);}
+            else{const parsed=parseProjectPlanDocumentRequest(body);if(!parsed)return refuse('invalid');result=await projectPlans.document(parsed);}
+          }catch{return refuse('unavailable');}
+          return result.ok?answer(200,result.reply):refuse(result.code);
         }
         if(beadsRoute){
           // A client that left needs no copy and no command any more.
@@ -159,7 +175,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         return answer(200,search?searchMentions(active.store,body.query as string,body.directory as string|null,alive):await resolveMention(acquire,mentionAddress(body.id as string),alive));
       }
       graphRoute=url.pathname==='/v1/plan-graph';
-      inboxRoute=url.pathname==='/v1/needs-you'||url.searchParams.has('needsYou');
+      inboxRoute=url.pathname==='/v1/needs-you'||url.pathname===TODAY_ROUTE||url.searchParams.has('needsYou');
       if(graphRoute&&req.method!=='GET')return answer(405,{error:'method-not-allowed'});
       runsRoute=['/v1/subagent-runs','/v1/subagent-runs/reconcile','/v1/subagent-runs/dismiss-loss'].includes(url.pathname);
       if(runsRoute) {
@@ -284,7 +300,7 @@ export function createProgressServer(store: Store | undefined, token: string, un
         if(!setup&&(!store||standaloneError))return answer(503,{error:standaloneError??'storage'});
         const snapshot=setup?setup.health():{state:'ready',ready:true,sqlite:true,diagnostics:[],subagentRuns:standaloneRuns};
         const {subagentRuns,...health}=snapshot;
-        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
+        return answer(200,{ok:true,...health,...(setup?.managed?{managedMigrationSteps:1,managedFreshSteps:1}:{}),...(setup&&health.ready?{storageCare:STORAGE_CARE}:{}),...(health.ready?{planComposerHandoff:1,planInsights:1,planToday:PLAN_TODAY,taskHistory:1,historyCounts:1,planGraph:1,planRelations:PLAN_RELATIONS,childPlanProgress:1,planCleanup:1,planCleanupActive:1,planUserCancel:PLAN_USER_CANCEL,planChangeDigests:1,planTaskSearch:1,needsYouInbox:1,delegationIntent:1,labelledDelegations:1,documentCaptureComparison:1,reportedDurations:1,planTimeline:PLAN_TIMELINE,...(openspecFacade?{[OPENSPEC_HEALTH_FLAG]:OPENSPEC_FLAG_REVISION}:{}),...(beads?{[BEADS_HEALTH_FLAG]:BEADS_FLAG_REVISION}:{}),...(planningTools?{[PLANNING_TOOLS_HEALTH_FLAG]:PLANNING_TOOLS_FLAG_REVISION}:{}),...(projectPlans?{[PROJECT_PLANS_HEALTH_FLAG]:PROJECT_PLANS_FLAG_REVISION,[SUPERPOWERS_ELSEWHERE_HEALTH_FLAG]:SUPERPOWERS_ELSEWHERE_FLAG_REVISION}:{}),...(subagentRuns?{subagentRuns:1}:{})}:{}),
           protocolVersion:VERSION,schemaVersion:VERSION,runtime:{node:process.versions.node,bun:process.versions.bun??null}});
       }
       if (url.pathname === '/v1/capture/disable' || url.pathname === '/v1/capture/enable') {
@@ -306,11 +322,13 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const routes: Record<string,string[]> = { '/v1/search':['q','source','session','lifecycle','status','archived','limit','cursor'], '/v1/search-state':['storeId','keys'], '/v1/change-digest':['storeId','source','plan','to','after','cleanupRev'], '/v1/plans':['cursor','limit','source','session','directory','archived'], '/v1/plan':['source','plan','cursor'], '/v1/document':['source','plan','cursor','capture'], '/v1/history':['source','plan','cursor','limit','scopeCounts','afterRevision'] };
       routes['/v1/document-captures']=['storeId','binding','source','plan','cleanupRev','cursor'];
       routes['/v1/needs-you']=['storeId','binding','source','cursor','limit','timing'];
+      routes[TODAY_ROUTE]=['storeId','binding','source','start','end','cursor','known'];
       routes['/v1/plans'].push('needsYou','needsYouTiming','delegationIntent','childPlanProgress');
       routes['/v1/search-state'].push('needsYou','needsYouTiming','planRelations');
       routes['/v1/plan'].push('delegationIntent','reportedDurations','planRelations','mention','citation');
       routes['/v1/plan-graph']=['storeId','binding','source','plan','revision','cleanupRev'];
       routes['/v1/document-comparison']=['storeId','binding','source','plan','cleanupRev','before','after'];
+      routes[PLAN_TIMELINE_ROUTE]=['storeId','binding','source','plan','cleanupRev','revision','from','after'];
       const activity = url.pathname === '/v1/history' && url.searchParams.has('through');
       if (activity) routes['/v1/history'] = ['source', 'plan', 'through', 'item', 'older', 'insights'];
       const allowed = routes[url.pathname];
@@ -330,12 +348,24 @@ export function createProgressServer(store: Store | undefined, token: string, un
       const number = (key: string, fallback: number) => { const v = url.searchParams.get(key); if (v === null) return fallback; if (!/^\d{1,9}$/.test(v)) throw new ProgressError('invalid'); return Number(v); };
       const text = (key: string, required = false) => { const v = url.searchParams.get(key) ?? undefined; if (required && !v || v !== undefined && (key === 'directory' ? v.length > 4096 || v.includes('\0') : !identifier(v))) throw new ProgressError('invalid'); return v; };
       if(!currentStore)return answer(503,{error:active.error??'storage'});
+      if(url.pathname===PLAN_TIMELINE_ROUTE) {
+        historyProjection=true;
+        if(Buffer.byteLength(url.search)>TIMELINE_LIMITS.queryBytes)throw new ProgressError('invalid');
+        return answer(200,planTimeline(currentStore,parseTimelineRequest(url.searchParams)));
+      }
       if(url.pathname==='/v1/needs-you') {
         const r:NeedsYouRequest={storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source:text('source',true)!};
         if(url.searchParams.has('cursor'))r.cursor=url.searchParams.get('cursor')!;
         if(url.searchParams.has('limit'))r.limit=number('limit',NEEDS_YOU_LIMITS.rows);
         if(url.searchParams.has('timing')){const value=url.searchParams.get('timing');if(value!=='0'&&value!=='1')throw new ProgressError('invalid');r.timing=value==='1';}
         return answer(200,needsYou(currentStore,r));
+      }
+      if(url.pathname===TODAY_ROUTE) {
+        if(Buffer.byteLength(url.search)>TODAY_LIMITS.queryBytes)throw new ProgressError('invalid');
+        const r:TodayRequest={storeId:text('storeId',true)!,binding:parseCaptureBinding(url.searchParams.get('binding')),source:text('source',true)!,start:url.searchParams.get('start')??'',end:url.searchParams.get('end')??''};
+        if(url.searchParams.has('cursor'))r.cursor=url.searchParams.get('cursor')!;
+        if(url.searchParams.has('known'))r.known=url.searchParams.get('known')!;
+        return answer(200,today(currentStore,r));
       }
       const summary = (value: {storeId:string;sourceBinding:NeedsYouRequest['binding']}) => {
         if(!url.searchParams.has('needsYou'))return {};

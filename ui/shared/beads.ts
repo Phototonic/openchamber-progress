@@ -1,10 +1,11 @@
 // What the Beads views show of one opened issue tree, worked out from the service's reply and nothing else. No words, no
 // DOM. The state of an issue is the one the service sent; the only thing derived here is the reverse of the waits it
 // sent: which issues name this one, and which name nothing but this one.
+import { MINI_MAX, type MiniTask } from './project-plans-visuals.ts';
 import { beadsIdLabel, isOtherProjectRef, type BeadsGraph, type BeadsIssue, type BeadsLink, type BeadsLinkRole, type BeadsReadiness, type BeadsWait } from '../../shared/beads.ts';
 
-/** The sections of List, in reading order: what can be picked up first, what is finished last. */
-export const BEADS_GROUPS = ['ready', 'in-progress', 'waiting', 'held', 'unknown', 'other', 'outside', 'done'] as const;
+/** The sections of List, in reading order: what a person has to do and what can be picked up first, what is finished last. */
+export const BEADS_GROUPS = ['person', 'ready', 'in-progress', 'waiting', 'held', 'unknown', 'other', 'outside', 'done'] as const;
 export type BeadsGroup = typeof BEADS_GROUPS[number];
 
 export type BlockingRole = Extract<BeadsLinkRole, 'blocks' | 'conditional' | 'waits-for'>;
@@ -145,7 +146,11 @@ export function beadsTree(graph: BeadsGraph, keys: BeadsKeys = new BeadsKeys()):
 /** bd's own category of a state it never offers: worked on, finished, or neither. A blocked mark is a halt, whatever its category. */
 const heldAs = (issue: BeadsIssue, category: string): 'in-progress' | 'done' | 'held' =>
   builtInStatus(issue) === 'blocked' ? 'held' : category === 'wip' ? 'in-progress' : category === 'done' ? 'done' : 'held';
+/** An open gate that bd keeps for a person. */
+export const needsPerson = (node: BeadsNode): boolean => node.readiness?.state === 'not-offered' && node.issue?.gate?.kind === 'human';
 export function groupOf(node: BeadsNode): BeadsGroup {
+  // bd keeps such a gate beside the epic, yet it is what holds the epic back.
+  if (needsPerson(node)) return 'person';
   if (node.outside) return 'outside';
   const state = node.readiness!;
   switch (state.state) {
@@ -178,7 +183,7 @@ export function markOfNode(node: BeadsNode): BeadsMark {
       const as = heldAs(node.issue!, state.category);
       return as === 'in-progress' ? 'working' : as === 'done' ? 'done' : builtInStatus(node.issue!) === 'blocked' ? 'blocked' : 'pending';
     }
-    case 'not-offered': return 'pending';
+    case 'not-offered': return needsPerson(node) ? 'blocked' : 'pending';
     default: return 'unknown';
   }
 }
@@ -196,3 +201,26 @@ export function idName(id: string): string {
   return beadsIdLabel(id).text;
 }
 export const nameOf = (tree: BeadsTree, id: string): string => { const node = tree.byId.get(id); return node ? nodeName(node) : idName(id); };
+
+/** How far an epic is, by bd's own status as its list counts it: an incomplete reading leaves states unknown, not that an issue is closed. */
+export function epicCounts(tree: BeadsTree): { done: number; total: number; working: number; person: number; ready: number } {
+  const inside = [...tree.byId.values()].filter(node => !node.outside && node !== tree.root), open = inside.filter(node => builtInStatus(node.issue!) !== 'closed'), count = (group: BeadsGroup) => open.filter(node => groupOf(node) === group).length;
+  return { done: inside.length - open.length, total: inside.length, working: count('in-progress'), person: count('person'), ready: count('ready') };
+}
+/** The small map of an epic: its issues with the arrows between them. Null when there is nothing to draw, or too much. */
+export function miniOfEpic(tree: BeadsTree): MiniTask[] | null {
+  const nodes = tree.nodes.filter(node => !node.outside);
+  if (tree.byId.size === 1 || !nodes.length || nodes.length > MINI_MAX) return null;
+  const drawn = new Set(nodes.map(node => node.id)), marks = { done: 'done', working: 'working', blocked: 'blocked' } as const;
+  return nodes.map(node => {
+    const mark = markOfNode(node);
+    return { id: node.key, dependencies: tree.arrows.filter(arrow => arrow.to === node.id && drawn.has(arrow.from)).map(arrow => tree.byId.get(arrow.from)!.key), mark: Object.hasOwn(marks, mark) ? marks[mark as keyof typeof marks] : 'open' };
+  });
+}
+/** What stands under the map: something that can be picked up, something only a person can do and something under way; then more of what is ready. */
+export function nextNodes(tree: BeadsTree, max: number): BeadsNode[] {
+  const groups = new Map(groupNodes(tree).map(({ group, nodes }) => [group, nodes] as const)), of = (group: BeadsGroup) => groups.get(group) ?? [];
+  const kinds = (['ready', 'person', 'in-progress'] as const).map(group => of(group)), first = kinds.flatMap(nodes => nodes.slice(0, 1)), rest = kinds.flatMap(nodes => nodes.slice(1));
+  const chosen = new Set([...first, ...rest].slice(0, max));
+  return kinds.flat().filter(node => chosen.has(node));
+}

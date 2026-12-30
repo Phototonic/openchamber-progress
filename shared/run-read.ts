@@ -5,6 +5,7 @@ import { identifier, requireProgress as need } from './progress.ts';
 import { integer, obj, RUN_LIMITS, type DismissLossReply, type DismissLossRequest, type ReconcileRequest, type RecoveryState, type RunBinding, type RunRead, type RunRequest, type RunRow } from './run-contract.ts';
 import { hash, row } from './run-rows.ts';
 import { runFormat, runsInstalled } from './run-schema.ts';
+import type { TimelineRuns } from './plan-timeline.ts';
 
 export function identity(db:DatabaseSync,binding:RunBinding,r:RunRequest|ReconcileRequest) {
   need(identifier(r.storeId)&&identifier(r.source)&&identifier(r.root));
@@ -131,6 +132,21 @@ export function readRuns(db:DatabaseSync,binding:RunBinding,r:RunRequest,now=Dat
   if(rows.length>RUN_LIMITS.page)out.nextCursor=Buffer.from(JSON.stringify({key:identityKey,revision:out.revision,offset:offset+RUN_LIMITS.page})).toString('base64url');
   out.coverage.complete=out.coverage.reasons.length===0;
   need(Buffer.byteLength(JSON.stringify(out))<=RUN_LIMITS.responseBytes,'corrupt');return out;
+}
+/**
+ * The recorded runs beside one plan's timeline, newest first: of the sessions the plan links, and those its main session
+ * started while this was its only open plan. Session summaries are not runs. The caller verified the binding and the plan.
+ */
+export function timelineRuns(db:DatabaseSync,r:{source:string;plan:string;owner:string|null;children:readonly string[]},limit:number):TimelineRuns|null {
+  if(!runsInstalled(db))return null;
+  const children=[...new Set(r.children)].slice(0,64),f=db.prepare('SELECT revision,loss FROM runs_format').get()!;
+  const rows=db.prepare(`SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,${SUPERSEDED} AS superseded FROM runs_rows r
+    WHERE source=? AND message IS NOT NULL AND (child IN (${children.map(()=>'?').join(',')}) OR parent=? AND json_extract(payload,'$.planContext.plan')=?)
+    ORDER BY at DESC,id LIMIT ?`).all(r.source,...children,r.owner,r.plan,limit+1);
+  return {revision:Number(f.revision),partial:f.loss===1||rows.length>limit||new Set(r.children).size>children.length,rows:rows.slice(0,limit).map(v=>{
+    const {id,childSessionId,agent,description,dispatch,ran}=row(v.payload);
+    return {id,child:childSessionId,agent,description,state:ran.state,replaced:v.superseded===1,requestedAt:dispatch?.at??null,startedAt:ran.startedAt,endedAt:ran.endedAt,updatedAt:ran.updatedAt};
+  })};
 }
 /** Caller owns BEGIN IMMEDIATE, shared with all loss detections. */
 export function dismissLoss(db:DatabaseSync,binding:RunBinding,r:DismissLossRequest,now=Date.now()):DismissLossReply {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const review = { id: 'review', kind: 'task', title: 'Review release notes', status: 'pending' };
 const publish = { ...review, id: 'publish', title: 'Publish release notes' };
@@ -24,6 +25,7 @@ await checkReadingSurfaces(fx => {
   if (frame === 'page') await click('[data-testid="plan-row-P-map"][data-source="source-alpha"]');
   const history = hook('plan-view-history') + ' button';
   await click(history);
+  await wait(FULL_HISTORY);
   // The board updates the shared plan before the rail becomes visible again.
   if (frame === 'panel') await wait(node(hook('revision-' + latestBoardRevision)));
   const picker = node(hook('task-history-select'));

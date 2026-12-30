@@ -3,6 +3,7 @@ import { countItems, identifier, requireProgress as need, validBlockerAnnotation
 import { NEEDS_YOU_LIMITS as L, type NeedsYouRequest, type NeedsYouWindow, type NeedsYouRow } from '../shared/needs-you.ts';
 import { validateDigestSnapshot } from '../shared/change-digest.ts';
 import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
+import { openPlanScan } from '../shared/open-plan-scan.ts';
 import type { Store } from '../shared/store.ts';
 import { blockedTiming, type BlockedTimingBudget } from './blocked-timing.ts';
 
@@ -75,11 +76,21 @@ export function needsYou(store: Store, request: NeedsYouRequest, now = new Date(
       c.skipped++; r.coverage.skippedRecords = c.skipped; r.coverage.gapped = true;
       if (!c.reasons.includes(reason)) c.reasons.push(reason);
     };
+    const next = openPlanScan(db, request.source, installed);
+    let closed = 0, closedBytes = 0;
     while (r.work.planSlots < L.plans && r.rows.length < limit) {
       const pending = c.pending;
       const row = pending
-        ? db.prepare('SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?').get(request.source, pending.plan)
-        : db.prepare('SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1').get(request.source, c.after);
+        ? db.prepare('SELECT id,revision,octet_length(snapshot) AS bytes FROM plans WHERE source=? AND id=?').get(request.source, pending.plan)
+        : next(c.after || null);
+      if (!pending && row && 'closed' in row && row.closed) {
+        // Plan history is never pruned, so a slot each would hide later work behind it.
+        need(identifier(row.id), 'corrupt');
+        // The first one always passes, whatever its size, so every window moves on.
+        if (closed && (closed === L.closedPlans || closedBytes + Number(row.bytes) > L.closedBytes)) break;
+        closed++; closedBytes += Number(row.bytes); advance(String(row.id));
+        continue;
+      }
       r.work.planSlots++;
       if (!row) { need(!pending, 'conflict'); r.coverage.exhausted = true; break; }
       const id = String(row.id), revision = Number(row.revision), cleanup = installed ? cleanupState(db, request.source, id) : undefined;

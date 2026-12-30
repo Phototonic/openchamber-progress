@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 import { startSearchShell } from './plan-task-search-shell.ts';
 
 const arg = (key: string) => process.argv[process.argv.indexOf(key) + 1];
@@ -67,8 +67,7 @@ try {
   };
   const frames2 = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const f = fx.fixture!;
-  await c.send('Page.navigate',{ url:`http://127.0.0.1:${fx.port}/` });
-  await wait('page','window.qa','fixture ready');
+  await openPage(c,`http://127.0.0.1:${fx.port}/`);
   await show('page',1100,850);
 
   if (scenario === 'children') {

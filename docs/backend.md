@@ -547,7 +547,35 @@ the first list or freshness page when asked, and list filters never narrow it.
   Needs you.
 - `Store.mainSessionKind` supplies that fact from one recorded lookup per plan. It asks no live host.
 - Count-only reads scan no history. Timing for shown rows shares one budget.
+- One window reads at most 256 open plans and 8 MiB of them. Closed plans use no place; at most 4,096
+  of them, or 256 MiB, are passed over per window. The limit is a count because a time limit would move
+  the cursor between two equal reads and restart the list.
 - See [the contract](contracts.md#needs-you-inbox-revision-1-additive-v2-read).
+
+### Today
+
+`service/today.ts` answers what one day finished and what is in progress now, across the bound source.
+
+- Neither plans nor revisions have an index by time. The contribution at a plan's head gives the time of
+  its last report without parsing a snapshot, so only plans that reported since the day began, or that
+  have a task in progress or blocked, are read.
+- The computer's clock can be set back, so the last time does not bound the earlier ones. The report times
+  of each plan are looked at once per service run, then only the new ones, to know the latest of them and
+  whether they only go forward.
+- The first and last revision of the day are found by halving, or by looking at every time of a plan whose
+  times went back. The state before the day and the last
+  state inside it are compared first, so the finished tasks are right even when the walk between them,
+  which gives their times, is cut.
+- Worked-out plans of the last four days asked for are kept in memory and used only for the same plan
+  revision, cleanup generation and archive state. A refresh after one report therefore reads one plan.
+- See [the contract](contracts.md#today-additive-v2-read).
+
+### Plan timeline
+
+`service/plan-timeline.ts` walks a plan's stored revisions newest to oldest and joins equal task states
+into spans. SQLite measures each snapshot before it is loaded, so one reply never holds more than
+8 MiB of snapshot text. The runs beside it come from `timelineRuns` in `shared/run-read.ts`. See
+[the contract](contracts.md#plan-timeline).
 
 ### Plan graph, relations and child plans
 
@@ -756,9 +784,10 @@ them. See [the exact rules](contracts.md#command-route-permission-and-enforcemen
   `service/command-process.ts` to name a process interface and holds its list of program names to the
   exact text. Running tests watch every process entry point, worker threads included.
 - **One retry.** The runner starts a command once more when it failed within two seconds with no JSON on
-  stdout. It was added for early exits of OpenSpec 2.2.0 on Windows. It waits a tenth of a second.
-  Deadline, output-limit and request stops, start failures, refused forms and parsed replies are never
-  retried.
+  stdout. It was added for early exits of OpenSpec 2.2.0 on Windows: six of some 240 runs of the Windows CI
+  job met one (`exit 1`, no output), and each run still passed. Keep it while 2.2.0 is a tested release. It
+  waits a tenth of a second. Deadline, output-limit and request stops, start failures, refused forms and
+  parsed replies are never retried.
 - **Working directory.** A command always starts in a run folder of the service's own, never in a
   worktree or store, so start-up files in a repository are not loaded. The run folder is removed only
   after the exit is reported: the link first, as a link, then the empty folder. An error leaves it as it
@@ -810,6 +839,21 @@ it; `scripts/verify-package.ts` checks both.
   copies are removed as their commands exit. This runs beside the end of the OpenSpec commands and within
   the same bound.
 
+## Project plan reading
+
+The plan files of Spec Kit, Superpowers, Oh My OpenAgent, OmO-Slim and GSD Core are read by three modules; what
+they accept and answer is in [the contract](contracts.md#project-plan-reading-additive-v2-read-revision-1).
+
+| Component | Owns | Does not |
+| --- | --- | --- |
+| `service/project-plans.ts`, the **reader** | Which files belong to a plan, the limits of one request, fitting a reply | Decide what text means; keep anything between requests; start a process |
+| `service/superpowers-places.ts`, the **places** | Which files outside Superpowers' own folder begin as its plans, for the list and for the look of `service/planning-tools.ts` | Read more than a beginning; look anywhere but in the fixed list of `shared/project-plans.ts`; report a file that may be anyone's |
+| `service/project-plans-formats.ts`, the **formats** | One pure function for each tool's text | Touch the file system; repair a file or guess at one |
+
+Every file goes through the confined reader of `service/openspec-root.ts`. The formats take text written by
+anyone, so each pattern must stay linear in its input: `project-plans-formats.test.ts` runs all of them over
+text made to be slow. A tool whose format changes needs a change in its own function only.
+
 ## Companion guidance
 
 `plugin/activation.ts` adds advice. It never reports, scans plans, reads a document, changes a task,
@@ -824,10 +868,14 @@ wording rules and limits.
   tool message, in the shapes proved to work. Any other role or shape gets nothing, and the note waits.
   A Code Mode wrapper result and structured output are never changed. Notes due together are one note:
   hint, capsule, then refusal or cleared line.
-- **Notes stay in place.** Delivered notes are kept in memory (at most 128 sessions, 256 carriers and
-  128 KiB of text per session) and added again at the same place, so each request starts with the
-  previous one. Memory is cleared only when recording is off or unavailable, the binding changes or the
-  companion is disposed.
+- **Notes stay in place.** Delivered notes are kept in memory (at most 512 sessions and 16 MiB, and per
+  session 256 carriers and 128 KiB of text) and added again at the same place, so each request starts
+  with the previous one. The memory belongs to the OpenCode process, because the host can load the
+  companion again in the middle of a conversation. It is cleared only when recording is read
+  as off, and another Store or source never sees it. A request without the report tool gets nothing new but keeps what was delivered.
+- **Refusals of this session only.** The refusal read uses the delegation receipts of the plans the
+  session coordinates. A new session is not told about evidence of others, and an incomplete read that
+  found no refusal says nothing.
 - **When a note is sent again.** A capsule or refusal goes again only when its text changed or its
   message is gone. A refusal that no longer applies gets one fixed cleared line, and only after a
   complete read that finds none. When a complete read shows that a child has no assignments left, its

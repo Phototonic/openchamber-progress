@@ -15,14 +15,13 @@ function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: Error) =
 async function settle() { for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r)); }
 type Ui = { selected: string | null; filter: string; archived: boolean };
 
-/** Actual controller and real read parser, deterministic held replies/clipboard. DOM mechanics,
+/** Actual controller and real read parser, deterministic held replies and host clipboard. DOM mechanics,
  * visual layout and real user activation belong to current-bundle browser QA, not this harness. */
 function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities = {}) {
   const page = surfacePage(), { root } = page;
   const requests: GuestRequest[] = [];
   const writes: string[] = [];
-  let write: ((text: string) => Promise<void>) | null = async () => {};
-  const navigator = { clipboard: { writeText: (text: string) => { writes.push(text); return write!(text); } } as { writeText: (text: string) => Promise<void> } | undefined };
+  let write: (text: string) => Promise<void> = async () => {};
   const status = page.el('p'); status.id = 'frame-status'; root.after(status);
   const state = { items: SUMMARY_ITEMS, reports: summaryReports(), rows: [summaryPlan()], envelope: summaryEnvelope(), listFails: false };
   let detail: Route = (q) => {
@@ -31,6 +30,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
   };
   let readStarts = 0;
   const host = {
+    writeClipboard: (text: string) => { writes.push(text); return write(text); },
     serviceRequest: async (q: GuestRequest) => {
       requests.push(q);
       if (q.path === '/health') return reply({ ...HEALTH, planCleanup: 1, ...capabilities });
@@ -62,7 +62,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
       }
     },
   };
-  const guest = startGuest(spec, { page, host, globals: { requestAnimationFrame: queueMicrotask, navigator },
+  const guest = startGuest(spec, { page, host, globals: { requestAnimationFrame: queueMicrotask },
     stubs: { 'ui/shared/source.ts': real => ({ readDetail: (...args: unknown[]) => { readStarts++; return real.readDetail(...args); } }) } });
   return {
     page, state, requests, writes, get announcements() { return page.spoken('#frame-status'); }, send: guest.send, get vc() { return vc; }, get view() { return view; }, get readStarts() { return readStarts; },
@@ -71,7 +71,7 @@ function controller(surface: 'panel' | 'page' | 'status' = 'panel', capabilities
     leaveFrame: () => { page.document.frameFocused = false; },
     ready: (session: string | null = 'A', account = 'example', locale = 'en') => guest.ready({ session: session ? { id: session } : null, connection: { account }, locale, features: undefined }),
     route: (r: Route) => { detail = r; }, get normal() { return detail; },
-    clipboard: (fn: ((text: string) => Promise<void>) | null) => { write = fn; if (!fn) navigator.clipboard = undefined; },
+    clipboard: (fn: (text: string) => Promise<void>) => { write = fn; },
     stop: guest.stop,
   };
 }
@@ -143,13 +143,26 @@ test('opening is preview-only; each format copies exactly the displayed complete
   c.stop();
 });
 
-test('clipboard rejection, synchronous throw and absence leave identical selectable text; never success', async () => {
-  for (const write of [async () => { throw new Error('denied'); }, () => { throw new Error('unsupported'); }, null]) {
+test('clipboard rejection and synchronous throw leave identical selectable text; never success', async () => {
+  for (const write of [async () => { throw new Error('denied'); }, () => { throw new Error('unsupported'); }]) {
     const c = controller(); c.ready(); await settle(); c.view!.open('progress'); await settle();
     const text = c.view!.preview!.text; c.clipboard(write); c.view!.copy(); await settle();
     assert.equal(c.view!.preview!.text, text);
     assert.match(c.view!.preview!.status, /Select and copy/);
     assert.equal(c.view!.preview!.copying, false); c.stop();
+  }
+});
+
+test('a text over the limit of the host is never cut: nothing is copied, and the words say why', async () => {
+  const words = { en: /^Too long for this button\. Select and copy/, ru: /слишком длинный.*Выделите и скопируйте/, 'zh-CN': /文本过长.*选择并复制/ };
+  for (const locale of ['en', 'ru', 'zh-CN'] as const) {
+    const c = controller(); c.state.items = pagedSummaryItems(150).map(i => ({ ...i, title: `${i.title} ${'x'.repeat(230)}`, status: 'working' as const })); c.state.rows = [summaryPlan(c.state.items)];
+    c.ready('A', 'example', locale); await settle(); c.view!.open('handoff'); await settle();
+    const { text, generation } = c.view!.preview!; assert.ok(text!.length > 32_000, String(text!.length));
+    c.view!.copy(); await settle();
+    assert.deepEqual(c.writes, []); assert.match(c.view!.preview!.status, words[locale]); assert.match(c.announcements.at(-1)!, words[locale]);
+    assert.deepEqual([c.view!.preview!.text === text, c.view!.preview!.generation, c.view!.preview!.copying], [true, generation, false], 'the whole text stays selectable');
+    c.stop();
   }
 });
 

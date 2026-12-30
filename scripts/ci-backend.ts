@@ -1,8 +1,10 @@
 /** These HTTP/worker fixtures acquire real target-derived coordination ports.
  * Distinct synthetic targets can hash to the same port: run their files serially,
  * separately from the parallel suite. Within-file contention tests remain intact.
- * Add new fenced HTTP/worker fixtures here; never override the product's ports. */
+ * Add new fenced HTTP/worker fixtures here; never override the product's ports. A file
+ * left out fails in the parallel group, where `test-port-guard.ts` refuses the ports. */
 const fenceTests = new Set([
+  'beads-routes.test.ts',
   'corrupt-store-startup.test.ts',
   'managed-binding.test.ts',
   'managed-health.test.ts',
@@ -15,6 +17,7 @@ const fenceTests = new Set([
   'service-lifecycle.test.ts',
   'setup-paths.test.ts',
   'setup-suggestions.test.ts',
+  'storage-care.test.ts',
   'windows-no-process.test.ts',
   'windows-service.test.ts',
 ]);

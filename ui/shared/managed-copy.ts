@@ -273,7 +273,7 @@ export const managedStepCopy = (locale = 'en') => stepCatalogs[resolveLanguage('
 type CaptureWords = { on: string; off: string; unknown: string };
 type Warning = { title: string; body: string };
 const freshEn = {
-  purpose: 'Agents in OpenChamber will be able to share their plans here, and you can pause Setup at any step.',
+  purpose: 'Setup does these steps for you. You can pause at any step.',
   consent: 'I understand the progress service runs with my account’s access.',
   disclosure: 'What Setup changes on this computer',
   start: 'Start setup',
@@ -312,7 +312,7 @@ const freshEn = {
   invalid: 'The partial setup cannot be used safely.',
   unavailable: 'Setup cannot safely continue. Stop here and arrange manual diagnosis.',
   conflict: 'The setup folders contain conflicting state. Stop here and arrange manual diagnosis.',
-  reviewTitle: { create: 'Set up Agent Progress', retain: 'Reconnect Agent Progress' },
+  reviewTitle: { create: 'Ready to set up', retain: 'Ready to reconnect' },
   effect: {
     create: 'Setup creates a new private progress store, registers this OpenCode source and connects them. The store starts with capture off; the last steps turn it on.',
     'retain-create': 'Setup reconnects your existing progress store and registers this OpenCode source in it. History, other sources and the capture setting stay as they are.',
@@ -337,7 +337,7 @@ const freshEn = {
   complete: 'Setup finished.',
 };
 const freshRu: typeof freshEn = {
-  purpose: 'Агенты в OpenChamber смогут делиться здесь своими планами, а настройку можно приостановить на любом шаге.',
+  purpose: 'Настройка выполнит эти шаги за вас. Её можно приостановить на любом шаге.',
   consent: 'Я понимаю, что сервис прогресса работает с правами моей учётной записи.',
   disclosure: 'Что настройка изменит на этом компьютере',
   start: 'Начать настройку',
@@ -376,7 +376,7 @@ const freshRu: typeof freshEn = {
   invalid: 'Частичную настройку нельзя безопасно использовать.',
   unavailable: 'Нельзя безопасно продолжить настройку. Остановитесь и организуйте ручную диагностику.',
   conflict: 'В папках настройки обнаружено конфликтующее состояние. Остановитесь и организуйте ручную диагностику.',
-  reviewTitle: { create: 'Настроить Agent Progress', retain: 'Снова подключить Agent Progress' },
+  reviewTitle: { create: 'Всё готово к настройке', retain: 'Всё готово к подключению' },
   effect: {
     create: 'Настройка создаст новое приватное хранилище прогресса, зарегистрирует этот источник OpenCode и свяжет их. Хранилище создаётся с выключенной записью; последние шаги включают её.',
     'retain-create': 'Настройка снова подключит ваше хранилище прогресса и зарегистрирует в нём этот источник OpenCode. История, другие источники и настройка записи не меняются.',
@@ -401,7 +401,7 @@ const freshRu: typeof freshEn = {
   complete: 'Настройка завершена.',
 };
 const freshZh: typeof freshEn = {
-  purpose: 'OpenChamber 中的智能体将能在此分享计划，你可以在任意步骤暂停设置。',
+  purpose: '设置会为你完成这些步骤。你可以在任意步骤暂停。',
   consent: '我了解进度服务以我的账户权限运行。',
   disclosure: '设置将对此计算机作出的更改',
   start: '开始设置',
@@ -440,7 +440,7 @@ const freshZh: typeof freshEn = {
   invalid: '无法安全使用未完成的设置。',
   unavailable: '无法安全地继续设置。请在此停止并安排手动诊断。',
   conflict: '设置文件夹中存在冲突状态。请在此停止并安排手动诊断。',
-  reviewTitle: { create: '设置 Agent Progress', retain: '重新连接 Agent Progress' },
+  reviewTitle: { create: '可以开始设置', retain: '可以重新连接' },
   effect: {
     create: '设置将创建新的私有进度存储，注册此 OpenCode 来源并将二者连接。新存储创建时采集为关闭，最后的步骤会开启采集。',
     'retain-create': '设置将重新连接你现有的进度存储，并在其中注册此 OpenCode 来源。历史、其他来源和采集设置保持不变。',

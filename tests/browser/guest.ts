@@ -98,7 +98,7 @@ export function viewContext(context: Record<string, any> = {}): any {
   const nothing = () => {}, none = () => null;
   const vc: Record<string, any> = {
     ctx: { features: { deviceStorage: false }, connection: { connected: true, account: 'account-example' } }, identity: 'identity-example',
-    session: null, directory: null, health: null, read: null, failure: null, lastGoodAt: null, live: EMPTY_LIVE, setup: null, inbox: null, openspec: null,
+    session: null, directory: null, health: null, read: null, failure: null, lastGoodAt: null, live: EMPTY_LIVE, setup: null, inbox: null, toolPlans: null,
     reading: null, refreshSerial: 1, sessionSubscriptions: 0, cleanup: { pending: false }, language: { preference: 'auto', supported: true, pending: false, choose: nothing },
     quiet: { hide: false, supported: true, error: null, saving: false, choose: async () => true, retry: nothing },
     ui: {}, storage: {}, overlay: createOverlayOwner({ repaint() {} }), currentContext: () => true, service: () => ({ serviceRequest: async () => { throw new Error('This view has no service.'); } }),

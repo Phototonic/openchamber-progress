@@ -121,6 +121,8 @@ async function fixture(run: (f: any) => Promise<void>, options: { adapter?: bool
       f.after = (event: any) => hooks.get('tool:execute.after')(event);
       dispose = await plugin.setup(ctx) as () => Promise<void>;
       f.dispose = async () => { const close = dispose; dispose = undefined; await close?.(); };
+      // What the host does when a project was idle or its configuration changed: the conversations go on.
+      f.reload = async () => { await f.dispose(); dispose = await plugin.setup(ctx) as () => Promise<void>; };
       await run(f);
     } else {
       const asEffect = (action: () => Promise<any>) => Effect.tryPromise({ try: action, catch: e => e });
@@ -765,19 +767,20 @@ for (const present of [true, false]) test(`confirmed delete retires a post-compa
 
 const OMISSION = 'Additional refusal evidence may be unavailable or omitted.';
 
-test('an incomplete empty read delivers the omission text but never opens the cleared line', async () => {
+test('an incomplete read without a refusal says nothing, and never opens the cleared line', async () => {
   await fixture(async f => {
     f.seed();
     const refusals = refusalReads();
     try {
       const t = conversation(f);
       refusals.set({ complete: false, refusals: [] }); t.user();
-      assert.deepEqual(t.added(await t.request()).map(([, text]) => text), [OMISSION], 'the existing omission text is still delivered');
+      assert.deepEqual(t.added(await t.request()), []);
       refusals.set({ complete: true, refusals: [] }); t.user();
-      assert.equal(t.added(await t.request()).length, 1, 'no refusal was ever shown, so nothing is cleared');
-      // A real refusal followed by an omission still gets its cleared line.
-      const real = conversation(f); refusals.set(refusals.refused('d1')); real.user(); assert.equal(real.added(await real.request()).length, 1);
-      refusals.set({ complete: false, refusals: [] }); real.user(); assert.equal(real.added(await real.request()).length, 2);
+      assert.deepEqual(t.added(await t.request()), [], 'no refusal was ever shown, so nothing is cleared');
+      // A refusal keeps the omission line, and a later complete read still clears it.
+      const real = conversation(f); refusals.set({ ...refusals.refused('d1'), complete: false }); real.user();
+      const shown = real.added(await real.request()); assert.equal(shown.length, 1); assert.ok(shown[0][1].endsWith(OMISSION));
+      refusals.set({ complete: false, refusals: [] }); real.user(); assert.deepEqual(real.added(await real.request()), shown, 'unavailable evidence clears nothing');
       refusals.set({ complete: true, refusals: [] }); real.user();
       assert.equal(real.added(await real.request()).at(-1)![1], CLEARED);
     } finally { refusals.restore(); }
@@ -976,23 +979,24 @@ test('a tool call identifier reused in a later turn does not receive the earlier
   });
 });
 
-test('delivered notes are removed with the section and come back with it; only capture off clears the memory', async () => {
+test('delivered notes stay without the report tool or a caller; only capture off removes them and clears the memory', async () => {
   await fixture(async f => {
     f.seed();
     const t = conversation(f);
     await f.after(writeEvent('docs/plans/search.md', 'w1')); t.user(); t.tool(); const hinted = t.last;
     assert.deepEqual(t.added(await t.request()), [[hinted, HINT]]);
-    // No report tool, a failed caller lookup: no section and no note, nothing lost.
+    // No report tool, as with another agent, or a failed caller lookup: no section and nothing new, but nothing delivered changes.
+    await f.after(writeEvent('docs/plans/search.md', 'w2'));
     t.user();
-    const noTool = await t.request(false, false); assert.equal(parts(noTool).length, 0); assert.deepEqual(t.added(noTool), []);
+    const noTool = await t.request(false, false); assert.equal(parts(noTool).length, 0); assert.deepEqual(t.added(noTool), [[hinted, HINT]]);
     f.lookup = async () => { throw new Error('lookup unavailable'); };
-    const noCaller = await t.request(true, false); assert.equal(parts(noCaller).length, 0); assert.deepEqual(t.added(noCaller), []);
+    const noCaller = await t.request(true, false); assert.equal(parts(noCaller).length, 0); assert.deepEqual(t.added(noCaller), [[hinted, HINT]]);
     f.lookup = async (id: string) => f.info(id);
-    const back = await t.request(true, false); assert.equal(parts(back).length, 1); assert.deepEqual(t.added(back), [[hinted, HINT]], 'the note returns with the section');
-    // A reused event that already carries notes loses them where the section goes.
+    const back = await t.request(true, false); assert.equal(parts(back).length, 1); assert.deepEqual(t.added(back), [[hinted, HINT]]);
+    // A reused event that already carries notes keeps one copy of each.
     const reused = await t.request(); assert.equal(t.added(reused).length, 1);
     f.lookup = async () => { throw new Error('lookup unavailable'); }; await f.context(reused); f.lookup = async (id: string) => f.info(id);
-    assert.equal(parts(reused).length, 0); assert.deepEqual(t.added(reused), []);
+    assert.equal(parts(reused).length, 0); assert.deepEqual(t.added(reused), [[hinted, HINT]]);
     // Capture off clears the memory: the note does not return when capture is on again.
     f.store.setEnabled(false); const off = await t.request(true, false); assert.equal(parts(off).length, 0); assert.deepEqual(t.added(off), []);
     f.store.setEnabled(true); const on = await t.request(true, false); assert.equal(parts(on).length, 1); assert.deepEqual(t.added(on), []);
@@ -1012,14 +1016,14 @@ test('a user message identifier keeps its note across a shifted history; without
   });
 });
 
-test('memory is bounded: 128 sessions, 256 carriers and 128 KiB per session, absent carriers first', async () => {
+test('memory is bounded: 512 sessions, 256 carriers and 128 KiB per session, absent carriers first', async () => {
   await fixture(async f => {
     f.seed();
     // Sessions: the least recently used loses its notes.
-    const sessions = Array.from({ length: 129 }, (_, i) => conversation(f, false, `ses_s${i}`));
+    const sessions = Array.from({ length: 513 }, (_, i) => conversation(f, false, `ses_s${i}`));
     for (const [i, s] of sessions.entries()) { await f.after(writeEvent('docs/plans/search.md', `s${i}`, `ses_s${i}`)); s.user(); s.tool(); assert.equal(s.added(await s.request()).length, 1); }
     assert.equal(sessions[1].added(await sessions[1].request(true, false)).length, 1);
-    assert.equal(sessions[128].added(await sessions[128].request(true, false)).length, 1);
+    assert.equal(sessions[512].added(await sessions[512].request(true, false)).length, 1);
     assert.deepEqual(sessions[0].added(await sessions[0].request(true, false)), [], 'the least recently used session was evicted');
     // Carriers: 257 carried hints on one session keep 256, oldest first.
     const t = conversation(f);
@@ -1056,6 +1060,84 @@ test('memory is bounded to 128 KiB of note text per session, oldest first', asyn
     } finally { refusals.restore(); }
   });
 });
+
+/** What a provider with its own history compares: the user messages it already received, as they were rendered. */
+const users = (c: any): string[] => c.messages.filter((m: any) => m.role === 'user').map((m: any) => m.content.map((p: any) => p.text).join('\n'));
+for (const withId of [true, false]) test(`a reloaded companion keeps every delivered note where it is (${withId ? 'user message ids' : 'no user message ids'})`, async () => fixture(async f => {
+  f.seed();
+  const refusals = refusalReads();
+  try {
+    const t = conversation(f, withId), received: string[][] = [];
+    const turn = async () => { const c = await t.request(); const now = users(c), last = received.at(-1); if (last) assert.deepEqual(now.slice(0, last.length), last, 'the user messages already received are a prefix'); received.push(now); return t.added(c); };
+    // A refusal on the first user message, a hint on a tool result and a capsule on the next user message.
+    refusals.set(refusals.refused('d1')); t.user(); const first = t.last;
+    assert.deepEqual(await turn(), [[first, refusals.text('d1')]]);
+    await f.after(writeEvent('docs/plans/search.md', 'w1')); t.tool(); await turn();
+    await f.compact(); t.user(); const before = await turn();
+    assert.equal(before.length, 3); assert.match(before[2][1], /^## Progress resume/);
+    // Reload before each follow-up, as the host does, with background results in between.
+    for (let i = 0; i < 3; i++) {
+      await f.reload(); t.user(); assert.deepEqual(await turn(), before, 'nothing moves, disappears or is sent again');
+      t.tool('read'); t.user('A background command finished'); assert.deepEqual(await turn(), before);
+    }
+    // Guidance that really changes follows the latest message; the refusal that no longer applies is superseded there.
+    await f.reload(); refusals.set({ complete: true, refusals: [] }); t.user(); const cleared = t.last;
+    assert.deepEqual(await turn(), [...before, [cleared, CLEARED]]);
+    await f.reload(); refusals.set(refusals.refused('d2')); t.user(); const next = t.last;
+    assert.deepEqual(await turn(), [...before, [cleared, CLEARED], [next, refusals.text('d2')]]);
+    // Recording switched off by one instance is off for the next one too.
+    f.store.setEnabled(false); assert.deepEqual(t.added(await t.request(true, false)), []);
+    f.store.setEnabled(true); await f.reload(); refusals.set({ complete: true, refusals: [] });
+    assert.deepEqual(t.added(await t.request(true, false)), []);
+  } finally { refusals.restore(); }
+}));
+
+test('a child brief that a reloaded companion retires is replaced at its latest place', async () => fixture(async f => {
+  f.seed();
+  assert.equal((await f.report({ op: 'link', plan: 'P-alpha', oid: 'link', rev: 1, child: 'ses_C', assign: ['I1'] })).rev, 2);
+  const t = conversation(f, true, 'ses_C');
+  t.user(); await t.request();
+  await f.report({ op: 'revise', plan: 'P-alpha', oid: 'r2', rev: 2, title: 'Synthetic second' }); t.user(); await t.request();
+  await f.reload();
+  await f.report({ op: 'revise', plan: 'P-alpha', oid: 'r3', rev: 3, title: 'Synthetic third' }); t.user(); const latest = t.last;
+  assert.equal(t.added(await t.request()).length, 3);
+  assert.equal((await f.report({ op: 'link', plan: 'P-alpha', oid: 'unlink', rev: 4, child: 'ses_C', assign: [] })).rev, 5);
+  await f.reload(); t.user();
+  assert.deepEqual(t.added(await t.request(true, false)), [[latest, CLEARED_ASSIGNMENT]]);
+}));
+
+test('a second copy of the companion code finds the notes of the first; another Store and an unknown control do not touch them', async () => fixture(async f => {
+  f.seed();
+  // The host may import the package again: nothing kept in the module itself would be shared.
+  const url = new URL('../../plugin/activation.ts?second-copy', import.meta.url).href, copy: typeof import('../../plugin/activation.ts') = await import(url);
+  assert.notEqual(copy.registerActivation, registerActivation);
+  const start = async (register: typeof registerActivation, storeId = f.binding.storeId, enabled: () => boolean | undefined = () => true) => {
+    const hooks = new Map<string, any>(), hook = async (name: string, callback: any) => { hooks.set(name, callback); return { dispose: async () => {} }; };
+    const host: any = { location: { directory: `${f.root}/project` }, session: { hook, get: async ({ sessionID }: any) => f.info(sessionID) }, tool: { hook }, event: { subscribe: ({ signal }: any) => { const stream = new Events(); signal.addEventListener('abort', () => stream.close(), { once: true }); return stream; } } };
+    const refusals = (sessionId: string) => ({ sourceId: 'source-fixture', sessionId, complete: true, refusals: [{ plan: 'P-alpha', reason: 'conflict', recovery: 'redeclare-or-link' as const, declaration: { oid: 'd1', coordinatorSessionId: sessionId, taskIds: ['I1'], declaredRevision: 1, dispatch: null } }] });
+    const dispose = await register(host, { id: 'source-fixture', verified: true }, enabled, { storeId, read: () => null, refusals, identity: async (sessionId: string) => ({ sourceId: 'source-fixture', sessionId, parentId: null, ancestry: [] }) } as any);
+    return { dispose, reuse: async (event: any) => { await hooks.get('context')(event); return event; }, send: async (messages: any[]) => { const c = context('ses_M'); c.messages = [...messages]; await hooks.get('context')(c); return c.messages.map((m: any, i: number) => JSON.stringify(m) === JSON.stringify(messages[i]) ? 0 : 1).join(''); } };
+  };
+  const one = [{ role: 'user', id: 'msg_1', content: [textPart('First')] }], two = [...one, { role: 'user', id: 'msg_2', content: [textPart('Second')] }];
+  const a = await start(registerActivation); assert.equal(await a.send(one), '1'); await a.dispose();
+  const other = await start(copy.registerActivation, 'another-store'); assert.equal(await other.send(two), '01', 'a conversation of another Store has notes of its own'); await other.dispose();
+  const unknown = await start(copy.registerActivation, f.binding.storeId, () => undefined); assert.equal(await unknown.send(two), '00', 'no guidance while the control cannot be read'); await unknown.dispose();
+  const b = await start(copy.registerActivation); assert.equal(await b.send(two), '10', 'the note is still on the first message'); await b.dispose();
+  // The host may also pass on the very messages and system parts the first copy had already changed.
+  const c = await start(registerActivation), event: any = { ...context('ses_M'), messages: [...one] }; await c.reuse(event); await c.dispose();
+  const before = JSON.stringify([event.system, event.messages]);
+  const d = await start(copy.registerActivation); await d.reuse(event); await d.dispose();
+  assert.equal(JSON.stringify([event.system, event.messages]), before, 'one section and one note');
+}));
+
+test('a conversation in use without the report tool is not the first one dropped', async () => fixture(async f => {
+  f.seed();
+  const hinted = async (id: string) => { const t = conversation(f, true, id); await f.after({ ...writeEvent('docs/plans/search.md', `w-${id}`), sessionID: id }); t.user(); assert.equal(t.added(await t.request(true, false)).length, 1, id); return t; };
+  const busy = await hinted('ses_busy'), idle = await hinted('ses_idle');
+  for (let i = 0; i < 511; i++) { await hinted(`ses_n${i}`); await busy.request(false, false); }
+  assert.equal(busy.added(await busy.request(false, false)).length, 1);
+  assert.equal(idle.added(await idle.request(false, false)).length, 0);
+}));
 
 test('an armed capsule waits for a request with a carrier; an assigned child brief rides any tool continuation', async () => {
   await fixture(async f => {

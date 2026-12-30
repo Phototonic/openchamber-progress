@@ -539,7 +539,7 @@ test('a listed document that was not read keeps its incomplete mark and reason, 
   assert.equal(whole.reply.complete, false);
   assert.equal(whole.reply.text, '');
   assert.deepEqual(whole.reply.notRead, { complete: false, reasons: ['file-oversized'] });
-  const later = fakeHost({ [OPENSPEC_ROUTES.document]: [{ body: { id: 'doc-design', path: 'design.md', text: 'first page', next: 'p2', shortened: false } }, { body: pinned }] });
+  const later = fakeHost({ [OPENSPEC_ROUTES.document]: [{ body: { id: 'doc-design', path: 'design.md', text: 'first page', next: 'p2', shortened: false } }, { body: pinned }, { body: pinned }] });
   const midway = await readOpenSpecDocumentText(later.host, flag, base);
   assert.ok(midway.ok);
   assert.equal(midway.reply.text, '', 'no partial text beside a not-read mark');
@@ -743,6 +743,18 @@ test('a whole document is its pages in order, bounded, and never partial on fail
 
   const moved = fakeHost({ [OPENSPEC_ROUTES.document]: [page('doc-proposal', 'a', 'p2'), page('doc-proposal', 'b', null, { path: 'design.md' })] });
   assert.equal((await readOpenSpecDocumentText(moved.host, flag, base) as { reason?: string }).reason, 'malformed');
+});
+
+test('a document that changes between its pages is read again from its start, once', async () => {
+  const page = (textBody: string, next: string | null) => ({ body: { id: 'doc-proposal', path: 'proposal.md', text: textBody, next, shortened: false } });
+  const changed = { body: { id: 'doc-proposal', path: 'proposal.md', text: '', next: null, shortened: false, completeness: { complete: false, reasons: ['file-unreadable'] } } };
+  const { cursor: _cursor, ...base } = documentRequest(), old = 'p4~0011aabb', now = 'p4~2233ccdd';
+  const { host, calls } = fakeHost({ [OPENSPEC_ROUTES.document]: [page('old ', old), changed, page('new ', now), page('text', null)] });
+  const whole = await readOpenSpecDocumentText(host, flag, base);
+  assert.deepEqual(whole.ok && [whole.reply.text, whole.reply.complete, whole.reply.notRead], ['new text', true, null]);
+  assert.deepEqual(calls.map(c => JSON.parse(c.body!).cursor), [undefined, old, undefined, now]);
+  const again = fakeHost({ [OPENSPEC_ROUTES.document]: [page('old ', old), changed, page('new ', now), changed] }), given = await readOpenSpecDocumentText(again.host, flag, base);
+  assert.deepEqual(given.ok && [given.reply.text, given.reply.complete, given.reply.notRead?.reasons], ['', false, ['file-unreadable']]);
 });
 
 test('a mid-document conflict re-reads the list and ends the read', async () => {

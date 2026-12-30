@@ -16,7 +16,7 @@ async function main() {
   const { productionFixture } = await import('../fixtures/production.ts');
   const { createProgressServer } = await import('../../service/server.ts');
   const { startLanguageFixture } = await import('./interface-language-fixture.ts');
-  const { launchChromium } = await import('./phone-cdp.ts');
+  const { launchChromium, openPage } = await import('./phone-cdp.ts');
   const f = productionFixture();
   let oid = 0;
   const apply = (plan: string, request: Record<string, unknown>, actor = f.actor) => {
@@ -300,7 +300,7 @@ async function main() {
     await c.send('Runtime.enable'); await c.send('Page.enable');
     await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await c.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 844, deviceScaleFactor: 1, mobile: false });
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}` });
+    await openPage(c, `http://127.0.0.1:${fixture.port}/`);
     // Showing/resizing an existing host section preserves its accepted guest height.
     // The generic fixture resets it to 240px; unchanged context need not repaint
     // and cannot owe another height message to undo that artificial reset.
