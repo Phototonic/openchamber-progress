@@ -844,6 +844,7 @@ test('the work on a hostile text grows with its length alone', () => {
     'many denials of ids': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('not 1 or ')}`, 'one long denial': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('1 or ')}`, 'wave ranges': `## TODOs\n- [ ] 1. a\n  Blocked by: Wave ${run('1-')}`, 'backticks of many lengths': `- [ ] T001 ${Array.from({ length: 600 }, (_, n) => '`'.repeat(n + 1)).join(' ')}${run('<!-- a -->', 0.6)}`,
     'stars after blocks': `- [ ] T001 a (depends on x blocks${run('*')}y)`, 'many blocks': `- [ ] T001 a (depends on ${run('x blocks ')})`, 'colons after blocks': `- [ ] T001 a (depends on x blocks${run(' :')}y)`, 'words before depends': `- [ ] T001 a not ${run('a')} depends on T001`,
     'many denials': `- [ ] T001 a ${run('not depends on ')}`, 'spaces before depends': `- [ ] T001 a not${run(' ')}depends on T001`, 'code without end': `- [ ] T001 <!-- a --> ${run('` `` ')}<!--`, 'comments in code': `- [ ] T001 ${run('`<!--` ')}`, 'comments beside code': `- [ ] T001 ${run('`a`<!---->')}`,
+    'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'rows for ever the same tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1}. a`)}\n\n|id|blocked by|\n|-|-|\n${rows(4000, () => '|1-50, 51-100, 101-150, 151-200, 201-250, 251-300|a|')}`,
     'rows for many tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(9000, () => '|1-50, 51-100, 101-150|1|')}`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
@@ -854,6 +855,14 @@ test('the work on a hostile text grows with its length alone', () => {
     const took = Math.round(performance.now() - started);
     assert.ok(took < 3000, `${trick}: ${read.name || 'readGsdPhase'} took ${took} ms`);
   }
+});
+
+test('a table for as many tasks as a plan can hold is read to its end', () => {
+  const count = PROJECT_PLAN_LIMITS.itemsPerPlan, each = (line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n + 1)).join('\n');
+  // Twice, as in a plan that repeats its table: the first says it.
+  const table = (needs: (n: number) => string) => `\n\n| Task | Blocked By |\n|--|--|\n${each(n => `| ${n} | ${needs(n)} |`)}\n`;
+  const found = waits(readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}${table(n => n > 1 ? String(n - 1) : '-')}${table(n => n > 1 ? '1' : '-')}`)) as Record<string, string[]>;
+  assert.deepEqual([Object.keys(found).length, found['2'], found[String(count)]], [count - 1, ['1'], [String(count - 1)]]);
 });
 
 test('comments, name endings, ranges and values are read as before whatever stands around them', () => {

@@ -56,26 +56,32 @@ function headingText(text: string): string {
 /** A separator inside a line would end the match of every pattern below. */
 const oneLine = (line: string): string => line.replace(/[\r\u2028\u2029]/g, ' ');
 interface Line { text: string; /** Marks of a heading, or 0. */ level: number; heading: string }
-/** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
 /**
  * Where the next comment of a line opens, or -1. Inside inline code, from one run of backticks to the next of the same length,
  * `<!--` is text; backticks inside a comment that was left out begin no code. One call goes on where the last one ended.
  */
 function commentsOf(line: string): (from: number) => number {
-  const runs = [...line.matchAll(/`+/g)], next = new Map<number, number>(), ends: (number | undefined)[] = [];
-  for (let n = runs.length - 1; n >= 0; n--) { const size = runs[n]![0].length; ends[n] = next.get(size); next.set(size, n); }
+  // Numbers only: one line can be the whole file and hold a run in every second place.
+  const runs: number[] = [], ends: number[] = [], last = new Map<number, number>();
+  for (let at = line.indexOf('`'), stop = at; at >= 0; at = line.indexOf('`', stop)) {
+    for (stop = at + 1; line.charCodeAt(stop) === 96;) stop++;
+    const open = last.get(stop - at);
+    if (open !== undefined) ends[open] = runs.length;
+    last.set(stop - at, runs.length); runs.push(at); ends.push(-1);
+  }
   let run = 0;
   return from => {
     let start = line.indexOf('<!--', from);
-    for (; start >= 0 && run < runs.length && runs[run]!.index < start; run++) {
-      const end = ends[run];
-      if (runs[run]!.index < from || end === undefined) continue;
+    for (; start >= 0 && run < runs.length && runs[run]! < start; run++) {
+      const end = ends[run]!;
+      if (runs[run]! < from || end < 0) continue;
       run = end;
-      if (runs[end]!.index > start) start = line.indexOf('<!--', runs[end]!.index);
+      if (runs[end]! > start) start = line.indexOf('<!--', runs[end]);
     }
     return start;
   };
 }
+/** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
 function linesOf(text: string, comments = false): Line[] {
   const found: Line[] = [];
   let fence: { mark: string; run: number } | null = null, inside = false;
@@ -148,30 +154,40 @@ const placesOf = (own: string | null): string => {
 };
 /** Where a text goes on to say what other tasks wait for. Every id after it belongs to that. */
 const forOthers = (id: string): string => String.raw`(?<=[,;]\s?)\bblocking\s+(?=${id})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${id})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`;
+interface Prerequisites { refs: string[]; text: string | null }
 /**
- * The ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
- * the text is more than a list: its wording is kept beside whatever ids it names.
+ * Reads the ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
+ * the text is more than a list: its wording is kept beside whatever ids it names. The patterns are made once for all texts of a
+ * plan: with the names of a whole table in them, they are long.
  */
-function prerequisites(source: string, id: RegExp, own: string | null = null): { refs: string[]; text: string | null } {
-  const whole = tidy(source), before = String.raw`(?<![\w.-])`, after = String.raw`(?![\w-]|\.\w)`, one = `${before}(?:${id.source})${after}`;
-  const listed = String.raw`${before}(?:${id.source})(?:\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*(?:${id.source}))?${after}`;
+function prerequisitesBy(id: RegExp, own: string | null = null): (source: string) => Prerequisites {
+  // The whole of an id counts: U1.3 is not U1.
+  const before = String.raw`(?<![\w.-])`, after = String.raw`(?![\w-]|\.\w)`, one = `${before}(?:${id.source})${after}`, to = String.raw`\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*`;
+  const listed = `${before}(?:${id.source})(?:${to}(?:${id.source}))?${after}`, flags = id.flags.includes('i') ? 'gi' : 'g';
   // Whatever is an id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
   // `not T003` takes out what it names; a wave or a count leaves only its word.
   // An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold.
   const quoted = String.raw`["'#[\]\x60]*${listed}["'\]\x60]*`;
   const denied = String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${quoted}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${quoted})*)`;
-  const placed = whole.replace(new RegExp(`(?:${COUNT})()|${one}|(${denied})|(${placesOf(own)})`, 'gi'), (found, count?: string, not?: string, place?: string) => count !== undefined || place !== undefined ? ' (wave) ' : not !== undefined ? ' other ' : found);
+  const patterns = {
+    places: new RegExp(`(?:${COUNT})()|${one}|(${denied})|(${placesOf(own)})`, 'gi'), listed: new RegExp(listed, 'gi'), others: new RegExp(`${one}|(${forOthers(id.source)})`, 'gi'),
+    range: new RegExp(`${before}(${id.source})${to}(${id.source})${after}`, flags), one: new RegExp(one, flags),
+  };
+  return source => prerequisites(source, patterns);
+}
+function prerequisites(source: string, patterns: Record<'places' | 'listed' | 'others' | 'range' | 'one', RegExp>): Prerequisites {
+  const whole = tidy(source);
+  const placed = whole.replace(patterns.places, (found, count?: string, not?: string, place?: string) => count !== undefined || place !== undefined ? ' (wave) ' : not !== undefined ? ' other ' : found);
   // The tasks of a wave may be named in brackets after it.
-  const all = placed.replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(new RegExp(listed, 'gi'), ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
+  const all = placed.replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(patterns.listed, ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
     .replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' ');
   let end = all.length;
-  for (const found of all.matchAll(new RegExp(`${one}|(${forOthers(id.source)})`, 'gi'))) if (found[1] !== undefined) { end = found.index; break; }
+  for (const found of all.matchAll(patterns.others)) if (found[1] !== undefined) { end = found.index; break; }
   const text = all.slice(0, end);
   if (NOTHING.test(all.trim())) return { refs: [], text: null };
-  // The whole of an id counts: U1.3 is not U1.
-  const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
+  const refs: string[] = [];
   let written = 0;
-  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-]|\\.\\w)`, pattern.flags), (all, from: string, to: string) => {
+  const spread = text.replace(patterns.range, (all, from: string, to: string) => {
     const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
     if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
     const first = Number(a[2]), last = Number(b[2]);
@@ -179,7 +195,7 @@ function prerequisites(source: string, id: RegExp, own: string | null = null): {
     written += last - first + 1;
     return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')).join(', ');
   });
-  const rest = spread.replace(pattern, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
+  const rest = spread.replace(patterns.one, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
   return { refs: [...new Set(refs)], text: rest === '' && refs.length && end === all.length ? null : clean(whole, T.wait) };
 }
 
@@ -232,7 +248,7 @@ function finish(found: readonly RawItem[], more: Partial<Pick<PlanContent, 'titl
 // Spec Kit: specs/<feature>/tasks.md
 // ---------------------------------------------------------------------------------------------
 
-const SPECKIT_ID = /T\d{1,6}[a-z]?/, SPECKIT_LABEL = /^(?:\*\*)?(T\d{1,6}[a-z]?)(?:\*\*)?(?=[\s:.]|$)[:.]?\s*/;
+const SPECKIT_ID = /T\d{1,6}[a-z]?/, SPECKIT_NEEDS = prerequisitesBy(SPECKIT_ID), SPECKIT_LABEL = /^(?:\*\*)?(T\d{1,6}[a-z]?)(?:\*\*)?(?=[\s:.]|$)[:.]?\s*/;
 export function readSpecKitTasks(text: string): PlanContent {
   const lines = linesOf(text), items: RawItem[] = [], found: { box: Checkbox; group: string | null; steps: ProjectPlanStep[]; more: string[] }[] = [];
   let group: string | null = null, last: (typeof found)[number] | null = null, open = false;
@@ -259,7 +275,7 @@ export function readSpecKitTasks(text: string): PlanContent {
     // "Does not depend on" names no prerequisite.
     const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|(?<=[\s,;:—–-]))depends?(?<!(?:\b(?:not|never|no longer|nothing|none|neither|nor)|n['’]t)\s+(?:(?:directly|strictly|actually|really|currently|itself|yet)\s+)?depends?)\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
     if (clause) {
-      const named = prerequisites(clause[1] ?? '', SPECKIT_ID);
+      const named = SPECKIT_NEEDS(clause[1] ?? '');
       item.refs = named.refs; item.waitText = named.text;
       // A clause of ids alone is shown as links; other wording stays in the title too.
       if (named.text === null) {
@@ -357,6 +373,7 @@ export function readSuperpowersPlan(text: string, ledger: SuperpowersLedger | nu
 // ---------------------------------------------------------------------------------------------
 
 const OMO_ID = /(?:T?[1-9]\d*(?:\.[1-9]\d*[a-z]?)?|[FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)/i;
+const OMO_NEEDS = prerequisitesBy(OMO_ID);
 const OMO_ROW = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, 'i');
 const OMO_LABEL = { todo: /^([1-9]\d*|T[1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i, final: /^([FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i } as const;
 const stateOf = (box: Checkbox): ProjectItemState => box.mark;
@@ -400,7 +417,7 @@ export function readOmoPlan(text: string): PlanContent {
         const wave = /\bWave\s+(\d{1,4})\b/i.exec(body.replace(/\bBlock(?:s|ed By)\b[^|]*/gi, '')), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
         if (wave) current.wave = Number(wave[1]);
         if (/\bCan (?:Run In )?Parallel\b\**\s*:\**\s*yes\b/i.test(body)) current.parallel = true;
-        if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
+        if (blocked) { const named = OMO_NEEDS(blocked[1]!); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
         continue;
       }
       // The template explains some names in brackets, at more length than a name has.
@@ -422,17 +439,22 @@ export function readOmoPlan(text: string): PlanContent {
   // The dependency table fills in for tasks whose own lines do not say.
   const byLabel = new Map<string, RawItem>();
   for (const item of items) { const label = item.label?.toLowerCase(); if (label !== undefined && !byLabel.has(label)) byLabel.set(label, item); }
+  // Rows that name far more tasks than a plan can hold say nothing new, but each range in them is written out.
+  let namings = 0;
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
+      if (namings > 4 * L.itemsPerPlan) break;
       // A row may stand for several tasks: `4, 5` or `F1-F4`. Else its id is followed by a name.
-      const cell = row[id] ?? '', several = prerequisites(cell, OMO_ID), first = OMO_ROW.exec(tidy(cell))?.[1];
-      const of = several.text === null ? several.refs : first === undefined ? [] : [first], named = of.length ? prerequisites(row[needs] ?? '', OMO_ID) : null;
-      for (const label of of) {
+      const cell = row[id] ?? '', several = OMO_NEEDS(cell), first = OMO_ROW.exec(tidy(cell))?.[1];
+      let needed: Prerequisites | null = null;
+      namings += several.refs.length;
+      for (const label of several.text === null ? several.refs : first === undefined ? [] : [first]) {
         const item = byLabel.get(label.toLowerCase()) ?? byLabel.get(otherForm(label).toLowerCase());
         if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
-        item.refs = named!.refs; item.waitText = named!.text;
+        needed ??= OMO_NEEDS(row[needs] ?? '');
+        item.refs = needed.refs; item.waitText = needed.text;
       }
     }
   }
@@ -525,6 +547,7 @@ export function readSlimPlan(text: string): PlanContent {
   const escaped = labels.filter(at => !FORM.test(at)).map(literal);
   const forms = [...new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
+  const needed = prerequisitesBy(id, own);
   return finish(rows.map(({ row, label, rest }, at) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
       : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, '').replace(SLIM_PROOF, '')) ? 'done' : 'unknown' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
@@ -532,7 +555,7 @@ export function readSlimPlan(text: string): PlanContent {
     const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status');
     // A row past the limit is only counted.
     if (at >= L.itemsPerPlan) return item;
-    const named = prerequisites(row[needs] ?? '', id, own);
+    const named = needed(row[needs] ?? '');
     // In a sentence, a bare number that is no id of the table is only a number.
     item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
     item.waitText = named.text; item.group = table.group;
