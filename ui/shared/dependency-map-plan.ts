@@ -474,7 +474,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         if (!changed || changed.ids.length > MAP_MOTION_LIMITS.flows) return;
         const ids = new Set(changed.ids), done = new Set(changed.done);
         for (const { node, item } of cards) if (ids.has(item.id)) node.dataset.changed = node.dataset.changed === '1' ? '2' : '1';
-        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
+        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && moment && read.sameWaits(node.dataset.to!, moment) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
         if (opened.length <= MAP_MOTION_LIMITS.flows) for (const { node } of opened) {
           const light = document.createElementNS(SVG, 'path');
           light.setAttribute('class', 'ap-map-light'); light.setAttribute('d', node.getAttribute('d')!); light.setAttribute('pathLength', '100');
@@ -506,8 +506,8 @@ export function createPlanPaint(canvas: MapCanvas) {
         }
         for (const { node, tone, arrow, skipped, marker } of arrows) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
-          // An arrow is no older than the two tasks it joins.
-          node.toggleAttribute('data-absent', !!moment && !(from && to));
+          // An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites.
+          node.toggleAttribute('data-absent', !!moment && !(from && to && read.sameWaits(node.dataset.to!, moment)));
           node.dataset.tone = moment ? from === 'done' ? 'quiet' : 'open' : tone;
           if (cue) node.dataset.arrow = cue; else delete node.dataset.arrow;
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;

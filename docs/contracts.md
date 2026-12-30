@@ -1911,7 +1911,11 @@ reads the document once more from its start.
   OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
   order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
   missing or given twice is `unresolved`. Wording that is more than ids comes along
-  as `waitText`, beside the ids it names.
+  as `waitText`, beside the ids it names. A number after "wave" or "phase" and a count
+  (`8 tasks`) are no ids, unless the table's own ids read so; the ids in brackets after a wave are. What follows on
+  "blocks", "required by", "not" or "in parallel" is about other tasks. "Does not depend
+  on" names nothing. A row of the dependency table counts for every task in its first cell
+  (`4, 5`, `F1-F4`).
 - **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
   status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
@@ -4484,6 +4488,7 @@ Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when e
 
 - `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
 - `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?, needsYou?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason. `needsYou` is only ever `true`: these reports blocked the task on a `decision` or `review`, the plan's own session reported it, and that session is a top-level one, the rule of [Needs you](ui/needs-you.md). `reason` is then null if none was given.
+- `rewired`: `[id, revision]` per task or group whose prerequisites or group changed inside this reply, or that was not in the plan all the time. The revision is the newest listed one that differs from the one listed after it. Later listed revisions have the prerequisites of `from`. Tasks that are left out of `tasks` are here too.
 - `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
 
 The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

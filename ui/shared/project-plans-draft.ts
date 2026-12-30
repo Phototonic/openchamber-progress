@@ -6,22 +6,23 @@
 import type { ProjectPlanItem, ProjectPlanReading } from '../../shared/project-plans.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { psay } from './project-plans-copy.ts';
+import { isFinished } from './project-plans-model.ts';
 
 /** Letters, digits, `.`, `_`, `-` and `/`: nothing that ends the sentence, leaves its quotes or reads as an option. */
 export const draftPath = (path: string): boolean => path.length <= 200 && /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(path) && !path.split('/').includes('..');
 /** An id such as `T012`, `2` or `01-02`. */
 export const draftItemId = (id: string): boolean => /^[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,62}[A-Za-z0-9])?$/.test(id);
 
-/** `text` is what the host is given; `why` says that no draft may be built. Null when there is nothing to do. */
+/** `text` is what the host is given; `why` says that no draft may be built. Null when there is nothing to do, also because the tool closed the plan. */
 export type PlanDraft = { text: string } | { why: string } | null;
 
-export function planDraft(plan: Pick<ProjectPlanReading, 'id' | 'counts'>, locale: InterfaceLanguage): PlanDraft {
-  if (plan.counts.total > 0 && plan.counts.done === plan.counts.total) return null;
+export function planDraft(plan: Pick<ProjectPlanReading, 'id' | 'counts' | 'work' | 'verification'>, locale: InterfaceLanguage): PlanDraft {
+  if (isFinished(plan) || plan.counts.total > 0 && plan.counts.done === plan.counts.total) return null;
   return draftPath(plan.id.path) ? { text: psay('draftPlanText', locale, { path: plan.id.path }) } : { why: psay('noDraftPath', locale) };
 }
 /** For one task that is not done. An id that names two tasks names none. A lane or a pass is no task to be given to a chat. */
-export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items' | 'pass'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
-  if (item.state === 'done' || plan.pass !== null) return null;
+export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items' | 'pass' | 'counts' | 'work' | 'verification'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
+  if (item.state === 'done' || plan.pass !== null || isFinished(plan)) return null;
   if (!draftPath(plan.id.path)) return { why: psay('noDraftPath', locale) };
   const { label } = item;
   if (label === null || !draftItemId(label) || plan.items.some(other => other !== item && other.label === label)) return { why: psay('noDraftId', locale) };

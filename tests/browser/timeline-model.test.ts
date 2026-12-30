@@ -11,7 +11,7 @@ const data = (reports: (number | null)[], tasks: Tasks, more: { closed?: number[
   revision: reports.length, oldest: more.oldest ?? 1,
   reports: reports.flatMap((m, i) => m === null ? [] : [{ revision: i + 1, reportedAt: iso(m), lifecycle: more.closed?.includes(i + 1) ? 'finished' as const : 'active' as const }]).reverse(),
   tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: `Task ${id}`, spans }])),
-  runs: more.runs ? { revision: 1, partial: false, rows: more.runs } : null,
+  rewired: new Map(), runs: more.runs ? { revision: 1, partial: false, rows: more.runs } : null,
 });
 const run = (id: string, child: string | null, from: number, to: number | null, seen = to ?? from): TimelineRun => ({
   id, child, agent: 'general', description: null, state: to === null ? 'running' : 'succeeded', replaced: false, requestedAt: START + from * MIN, startedAt: START + from * MIN, endedAt: to === null ? null : START + to * MIN, updatedAt: START + seen * MIN,
@@ -99,23 +99,33 @@ test('long silences are folded on the axis unless a run is recorded in them', ()
 
 test('newer reports join on top and the window drops the oldest', () => {
   const size = TIMELINE_WINDOW, old = data(Array.from({ length: size }, (_, i) => i), { a: [[1, size, 'working', null]], gone: [[2, 3, 'blocked', null], [1, 1, 'working', null]] });
-  const top: TimelineData = { revision: size + 2, oldest: size, reports: [size + 2, size + 1, size].map(revision => ({ revision, reportedAt: iso(revision - 1), lifecycle: 'active' })), tasks: new Map([['a', { id: 'a', title: 'New title', spans: [[size + 2, size + 2, 'done', null], [size, size + 1, 'working', null]] }]]), runs: null };
+  const top: TimelineData = { revision: size + 2, oldest: size, reports: [size + 2, size + 1, size].map(revision => ({ revision, reportedAt: iso(revision - 1), lifecycle: 'active' })), tasks: new Map([['a', { id: 'a', title: 'New title', spans: [[size + 2, size + 2, 'done', null], [size, size + 1, 'working', null]] }]]), rewired: new Map(), runs: null };
   const joined = trimTimeline(joinTimeline(top, old)!);
   assert.equal(joined.reports.length, size); assert.equal(joined.oldest, 3);
   assert.deepEqual(joined.tasks.get('a'), { id: 'a', title: 'New title', spans: [[size + 2, size + 2, 'done', null], [3, size + 1, 'working', null]] });
   assert.deepEqual(joined.tasks.get('gone')!.spans, [[3, 3, 'blocked', null]]);
 });
 
+test('the prerequisites of today are those of a report only from the last change of them on', () => {
+  const older: TimelineData = { ...data([0, 1, 2], {}), rewired: new Map([['a', 2], ['b', 1]]) };
+  const newer: TimelineData = { ...older, revision: 5, oldest: 3, reports: [5, 4, 3].map(revision => ({ revision, reportedAt: iso(revision - 1), lifecycle: 'active' })), rewired: new Map([['a', 4]]) };
+  const joined = joinTimeline(newer, older)!, at = (d: TimelineData, id: string) => { const m = timelineMoments(d, new Map()); return m.reports.map((_, i) => m.rewired(i, id)); };
+  assert.deepEqual([...joined.rewired].sort(), [['a', 4], ['b', 1]], 'the newest change counts, whichever reply has it');
+  assert.deepEqual(['a', 'b', 'c'].map(id => at(joined, id)), [[true, true, true, true, false], [true, false, false, false, false], [false, false, false, false, false]]);
+  assert.deepEqual(at({ ...joined, revision: 6 }, 'c'), [true, true, true, true, true], 'nothing is proven when the newest revision could not be read');
+});
+
 test('a reply is refused whole when it is not the one asked for or is out of order', () => {
   const r: TimelineRequest = { storeId: 'store', binding: { sourceId: 'source', verified: true }, source: 'source', plan: 'plan', cleanupRev: 0, revision: 3, from: 3, after: 1 };
   const page: TimelinePage = { protocolVersion: 2, schemaVersion: 2, planTimeline: 1, storeId: 'store', sourceBinding: r.binding, source: 'source', plan: 'plan', cleanupRev: 0, revision: 3, from: 3, oldest: 1, next: null,
-    reports: [{ revision: 3, reportedAt: iso(9), lifecycle: 'active' }, { revision: 1, reportedAt: iso(0), lifecycle: 'active' }], tasks: [{ id: 'a', title: 'A', spans: [[3, 3, 'done', null], [1, 1, 'working', 'S']] }], runs: { revision: 4, partial: false, rows: [run('r', 'S', 0, 5)] } };
+    reports: [{ revision: 3, reportedAt: iso(9), lifecycle: 'active' }, { revision: 1, reportedAt: iso(0), lifecycle: 'active' }], tasks: [{ id: 'a', title: 'A', spans: [[3, 3, 'done', null], [1, 1, 'working', 'S']] }], rewired: [['a', 1]], runs: { revision: 4, partial: false, rows: [run('r', 'S', 0, 5)] } };
   assert.deepEqual(parseTimelinePage(JSON.stringify(page), r), page);
   for (const bad of [
     { storeId: 'other' }, { plan: 'other' }, { cleanupRev: 1 }, { revision: 4 }, { from: 2 }, { sourceBinding: { sourceId: 'source', verified: false } }, { planTimeline: 2 },
     { oldest: 2 }, { next: 3 }, { next: 1 }, { reports: [...page.reports].reverse() }, { reports: [{ ...page.reports[0], reportedAt: 'soon' }] },
     { tasks: [page.tasks[0], page.tasks[0]] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'paused', null]] }] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 2, 'done', null], [2, 3, 'done', null]] }] },
     { runs: { revision: 1, partial: false, rows: [{ ...run('r', null, 0, 1), state: 'sleeping' }] } },
+    { rewired: undefined }, { rewired: [['a', 3]] }, { rewired: [['a', 0]] }, { rewired: [['', 1]] }, { rewired: [['a', 1, 2]] },
     ...[[1, 3, 'working', null, null, true], [1, 3, 'blocked', null, null], [1, 3, 'blocked', null, null, false], [1, 3, 'blocked', null, 'Which one?', true, 1]].map(span => ({ tasks: [{ id: 'a', title: 'A', spans: [span] }] })),
   ]) assert.throws(() => parseTimelinePage(JSON.stringify({ ...page, ...bad }), r), { name: 'ContractError' }, JSON.stringify(bad));
   for (const reason of [null, 'Which one?']) { const asks = { ...page, tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'blocked', null, reason, true]] }] }; assert.deepEqual(parseTimelinePage(JSON.stringify(asks), r), asks); }
@@ -123,7 +133,7 @@ test('a reply is refused whole when it is not the one asked for or is out of ord
 
 test('a task a reply left out keeps the state both replies agree on when they are joined', () => {
   const reports = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ revision: to - i, reportedAt: iso(to - i), lifecycle: 'active' as const }));
-  const page = (from: number, to: number, tasks: Tasks): TimelineData => ({ revision: to, oldest: from, reports: reports(from, to), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), runs: null });
+  const page = (from: number, to: number, tasks: Tasks): TimelineData => ({ revision: to, oldest: from, reports: reports(from, to), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), rewired: new Map(), runs: null });
   // Revision 4 is in both. "settled" was done by then and is left out of the newer reply; "late" was still pending in the older one.
   const joined = joinTimeline(
     page(4, 6, { late: [[6, 6, 'working', null], [4, 5, 'pending', null]] }),
@@ -135,7 +145,7 @@ test('a task a reply left out keeps the state both replies agree on when they ar
 });
 
 test('replies meet at a report both of them list, not at a revision one of them had to skip', () => {
-  const page = (revision: number, oldest: number, listed: number[], tasks: Tasks): TimelineData => ({ revision, oldest, reports: listed.map(n => ({ revision: n, reportedAt: iso(n), lifecycle: 'active' as const })), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), runs: null });
+  const page = (revision: number, oldest: number, listed: number[], tasks: Tasks): TimelineData => ({ revision, oldest, reports: listed.map(n => ({ revision: n, reportedAt: iso(n), lifecycle: 'active' as const })), tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans }])), rewired: new Map(), runs: null });
   // The first reply skipped revision 3 and says that it ended there; the next one goes on from 4.
   const older = page(4, 1, [4, 2, 1], { settled: [[4, 4, 'done', null], [2, 2, 'done', null], [1, 1, 'working', null]] });
   const joined = joinTimeline(page(6, 3, [6, 5, 4], { late: [[6, 6, 'working', null], [4, 5, 'pending', null]] }), older)!;

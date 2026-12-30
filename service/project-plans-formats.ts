@@ -57,6 +57,13 @@ function headingText(text: string): string {
 const oneLine = (line: string): string => line.replace(/[\r\u2028\u2029]/g, ' ');
 interface Line { text: string; /** Marks of a heading, or 0. */ level: number; heading: string }
 /** The lines outside fenced code. HTML comments are left out too, unless `comments`. */
+/** The places of a line inside inline code: from one run of backticks to the next of the same length. */
+function codeSpans(line: string): [from: number, to: number][] {
+  const runs = [...line.matchAll(/`+/g)], next = new Map<number, number>(), ends: (number | undefined)[] = [], spans: [number, number][] = [];
+  for (let n = runs.length - 1; n >= 0; n--) { const size = runs[n]![0].length; ends[n] = next.get(size); next.set(size, n); }
+  for (let n = 0; n < runs.length; n++) { const end = ends[n]; if (end !== undefined) { spans.push([runs[n]!.index, runs[end]!.index]); n = end; } }
+  return spans;
+}
 function linesOf(text: string, comments = false): Line[] {
   const found: Line[] = [];
   let fence: { mark: string; run: number } | null = null, inside = false;
@@ -67,7 +74,18 @@ function linesOf(text: string, comments = false): Line[] {
     if (!comments) {
       let at = 0, kept = '';
       if (inside) { const end = line.indexOf('-->'); if (end < 0) continue; at = end + 3; inside = false; }
-      for (let start = line.indexOf('<!--', at); start >= 0; start = line.indexOf('<!--', at)) {
+      // Inside inline code it opens no comment: what follows on the next lines is not hidden.
+      const code = line.includes('<!--', at) && line.includes('`') ? codeSpans(line) : [];
+      let span = 0;
+      const opens = (from: number): number => {
+        let start = line.indexOf('<!--', from);
+        for (; start >= 0; start = line.indexOf('<!--', start + 4)) {
+          while (span < code.length && code[span]![1] < start) span++;
+          if (span === code.length || start < code[span]![0]) break;
+        }
+        return start;
+      };
+      for (let start = opens(at); start >= 0; start = opens(at)) {
         kept += line.slice(at, start);
         const end = line.indexOf('-->', start + 4);
         if (end < 0) { at = line.length; inside = true; break; }
@@ -116,13 +134,22 @@ const NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|block
 const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
 /** Numbers a range such as T010-T014 may stand for, and all the ranges of one text together. */
 const RANGE = 50, RANGES = L.itemsPerPlan;
+/** A wave or phase is an order and not a task, and so is the number after it; `8 tasks` is a count. */
+const PLACE = String.raw`\b(?:waves|phases|groups|stages|rounds|batches)\s+#?\d+(?:\s*(?:,|&|\band\b|\bto\b|-|–|—)\s*#?\d+)*(?![\w.]\w)|\b(?:wave|phase|group|stage|round|batch)\s+#?\d+(?:\.\d+)*\b|\b\d+\s+(?:tasks|todos|units|items|others)\b`;
+/** Where a text goes on to say something else than what the task waits for. Every id after it belongs to that. */
+const otherwise = (id: RegExp) => new RegExp(String.raw`(?:^|[,;|.]\s*|\b(?:and|but|also|which|that|it)\s+)\**(?:un)?block(?:s|ing)?\b|\b(?:(?:un)?block(?:s|ing)?|unlocks?|enables?|precedes?|(?:needed|required)\s+(?:by|for|before)|(?:not|no longer|except|without|instead of|rather than)(?:\s+(?:on|for))?)[\s:*]*(?:(?:tasks?|todos?|units?)\s+)?["'#[\x60]*(?:${id.source})(?![\w-])|\bin parallel\b|\bparallel (?:with|to)\b|\balongside\b`, 'i');
 /**
  * The ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
  * the text is more than a list: its wording is kept beside whatever ids it names.
  */
 function prerequisites(source: string, id: RegExp): { refs: string[]; text: string | null } {
-  const whole = tidy(source), text = whole.replace(/\([^()]*\)/g, ' ');
-  if (NOTHING.test(text.trim())) return { refs: [], text: null };
+  const whole = tidy(source), listed = new RegExp(`(?<![\\w.-])(?:${id.source})(?:\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(?:${id.source}))?(?![\\w-]|\\.\\w)`, 'gi');
+  // An id that is itself written like a place (`Phase 1` of a table) stays one; else only the word is left, which is no id.
+  const placed = (text: string) => text.replace(new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)(?!\\s+(?:tasks|todos|units|items|others)\\b)|(${PLACE})`, 'gi'), (all, place?: string) => place === undefined ? all : ' (wave) ');
+  // The tasks of a wave may be named in brackets after it.
+  const named = placed(whole).replace(/\(wave\)\s*\(([^()]*)\)/g, (all, inner: string) => inner.trim() !== '' && inner.replace(listed, ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ');
+  const all = named.replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' '), end = otherwise(id).exec(all)?.index ?? all.length, text = all.slice(0, end);
+  if (NOTHING.test(all.trim())) return { refs: [], text: null };
   // The whole of an id counts: U1.3 is not U1.
   const refs: string[] = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes('i') ? 'gi' : 'g');
   let written = 0;
@@ -135,7 +162,7 @@ function prerequisites(source: string, id: RegExp): { refs: string[]; text: stri
     return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')).join(', ');
   });
   const rest = spread.replace(pattern, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
-  return { refs: [...new Set(refs)], text: rest === '' && refs.length ? null : clean(whole, T.wait) };
+  return { refs: [...new Set(refs)], text: rest === '' && refs.length && end === all.length ? null : clean(whole, T.wait) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -211,7 +238,8 @@ export function readSpecKitTasks(text: string): PlanContent {
       if (/^p$/i.test(mark[1]!)) item.parallel = true; else item.story = mark[1]!.toUpperCase();
       rest = rest.slice(mark[0].length);
     }
-    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|[\s,;:—–-])depends?\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
+    // "Does not depend on" names no prerequisite.
+    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|(?<=[\s,;:—–-]))depends?(?<!(?:\b(?:not|never|no longer|nothing|none|neither|nor)|n['’]t)\s+(?:[a-z]+\s+)?depends?)\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
     if (clause) {
       const named = prerequisites(clause[1] ?? '', SPECKIT_ID);
       item.refs = named.refs; item.waitText = named.text;
@@ -350,7 +378,8 @@ export function readOmoPlan(text: string): PlanContent {
       const order = /^(?:[-*]\s+)?\**(Can (?:Run In )?Parallel|Parallel Group|Paralleli[sz]ation|Blocks|Blocked By|Sequential)\b\**\s*:/i.exec(body);
       if (order) {
         open = null;
-        const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
+        // The wave of the task itself, not of those it blocks or waits for.
+        const wave = /\bWave\s+(\d{1,4})\b/i.exec(body.replace(/\bBlock(?:s|ed By)\b[^|]*/gi, '')), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
         if (wave) current.wave = Number(wave[1]);
         if (/\bCan (?:Run In )?Parallel\b\**\s*:\**\s*yes\b/i.test(body)) current.parallel = true;
         if (blocked) { const named = prerequisites(blocked[1]!, OMO_ID); current.refs = named.refs; current.waitText = named.text; if (/^[^<\s]/.test(tidy(blocked[1]!))) stated.add(current); }
@@ -379,10 +408,14 @@ export function readOmoPlan(text: string): PlanContent {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
-      const label = OMO_ROW.exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && (byLabel.get(label) ?? byLabel.get(otherForm(label).toLowerCase()));
-      if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
-      const named = prerequisites(row[needs] ?? '', OMO_ID);
-      item.refs = named.refs; item.waitText = named.text;
+      // A row may stand for several tasks: `4, 5` or `F1-F4`. Else its id is followed by a name.
+      const cell = row[id] ?? '', several = prerequisites(cell, OMO_ID), first = OMO_ROW.exec(tidy(cell))?.[1];
+      const of = several.text === null ? several.refs : first === undefined ? [] : [first], named = of.length ? prerequisites(row[needs] ?? '', OMO_ID) : null;
+      for (const label of of) {
+        const item = byLabel.get(label.toLowerCase()) ?? byLabel.get(otherForm(label).toLowerCase());
+        if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
+        item.refs = named!.refs; item.waitText = named!.text;
+      }
     }
   }
   const labels = new Set(items.map(item => item.label?.toLowerCase()));
@@ -450,7 +483,7 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
 const SLIM_DONE = /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)(?![\p{L}\p{N}])/u;
 /** What a finished row may add without taking anything back: the same said twice, a pull request, a commit, or all of a count. */
-const SLIM_PROOF = /\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
+const SLIM_PROOF = /\b(?:pr|pull request)s? ?#?\d+\b|\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
 export function readSlimPlan(text: string): PlanContent {
   const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
   const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));

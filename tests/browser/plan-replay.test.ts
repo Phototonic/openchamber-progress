@@ -12,7 +12,7 @@ import { loadUi } from './ui-modules.ts';
 const START = Date.parse('2026-03-02T08:00:00.000Z'), MIN = 60_000;
 type Spans = [number, number, Status][];
 const data = (minutes: number[], tasks: Record<string, Spans>): TimelineData => ({
-  revision: minutes.length, oldest: 1, runs: null, reports: minutes.map((m, i) => ({ revision: i + 1, reportedAt: new Date(START + m * MIN).toISOString(), lifecycle: 'active' as const })).reverse(),
+  revision: minutes.length, oldest: 1, rewired: new Map(), runs: null, reports: minutes.map((m, i) => ({ revision: i + 1, reportedAt: new Date(START + m * MIN).toISOString(), lifecycle: 'active' as const })).reverse(),
   tasks: new Map(Object.entries(tasks).map(([id, spans]) => [id, { id, title: id, spans: spans.map(([a, b, s]) => [a, b, s, null] as [number, number, Status, null]) }])),
 });
 const detail = (revision: number, items: Record<string, Status>): PlanDetail => ({ key: 'k', revision, contributions: [], links: [], items: Object.entries(items).map(([id, status]) => ({ id, title: id, kind: 'task', status })) }) as PlanDetail;

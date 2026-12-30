@@ -25,6 +25,8 @@ export interface MapMoment {
   label: string;
   /** What else the reports prove about a task then; what is absent or null is left out of its card. */
   task?(id: string): { asks: boolean; session: string | null; ms: number | null };
+  /** The prerequisites of this task or group then need not be those the map draws. */
+  rewired(id: string): boolean;
   /** While a replay plays: the tasks that change with this moment, marked once, and those of them that were finished. */
   changed?: { ids: readonly string[]; done: readonly string[] };
 }
@@ -206,9 +208,11 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     if (own.some(from => byId.get(from)?.kind !== 'task') || other.some(row => !row.observed)) return null;
     return own.filter(from => statusOf(from) !== 'done').length + other.filter(row => row.observed!.status !== 'done').length;
   };
+  /** Whether a task had the prerequisites then that the map draws now: its own and those of the groups around it. */
+  const sameWaits = (id: string, moment: MapMoment) => !moment.rewired(id) && !ancestors(id).some(group => moment.rewired(group.id));
   /**
    * A task's mark and words, now or at an earlier time. `word` is whole, `short` is what a card has room for. At an earlier
-   * time Ready and Waiting are said only when the statuses of that time prove them.
+   * time Ready and Waiting are said only when the statuses and prerequisites of that time prove them.
    */
   const shownState = (item: ItemView, moment: MapMoment | null | undefined) => {
     const wait = (n: number | null) => n ? SHORT_TEXT[language].waits(mapNumber(n, language)) : null;
@@ -219,7 +223,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     const status = moment.statusOf(item.id);
     if (status === 'blocked' && own && moment.task?.(item.id).asks) return { kind: status, word: c.needsYou, needs: true, short: SHORT_TEXT[language].needsYou };
     if (status !== 'pending') return { kind: status ?? 'pending' as Mark, word: status ? marks[status] : '', needs: false, short: status ? SHORT_TEXT[language][status] : '' };
-    const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && !ancestors(item.id).some(group => group.dependencies?.length);
+    const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && sameWaits(item.id, moment) && !ancestors(item.id).some(group => group.dependencies?.length);
     const left = proven ? waitsFor(item.id, id => moment.statusOf(id)) : null, kind: Mark = left === null ? 'pending' : left ? 'waiting' : 'ready';
     return { kind, word: marks[kind], needs: false, short: (kind === 'waiting' ? wait(left) : null) ?? SHORT_TEXT[language][kind] };
   };
@@ -239,7 +243,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     outCount, hiddenRelCount, relations, reading, previewAvailable, assumed, outcomes, newlyReady, remaining,
     previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents, hasExternal, unknownLabel,
     incompleteLabel, externalKey, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
-    whoOf, shownState, shownFacts, selected, upstreamSet, downstreamSet, related, highlight,
+    whoOf, shownState, shownFacts, sameWaits, selected, upstreamSet, downstreamSet, related, highlight,
   };
 }
 export type PlanMapReading = ReturnType<typeof readPlanMap>;

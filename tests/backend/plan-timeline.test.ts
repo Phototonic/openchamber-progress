@@ -52,6 +52,23 @@ test('the service announces the timeline and answers one plan with its reports, 
   } finally { server.close(); server.closeAllConnections(); f.cleanup(); }
 });
 
+test('the timeline says until when a task or group had other prerequisites', () => {
+  const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (dependencies: string[] = []) => ({ id: 'g', kind: 'group', title: 'g', dependencies });
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: [group(), task('api'), task('docs'), task('ship', ['api']), task('steady', ['api', 'ship'])] });
+    f.change(50, { id: 'api', status: 'done' });
+    f.report(40, { op: 'revise', items: [group(), task('api', [], { status: 'done' }), task('names'), task('docs', ['names']), task('ship'), task('steady', ['ship', 'api'], { title: 'Renamed' })] });
+    f.change(30, { id: 'names', status: 'working' });
+    f.report(20, { op: 'revise', items: [group(['api']), task('api', [], { status: 'done' }), task('names', [], { status: 'working' }), task('docs', ['names']), task('ship', [], { parentId: 'g' }), task('steady', ['api', 'ship'])] });
+    f.change(10, { id: 'names', status: 'done' });
+    const page = read(f);
+    assert.deepEqual([...page.rewired].sort(), [['docs', 2], ['g', 4], ['names', 2], ['ship', 4]]);
+    assert.equal(page.tasks.some(t => t.id === 'docs'), false, 'also for a task that kept one state');
+    assert.deepEqual(read(f, { from: 4 }).rewired.sort(), [['docs', 2], ['names', 2], ['ship', 2]]);
+    assert.deepEqual(read(f, { after: 5 }).rewired, []);
+  } finally { f.cleanup(); }
+});
+
 test('replies share one revision and join into the same timeline whatever the page', () => {
   const f = timelineFixture();
   try {

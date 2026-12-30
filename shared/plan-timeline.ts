@@ -52,6 +52,11 @@ export interface TimelinePage {
   reports: TimelineReport[];
   /** A task is left out only when every readable revision here holds it in one state that is neither in progress nor blocked. */
   tasks: TimelineTask[];
+  /**
+   * `[id, revision]`: up to this readable revision the task or group did not have the same prerequisites and the same group as in the
+   * one listed after it, or was not in one of the two. Only the newest such revision here.
+   */
+  rewired: [id: string, revision: number][];
   /** Null on a continuation, for an unverified source, and in a store without run records. */
   runs: TimelineRuns | null;
 }

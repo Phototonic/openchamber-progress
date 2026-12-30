@@ -121,7 +121,7 @@ test('an earlier moment changes the cards in place and gives everything back', a
   const m = planMap(t, ITEMS, { assignmentLine: id => id === 'b' ? { text: 'Assigned to writer', agent: 'writer' } : null });
   const region = m.get('map-region'), nodes = ['a', 'b', 'c', 'd', 'e'].map(m.card), before = drawn(region);
   const places = JSON.stringify(nodes.map(n => [n.style.left, n.style.top])), transform = JSON.stringify(m.controller.value.transform);
-  const at = (statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label: 'Earlier' });
+  const at = (statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label: 'Earlier', rewired: () => false });
   assert.equal(m.view.showMoment(at({ a: 'working', b: 'pending', c: 'pending' })), true);
   assert.ok(region.hasAttribute('data-moment'));
   assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(m.card), nodes, 'the same cards');
@@ -142,11 +142,25 @@ test('an earlier moment changes the cards in place and gives everything back', a
   await settled();
 });
 
+test('an earlier moment says ready or waiting only where the prerequisites were those of now', async t => {
+  const m = planMap(t, ITEMS), region = m.get('map-region'), statuses: Record<string, ItemView['status']> = { a: 'done', b: 'pending', c: 'pending', d: 'pending', e: 'pending' };
+  const arrow = (from: string, to: string) => region.querySelector(`[data-from="${from}"][data-to="${to}"]`)!.hasAttribute('data-absent');
+  const show = (...rewired: string[]) => m.view.showMoment({ statusOf: id => statuses[id], label: 'Earlier', rewired: id => rewired.includes(id) });
+  show();
+  assert.deepEqual([m.card('b').dataset.mark, m.card('d').dataset.mark, arrow('a', 'b'), arrow('a', 'd')], ['ready', 'ready', false, false]);
+  show('d');
+  assert.deepEqual([m.card('b').dataset.mark, m.card('d').dataset.mark, arrow('a', 'b'), arrow('a', 'd')], ['ready', 'pending', false, true]);
+  assert.match(m.card('d').getAttribute('aria-label')!, /Not started\. Earlier/);
+  statuses.a = 'pending'; show('b');
+  assert.deepEqual([m.card('b').dataset.mark, m.card('d').dataset.mark], ['pending', 'waiting']);
+  await settled();
+});
+
 test('an earlier moment shows who and how long as its report proves it, and points once at what changed', async t => {
   const m = planMap(t, ITEMS, { sessionAgent: id => id === 's1' ? { text: 'Assigned to writer', agent: 'writer' } : null });
   const region = m.get('map-region'), before = drawn(region), foot = (id: string) => m.card(id).querySelector('.ap-map-card-status')!;
   const at = (statuses: Record<string, ItemView['status']>, facts: Record<string, Partial<{ asks: boolean; session: string; ms: number }>>, changed?: MapMoment['changed']): MapMoment =>
-    ({ statusOf: id => statuses[id], label: 'Earlier', task: id => ({ asks: false, session: null, ms: null, ...facts[id] }), changed });
+    ({ statusOf: id => statuses[id], label: 'Earlier', rewired: () => false, task: id => ({ asks: false, session: null, ms: null, ...facts[id] }), changed });
   m.view.showMoment(at({ a: 'done', b: 'working', c: 'pending', d: 'blocked', e: 'pending' }, { a: { ms: 600_000 }, b: { session: 's1', ms: 0 }, e: { session: 's1' }, d: { session: 'unknown', asks: true } }, { ids: ['a', 'b'], done: ['a'] }));
   assert.deepEqual(['a', 'b', 'd'].map(id => foot(id).textContent), ['10 min', 'W<1 min', 'Needs you'], 'an agent no one can name has no badge');
   assert.equal(foot('e').textContent, 'WWaiting', 'beside a badge there is no room for how many');
@@ -170,7 +184,7 @@ test('an earlier moment takes what is only true now out of every name and descri
   const region = m.get('map-region'), before = drawn(region), name = (id: string) => m.card(id).getAttribute('aria-label')!;
   assert.match(m.card('b').getAttribute('aria-description')!, /Unlocks 1 task/i);
   assert.match(region.getAttribute('aria-label')!, /3 tasks.*1 done/);
-  const at = (label: string, statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label });
+  const at = (label: string, statuses: Record<string, ItemView['status']>): MapMoment => ({ statusOf: id => statuses[id], label, rewired: () => false });
   m.view.showMoment(at('10:00', { a: 'working', b: 'pending' }));
   assert.equal(m.card('b').hasAttribute('aria-description'), false);
   assert.match(region.getAttribute('aria-label')!, /2 tasks.*1 not started, 1 in progress.*0 done.*10:00/, 'the counts of that report, without a task it did not hold');
@@ -189,7 +203,7 @@ test('a card that kept its focus through a refresh goes back in time with the ot
   card.focus(); m.paint();
   assert.equal(m.card('b'), card, 'the same node');
   const before = drawn(m.get('map-region'));
-  m.view.showMoment({ statusOf: () => 'pending', label: 'Earlier' });
+  m.view.showMoment({ statusOf: () => 'pending', label: 'Earlier', rewired: () => false });
   assert.match(card.getAttribute('aria-label')!, /Draft text\. .*Earlier$/);
   assert.equal(card.dataset.mark, 'waiting');
   card.blur();
@@ -201,7 +215,7 @@ test('a card that kept its focus through a refresh goes back in time with the ot
 
 test('back at now the work moves again, unless the map was left meanwhile', async t => {
   const m = planMap(t, ITEMS, { motion: true }), motion = () => m.get('map-region').dataset.motion ?? null;
-  const earlier: MapMoment = { statusOf: () => 'pending', label: 'Earlier' };
+  const earlier: MapMoment = { statusOf: () => 'pending', label: 'Earlier', rewired: () => false };
   assert.equal(motion(), 'on');
   m.view.showMoment(earlier); assert.equal(motion(), null);
   m.view.showMoment(null); assert.equal(motion(), 'on');
@@ -237,7 +251,7 @@ test('an outline is the canvas without its cards and arrows, and the next paint 
 
 test('nothing painted: a moment is refused', t => {
   const page = createPage(); page.install(t, GLOBALS);
-  assert.equal(createDependencyMapView().showMoment({ statusOf: () => 'done', label: 'Earlier' }), false);
+  assert.equal(createDependencyMapView().showMoment({ statusOf: () => 'done', label: 'Earlier', rewired: () => false }), false);
 });
 
 /** A supplied map on the page, with a selection its owner does not repaint for. */

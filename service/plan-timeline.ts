@@ -11,7 +11,7 @@ import { USER_CANCEL_ACTOR } from '../shared/user-cancel.ts';
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 const STATUSES: readonly Status[] = ['pending', 'working', 'blocked', 'done', 'skipped'];
 const LIFECYCLES: readonly Lifecycle[] = ['active', 'finished', 'cancelled', 'failed'];
-interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; links: string[]; owner: string | null }
+interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; wiring: Map<string, string>; links: string[]; owner: string | null }
 
 const cut = (title: string) => title.length > TIMELINE_LIMITS.title ? `${[...title].slice(0, TIMELINE_LIMITS.title - 1).join('')}…` : title;
 const idle = (spans: readonly TimelineSpan[]) => spans.every(([, , status, assignee]) => status === spans[0][2] && status !== 'working' && status !== 'blocked' && !(status === 'pending' && assignee));
@@ -23,14 +23,14 @@ function snapshot(text: string, r: TimelineRequest, revision: number, user: bool
     if (p?.id !== r.plan || p.sourceId !== r.source || p.revision !== revision || !LIFECYCLES.includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems) return null;
     const time = typeof p.reportedAt === 'string' ? Date.parse(p.reportedAt) : NaN;
     if (!Number.isFinite(time) || new Date(time).toISOString() !== p.reportedAt) return null;
-    const ids = new Set<string>(), tasks: Item[] = [];
+    const wiring = new Map<string, string>(), tasks: Item[] = [];
     for (const i of p.items) {
-      if (!identifier(i?.id) || ids.has(i.id) || typeof i.title !== 'string' || i.title.length > 512 || !STATUSES.includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId)) return null;
-      ids.add(i.id);
+      if (!identifier(i?.id) || wiring.has(i.id) || typeof i.title !== 'string' || i.title.length > 512 || !STATUSES.includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId)) return null;
+      wiring.set(i.id, JSON.stringify([i.parentId ?? null, Array.isArray(i.dependencies) ? [...new Set(i.dependencies)].sort() : []]));
       if (i.kind === 'task') tasks.push(i); else if (i.kind !== 'group') return null;
     }
     const links = Array.isArray(p.links) ? p.links.map((l: { sessionId?: unknown }) => l?.sessionId).filter(identifier) : [];
-    return { time, tasks, links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
+    return { time, tasks, wiring, links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
   } catch { return null; }
 }
 
@@ -63,7 +63,8 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
     const tasks = new Map<string, { title: string; spans: TimelineSpan[]; seen: number; sent: boolean }>();
     const kinds = new Map<string, ReturnType<Store['mainSessionKind']>>();
     const kindOf = (session: string) => { let kind = kinds.get(session); if (!kind) kinds.set(session, kind = store.mainSessionKind(r.source, session)); return kind; };
-    let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
+    const rewired = new Map<string, number>();
+    let head: Snapshot | null = null, after: Snapshot['wiring'] | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
     for (let revision = r.from; revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
       if (output > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
       const remaining = TIMELINE_LIMITS.bytes - bytes;
@@ -79,6 +80,8 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       if (revision === r.revision) head = p;
       const joined = last === revision + 1;
       newer = p.time; last = revision; reports.push(p.report);
+      if (after) for (const id of new Set([...after.keys(), ...p.wiring.keys()])) if (!rewired.has(id) && after.get(id) !== p.wiring.get(id)) { rewired.set(id, revision); output += id.length + 12; }
+      after = p.wiring;
       for (const item of p.tasks) {
         let task = tasks.get(item.id);
         if (!task) tasks.set(item.id, task = { title: cut(item.title), spans: [], seen: 0, sent: false });
@@ -99,6 +102,7 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       cleanupRev: r.cleanupRev, revision: r.revision, from: r.from, oldest, next: oldest > r.after ? last && last < r.from ? last : oldest : null, reports,
       // Constant and idle through the whole reply: nothing to draw, and leaving it out says exactly that.
       tasks: [...tasks].filter(([, t]) => t.seen < reports.length || !idle(t.spans)).map(([id, t]) => ({ id, title: t.title, spans: t.spans })),
+      rewired: [...rewired],
       runs: r.from === r.revision && head && r.binding.verified && r.binding.sourceId === r.source
         ? timelineRuns(db, { source: r.source, plan: r.plan, owner: head.owner, children: head.links }, TIMELINE_LIMITS.runs) : null,
     };
