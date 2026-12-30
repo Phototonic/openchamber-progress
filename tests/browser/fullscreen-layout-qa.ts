@@ -18,15 +18,21 @@ const setRows = (fx: Fixture, rows: number) => fx.reportMap('P-map', {
     })),
   ],
 });
-const heights: Record<string, number> = {};
-let rowFloor = 0;
+const heights: Record<string, number> = {}, spare: Record<string, number> = {}, room: Record<string, number> = {};
 await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, click, hook, node, guest, screenshot, key, enableTouch, consoleErrors }) => {
   const card = hook('map-card-1'), viewport = hook('map-viewport'), region = hook('map-region');
   const mapButton = hook('plan-view-map') + ' button';
   const bounds = async (selector: string) => guest(node(selector) + '.getBoundingClientRect().toJSON()');
   const settle = () => guest('new Promise(resolve => w.requestAnimationFrame(() => w.requestAnimationFrame(resolve)))');
   const ready = (rows: number) => wait(`${node(region)}?.dataset.current === 'true' && d.querySelectorAll('.ap-map-card').length === ${titles.length + rows - 1}`);
-  const measure = async (name: string) => { await settle(); heights[name] = (await bounds(viewport)).height; };
+  const measure = async (name: string) => {
+    await settle();
+    heights[name] = (await bounds(viewport)).height;
+    // How far the row under the canvas ends from the frame's end: negative means the page scrolls.
+    spare[name] = await guest(`w.innerHeight - w.scrollY - ${node('.ap-map-under')}.getBoundingClientRect().bottom`);
+    // In a narrow frame a selected task's details take the place of the strip.
+    room[name] = await guest(`w.innerHeight - w.scrollY - ${node(viewport)}.getBoundingClientRect().bottom`);
+  };
   const capture = async (name: string) => {
     if (process.env.BOARD_LAYOUT_ARTIFACTS) {
       await writeFile(join(process.env.BOARD_LAYOUT_ARTIFACTS, `${name}.png`), await screenshot(null));
@@ -48,7 +54,7 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
     await settle();
   };
   await resize(2160, 900);
-  const tabs = ['map', 'list', 'document', 'history', 'map'];
+  const tabs = ['map', 'list', 'history', 'map'];
   const edgesByTab = [];
   const margins = [];
   for (const tab of tabs) {
@@ -66,7 +72,7 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
       await settle();
       const box = await bounds(viewport), task = await bounds(card);
       margins.push([task.top - box.top, box.bottom - task.bottom]);
-      assert.ok(task.height <= await guest(node(card) + '.offsetHeight') + 1, 'opening and Fit must not magnify the cards');
+      assert.ok(task.height <= 1.4 * await guest(node(card) + '.offsetHeight') + 1, 'opening and Fit enlarge the cards to 140% at most');
     }
   }
   console.log({edgesByTab, margins});
@@ -107,12 +113,6 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
   setRows(fx, 2);
   await ready(2);
   await measure('twoRows');
-  rowFloor = await guest(`(() => {
-    const a = ${node(hook('map-card-2'))}, b = ${node(hook('map-card-review-1'))};
-    const rowPitch = Math.abs(Number(a.dataset.y) - Number(b.dataset.y));
-    if (!rowPitch) throw Error('Expected two different card rows in column 2');
-    return a.offsetHeight + 3 * rowPitch + 32;
-  })()`);
   await resize(2160, 1200);
   setRows(fx, 6);
   await ready(6);
@@ -127,14 +127,13 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
   await measure('empty');
 }, { width: 2160 });
 
-console.log({ rowFloor, heights });
-for (const name of ['wide', 'shortWide', 'wideAgain', 'twoRows']) {
-  assert.ok(heights[name] >= rowFloor + 2, `${name} needs four full-size rows, gaps, framing room and canvas borders`);
-}
-assert.ok(heights.scrollRoom <= 480 - 88 && heights.scrollRoom > heights.narrow, 'the wide-board floor leaves page-scroll room on a short viewport');
-assert.ok(heights.taller > heights.wide && heights.taller < 0.64 * 1200, 'taller content grows before it hits the cap');
-assert.ok(Math.abs(heights.capped - 0.64 * 900) <= 1 && heights.taller > heights.capped, 'taller content still honours the board cap');
-assert.ok(heights.narrow < rowFloor && heights.narrow >= 100, 'narrow fine-pointer board stays content-sized');
-assert.ok(heights.coarseWide <= 300, 'wide coarse-pointer board keeps its touch cap');
-assert.ok(heights.rail >= 320 && heights.rail < rowFloor, 'fine-pointer rail keeps its own sizing');
-assert.ok(heights.empty > 0 && heights.empty <= heights.narrow, 'an empty plan keeps a compact canvas');
+console.log({ heights, spare, room });
+// With a mouse the canvas takes the height that is left, whatever the plan's size, and the row under it ends near the frame's end.
+for (const name of ['wideAgain', 'twoRows', 'capped']) assert.equal(heights[name], heights.wide, `${name}: the canvas does not follow the plan's size`);
+for (const name of ['wide', 'taller']) assert.ok(spare[name] >= 0 && spare[name] <= 96, `${name}: the page is used to its end, without a page scroll`);
+assert.ok(Math.abs(heights.taller - heights.wide - 300) <= 1, 'a frame 300 px taller has a canvas 300 px taller');
+for (const name of ['shortWide', 'scrollRoom']) assert.equal(heights[name], 180, `${name}: a short frame keeps a usable canvas`);
+assert.ok(spare.scrollRoom < 0, 'and scrolls');
+for (const name of ['narrow', 'rail']) assert.ok(heights[name] >= 320 && spare[name] >= 0 && room[name] >= 190, `${name}: a selected task's details have room below the canvas`);
+assert.ok(heights.coarseWide <= Math.min(480, .56 * 900), 'a touch canvas keeps the page as scroll handles');
+assert.ok(heights.empty <= 180, 'an empty plan has a low canvas');

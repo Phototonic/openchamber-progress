@@ -2669,6 +2669,8 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 // shared/delegation-view.ts
 var DELEGATION_VIEW_LIMITS = Object.freeze({
   receipts: 128,
+  plans: 2048,
+  planReceipts: 4096,
   tasks: 50,
   identifierCodeUnits: 200,
   reasonCodeUnits: BLOCKER_LIMITS.textCodeUnits,
@@ -2810,7 +2812,7 @@ function settleIntent(db, i, receipt, reason) {
 }
 function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) {
   const current = db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(Math.max(0, budget), sourceId, plan);
-  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false };
+  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false, finished: false };
   if (!current)
     return result;
   if (typeof current.snapshot !== "string") {
@@ -2821,15 +2823,31 @@ function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) 
     const p = JSON.parse(current.snapshot);
     if (p.sourceId !== sourceId || p.id !== plan || p.sessionId !== sessionId || !Number.isSafeInteger(p.revision) || !Array.isArray(p.items) || !Array.isArray(p.links))
       result.complete = false;
-    else
+    else {
+      result.finished = p.lifecycle === "active" ? false : ["finished", "failed", "cancelled"].includes(p.lifecycle) ? true : null;
       result.recovered = p.revision > a.declaredRevision && a.taskIds.length > 0 && a.taskIds.every((id) => {
         const item = p.items.find((i) => i?.id === id);
         return item?.kind === "task" && identifier(item.assigneeSessionId) && item.assigneeSessionId !== sessionId && p.links.some((l) => l?.sessionId === item.assigneeSessionId && Array.isArray(l.itemIds) && l.itemIds.includes(id));
       });
+    }
   } catch {
     result.complete = false;
   }
   return result;
+}
+function coordinatedPlans(db, sourceId, sessionId) {
+  const rows = db.prepare("SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.plans + 1);
+  let bytes = 0, admitted = 0;
+  while (admitted < rows.length && admitted < DELEGATION_VIEW_LIMITS.plans && bytes + Number(rows[admitted].bytes) <= DELEGATION_VIEW_LIMITS.inputBytes)
+    bytes += Number(rows[admitted++].bytes);
+  const owned = !admitted ? [] : db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
+    WHERE owner=? OR owner IS NULL`).all(sourceId, rows[admitted - 1].row, sessionId);
+  const ids = new Set(owned.filter((r) => r.owner !== null).map((r) => String(r.id))), covered = admitted === rows.length;
+  if (!covered)
+    for (const r of db.prepare(`SELECT DISTINCT plan FROM (SELECT source,plan,receipt FROM receipts ORDER BY rowid DESC LIMIT ?)
+    WHERE source=? AND json_valid(receipt) AND ? IN (json_extract(receipt,'$.delegation.declaration.coordinatorSessionId'),json_extract(receipt,'$.labelledDelegation.declaration.coordinatorSessionId'))`).all(DELEGATION_VIEW_LIMITS.planReceipts, sourceId, sessionId))
+      ids.add(String(r.plan));
+  return { ids: [...ids], complete: covered && owned.every((r) => r.owner !== null) };
 }
 function delegationRefusals(db, binding, sourceId, sessionId) {
   requireProgress(identifier(sourceId) && identifier(sessionId));
@@ -2843,8 +2861,17 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     result.complete = false;
     return result;
   }
-  const rows = db.prepare("SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.receipts + 1);
-  result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
+  const plans = coordinatedPlans(db, sourceId, sessionId);
+  result.complete = plans.complete;
+  if (!plans.ids.length)
+    return result;
+  const own = JSON.stringify(plans.ids), scope = "FROM receipts WHERE source=? AND plan IN (SELECT value FROM json_each(?))";
+  const beyond = db.prepare(`SELECT rowid AS row ${scope} ORDER BY rowid DESC LIMIT 1 OFFSET ?`).get(sourceId, own, DELEGATION_VIEW_LIMITS.planReceipts);
+  const rows = db.prepare(`SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt ${scope} AND rowid>?
+    AND CASE WHEN json_valid(receipt) THEN json_type(receipt,'$.delegation') IS NOT NULL OR json_type(receipt,'$.labelledDelegation') IS NOT NULL ELSE 1 END
+    ORDER BY rowid DESC LIMIT ?`).all(sourceId, own, beyond?.row ?? -1, DELEGATION_VIEW_LIMITS.receipts + 1);
+  if (beyond || rows.length > DELEGATION_VIEW_LIMITS.receipts)
+    result.complete = false;
   let bytes = 0;
   const seen = new Set, unreadablePlans = new Set;
   for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
@@ -2911,9 +2938,9 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       continue;
     const recovery = delegationAssignmentRecovery(db, sourceId, r.plan, sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes - bytes);
     bytes += recovery.bytes;
-    if (!recovery.complete)
+    if (!recovery.complete || recovery.finished === null)
       result.complete = false;
-    if (recovery.recovered)
+    if (recovery.recovered || recovery.finished && reason !== "closed")
       continue;
     if (result.refusals.length === 3) {
       result.complete = false;
@@ -3215,6 +3242,18 @@ function readRuns(db, binding, r, now = Date.now()) {
   out.coverage.complete = out.coverage.reasons.length === 0;
   requireProgress(Buffer.byteLength(JSON.stringify(out)) <= RUN_LIMITS.responseBytes, "corrupt");
   return out;
+}
+function timelineRuns(db, r, limit) {
+  if (!runsInstalled(db))
+    return null;
+  const children = [...new Set(r.children)].slice(0, 64), f = db.prepare("SELECT revision,loss FROM runs_format").get();
+  const rows = db.prepare(`SELECT CASE WHEN length(CAST(payload AS BLOB))<=4096 THEN payload END AS payload,${SUPERSEDED} AS superseded FROM runs_rows r
+    WHERE source=? AND message IS NOT NULL AND (child IN (${children.map(() => "?").join(",")}) OR parent=? AND json_extract(payload,'$.planContext.plan')=?)
+    ORDER BY at DESC,id LIMIT ?`).all(r.source, ...children, r.owner, r.plan, limit + 1);
+  return { revision: Number(f.revision), partial: f.loss === 1 || rows.length > limit || new Set(r.children).size > children.length, rows: rows.slice(0, limit).map((v) => {
+    const { id, childSessionId, agent, description, dispatch, ran } = row(v.payload);
+    return { id, child: childSessionId, agent, description, state: ran.state, replaced: v.superseded === 1, requestedAt: dispatch?.at ?? null, startedAt: ran.startedAt, endedAt: ran.endedAt, updatedAt: ran.updatedAt };
+  }) };
 }
 function dismissLoss(db, binding, r, now = Date.now()) {
   requireProgress(obj(r) && Object.keys(r).length === 5 && Object.keys(r).every((k) => ["storeId", "binding", "source", "root", "observedLossSequence"].includes(k)) && integer2(r.observedLossSequence) && r.observedLossSequence > 0);
@@ -4124,18 +4163,53 @@ import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 
 // shared/open-plan-scan.ts
 var LIFECYCLE_BYTES = 8 * 1024 * 1024;
+var HEAD_CHARACTERS = 2048;
+var TAIL_BYTES = 2048;
+var TEXT2 = String.raw`"(?:[^"\\]|\\.)*"`;
+var HEAD = new RegExp(String.raw`^\{"id":(${TEXT2}),"sourceId":(${TEXT2}),"title":${TEXT2},"sessionId":${TEXT2},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+var LAST_FIELD = ',"document":{"';
+function headLifecycle(head, source, id, revision) {
+  const m = HEAD.exec(head);
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+}
+function endsWhole(tail) {
+  const at = tail.indexOf(LAST_FIELD);
+  if (at < 0)
+    return false;
+  try {
+    JSON.parse(`{${tail.slice(at + 1)}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function openPlanScan(db, source, cleanupInstalled) {
-  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes, CASE
-      ${cleanupInstalled ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 1" : ""}
-      WHEN octet_length(p.snapshot)>${LIFECYCLE_BYTES} THEN 0
-      WHEN NOT json_valid(p.snapshot) THEN 0
-      WHEN json_extract(p.snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
-      ELSE 0 END AS closed
+  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes,
+      ${cleanupInstalled ? "EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible')" : "0"} AS hidden,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN substr(p.snapshot,1,${HEAD_CHARACTERS}) END AS head,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN CAST(substr(CAST(p.snapshot AS BLOB),-${TAIL_BYTES}) AS TEXT) END AS tail
     FROM plans p WHERE p.source=? ${bound} ORDER BY p.id LIMIT 1`);
   const first = row(""), next = row("AND p.id>?");
+  const whole = db.prepare(`SELECT CASE WHEN NOT json_valid(snapshot) THEN 0
+      WHEN json_extract(snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
+      ELSE 0 END AS closed FROM plans WHERE source=? AND id=?`);
   return (after) => {
     const r = after === null ? first.get(source) : next.get(source, after);
-    return r && { id: r.id, revision: r.revision, bytes: r.bytes, closed: r.closed === 1 && typeof r.id === "string" };
+    if (!r)
+      return;
+    const plan = (closed) => ({ id: r.id, revision: r.revision, bytes: r.bytes, closed });
+    if (typeof r.id !== "string")
+      return plan(false);
+    if (r.hidden === 1)
+      return plan(true);
+    if (typeof r.head !== "string" || typeof r.tail !== "string")
+      return plan(false);
+    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    if (lifecycle === "active")
+      return plan(false);
+    if (lifecycle && endsWhole(r.tail))
+      return plan(true);
+    return plan(whole.get(source, r.id)?.closed === 1);
   };
 }
 
@@ -4477,6 +4551,12 @@ function capText(value, cap) {
     end -= 1;
   return { text: value.slice(0, Math.max(0, end)) + TRUNCATION_MARK, truncated: true };
 }
+function trimTail(text, marks) {
+  let end = text.length;
+  while (end > 0 && marks.includes(text[end - 1]))
+    end--;
+  return end === text.length ? text : text.slice(0, end);
+}
 var UNSAFE_READING_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 function cleanReadingText(value, cap) {
   const cleaned = value.replace(UNSAFE_READING_CHARS, " ");
@@ -4597,6 +4677,10 @@ function isChangeIdentity(value) {
   if (archive === null)
     return true;
   return isEntryName(archive) && archiveChangeName(archive) === name;
+}
+function cleanLabel(name, cap = TEXT_CAPS.label) {
+  const cleaned = name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+  return capText(cleaned.length > 0 ? cleaned : "?", cap);
 }
 var BUDGETED_CHANGE_LISTS = ["applyRequires", "applyMissing", "taskFiles", "artifacts", "documents", "tasks"];
 var OPENSPEC_ROUTES = {
@@ -12299,7 +12383,9 @@ import { createHash as createHash10 } from "node:crypto";
 
 // shared/needs-you.ts
 var NEEDS_YOU_LIMITS = Object.freeze({
-  plans: SEARCH_LIMITS.plans,
+  plans: 256,
+  closedPlans: 4096,
+  closedBytes: 256 * 1024 * 1024,
   rows: SEARCH_LIMITS.hits,
   ancestors: SEARCH_LIMITS.ancestors,
   inputBytes: SEARCH_LIMITS.inputBytes,
@@ -12397,9 +12483,20 @@ function needsYou(store, request, now = new Date) {
       if (!c.reasons.includes(reason))
         c.reasons.push(reason);
     };
+    const next = openPlanScan(db, request.source, installed);
+    let closed = 0, closedBytes = 0;
     while (r.work.planSlots < NEEDS_YOU_LIMITS.plans && r.rows.length < limit) {
       const pending = c.pending;
-      const row = pending ? db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(request.source, pending.plan) : db.prepare("SELECT id,revision,length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id>? ORDER BY id LIMIT 1").get(request.source, c.after);
+      const row = pending ? db.prepare("SELECT id,revision,octet_length(snapshot) AS bytes FROM plans WHERE source=? AND id=?").get(request.source, pending.plan) : next(c.after || null);
+      if (!pending && row && "closed" in row && row.closed) {
+        requireProgress(identifier(row.id), "corrupt");
+        if (closed && (closed === NEEDS_YOU_LIMITS.closedPlans || closedBytes + Number(row.bytes) > NEEDS_YOU_LIMITS.closedBytes))
+          break;
+        closed++;
+        closedBytes += Number(row.bytes);
+        advance(String(row.id));
+        continue;
+      }
       r.work.planSlots++;
       if (!row) {
         requireProgress(!pending, "conflict");
@@ -12502,9 +12599,409 @@ function needsYou(store, request, now = new Date) {
   });
 }
 
-// service/delegation-view.ts
+// service/today.ts
 import { createHash as createHash11 } from "node:crypto";
+
+// shared/today.ts
+var PLAN_TODAY = 1;
+var TODAY_ROUTE = "/v1/today";
+var TODAY_LIMITS = Object.freeze({
+  rangeMs: 48 * 3600000,
+  queryBytes: 16 * 1024,
+  cursorBytes: 4096,
+  responseBytes: 256 * 1024,
+  plans: 20000,
+  planSlots: 5000,
+  inputBytes: 16 * 1024 * 1024,
+  milliseconds: 250,
+  snapshots: 512,
+  reports: 200,
+  finished: 100,
+  working: 50,
+  planBytes: 96 * 1024
+});
+var TODAY_GAPS = ["invalid-snapshot", "oversized-snapshot", "missing-revision", "revision-bound", "plan-bound"];
+var todayInstant = (v) => typeof v === "string" && v.length === 24 && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+var validTodayRange = (start, end) => todayInstant(start) && todayInstant(end) && Date.parse(end) > Date.parse(start) && Date.parse(end) - Date.parse(start) <= TODAY_LIMITS.rangeMs;
+var todayStamp = (v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+
+// service/today.ts
 var hash5 = (value) => createHash11("sha256").update(JSON.stringify(value)).digest("hex");
+var count = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+function cursor2(text, identity) {
+  requireProgress(text.length <= TODAY_LIMITS.cursorBytes && /^[A-Za-z0-9_-]+$/.test(text));
+  let c;
+  try {
+    c = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+  } catch {
+    requireProgress(false);
+  }
+  requireProgress(c && typeof c === "object" && Object.keys(c).length === 5 && c.v === 1 && identifier(c.after) && count(c.skipped) && Array.isArray(c.reasons) && c.reasons.length <= TODAY_GAPS.length && new Set(c.reasons).size === c.reasons.length && c.reasons.every((r) => TODAY_GAPS.includes(r)));
+  requireProgress(c.identity === identity, "conflict");
+  return c;
+}
+var pinOf = (s) => `${s.revision}.${s.generation}.${s.archived ? 1 : 0}.${s.at}`;
+var KEPT_DAYS = 4;
+var KEPT_BYTES = 8 * 1024 * 1024;
+
+class DayMemory {
+  bytes = 0;
+  plans = new Map;
+  get(id, pin) {
+    const known = this.plans.get(id);
+    return known?.pin === pin ? known : undefined;
+  }
+  set(id, pin, outcome) {
+    const bytes = 200 + (outcome.value ? JSON.stringify(outcome.value).length * 2 : 0);
+    this.bytes += bytes - (this.plans.get(id)?.bytes ?? 0);
+    if (this.bytes > KEPT_BYTES) {
+      this.plans.clear();
+      this.bytes = bytes;
+    }
+    this.plans.set(id, { ...outcome, pin, bytes });
+  }
+}
+var kept = new Map;
+function dayMemory(key) {
+  const day = kept.get(key) ?? new DayMemory;
+  kept.delete(key);
+  kept.set(key, day);
+  for (const old of kept.keys()) {
+    if (kept.size <= KEPT_DAYS)
+      break;
+    kept.delete(old);
+  }
+  return day;
+}
+var orders = new Map;
+function orderOf(db, storeId, source, slot) {
+  const store = JSON.stringify([storeId, source]);
+  let known = orders.get(store);
+  if (!known || known.size >= TODAY_LIMITS.plans && !known.has(slot.id)) {
+    orders.clear();
+    orders.set(store, known = new Map);
+  }
+  const old = known.get(slot.id);
+  const order = old && old.generation === slot.generation && old.through <= slot.revision ? { ...old } : { through: 0, generation: slot.generation, latest: "", forward: true };
+  const next = (at) => {
+    if (!todayInstant(at))
+      return;
+    if (at < order.latest)
+      order.forward = false;
+    else
+      order.latest = at;
+  };
+  if (order.through < slot.revision) {
+    const recorded = db.prepare("SELECT json_extract(snapshot,'$.reportedAt') AS at FROM revisions WHERE source=? AND plan=? AND revision=?");
+    let expected = order.through + 1;
+    const until = (revision) => {
+      for (;expected < revision; expected++)
+        next(recorded.get(source, slot.id, expected)?.at);
+    };
+    for (const row of db.prepare("SELECT revision, json_extract(payload,'$.reportedAt') AS at FROM contributions WHERE source=? AND plan=? AND revision>? ORDER BY revision").iterate(source, slot.id, order.through)) {
+      until(Number(row.revision));
+      next(row.at);
+      expected++;
+    }
+    until(slot.revision);
+    next(slot.at);
+    order.through = slot.revision;
+    known.set(slot.id, order);
+  }
+  return order;
+}
+var FULL = Symbol("full");
+function planDay(db, source, slot, order, start, end, work) {
+  const { id, revision } = slot;
+  const size = Number(db.prepare("SELECT octet_length(snapshot) AS bytes FROM plans WHERE source=? AND id=?").get(source, id).bytes);
+  if (size > TODAY_LIMITS.inputBytes / 2)
+    return { value: null, gap: "oversized-snapshot" };
+  if (work.bytes + size > TODAY_LIMITS.inputBytes)
+    return FULL;
+  work.bytes += size;
+  work.snapshots++;
+  let p;
+  try {
+    const value = JSON.parse(String(db.prepare("SELECT snapshot FROM plans WHERE source=? AND id=?").get(source, id).snapshot));
+    if (validateDigestSnapshot(value, source, id, revision) && typeof value.title === "string" && value.title.trim() && value.title.length <= 256 && identifier(value.sessionId))
+      p = value;
+  } catch {}
+  if (!p)
+    return { value: null, gap: "invalid-snapshot" };
+  const plan = {
+    plan: id,
+    revision,
+    cleanup: { state: slot.archived ? "archived" : "visible", revision: slot.generation },
+    title: p.title,
+    sessionId: p.sessionId,
+    directory: typeof p.directory === "string" && p.directory.length <= 4096 ? p.directory : "",
+    lifecycle: p.lifecycle,
+    reportedAt: p.reportedAt,
+    closed: null,
+    finished: [],
+    finishedCount: 0,
+    finishedMore: 0,
+    working: [],
+    workingMore: 0,
+    blocked: false,
+    partial: false
+  };
+  let gap;
+  if (slot.at === null || order.latest >= start) {
+    const day = finishedIn(db, source, slot, order, p, start, end, work);
+    if (day === FULL)
+      return FULL;
+    plan.closed = day.closed;
+    plan.partial = !!day.gap;
+    gap = day.gap;
+    const now = statuses(p);
+    const rows = day.found.map((t) => {
+      const current = now.get(t.id);
+      return { ...t, title: current?.title ?? t.title, now: !current ? "removed" : current.status === "done" ? "done" : current.status === "skipped" ? "skipped" : "open" };
+    });
+    plan.finishedCount = rows.filter((t) => t.now === "done").length;
+    plan.finished = rows;
+  }
+  if (slot.archived && !plan.closed)
+    return { value: null, gap };
+  if (p.lifecycle === "active" && !slot.archived) {
+    plan.blocked = p.items.some((i) => i.kind === "task" && i.status === "blocked");
+    plan.working = lastReports(db, source, p, p.items.filter((i) => i.kind === "task" && i.status === "working"));
+  }
+  fit(plan);
+  return { value: plan.closed || plan.finished.length || plan.working.length || plan.blocked ? plan : null, gap };
+}
+function fit(plan) {
+  const all = { finished: plan.finished.length, working: plan.working.length };
+  let bytes = 0;
+  const admit = (rows, most) => rows.slice(0, most).filter((row) => (bytes += Buffer.byteLength(JSON.stringify(row)) + 1) <= TODAY_LIMITS.planBytes);
+  plan.working = admit(plan.working, TODAY_LIMITS.working);
+  plan.finished = admit(plan.finished, TODAY_LIMITS.finished);
+  plan.workingMore = all.working - plan.working.length;
+  plan.finishedMore = all.finished - plan.finished.length;
+}
+var statuses = (p) => new Map(p.items.filter((i) => i.kind === "task").map((i) => [i.id, { title: i.title, status: i.status }]));
+function finishedIn(db, source, slot, order, head, start, end, work) {
+  const { id } = slot;
+  const none = { found: [], closed: null };
+  const report = db.prepare("SELECT json_extract(payload,'$.reportedAt') AS at, json_extract(payload,'$.itemIds') AS ids FROM contributions WHERE source=? AND plan=? AND revision=?");
+  const recorded = db.prepare("SELECT json_extract(snapshot,'$.reportedAt') AS at FROM revisions WHERE source=? AND plan=? AND revision=?");
+  const timeOf = (revision) => {
+    const at = (report.get(source, id, revision) ?? recorded.get(source, id, revision))?.at;
+    return todayInstant(at) ? at : null;
+  };
+  const lastBefore = (instant, most) => {
+    let low = 0, high = most;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2), at = timeOf(middle);
+      if (at === null)
+        return null;
+      if (at < instant)
+        low = middle;
+      else
+        high = middle - 1;
+    }
+    return low;
+  };
+  const inDay = (at) => at !== null && at >= start && at < end;
+  const bounds = () => {
+    let first = 0, final = 0;
+    for (let revision = 1;revision <= slot.revision; revision++) {
+      const at = timeOf(revision);
+      if (at === null)
+        return [null, null];
+      if (inDay(at)) {
+        first ||= revision;
+        final = revision;
+      }
+    }
+    return first ? [first - 1, final] : [0, 0];
+  };
+  let before, last;
+  if (order.forward) {
+    last = slot.at !== null && slot.at < end ? slot.revision : lastBefore(end, slot.revision);
+    before = last === null ? null : lastBefore(start, last);
+  } else
+    [before, last] = bounds();
+  if (last === null || before === null)
+    return { ...none, gap: "missing-revision" };
+  if (last === before)
+    return none;
+  const own = { snapshots: 0, bytes: 0 };
+  const read = (revision) => {
+    if (revision === 0)
+      return { items: new Map, lifecycle: "active" };
+    if (revision === slot.revision)
+      return { items: statuses(head), lifecycle: head.lifecycle };
+    const row = db.prepare("SELECT octet_length(snapshot) AS bytes FROM revisions WHERE source=? AND plan=? AND revision=?").get(source, id, revision);
+    if (!row)
+      return "missing-revision";
+    const bytes = Number(row.bytes);
+    if (own.snapshots >= TODAY_LIMITS.snapshots || own.bytes + bytes > TODAY_LIMITS.inputBytes / 2)
+      return "revision-bound";
+    if (work.bytes + bytes > TODAY_LIMITS.inputBytes)
+      return FULL;
+    for (const w of [own, work]) {
+      w.snapshots++;
+      w.bytes += bytes;
+    }
+    try {
+      const p = JSON.parse(String(db.prepare("SELECT snapshot FROM revisions WHERE source=? AND plan=? AND revision=?").get(source, id, revision).snapshot));
+      if (p.id === id && p.sourceId === source && p.revision === revision && ["active", "finished", "cancelled", "failed"].includes(p.lifecycle) && p.items.every((i) => identifier(i.id) && typeof i.title === "string" && i.title.length > 0 && i.title.length <= 512))
+        return { items: statuses(p), lifecycle: p.lifecycle };
+    } catch {}
+    return "invalid-snapshot";
+  };
+  const base = read(before), edge = read(last);
+  if (base === FULL || edge === FULL)
+    return FULL;
+  if (typeof edge === "string")
+    return { ...none, gap: edge };
+  const closedAt = head.lifecycle !== "active" && last === slot.revision ? timeOf(last) : null;
+  const closed = closedAt === null ? null : { at: closedAt };
+  if (typeof base === "string")
+    return { found: [], closed, gap: base };
+  const found = new Map, settled = new Set;
+  let after = edge.items, gap;
+  for (let revision = last;revision > before; revision--) {
+    const named = report.get(source, id, revision)?.ids;
+    const ids = typeof named === "string" ? JSON.parse(named) : [];
+    if (Array.isArray(ids) && ids.length && ids.every((x) => settled.has(String(x))))
+      continue;
+    const earlier = revision - 1 === before ? base : read(revision - 1);
+    if (earlier === FULL)
+      return FULL;
+    if (typeof earlier === "string") {
+      gap = earlier;
+      break;
+    }
+    for (const [task, now] of after) {
+      if (now.status !== "done" || earlier.items.get(task)?.status === "done" || settled.has(task))
+        continue;
+      const at = timeOf(revision);
+      settled.add(task);
+      if (inDay(at))
+        found.set(task, { id: task, title: now.title, at });
+    }
+    after = earlier.items;
+  }
+  if (gap && order.forward)
+    for (const [task, now] of after) {
+      if (now.status === "done" && base.items.get(task)?.status !== "done" && !settled.has(task))
+        found.set(task, { id: task, title: now.title, at: null });
+    }
+  return { found: [...found.values()], closed, gap };
+}
+function lastReports(db, source, p, tasks) {
+  const found = new Map, wanted = new Set(tasks.map((t) => t.id));
+  const structure = db.prepare("SELECT json_extract(snapshot,'$.structuralRevision') AS n FROM revisions WHERE source=? AND plan=? AND revision=?");
+  if (wanted.size)
+    for (const row of db.prepare("SELECT payload FROM contributions WHERE source=? AND plan=? ORDER BY revision DESC LIMIT ?").iterate(source, p.id, TODAY_LIMITS.reports)) {
+      const c = JSON.parse(String(row.payload));
+      if (!Array.isArray(c.itemIds) || !todayInstant(c.reportedAt))
+        continue;
+      const named = c.itemIds.filter((id) => wanted.has(id));
+      if (!named.length)
+        continue;
+      if (structure.get(source, p.id, c.revision)?.n !== p.structuralRevision)
+        break;
+      for (const id of named) {
+        found.set(id, c);
+        wanted.delete(id);
+      }
+      if (!wanted.size)
+        break;
+    }
+  const session = (id) => identifier(id) ? id : null;
+  return tasks.map((t) => {
+    const c = found.get(t.id);
+    return c ? { id: t.id, title: t.title, at: c.reportedAt, sessionId: session(c.attributedSessionId), agent: c.mode === "direct" && typeof c.reporterAgent === "string" && c.reporterAgent.length <= 256 ? c.reporterAgent : null } : { id: t.id, title: t.title, at: null, sessionId: session(t.assigneeSessionId ?? t.reporterSessionId), agent: null };
+  });
+}
+function today(store, request, clock = { now: () => new Date, mono: () => performance.now() }) {
+  const { storeId, source, start, end } = request;
+  requireProgress(identifier(storeId) && identifier(source) && validTodayRange(start, end) && (request.known === undefined || todayStamp(request.known) && request.cursor === undefined));
+  const binding = store.searchState(storeId, [{ source, plan: "today-identity" }]).sourceBinding;
+  requireProgress(binding.verified && binding.sourceId === source && request.binding.verified === true && request.binding.sourceId === source, "conflict");
+  const identity = hash5([storeId, source, start, end]);
+  const c = request.cursor === undefined ? { v: 1, identity, after: "", skipped: 0, reasons: [] } : cursor2(request.cursor, identity);
+  const db = store.db, began = clock.mono();
+  return store.read(() => {
+    requireProgress(db.prepare("SELECT store_id FROM meta WHERE singleton=1").get().store_id === storeId && db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified === 1, "conflict");
+    const installed = cleanupInstalled(db);
+    const slots = db.prepare(`SELECT p.id, p.revision, json_extract(c.payload,'$.reportedAt') AS at, c.revision IS NOT NULL AS reported, ${installed ? "coalesce(s.generation,0) AS generation, s.state" : "0 AS generation, 'visible'"} AS state
+      FROM plans p LEFT JOIN contributions c ON c.source=p.source AND c.plan=p.id AND c.revision=p.revision ${installed ? "LEFT JOIN cleanup_state s ON s.source=p.source AND s.plan=p.id" : ""}
+      WHERE p.source=? ORDER BY p.id LIMIT ?`).all(source, TODAY_LIMITS.plans + 1).map((r) => {
+      const id = String(r.id), revision = Number(r.revision), generation = Number(r.generation);
+      requireProgress(identifier(id) && count(revision, 1) && count(generation), "corrupt");
+      const at = r.reported ? r.at : db.prepare("SELECT json_extract(snapshot,'$.reportedAt') AS at FROM plans WHERE source=? AND id=?").get(source, id).at;
+      return { id, revision, generation, archived: r.state === "archived", at: todayInstant(at) ? at : null };
+    });
+    const more = slots.length > TODAY_LIMITS.plans;
+    if (more)
+      slots.pop();
+    const otherSources = !!db.prepare("SELECT 1 FROM plans WHERE source<>? LIMIT 1").get(source);
+    const stamp = hash5([identity, otherSources, more, slots.map((s) => [s.id, pinOf(s)])]);
+    const head = { protocolVersion: 2, schemaVersion: 2, planToday: PLAN_TODAY, storeId, sourceBinding: { sourceId: source, verified: true }, start, end, readAt: clock.now().toISOString(), stamp };
+    if (request.known === stamp)
+      return { ...head, unchanged: true };
+    const busy = db.prepare(`SELECT instr(snapshot,'"lifecycle":"active"')>0 AND (instr(snapshot,'"status":"working"')>0 OR instr(snapshot,'"status":"blocked"')>0) AS busy FROM plans WHERE source=? AND id=?`);
+    const day = dayMemory(identity);
+    const plans = [], work = { snapshots: 0, bytes: 0 };
+    let planSlots = 0, bytes = 0, exhausted = true;
+    for (const slot of slots) {
+      if (slot.id <= c.after)
+        continue;
+      if (planSlots >= TODAY_LIMITS.planSlots || planSlots > 0 && clock.mono() - began > TODAY_LIMITS.milliseconds) {
+        exhausted = false;
+        break;
+      }
+      const pin = pinOf(slot);
+      let outcome = day.get(slot.id, pin);
+      if (!outcome) {
+        const order = orderOf(db, storeId, source, slot);
+        const relevant = slot.at === null || order.latest >= start || !slot.archived && busy.get(source, slot.id).busy === 1;
+        const worked = relevant ? planDay(db, source, slot, order, start, end, work) : { value: null };
+        if (worked === FULL) {
+          exhausted = false;
+          break;
+        }
+        outcome = worked;
+        day.set(slot.id, pin, outcome);
+      }
+      if (outcome.value) {
+        const size = Buffer.byteLength(JSON.stringify(outcome.value)) + 1;
+        if (plans.length && bytes + size > TODAY_LIMITS.responseBytes - 8 * 1024) {
+          exhausted = false;
+          break;
+        }
+        bytes += size;
+        plans.push(outcome.value);
+      }
+      if (outcome.gap) {
+        c.skipped++;
+        if (!c.reasons.includes(outcome.gap))
+          c.reasons.push(outcome.gap);
+      }
+      planSlots++;
+      c.after = slot.id;
+    }
+    if (exhausted && more && !c.reasons.includes("plan-bound"))
+      c.reasons.push("plan-bound");
+    return {
+      ...head,
+      plans,
+      otherSources,
+      nextCursor: exhausted ? null : Buffer.from(JSON.stringify(c)).toString("base64url"),
+      coverage: { complete: exhausted && !c.reasons.length, exhausted, skippedRecords: c.skipped, reasons: c.reasons },
+      work: { planSlots, snapshots: work.snapshots, inputBytes: work.bytes }
+    };
+  });
+}
+
+// service/delegation-view.ts
+import { createHash as createHash12 } from "node:crypto";
+var hash6 = (value) => createHash12("sha256").update(JSON.stringify(value)).digest("hex");
 var integer6 = (value, min = 0) => Number.isSafeInteger(value) && Number(value) >= min;
 var id = (value) => typeof value === "string" && value.length <= DELEGATION_VIEW_LIMITS.identifierCodeUnits && identifier(value);
 var refusalReasons = new Set(["relevant-change", "conflict", "structural-change", "closed", "assignment", "source-unverified", "unverified", "incomplete-proof", "missing-proof", "budget"]);
@@ -12523,7 +13020,7 @@ function declaration(value, oid, owner, revision) {
 function delegationView(store, envelope, plan, now = new Date, plural = false) {
   const identity = [envelope.storeId, envelope.sourceBinding, plan.sourceId, plan.id, plan.sessionId, plan.revision, plan.structuralRevision, plan.cleanup ?? { state: "visible", revision: 0 }];
   if (!envelope.sourceBinding.verified || envelope.sourceBinding.sourceId !== plan.sourceId)
-    return { token: hash5([identity, "unverified"]) };
+    return { token: hash6([identity, "unverified"]) };
   const db = store.db;
   return store.read(() => {
     requireProgress(Number(db.prepare("PRAGMA user_version").get().user_version) === 2, "schema");
@@ -12691,7 +13188,7 @@ function delegationView(store, envelope, plan, now = new Date, plural = false) {
       labelledResult = { availability: "ready", complete, entries };
     } else if (control)
       result = labelledResult = unavailable("capture-unavailable");
-    const token = hash5([facts, plural ? labelledResult : result]);
+    const token = hash6([facts, plural ? labelledResult : result]);
     const body = {
       protocolVersion: 2,
       schemaVersion: 2,
@@ -12711,8 +13208,141 @@ function delegationView(store, envelope, plan, now = new Date, plural = false) {
   });
 }
 
+// shared/plan-timeline.ts
+var PLAN_TIMELINE = 1;
+var PLAN_TIMELINE_ROUTE = "/v1/plan-timeline";
+var TIMELINE_LIMITS = { snapshots: 128, bytes: 8 * 1024 * 1024, snapshotBytes: 4 * 1024 * 1024, outputBytes: 256 * 1024, runs: 200, title: 200, queryBytes: 2048 };
+
+// service/plan-timeline.ts
+var userCancelActor3 = JSON.stringify(USER_CANCEL_ACTOR);
+var STATUSES = ["pending", "working", "blocked", "done", "skipped"];
+var LIFECYCLES = ["active", "finished", "cancelled", "failed"];
+var cut = (title) => title.length > TIMELINE_LIMITS.title ? `${[...title].slice(0, TIMELINE_LIMITS.title - 1).join("")}…` : title;
+var idle = (spans) => spans.every(([, , status, assignee]) => status === spans[0][2] && status !== "working" && status !== "blocked" && !(status === "pending" && assignee));
+function snapshot3(text, r, revision, user) {
+  try {
+    const p = JSON.parse(text);
+    if (p?.id !== r.plan || p.sourceId !== r.source || p.revision !== revision || !LIFECYCLES.includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems)
+      return null;
+    const time = typeof p.reportedAt === "string" ? Date.parse(p.reportedAt) : NaN;
+    if (!Number.isFinite(time) || new Date(time).toISOString() !== p.reportedAt)
+      return null;
+    const ids = new Set, tasks = [];
+    for (const i of p.items) {
+      if (!identifier(i?.id) || ids.has(i.id) || typeof i.title !== "string" || i.title.length > 512 || !STATUSES.includes(i.status) || i.assigneeSessionId !== undefined && !identifier(i.assigneeSessionId))
+        return null;
+      ids.add(i.id);
+      if (i.kind === "task")
+        tasks.push(i);
+      else if (i.kind !== "group")
+        return null;
+    }
+    const links = Array.isArray(p.links) ? p.links.map((l) => l?.sessionId).filter(identifier) : [];
+    return { time, tasks, links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...user ? { user: true } : {} } };
+  } catch {
+    return null;
+  }
+}
+function parseTimelineRequest(params) {
+  const text = (key) => {
+    const v = params.get(key);
+    requireProgress(identifier(v));
+    return v;
+  };
+  const number = (key, min, fallback) => {
+    const v = params.get(key);
+    if (v === null && fallback !== undefined)
+      return fallback;
+    requireProgress(v !== null && /^\d{1,16}$/.test(v) && Number.isSafeInteger(Number(v)) && Number(v) >= min);
+    return Number(v);
+  };
+  const revision = number("revision", 1), from = number("from", 1, revision), after = number("after", 1, 1);
+  requireProgress(from <= revision && after <= from);
+  return { storeId: text("storeId"), binding: parseCaptureBinding(params.get("binding")), source: text("source"), plan: text("plan"), cleanupRev: number("cleanupRev", 0), revision, from, after };
+}
+function planTimeline(store, r) {
+  return store.read(() => {
+    const { db } = store;
+    requireProgress(store.matchesReadBinding(r.binding) && db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === r.storeId, "conflict");
+    const live = db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(r.source, r.plan);
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, r.source, r.plan) : undefined;
+    requireProgress(live && cleanup?.state !== "deleted", "not-found");
+    requireProgress((cleanup?.generation ?? 0) === r.cleanupRev && r.revision <= Number(live.revision), "conflict");
+    const load = db.prepare(`SELECT actor=? AS user_cancel,length(CAST(snapshot AS BLOB)) AS bytes,
+      CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM revisions WHERE source=? AND plan=? AND revision=?`);
+    const reports = [];
+    const tasks = new Map;
+    const kinds = new Map;
+    const kindOf = (session) => {
+      let kind = kinds.get(session);
+      if (!kind)
+        kinds.set(session, kind = store.mainSessionKind(r.source, session));
+      return kind;
+    };
+    let head = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
+    for (let revision = r.from;revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
+      if (output > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0)
+        break;
+      const remaining = TIMELINE_LIMITS.bytes - bytes;
+      const row = load.get(userCancelActor3, Math.min(remaining, TIMELINE_LIMITS.snapshotBytes), r.source, r.plan, revision);
+      if (row && Number(row.bytes) <= TIMELINE_LIMITS.snapshotBytes && Number(row.bytes) > remaining)
+        break;
+      oldest = revision;
+      if (typeof row?.snapshot !== "string")
+        continue;
+      bytes += Number(row.bytes);
+      const p = snapshot3(row.snapshot, r, revision, row.user_cancel === 1);
+      if (!p || p.time > newer)
+        continue;
+      if (revision === r.revision)
+        head = p;
+      const joined = last === revision + 1;
+      newer = p.time;
+      last = revision;
+      reports.push(p.report);
+      for (const item of p.tasks) {
+        let task = tasks.get(item.id);
+        if (!task)
+          tasks.set(item.id, task = { title: cut(item.title), spans: [], seen: 0, sent: false });
+        task.seen++;
+        const span = task.spans.at(-1), assignee = item.assigneeSessionId ?? null;
+        const blocker = item.status === "blocked" && validBlockerAnnotation(item.blocker, revision) ? item.blocker : null, reason = blocker?.reason;
+        const asks = !!blocker && !!p.owner && isNeedsYou(blocker.category, blocker.reporterSessionId, p.owner, kindOf(p.owner));
+        if (joined && span && span[0] === revision + 1 && span[2] === item.status && span[3] === assignee && (span[4] ?? undefined) === reason && !!span[5] === asks)
+          span[0] = revision;
+        else {
+          task.spans.push([revision, revision, item.status, assignee, ...asks ? [reason ?? null, true] : reason === undefined ? [] : [reason]]);
+          if (!task.sent && !idle(task.spans)) {
+            task.sent = true;
+            output += Buffer.byteLength(task.title) + item.id.length + 40;
+          }
+          if (task.sent)
+            output += 40 + (assignee?.length ?? 0) + Buffer.byteLength(reason ?? "");
+        }
+      }
+    }
+    return {
+      protocolVersion: 2,
+      schemaVersion: 2,
+      planTimeline: PLAN_TIMELINE,
+      storeId: r.storeId,
+      sourceBinding: { ...r.binding },
+      source: r.source,
+      plan: r.plan,
+      cleanupRev: r.cleanupRev,
+      revision: r.revision,
+      from: r.from,
+      oldest,
+      next: oldest > r.after ? last && last < r.from ? last : oldest : null,
+      reports,
+      tasks: [...tasks].filter(([, t]) => t.seen < reports.length || !idle(t.spans)).map(([id, t]) => ({ id, title: t.title, spans: t.spans })),
+      runs: r.from === r.revision && head && r.binding.verified && r.binding.sourceId === r.source ? timelineRuns(db, { source: r.source, plan: r.plan, owner: head.owner, children: head.links }, TIMELINE_LIMITS.runs) : null
+    };
+  });
+}
+
 // service/openspec-files.ts
-import { createHash as createHash12 } from "node:crypto";
+import { createHash as createHash13 } from "node:crypto";
 var WHITESPACE = /\s/;
 var isSpace = (ch) => ch !== undefined && WHITESPACE.test(ch);
 function skipSpace(line, from) {
@@ -13054,7 +13684,7 @@ function completenessOf(gaps, extra = []) {
 }
 var folderOf = (identity) => identity.archive === null ? `changes/${identity.name}` : `changes/archive/${identity.archive}`;
 function documentId(folder, path) {
-  return `d${createHash12("sha256").update(`${folder}\x00${path}`).digest("base64url").slice(0, 22)}`;
+  return `d${createHash13("sha256").update(`${folder}\x00${path}`).digest("base64url").slice(0, 22)}`;
 }
 var DOCUMENT_ID = /^d[A-Za-z0-9_-]{22}$/;
 function caseVariantOf(names, name) {
@@ -13512,16 +14142,17 @@ async function listChanges(root, options) {
   const next = more ? page[page.length - 1]?.after ?? null : null;
   return { changes, next, after, completeness: { complete: reasons.length === 0, reasons } };
 }
-var PAGE_CURSOR = /^p(\d{1,9})$/;
+var PAGE_CURSOR = /^p(\d{1,9})(?:~([0-9a-f]{8}))?$/;
 async function readDocumentDetailed(root, identity, id, cursor, options = {}) {
   if (typeof id !== "string" || !DOCUMENT_ID.test(id))
     return { state: "unknown" };
-  let offset = 0;
+  let offset = 0, marked;
   if (cursor !== null) {
     const match = typeof cursor === "string" ? PAGE_CURSOR.exec(cursor) : null;
     if (!match)
       return { state: "unknown" };
     offset = Number(match[1]);
+    marked = match[2];
   }
   const facts = await readChangeFacts({ root, facts: null }, identity, options);
   const entry = facts?.reading.documents.find((d) => d.id === id);
@@ -13537,6 +14168,9 @@ async function readDocumentDetailed(root, identity, id, cursor, options = {}) {
   if (read.state === "not-read")
     return { state: "not-read", reason: read.reason };
   const text = read.text;
+  const mark = createHash13("sha256").update(text).digest("hex").slice(0, 8);
+  if (marked !== undefined && marked !== mark)
+    return { state: "not-read", reason: "file-unreadable" };
   const splitsPair = (i) => i > 0 && i < text.length && text.charCodeAt(i) >= 56320 && text.charCodeAt(i) <= 57343 && text.charCodeAt(i - 1) >= 55296 && text.charCodeAt(i - 1) <= 56319;
   let start = Math.min(offset, text.length);
   if (splitsPair(start))
@@ -13544,7 +14178,7 @@ async function readDocumentDetailed(root, identity, id, cursor, options = {}) {
   let end = Math.min(text.length, start + TEXT_CAPS.documentPage);
   if (end < text.length && splitsPair(end))
     end -= 1;
-  return { state: "page", page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}` : null, shortened: false } };
+  return { state: "page", page: { id, path: entry.path, text: text.slice(start, end), next: end < text.length ? `p${end}~${mark}` : null, shortened: false } };
 }
 function createFileRoute() {
   return {
@@ -15290,6 +15924,17 @@ function createReadingFacade(deps, options = {}) {
       }
       let next = null;
       let pagedByCommand = false;
+      const commandPlaces = (listing) => {
+        for (const [summary, after] of listing.after) {
+          const place = commandCursorOf(after);
+          if (place !== null)
+            places.set(summary, place);
+        }
+        next = listing.next === null ? null : commandCursorOf(listing.next);
+        if (listing.next !== null && next === null)
+          reasons.push("bound-reached");
+        pagedByCommand = true;
+      };
       if (resumed !== null && !isVersionCheckFailure(resumed.reason)) {
         route = acc.route = fileRoute2(resumed.reason, resumed.version);
         const listing = await fileSummaries(scope, archived, resumed.inner);
@@ -15313,15 +15958,7 @@ function createReadingFacade(deps, options = {}) {
           const listing = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...listing.summaries);
           reasons.push(page.refused.reason, ...listing.reasons);
-          for (const [summary, after] of listing.after) {
-            const place = commandCursorOf(after);
-            if (place !== null)
-              places.set(summary, place);
-          }
-          next = listing.next === null ? null : commandCursorOf(listing.next);
-          if (listing.next !== null && next === null)
-            reasons.push("bound-reached");
-          pagedByCommand = true;
+          commandPlaces(listing);
         } else if (page.result.outcome === "conflict")
           return refuse("conflict");
         else {
@@ -15329,7 +15966,7 @@ function createReadingFacade(deps, options = {}) {
           acc.progress = null;
           if (page.result.outcome === "unsupported")
             route = acc.route = fileRoute2(page.result.reason, page.result.version);
-          const fallback = await fileSummaries(scope, false, null);
+          const fallback = await fileSummaries(scope, false, cursor === null ? null : listCursorOf(cursor));
           acc.summaries.push(...fallback.summaries);
           reasons.push(...fallback.reasons);
           if (page.result.outcome === "unsupported") {
@@ -15337,8 +15974,7 @@ function createReadingFacade(deps, options = {}) {
           } else {
             route = { ...route, limitedToDefaultSchema: true };
             reasons.push(page.result.reason);
-            if (fallback.next !== null)
-              reasons.push("bound-reached");
+            commandPlaces(fallback);
           }
         }
       } else {
@@ -16062,7 +16698,8 @@ var parseBeadsGraphRequest = (body) => attempt("invalid", () => {
 var beadsReplyFits = (reply) => jsonBytes(reply) <= BEADS_LIMITS.replyBytes;
 
 // shared/planning-tools.ts
-var PLANNING_TOOLS = ["openspec", "beads"];
+var FILE_PLAN_TOOLS = ["speckit", "superpowers", "omo", "slim", "gsd"];
+var PLANNING_TOOLS = ["openspec", "beads", ...FILE_PLAN_TOOLS];
 var PLANNING_TOOLS_ROUTE = "/v1/planning-tools";
 var PLANNING_TOOLS_HEALTH_FLAG = "planningTools";
 var PLANNING_TOOLS_FLAG_REVISION = 1;
@@ -16072,14 +16709,99 @@ var onlyKeys2 = (value, keys) => Object.keys(value).every((key) => keys.includes
 var isPlanningDirectory = (value) => typeof value === "string" && value.length > 0 && value.length <= PLANNING_TOOLS_LIMITS.directoryChars && !value.includes("\x00") && isAbsolutePathText(value);
 var isTool = (value) => PLANNING_TOOLS.includes(value);
 function parsePlanningToolsRequest(body) {
-  if (!isRec2(body) || !onlyKeys2(body, ["directories", "tools"]))
+  if (!isRec2(body) || !onlyKeys2(body, ["directories", "tools", "elsewhere"]))
     return null;
-  const { directories, tools } = body;
+  const { directories, tools, elsewhere } = body;
+  if (elsewhere !== undefined && elsewhere !== true)
+    return null;
   if (!Array.isArray(directories) || directories.length === 0 || directories.length > PLANNING_TOOLS_LIMITS.directories || !directories.every(isPlanningDirectory))
     return null;
   if (!Array.isArray(tools) || tools.length === 0 || !tools.every(isTool) || new Set(tools).size !== tools.length)
     return null;
-  return { directories: [...directories], tools: [...tools] };
+  return { directories: [...directories], tools: [...tools], ...elsewhere ? { elsewhere } : {} };
+}
+
+// shared/project-plans.ts
+var PROJECT_PLAN_TOOLS = FILE_PLAN_TOOLS;
+var isProjectPlanTool = (value) => PROJECT_PLAN_TOOLS.includes(value);
+var PROJECT_PLAN_LIMITS = {
+  replyBytes: 512 * 1024,
+  documentBytes: LIMITS.documentBytes,
+  plansPerTool: 40,
+  folderEntries: 500,
+  itemsPerPlan: 1000,
+  stepsPerItem: 50,
+  detailsPerItem: 8,
+  waitsPerItem: 50,
+  groupsPerPlan: 200,
+  filesPerPlan: 120,
+  documentsPerPlan: 130,
+  sessionsPerPlan: 50,
+  gaps: 50,
+  directoryChars: OPENSPEC_LIMITS.directoryChars,
+  requestDeadlineMs: 1e4
+};
+if (PROJECT_PLAN_LIMITS.replyBytes >= LIMITS.responseBytes)
+  throw new Error("Project plan reply budget must stay below the service reply limit");
+var PROJECT_PLAN_TEXT = { title: 256, label: 64, group: 256, step: 512, detailName: 64, detail: 1024, wait: 256, goal: 1024, session: 128, key: 128 };
+var PROJECT_PLAN_ROUTES = { list: "/v1/project-plans/list", plan: "/v1/project-plans/plan", document: "/v1/project-plans/document" };
+var PROJECT_PLANS_HEALTH_FLAG = "projectPlans";
+var PROJECT_PLANS_FLAG_REVISION = 1;
+var SUPERPOWERS_ELSEWHERE_HEALTH_FLAG = "superpowersElsewhere";
+var SUPERPOWERS_ELSEWHERE_FLAG_REVISION = 1;
+var PLAN_PLACES = [
+  { tool: "speckit", folder: "specs", kind: "folder" },
+  { tool: "superpowers", folder: "docs/superpowers/plans", kind: "file" },
+  { tool: "superpowers", folder: "docs/plans", kind: "file", shared: true },
+  { tool: "omo", folder: ".omo/plans", kind: "file" },
+  { tool: "omo", folder: ".sisyphus/plans", kind: "file" },
+  { tool: "slim", folder: ".slim/plans", kind: "file" },
+  { tool: "slim", folder: ".slim/deepwork", kind: "folder" },
+  { tool: "gsd", folder: ".planning/phases", kind: "folder" }
+];
+var SUPERPOWERS_ELSEWHERE = [
+  { tool: "superpowers", folder: "plans", kind: "file", shared: true },
+  { tool: "superpowers", folder: ".agents/plans", kind: "file", shared: true },
+  { tool: "superpowers", folder: "specs/plans", kind: "file", shared: true },
+  { tool: "superpowers", folder: "docs", kind: "file", shared: true, named: /plan/i },
+  { tool: "superpowers", folder: "", kind: "file", shared: true, named: /plan/i }
+];
+function planPlaceOf(tool, path) {
+  if (!isProjectPlanTool(tool) || !isRelativePath(path))
+    return null;
+  const cut = path.lastIndexOf("/"), name = path.slice(cut + 1), folder = path.slice(0, Math.max(cut, 0));
+  if (!isEntryName(name))
+    return null;
+  const place = [...PLAN_PLACES, ...SUPERPOWERS_ELSEWHERE].find((at) => at.tool === tool && at.folder === folder);
+  return place !== undefined && (place.kind === "folder" ? !name.startsWith(".") : /^[^.].*\.md$/i.test(name)) && (place.named?.test(name) ?? true) ? place : null;
+}
+var isProjectPlanId = (value) => isRec3(value) && Object.keys(value).length === 2 && planPlaceOf(value.tool, value.path) !== null;
+var projectPlanKey = (id) => `${id.tool}:${id.path}`;
+var PROJECT_PLAN_GAPS = ["file-unreadable", "file-oversized", "file-not-text", "file-linked", "path-refused", "bound-reached", "budget-reached", "request-timed-out"];
+function isRec3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+var DOCUMENT_ID2 = /^d[0-9a-f]{1,16}$/;
+var PROJECT_PLAN_CURSOR = /^p(\d{1,9})~([0-9a-f]{8})$/;
+var requestKeys = (body, keys) => isRec3(body) && Object.keys(body).every((key) => keys.includes(key)) && isPlanningDirectory(body.directory);
+function parseProjectPlanListRequest(body) {
+  if (!requestKeys(body, ["directory", "tools", "elsewhere"]) || body.elsewhere !== undefined && body.elsewhere !== true)
+    return null;
+  const { tools } = body, request = { directory: body.directory, ...body.elsewhere ? { elsewhere: true } : {} };
+  if (tools === undefined)
+    return request;
+  return Array.isArray(tools) && tools.length > 0 && tools.every(isProjectPlanTool) && new Set(tools).size === tools.length ? { ...request, tools } : null;
+}
+function parseProjectPlanRequest(body) {
+  return requestKeys(body, ["directory", "id"]) && isProjectPlanId(body.id) ? { directory: body.directory, id: { tool: body.id.tool, path: body.id.path } } : null;
+}
+function parseProjectPlanDocumentRequest(body) {
+  if (!requestKeys(body, ["directory", "id", "document", "cursor"]) || !isProjectPlanId(body.id))
+    return null;
+  const { document, cursor = null } = body;
+  if (typeof document !== "string" || !DOCUMENT_ID2.test(document) || cursor !== null && (typeof cursor !== "string" || !PROJECT_PLAN_CURSOR.test(cursor)))
+    return null;
+  return { directory: body.directory, id: { tool: body.id.tool, path: body.id.path }, document, cursor };
 }
 
 // service/server.ts
@@ -16119,7 +16841,7 @@ var READ_HTTP_STATUS = { invalid: 400, unauthorized: 401, "not-found": 404, "wro
 function managedStepHttpStatus(code) {
   return SETUP_HTTP_STATUS.get(code) ?? 503;
 }
-function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations, openspec, openspecOptions, beads, planningTools) {
+function createProgressServer(store, token, unavailableCode, setup, onTurnEvent, turnObservations, openspec, openspecOptions, beads, planningTools, projectPlans) {
   if (!token)
     throw new ProgressError("binding");
   const openspecFacade = openspec ? createReadingFacade(openspec, openspecOptions) : undefined;
@@ -16184,7 +16906,8 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       const openspecRoute = openspecFacade ? OPENSPEC_PATHS.get(url.pathname) : undefined;
       const beadsRoute = beads && (url.pathname === BEADS_ROUTES.roots || url.pathname === BEADS_ROUTES.graph);
       const toolsRoute = planningTools && url.pathname === PLANNING_TOOLS_ROUTE;
-      if (openspecRoute || beadsRoute || toolsRoute) {
+      const plansRoute = projectPlans && Object.values(PROJECT_PLAN_ROUTES).includes(url.pathname);
+      if (openspecRoute || beadsRoute || toolsRoute || plansRoute) {
         const refuse = (code) => answer(READ_HTTP_STATUS[code], { error: code });
         if (url.origin !== "http://127.0.0.1")
           return refuse("not-found");
@@ -16212,6 +16935,30 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
             reply = null;
           }
           return reply === null ? refuse("unavailable") : answer(200, reply);
+        }
+        if (plansRoute) {
+          let result;
+          try {
+            if (url.pathname === PROJECT_PLAN_ROUTES.list) {
+              const parsed = parseProjectPlanListRequest(body);
+              if (!parsed)
+                return refuse("invalid");
+              result = await projectPlans.list(parsed);
+            } else if (url.pathname === PROJECT_PLAN_ROUTES.plan) {
+              const parsed = parseProjectPlanRequest(body);
+              if (!parsed)
+                return refuse("invalid");
+              result = await projectPlans.plan(parsed);
+            } else {
+              const parsed = parseProjectPlanDocumentRequest(body);
+              if (!parsed)
+                return refuse("invalid");
+              result = await projectPlans.document(parsed);
+            }
+          } catch {
+            return refuse("unavailable");
+          }
+          return result.ok ? answer(200, result.reply) : refuse(result.code);
         }
         if (beadsRoute) {
           const gone = new AbortController;
@@ -16281,7 +17028,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
         return answer(200, search ? searchMentions(active.store, body.query, body.directory, alive) : await resolveMention(acquire, mentionAddress(body.id), alive));
       }
       graphRoute = url.pathname === "/v1/plan-graph";
-      inboxRoute = url.pathname === "/v1/needs-you" || url.searchParams.has("needsYou");
+      inboxRoute = url.pathname === "/v1/needs-you" || url.pathname === TODAY_ROUTE || url.searchParams.has("needsYou");
       if (graphRoute && req.method !== "GET")
         return answer(405, { error: "method-not-allowed" });
       runsRoute = ["/v1/subagent-runs", "/v1/subagent-runs/reconcile", "/v1/subagent-runs/dismiss-loss"].includes(url.pathname);
@@ -16487,7 +17234,7 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           ...health,
           ...setup?.managed ? { managedMigrationSteps: 1, managedFreshSteps: 1 } : {},
           ...setup && health.ready ? { storageCare: STORAGE_CARE } : {},
-          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...beads ? { [BEADS_HEALTH_FLAG]: BEADS_FLAG_REVISION } : {}, ...planningTools ? { [PLANNING_TOOLS_HEALTH_FLAG]: PLANNING_TOOLS_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
+          ...health.ready ? { planComposerHandoff: 1, planInsights: 1, planToday: PLAN_TODAY, taskHistory: 1, historyCounts: 1, planGraph: 1, planRelations: PLAN_RELATIONS, childPlanProgress: 1, planCleanup: 1, planCleanupActive: 1, planUserCancel: PLAN_USER_CANCEL, planChangeDigests: 1, planTaskSearch: 1, needsYouInbox: 1, delegationIntent: 1, labelledDelegations: 1, documentCaptureComparison: 1, reportedDurations: 1, planTimeline: PLAN_TIMELINE, ...openspecFacade ? { [OPENSPEC_HEALTH_FLAG]: OPENSPEC_FLAG_REVISION } : {}, ...beads ? { [BEADS_HEALTH_FLAG]: BEADS_FLAG_REVISION } : {}, ...planningTools ? { [PLANNING_TOOLS_HEALTH_FLAG]: PLANNING_TOOLS_FLAG_REVISION } : {}, ...projectPlans ? { [PROJECT_PLANS_HEALTH_FLAG]: PROJECT_PLANS_FLAG_REVISION, [SUPERPOWERS_ELSEWHERE_HEALTH_FLAG]: SUPERPOWERS_ELSEWHERE_FLAG_REVISION } : {}, ...subagentRuns ? { subagentRuns: 1 } : {} } : {},
           protocolVersion: VERSION,
           schemaVersion: VERSION,
           runtime: { node: process.versions.node, bun: process.versions.bun ?? null }
@@ -16519,11 +17266,13 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       const routes = { "/v1/search": ["q", "source", "session", "lifecycle", "status", "archived", "limit", "cursor"], "/v1/search-state": ["storeId", "keys"], "/v1/change-digest": ["storeId", "source", "plan", "to", "after", "cleanupRev"], "/v1/plans": ["cursor", "limit", "source", "session", "directory", "archived"], "/v1/plan": ["source", "plan", "cursor"], "/v1/document": ["source", "plan", "cursor", "capture"], "/v1/history": ["source", "plan", "cursor", "limit", "scopeCounts", "afterRevision"] };
       routes["/v1/document-captures"] = ["storeId", "binding", "source", "plan", "cleanupRev", "cursor"];
       routes["/v1/needs-you"] = ["storeId", "binding", "source", "cursor", "limit", "timing"];
+      routes[TODAY_ROUTE] = ["storeId", "binding", "source", "start", "end", "cursor", "known"];
       routes["/v1/plans"].push("needsYou", "needsYouTiming", "delegationIntent", "childPlanProgress");
       routes["/v1/search-state"].push("needsYou", "needsYouTiming", "planRelations");
       routes["/v1/plan"].push("delegationIntent", "reportedDurations", "planRelations", "mention", "citation");
       routes["/v1/plan-graph"] = ["storeId", "binding", "source", "plan", "revision", "cleanupRev"];
       routes["/v1/document-comparison"] = ["storeId", "binding", "source", "plan", "cleanupRev", "before", "after"];
+      routes[PLAN_TIMELINE_ROUTE] = ["storeId", "binding", "source", "plan", "cleanupRev", "revision", "from", "after"];
       const activity = url.pathname === "/v1/history" && url.searchParams.has("through");
       if (activity)
         routes["/v1/history"] = ["source", "plan", "through", "item", "older", "insights"];
@@ -16566,6 +17315,12 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
       };
       if (!currentStore)
         return answer(503, { error: active.error ?? "storage" });
+      if (url.pathname === PLAN_TIMELINE_ROUTE) {
+        historyProjection = true;
+        if (Buffer.byteLength(url.search) > TIMELINE_LIMITS.queryBytes)
+          throw new ProgressError("invalid");
+        return answer(200, planTimeline(currentStore, parseTimelineRequest(url.searchParams)));
+      }
       if (url.pathname === "/v1/needs-you") {
         const r = { storeId: text("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source: text("source", true) };
         if (url.searchParams.has("cursor"))
@@ -16579,6 +17334,16 @@ function createProgressServer(store, token, unavailableCode, setup, onTurnEvent,
           r.timing = value === "1";
         }
         return answer(200, needsYou(currentStore, r));
+      }
+      if (url.pathname === TODAY_ROUTE) {
+        if (Buffer.byteLength(url.search) > TODAY_LIMITS.queryBytes)
+          throw new ProgressError("invalid");
+        const r = { storeId: text("storeId", true), binding: parseCaptureBinding(url.searchParams.get("binding")), source: text("source", true), start: url.searchParams.get("start") ?? "", end: url.searchParams.get("end") ?? "" };
+        if (url.searchParams.has("cursor"))
+          r.cursor = url.searchParams.get("cursor");
+        if (url.searchParams.has("known"))
+          r.known = url.searchParams.get("known");
+        return answer(200, today(currentStore, r));
       }
       const summary = (value) => {
         if (!url.searchParams.has("needsYou"))
@@ -16752,7 +17517,7 @@ function cancelStorageCode(code) {
 }
 
 // shared/release.ts
-var RELEASE = "1.14.0";
+var RELEASE = "2.0.0";
 
 // service/turn-observations.ts
 import { closeSync as closeSync7, constants as constants5, fstatSync as fstatSync4, lstatSync as lstatSync17, openSync as openSync7, readSync as readSync3, realpathSync as realpathSync9 } from "node:fs";
@@ -16943,7 +17708,7 @@ function liveTurnPin(db, installed, observation, session, owner, proof, actor) {
 
 // service/turn-observations.ts
 var FILE = "turn-observations.json";
-var hash6 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+var hash7 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 var time2 = (v, min = 1) => integer7(v, min) && v <= 8640000000000000;
 var empty = (scope = null, cutoff = 0) => ({ scope, cutoff, events: new Map, sessions: new Map, plans: new Map });
 var hasPin = (p) => ("observation" in p);
@@ -16969,11 +17734,11 @@ function parseCache(bytes) {
   } catch {
     return null;
   }
-  if (!record4(v) || v.version !== 1 || !(v.scope === null || hash6(v.scope)) || !time2(v.cutoff, 0))
+  if (!record4(v) || v.version !== 1 || !(v.scope === null || hash7(v.scope)) || !time2(v.cutoff, 0))
     return null;
-  const events = entries(v.events, (e) => record4(e) && mark(e) && hash6(e.proof));
+  const events = entries(v.events, (e) => record4(e) && mark(e) && hash7(e.proof));
   const sessions = entries(v.sessions, (entry) => time2(entry));
-  const plans = entries(v.plans, (p, id) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash6(p.proof) && observation(p.observation, id) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
+  const plans = entries(v.plans, (p, id) => record4(p) && mark(p) && (!("observation" in p) || identifier(p.owner) && hash7(p.proof) && observation(p.observation, id) && (p.observation.role === "main" ? p.owner === p.session : p.owner !== p.session)));
   const cutoff = v.cutoff;
   if (!events || !sessions || !plans || [...events.values()].some((e) => e.at > cutoff && (sessions.get(e.session) ?? 0) < e.at) || [...plans.values()].some((p) => hasPin(p) && (sessions.get(p.session) ?? 0) < p.at))
     return null;
@@ -17218,12 +17983,12 @@ var COPY = {
     join: " · "
   }
 };
-var count = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+var count2 = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
 function sessionPlanMarkPayload({ state, counts }, language = "en") {
   const { icon, tone } = SESSION_PLAN_MARK_GLYPHS[state];
   const copy = COPY[language];
-  const done = count(counts.done);
-  const total = count(counts.total);
+  const done = count2(counts.done);
+  const total = count2(counts.total);
   const text = total && done !== null && done <= total ? copy.state[state] + copy.join + copy.counts(done, total) : copy.state[state];
   return { icon, tone, text };
 }
@@ -17846,7 +18611,7 @@ import { realpath as realpathCallback2 } from "node:fs";
 import path26 from "node:path";
 
 // service/command-resolve.ts
-import { createHash as createHash13 } from "node:crypto";
+import { createHash as createHash14 } from "node:crypto";
 import { constants as constants6, promises as fsp2 } from "node:fs";
 import path25 from "node:path";
 var NODE_SHEBANG = "#!/usr/bin/env node";
@@ -18077,7 +18842,7 @@ async function resolveWith(tool, d, reader, input) {
   if (first === null)
     return refuse3("command-not-found");
   const fingerprintOf = async (files, extra) => {
-    const hash = createHash13("sha256");
+    const hash = createHash14("sha256");
     hash.update(extra);
     for (const file of files) {
       const s = await d.lstat(file).catch(() => null);
@@ -19769,7 +20534,7 @@ function protectedFolders(env = process.env, report = printOnce) {
 }
 
 // service/beads-store.ts
-import { createHash as createHash14, randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { createHash as createHash15, randomBytes as randomBytes5, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
 class Refused2 extends Error {
   reason;
   constructor(reason) {
@@ -19809,16 +20574,16 @@ async function canonicalFolder(d, folder) {
 function namedPath(d, from, text) {
   const P = pathOf(d.flavor);
   const full = P.isAbsolute(text) ? P.normalize(text) : P.join(from, text);
-  const trimmed = full.length > 3 ? full.replace(/[\\/]+$/, "") : full;
+  const trimmed = full.length > 3 ? trimTail(full, "\\/") : full;
   return isSupportedDirectory(trimmed, d.flavor) ? trimmed : null;
 }
 async function mainCheckout(d, directory) {
   const P = pathOf(d.flavor);
   const git = await readSmall(d, directory, [".git"], GIT_FILE_BYTES2);
-  const pointer = git.state === "read" ? /^gitdir:[ \t]*(.+?)\s*$/m.exec(git.text) : null;
+  const pointer = git.state === "read" ? /^gitdir:[ \t]*(\S.*)$/m.exec(git.text) : null;
   if (pointer === null)
     return null;
-  const record = namedPath(d, directory, pointer[1]);
+  const record = namedPath(d, directory, pointer[1].trimEnd());
   if (record === null)
     return null;
   const name = P.basename(record), worktrees = P.dirname(record), common = P.dirname(worktrees);
@@ -20027,7 +20792,7 @@ async function listContents(d, beads, beadsStat, database, keys) {
       return refused("store-not-created");
     if (!current.some((file) => file.name === "manifest"))
       return changed("store-layout-unknown");
-    const mark = createHash14("sha256").update(JSON.stringify([...keys, ...files.map((file) => `${file.folder}/${file.name}:${statKey(file.stat)}`)])).digest("hex");
+    const mark = createHash15("sha256").update(JSON.stringify([...keys, ...files.map((file) => `${file.folder}/${file.name}:${statKey(file.stat)}`)])).digest("hex");
     return { state: "listed", files, bytes, mark };
   } catch (error) {
     return missing(error) || codeOf(error) === "ESTALE" ? changed() : busy(d, error) ? changed("store-unreadable") : refused(codeOf(error) === "ELOOP" ? "store-linked" : "store-unreadable");
@@ -21152,29 +21917,1552 @@ function createBeadsLog(write) {
   };
 }
 
+// service/project-plans-formats.ts
+import { createHash as createHash16 } from "node:crypto";
+var raw2 = (label, title, state, evidence) => ({ label, title, kind: "task", group: null, state, evidence, steps: [], parallel: false, story: null, wave: null, refs: [], waitText: null, details: [] });
+var tidy = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replaceAll("**", "").replace(/\s+/g, " ").trim();
+var clean = (text, cap) => capText(tidy(text), cap).text;
+var said = (text, cap) => {
+  const line = clean(text ?? "", cap);
+  return line === "" || /^(?:\[[^\]]*\]|<[^>]*>)$/.test(line) ? null : line;
+};
+function headingText2(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#")
+    end--;
+  return end === 0 ? "" : end < text.length && /[ \t]/.test(text[end - 1]) ? text.slice(0, end).trimEnd() : text;
+}
+var oneLine = (line) => line.replace(/[\r\u2028\u2029]/g, " ");
+function linesOf(text, comments = false) {
+  const found = [];
+  let fence = null, inside = false;
+  for (const original of text.split(/\r?\n/)) {
+    let line = oneLine(original);
+    const run = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (run && run[1][0] === fence.mark && run[1].length >= fence.run && run[2].trim() === "")
+        fence = null;
+      continue;
+    }
+    if (!comments) {
+      let at = 0, kept = "";
+      if (inside) {
+        const end = line.indexOf("-->");
+        if (end < 0)
+          continue;
+        at = end + 3;
+        inside = false;
+      }
+      for (let start = line.indexOf("<!--", at);start >= 0; start = line.indexOf("<!--", at)) {
+        kept += line.slice(at, start);
+        const end = line.indexOf("-->", start + 4);
+        if (end < 0) {
+          at = line.length;
+          inside = true;
+          break;
+        }
+        at = end + 3;
+      }
+      line = kept + line.slice(at);
+    }
+    if (run && !(run[1][0] === "`" && run[2].includes("`"))) {
+      fence = { mark: run[1][0], run: run[1].length };
+      continue;
+    }
+    const level = /^ {0,3}(#{1,6})[ \t]/.exec(line)?.[1].length ?? 0;
+    found.push({ text: line, level, heading: level ? headingText2(line.trim().slice(level).trim()) : "" });
+  }
+  return found;
+}
+var firstTitle = (lines) => {
+  const title = said(lines.find((line) => line.level === 1)?.heading, PROJECT_PLAN_TEXT.title);
+  return title && (said(title.replace(/^Tasks:\s*/i, "").replace(/\s+(?:[-–—]\s+)?(?:Implementation|Work) Plan$/i, ""), PROJECT_PLAN_TEXT.title) ?? title);
+};
+function named(lines, name) {
+  const pattern = new RegExp(`^\\s*(?:[-*>]\\s+)?\\*{0,2}${name}\\*{0,2}\\s*:\\s*\\*{0,2}\\s*(.+)$`, "i");
+  for (const line of lines) {
+    const found = pattern.exec(line.text);
+    if (found)
+      return said(found[1], PROJECT_PLAN_TEXT.goal);
+  }
+  return null;
+}
+function checkbox(line) {
+  const found = /^([ \t]*)[-*+][ \t]+\[([ xX~])\][ \t]+(\S.*)$/.exec(line);
+  return found && { indent: found[1].replaceAll("\t", "    ").length, mark: found[2] === " " ? "open" : found[2] === "~" ? "stopped" : "done", text: found[3] };
+}
+var step2 = (box) => ({ text: clean(box.text, PROJECT_PLAN_TEXT.step), done: box.mark === "done", person: false });
+function openspecOf(text) {
+  const names = new Set;
+  for (const [, archive, entry] of text.matchAll(/\bopenspec\/changes\/(archive\/)?([A-Za-z0-9][A-Za-z0-9._-]*)/g)) {
+    const name = trimTail(archive ? entry.replace(ARCHIVE_DATE_PREFIX, "") : entry, ".-");
+    if (name !== "archive" && isOpenSpecName(name))
+      names.add(name);
+  }
+  return names.size === 1 ? [...names][0] : null;
+}
+var NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|blockers)|n\/a|na|[-–—]+|\[\]|no|can start immediately)?[.\s]*$/i;
+var FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
+var RANGE = 50;
+var RANGES = PROJECT_PLAN_LIMITS.itemsPerPlan;
+function prerequisites(source, id) {
+  const whole = tidy(source), text = whole.replace(/\([^()]*\)/g, " ");
+  if (NOTHING.test(text.trim()))
+    return { refs: [], text: null };
+  const refs = [], pattern = new RegExp(`(?<![\\w.-])(?:${id.source})(?![\\w-]|\\.\\w)`, id.flags.includes("i") ? "gi" : "g");
+  let written = 0;
+  const spread = text.replace(new RegExp(`(?<![\\w.-])(${id.source})\\s*(?:-|–|—|\\.\\.|\\bto\\b|\\bthrough\\b)\\s*(${id.source})(?![\\w-]|\\.\\w)`, pattern.flags), (all, from, to) => {
+    const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
+    if (!a || !b || a[1].toLowerCase() !== b[1].toLowerCase())
+      return all;
+    const first = Number(a[2]), last = Number(b[2]);
+    if (last <= first || last - first > RANGE || written > RANGES)
+      return all;
+    written += last - first + 1;
+    return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2].length, "0")).join(", ");
+  });
+  const rest = spread.replace(pattern, (found) => {
+    refs.push(found);
+    return " ";
+  }).replace(FILLER, " ").trim();
+  return { refs: [...new Set(refs)], text: rest === "" && refs.length ? null : clean(whole, PROJECT_PLAN_TEXT.wait) };
+}
+function finish(found, more = {}) {
+  let complete = found.length <= PROJECT_PLAN_LIMITS.itemsPerPlan;
+  const kept = found.slice(0, PROJECT_PLAN_LIMITS.itemsPerPlan), groups = [], places = new Map, times = new Map;
+  const keys = kept.map((item) => {
+    const base = createHash16("sha256").update(JSON.stringify([item.kind, item.label, tidy(item.title)])).digest("base64url").slice(0, 22), n = (times.get(base) ?? 0) + 1;
+    times.set(base, n);
+    return n === 1 ? base : `${base}.${n}`;
+  });
+  const byLabel = new Map;
+  found.forEach((item, n) => {
+    if (item.label !== null) {
+      const label = item.label.toLowerCase();
+      byLabel.set(label, byLabel.has(label) ? null : keys[n] ?? null);
+    }
+  });
+  const items = kept.map((item, n) => {
+    const waits = new Set, unresolved = new Set;
+    for (const ref of item.refs) {
+      const key = byLabel.get(ref.toLowerCase());
+      if (key && key !== keys[n])
+        waits.add(key);
+      else if (unresolved.size <= PROJECT_PLAN_LIMITS.waitsPerItem)
+        unresolved.add(clean(ref, PROJECT_PLAN_TEXT.label));
+    }
+    const name = item.group === null ? "" : clean(item.group, PROJECT_PLAN_TEXT.group);
+    let group = null;
+    if (name !== "") {
+      group = places.get(name) ?? null;
+      if (group === null && groups.length < PROJECT_PLAN_LIMITS.groupsPerPlan) {
+        group = groups.push(name) - 1;
+        places.set(name, group);
+      }
+      if (group === null)
+        complete = false;
+    }
+    if (item.steps.length > PROJECT_PLAN_LIMITS.stepsPerItem || item.details.length > PROJECT_PLAN_LIMITS.detailsPerItem || waits.size > PROJECT_PLAN_LIMITS.waitsPerItem || unresolved.size > PROJECT_PLAN_LIMITS.waitsPerItem)
+      complete = false;
+    return {
+      key: keys[n],
+      label: item.label === null ? null : clean(item.label, PROJECT_PLAN_TEXT.label),
+      title: clean(item.title, PROJECT_PLAN_TEXT.title),
+      kind: item.kind,
+      group,
+      state: item.state,
+      evidence: item.evidence,
+      steps: item.steps.slice(0, PROJECT_PLAN_LIMITS.stepsPerItem),
+      stepsTotal: item.steps.length,
+      stepsDone: item.steps.filter((at) => at.done).length,
+      parallel: item.parallel,
+      story: item.story,
+      wave: item.wave,
+      waits: [...waits].slice(0, PROJECT_PLAN_LIMITS.waitsPerItem),
+      unresolved: [...unresolved].slice(0, PROJECT_PLAN_LIMITS.waitsPerItem),
+      waitText: item.waitText,
+      details: item.details.slice(0, PROJECT_PLAN_LIMITS.detailsPerItem)
+    };
+  });
+  const count = (state) => found.filter((item) => item.state === state).length;
+  return {
+    title: null,
+    goal: null,
+    dependsOn: null,
+    openspec: null,
+    ...more,
+    groups,
+    items,
+    complete,
+    counts: { total: found.length, done: count("done"), stopped: count("stopped"), unknown: count("unknown") }
+  };
+}
+var SPECKIT_ID = /T\d{1,6}[a-z]?/;
+var SPECKIT_LABEL = /^(?:\*\*)?(T\d{1,6}[a-z]?)(?:\*\*)?(?=[\s:.]|$)[:.]?\s*/;
+function readSpecKitTasks(text) {
+  const lines = linesOf(text), items = [], found = [];
+  let group = null, last = null, open = false;
+  for (const line of lines) {
+    if (line.level) {
+      if (line.level <= 2)
+        group = line.level === 2 ? line.heading : null;
+      last = null;
+      open = false;
+      continue;
+    }
+    const box = checkbox(line.text);
+    if (!box) {
+      if (open && line.text.trim() !== "" && !/^\s*(?:[-*+>|]|\d{1,9}[.)]\s)/.test(line.text))
+        last.more.push(line.text);
+      else
+        open = false;
+      continue;
+    }
+    if (last && box.indent > last.box.indent && !SPECKIT_LABEL.test(box.text)) {
+      last.steps.push(step2(box));
+      open = false;
+      continue;
+    }
+    found.push(last = { box, group, steps: [], more: [] });
+    open = true;
+  }
+  for (const { box, group, steps, more } of found) {
+    let rest = [box.text, ...more].join(" ");
+    const label = SPECKIT_LABEL.exec(rest);
+    if (label)
+      rest = rest.slice(label[0].length);
+    const item = raw2(label?.[1] ?? null, "", box.mark, "checkbox");
+    item.steps = steps;
+    for (let mark = /^\[([^\]]*)\]\s*/.exec(rest);mark && /^(?:P|US\d+)$/i.test(mark[1]); mark = /^\[([^\]]*)\]\s*/.exec(rest)) {
+      if (/^p$/i.test(mark[1]))
+        item.parallel = true;
+      else
+        item.story = mark[1].toUpperCase();
+      rest = rest.slice(mark[0].length);
+    }
+    const clause = /\(\s*depends?\s+(?:up)?on:?\s+([^\s()][^()]*)?\)/i.exec(rest) ?? /(?:^|[\s,;:—–-])depends?\s+(?:up)?on:?\s+((?:[^();.]|\.(?!\s|$))*)/i.exec(rest);
+    if (clause) {
+      const named = prerequisites(clause[1] ?? "", SPECKIT_ID);
+      item.refs = named.refs;
+      item.waitText = named.text;
+      if (named.text === null) {
+        const after = rest.slice(clause.index + clause[0].length).trim();
+        rest = rest.slice(0, clause.index).trimEnd().replace(/[\s,;:—–-]{1,8}$/, "") + (after === "" || /^[.,;)]/.test(after) ? "" : " ") + after;
+      }
+    }
+    item.title = rest.trim() || label?.[1] || box.text;
+    item.group = group;
+    items.push(item);
+  }
+  return finish(items, { title: firstTitle(lines), openspec: openspecOf(text) });
+}
+function readSpecKitCurrent(text) {
+  const value = objectOf(text)?.feature_directory;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+var namesSuperpowers = (text) => /\bsuperpowers:[a-z][a-z-]+/.test(text.slice(0, 4096));
+var isSuperpowersPlan = (text) => /\bsuperpowers:(?:executing-plans|subagent-driven-development)\b/.test(text.slice(0, 4096));
+var LEDGER = "# SDD ledger — plan:";
+function readSuperpowersLedger(text) {
+  const lines = text.split(/\r?\n/), plan = lines[0].startsWith(LEDGER) ? lines[0].slice(LEDGER.length).trim() : "";
+  if (plan === "")
+    return null;
+  const done = new Set;
+  for (const line of lines) {
+    const id = /^(?:[-*] )?Task ([A-Za-z0-9]{1,16}(?:\.[A-Za-z0-9]{1,16}){0,8}): complete\b/.exec(line)?.[1].toLowerCase();
+    if (id === undefined || done.has(id))
+      continue;
+    if (done.size === PROJECT_PLAN_LIMITS.itemsPerPlan)
+      return { plan, done, cut: true };
+    done.add(id);
+  }
+  return { plan, done, cut: false };
+}
+var SUPERPOWERS_GROUP = /^(?:Chunk|Phase|Wave|Stage|Part|Milestone|Batch|Group)(?:\s+[A-Za-z0-9]|\s*[:—–-])/;
+function readSuperpowersPlan(text, ledger = null) {
+  const lines = linesOf(text), items = [], loose = [];
+  let task = null, group = null, files = null;
+  let part = null;
+  const close = () => {
+    if (task && files?.length)
+      task.item.details.push({ name: "Files", text: clean(files.join("; "), PROJECT_PLAN_TEXT.detail) });
+    files = null;
+  };
+  for (const line of lines) {
+    if (line.level) {
+      const found = line.level > 1 ? /^Task\s+([A-Za-z]?\d+(?:\.\d+)*[a-z]?)\s*(?:[:.)—–-]\s*(.*))?$/i.exec(line.heading) : null;
+      if (found) {
+        close();
+        const item = raw2(found[1], found[2] || line.heading, "unknown", "none");
+        item.group = part?.name ?? null;
+        items.push(item);
+        task = { item, level: line.level };
+      } else if (task && line.level > task.level)
+        close();
+      else {
+        close();
+        task = null;
+        group = line.level > 1 ? line.heading : null;
+        if (group !== null && SUPERPOWERS_GROUP.test(group))
+          part = { name: group, level: line.level };
+        else if (part && line.level <= part.level)
+          part = null;
+      }
+      continue;
+    }
+    const box = checkbox(line.text);
+    if (task && !box) {
+      if (/^\s*\*\*Files:?\*\*:?\s*$/i.test(line.text))
+        files = [];
+      else if (files) {
+        const entry = /^\s*[-*]\s+(\S.*)$/.exec(line.text);
+        if (entry)
+          files.push(entry[1]);
+        else if (line.text.trim() !== "")
+          close();
+      }
+    }
+    if (!box)
+      continue;
+    if (task) {
+      close();
+      task.item.steps.push(step2(box));
+    } else if (box.indent === 0) {
+      const item = raw2(null, box.text, box.mark, "checkbox");
+      item.group = group;
+      loose.push(item);
+    }
+  }
+  close();
+  const ticked = items.some((item) => item.steps.some((at) => at.done)), times = new Map;
+  for (const { label } of items)
+    times.set(label.toLowerCase(), (times.get(label.toLowerCase()) ?? 0) + 1);
+  for (const item of items) {
+    const id = item.label.toLowerCase(), some = item.steps.some((at) => at.done), all = some && item.steps.every((at) => at.done);
+    const byLedger = ledger !== null && !all && times.get(id) === 1;
+    if (byLedger) {
+      const done = ledger.done.has(id);
+      if (done || !ledger.cut) {
+        item.state = done ? "done" : "open";
+        item.evidence = "status";
+      }
+    } else if (ledger ? some : ticked && item.steps.length) {
+      item.state = all ? "done" : "open";
+      item.evidence = "steps";
+    }
+    if (!ticked || item.state === "unknown" || item.state === "done" && !all)
+      for (const at of item.steps)
+        at.done = null;
+  }
+  return finish(items.length ? items : loose, { title: firstTitle(lines), goal: named(lines, "Goal"), openspec: openspecOf(text) });
+}
+var OMO_ID = /(?:T?[1-9]\d*(?:\.[1-9]\d*[a-z]?)?|[FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)/i;
+var OMO_ROW = new RegExp(`^(?:task\\s+|todo\\s+)?(${OMO_ID.source})\\b`, "i");
+var OMO_LABEL = { todo: /^([1-9]\d*|T[1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i, final: /^([FH][1-9]\d*(?:\.[1-9]\d*[a-z]?)?)(?:\.[ \t]+|[ \t]+(?:[-—][ \t]+)?)(.+)$/i };
+var stateOf = (box) => box.mark;
+function readOmoPlan(text) {
+  const lines = linesOf(text, true);
+  const stated = new Set;
+  const collect = (structured) => {
+    const items = [];
+    let section = null, group = null, current = null, open = null, margin = null;
+    for (const line of lines) {
+      if (line.level) {
+        if (line.level <= 2) {
+          group = line.level === 2 ? line.heading : null;
+          current = null;
+          open = null;
+          section = line.level === 2 && /^TODOs$/i.test(line.heading) ? "todo" : line.level === 2 && /^Final Verification Wave$/i.test(line.heading) ? "final" : null;
+        }
+        continue;
+      }
+      const box = checkbox(line.text);
+      if (box && box.indent === 0) {
+        open = null;
+        const label = structured ? section && OMO_LABEL[section].exec(box.text) : OMO_LABEL.todo.exec(box.text) ?? OMO_LABEL.final.exec(box.text);
+        if (structured && !label) {
+          current = null;
+          continue;
+        }
+        current = raw2(label ? label[1] : null, label ? label[2] : box.text, stateOf(box), "checkbox");
+        current.group = group;
+        margin = null;
+        if (section === "final")
+          current.kind = "verification";
+        items.push(current);
+        continue;
+      }
+      if (!current)
+        continue;
+      if (box) {
+        open = null;
+        current.steps.push(step2(box));
+        continue;
+      }
+      const body = line.text.trim();
+      if (body === "") {
+        open = null;
+        continue;
+      }
+      if (!/^[ \t]/.test(line.text)) {
+        current = null;
+        continue;
+      }
+      const order = /^(?:[-*]\s+)?\**(Can (?:Run In )?Parallel|Parallel Group|Paralleli[sz]ation|Blocks|Blocked By|Sequential)\b\**\s*:/i.exec(body);
+      if (order) {
+        open = null;
+        const wave = /\bWave\s+(\d{1,4})\b/i.exec(body), blocked = /\bBlocked By\b\**\s*:?\**\s*([^|]*)/i.exec(body);
+        if (wave)
+          current.wave = Number(wave[1]);
+        if (/\bCan (?:Run In )?Parallel\b\**\s*:\**\s*yes\b/i.test(body))
+          current.parallel = true;
+        if (blocked) {
+          const named = prerequisites(blocked[1], OMO_ID);
+          current.refs = named.refs;
+          current.waitText = named.text;
+          if (/^[^<\s]/.test(tidy(blocked[1])))
+            stated.add(current);
+        }
+        continue;
+      }
+      const detail = /^(?:[-*]\s+)?\*{0,2}([A-Z](?:[^:*|`]{1,80}?|[^:*|`()]{1,80}\([^:*|`()]{0,300}\)))\*{0,2}\s*:\*{0,2}\s*(.*)$/.exec(body);
+      const depth = /^[ \t]*/.exec(line.text)[0].replaceAll("\t", "    ").length;
+      const list = /^[-*]\s/.test(body);
+      if (detail)
+        margin ??= { depth, list };
+      if (detail && depth <= margin.depth && (margin.list || !list)) {
+        open = { name: clean(detail[1].replace(/\s*\([^)]*\)?$/, ""), PROJECT_PLAN_TEXT.detailName), text: detail[2] };
+        current.details.push(open);
+      } else if (open && open.text.length < PROJECT_PLAN_TEXT.detail)
+        open.text += ` ${body}`;
+    }
+    for (const item of items)
+      item.details = item.details.map((at) => ({ name: at.name, text: clean(at.text, PROJECT_PLAN_TEXT.detail) })).filter((at) => at.text !== "");
+    return items;
+  };
+  const sections = lines.some((line) => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
+  const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
+  const byLabel = new Map;
+  for (const item of items) {
+    const label = item.label?.toLowerCase();
+    if (label !== undefined && !byLabel.has(label))
+      byLabel.set(label, item);
+  }
+  for (const table of tablesOf(lines)) {
+    const id = table.head.findIndex((name) => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex((name) => /^(?:depends on|blocked by)\b/i.test(name));
+    if (id < 0 || needs < 0)
+      continue;
+    for (const row of table.rows) {
+      const label = OMO_ROW.exec(tidy(row[id] ?? ""))?.[1]?.toLowerCase(), item = label && byLabel.get(label);
+      if (!item || stated.has(item) || item.refs.length || item.waitText !== null)
+        continue;
+      const named = prerequisites(row[needs] ?? "", OMO_ID);
+      item.refs = named.refs;
+      item.waitText = named.text;
+    }
+  }
+  const labels = new Set(items.map((item) => item.label?.toLowerCase()));
+  for (const item of items)
+    item.refs = item.refs.map((ref) => {
+      const other = /^t/i.test(ref) ? ref.slice(1) : `T${ref}`;
+      return !labels.has(ref.toLowerCase()) && labels.has(other.toLowerCase()) ? other : ref;
+    });
+  return finish(items, { title: firstTitle(lines), goal: named(lines, "What you[’']ll get"), openspec: openspecOf(text) });
+}
+function readOmoWorks(text) {
+  const file = objectOf(text);
+  if (!file)
+    return [];
+  const works = record5(file.works), entries = works ? Object.entries(works) : [["", file]];
+  const found = [];
+  for (const [id, value] of entries.slice(0, 500)) {
+    const work = record5(value);
+    if (!work || typeof work.active_plan !== "string" || work.active_plan === "")
+      continue;
+    const state = work.status === undefined ? "active" : ["active", "paused", "completed", "abandoned"].find((name) => name === work.status) ?? "other";
+    const sessions = (Array.isArray(work.session_ids) ? work.session_ids : []).flatMap((at) => {
+      const name = typeof at === "string" ? at.replace(/^opencode:/, "") : "";
+      return /^ses_[A-Za-z0-9]{1,100}$/.test(name) ? [name] : [];
+    });
+    found.push({ plan: work.active_plan, state, sessions: [...new Set(sessions)].slice(-PROJECT_PLAN_LIMITS.sessionsPerPlan), worktree: typeof work.worktree_path === "string" && work.worktree_path !== "" ? work.worktree_path : null, current: works ? id === file.active_work_id : true });
+  }
+  return found;
+}
+function tablesOf(lines) {
+  const cells = (text) => {
+    const line = text.trim();
+    if (!line.includes("|"))
+      return null;
+    const parts = [];
+    let cell = "", code = false;
+    for (let n = 0;n < line.length; n++) {
+      if (line[n] === "\\" && line[n + 1] === "|") {
+        cell += "|";
+        n++;
+        continue;
+      }
+      if (line[n] === "`")
+        code = !code;
+      if (line[n] === "|" && !code) {
+        parts.push(cell.trim());
+        cell = "";
+      } else
+        cell += line[n];
+    }
+    parts.push(cell.trim());
+    if (line.startsWith("|"))
+      parts.shift();
+    if (line.endsWith("|") && !line.endsWith("\\|"))
+      parts.pop();
+    return parts;
+  };
+  const tables = [];
+  let group = null;
+  for (let n = 0;n < lines.length; n++) {
+    if (lines[n].level) {
+      group = lines[n].level > 1 ? lines[n].heading : null;
+      continue;
+    }
+    const head = cells(lines[n].text), rule = head && lines[n + 1] ? cells(lines[n + 1].text) : null;
+    if (!head || !rule || rule.length !== head.length || !rule.every((at) => /^:?-+:?$/.test(at)))
+      continue;
+    const table = { head: head.map(tidy), rows: [], group };
+    for (n += 2;n < lines.length && !lines[n].level; n++) {
+      const row = cells(lines[n].text);
+      if (!row)
+        break;
+      table.rows.push(row);
+    }
+    n--;
+    tables.push(table);
+  }
+  return tables;
+}
+var literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i;
+var SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+function readSlimPlan(text) {
+  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, "Goal"), openspec: openspecOf(text) };
+  const table = tablesOf(lines).find((at) => SLIM_FIRST.test(at.head[0] ?? "") && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
+  if (!table)
+    return finish([], about);
+  const needs = table.head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
+  const titled = table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && /^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i.test(name));
+  const rows = table.rows.flatMap((row) => {
+    const first = tidy((row[0] ?? "").replaceAll("`", "")), split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first);
+    const numbered = split && (/\d/.test(split[1]) || split[2] === "");
+    return first === "" ? [] : [{ row, label: numbered ? split[1] : first, rest: numbered ? split[2] : "" }];
+  });
+  const labels = [...new Set(rows.slice(0, PROJECT_PLAN_LIMITS.itemsPerPlan).map((at) => at.label))].filter((at) => at.length <= PROJECT_PLAN_TEXT.title).sort((a, b) => b.length - a.length), known = new Set(rows.map((at) => at.label.toLowerCase()));
+  const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
+  const escaped = labels.filter((at) => !FORM.test(at)).map(literal);
+  const forms = [...new Set(labels.flatMap((at) => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map((at) => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
+  const id = new RegExp([...escaped, ...forms].join("|") || "(?!)", "i");
+  return finish(rows.map(({ row, label, rest }, at) => {
+    const word = status < 0 ? "" : tidy(row[status] ?? "").toLowerCase(), state = word === "" ? "unknown" : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? "done" : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? "stopped" : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? "open" : "unknown";
+    const item = raw2(label, rest || (titled < 0 ? "" : row[titled] ?? "") || label, state, state === "unknown" ? "none" : "status");
+    if (at >= PROJECT_PLAN_LIMITS.itemsPerPlan)
+      return item;
+    const named = prerequisites(row[needs] ?? "", id);
+    item.refs = named.text === null ? named.refs : named.refs.filter((ref) => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
+    item.waitText = named.text;
+    item.group = table.group;
+    for (let n = 1;n < Math.min(row.length, table.head.length) && item.details.length <= PROJECT_PLAN_LIMITS.detailsPerItem; n++) {
+      if (n !== needs && !(n === titled && !rest) && tidy(row[n]) !== "")
+        item.details.push({ name: clean(table.head[n], PROJECT_PLAN_TEXT.detailName), text: clean(row[n], PROJECT_PLAN_TEXT.detail) });
+    }
+    return item;
+  }), about);
+}
+var saysNoMore = (rest) => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| UTC)?/g, "").replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ""));
+function readSlimRouter(text) {
+  const slug = /^[ \t]*(?:[-*][ \t]+)?`?slug`?:[ \t]*`?([^\s`]+)`?[ \t]*$/m.exec(text)?.[1], status = /^[ \t]*(?:[-*][ \t]+)?`?status`?:[ \t]*`?([a-z_-]+)([^\r\n]*)/mi.exec(text), state = status?.[1].toLowerCase();
+  return slug ? { slug, state: state === "active" ? "active" : state === "completed" && saysNoMore(status[2]) ? "completed" : "other" } : null;
+}
+var SLIM_LINE = 4096;
+var SLIM_KEPT = 4 * PROJECT_PLAN_LIMITS.itemsPerPlan;
+function slimWords(text) {
+  const words = tidy(text);
+  return /^[a-z]/i.test(words) && !words.includes("`") ? words : words.replace(/^(?:[-*+>]|\d{1,3}[.)])(?: |$)/, "").replace(/^\[[ xX~]\] /, "").replace(/^(?:[\p{So}\ufe0f] ?)+/u, "").replaceAll("`", "").replace(/^([*_]{1,3})(?! )([^*_]+)\1/, "$2").trim();
+}
+var SLIM_FIELD = /^(status|current pass|pass|(?:pass (?:\d{1,3} )?)?goal|next(?: steps?| actions?| up)?|(?:pass \d{1,3} )?(?:(?:running|active|current|open) )?lanes)( ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/i;
+var SLIM_NOTES = /^(?:(?:known|open) )?(?:constraints?|decisions?|references?|issues?|blockers?)(?:(?:, ?| ?[/&] ?| and )(?:(?:known|open) )?(?:constraints?|decisions?|references?|issues?|blockers?))*(?: ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/i;
+var SLIM_OTHER_NOTES = /^(?:pass \d{1,3} )?(?:[\p{L}'’-]{1,30} ){0,2}(?:constraints?|decisions?|references?|issues?|blockers?|risks?|questions?|notes?|history|log|(?:previous|last|earlier|finished|completed|next|later) (?:pass(?:es)?|lanes))(?:(?:,|[ /&]{1,3}) ?[\p{L}'’-]{1,30}){0,3}(?: ?\([^()]{0,80}\))?(?:$| ?: ?(.*)$| [-–—]{1,2} (.*)$)/iu;
+var SLIM_PASS = /^pass (\d{1,3})(?![\w.]*\w| goal\b| (?:(?:running|active|current|open) )?lanes\b)/i;
+var SLIM_LANE = /^lane (?:[a-z]|[a-z]?\d{1,3}[a-z]?)(?: ?\([^()]{0,200}\))?(?: ?: ?| [-–—]{1,2} )\S/i;
+var SLIM_LANE_HEAD = /^lane (?:[a-z]|[a-z]?\d{1,3}[a-z]?)(?: ?\([^()]{0,200}\))?(?:$| ?:| [-–—]{1,2} )/i;
+var SLIM_LANE_ID = /^lane ([a-z]?\d{0,3}[a-z]?)\b/i;
+var SLIM_NO_LANES = /^[(_*]*(?:(?:none|n\/a|(?:no|all)(?: [\p{L}\d]+){0,2} lanes?)(?![\p{L}\p{N}-])|nothing(?=$|[).,;:(_*]| [-–—]| (?:is )?(?:right|running|active|open|now|yet|left|at|in flight)\b)|[-–—]+$)/iu;
+var SLIM_NO_NAME = /^(?:(?:\d*|both|two|three|four|five|six)(?: ?(?:\/|of) ?\d+)?(?: lanes?)?|tb[ad]|to be (?:decided|defined|planned)|(?:waiting|blocked|pending|paused|queued) (?:for|by|on|until|till|at|after|behind)\b.*)$/i;
+var SLIM_BARE = /^(?:lane )?#?(?:[a-z]|[a-z]?\d{1,3}[a-z]?)?(?: ?\(?@[\w.-]+\)?)?$/i;
+var SLIM_STATES = new Set(("running active done complete completed finished accepted approved rejected pending queued blocked waiting failed failing passed passing merged ready dispatched launched started " + "stopped paused cancelled canceled aborted reconciled reviewed verified landed shipped idle todo wip open closed").split(" "));
+var SLIM_STATE_PAIRS = new Set(["in progress", "in review", "under review", "in flight", "on hold", "to do"]);
+var SLIM_JOINTS = new Set(["and", "or", "but", "then", "&", "/", "+"]);
+var SLIM_LINKS = new Set("is are was has been being now still currently not yet all".split(" "));
+function slimGroup(text) {
+  const words = text.replace(/\([^()]{0,80}\)/g, " ").toLowerCase().split(/[^\p{L}]+/u, 9).filter((word) => word !== "");
+  const states = words.map((word, n) => SLIM_STATES.has(word) || SLIM_STATE_PAIRS.has(`${word} ${words[n + 1]}`) || SLIM_STATE_PAIRS.has(`${words[n - 1]} ${word}`));
+  return words.length < 8 && states.includes(true) && words.every((word, n) => states[n] || word === "and" || word === "or" || SLIM_LINKS.has(word));
+}
+var SLIM_STATUS_PASS = /(\b(?:after|before|until|done with|completed|finished|accepted|approved|merged) )?\bpass(?:es)? (\d{1,3})(?![\d.]*\w)(?: ?(?:and|&|to|or|→|->) ?(\d{1,3})\b|[-–](\d{1,3})\b)?(?: ?\([^()]{0,80}\)(?= ?[:,–—-]? ?\w))?( ?(?:[✅✓✔☑]|[:,(–—-]? ?(?:(?:is|was|are|were|has|have|been|now|already|all|fully) ){0,4}(?:done|completed?|finished|accepted|approved|committed|merged|shipped)\b))?/gi;
+var SLIM_STATE_ENDS = new Set([...SLIM_STATES, ...[...SLIM_STATE_PAIRS].map((pair) => pair.split(" ")[1])]);
+var SLIM_STATE_STARTS = new Set([...SLIM_STATES, ...SLIM_LINKS, ...[...SLIM_STATE_PAIRS].map((pair) => pair.split(" ")[0])]);
+function beforeState(text, inside) {
+  let kept = "";
+  const apart = text.includes("/") ? text.replace(/(\p{L}+)\/(?=(\p{L}+))/gu, (all, before, after) => SLIM_STATE_ENDS.has(before.toLowerCase()) && SLIM_STATE_STARTS.has(after.toLowerCase()) ? `${before} / ` : all) : text;
+  for (const [n, piece] of apart.split(/([,;] )/).entries()) {
+    if (n % 2)
+      continue;
+    const words = piece.split(" "), plain = words.map((word) => word.toLowerCase().replace(/[^\p{L}]/gu, ""));
+    const stateAt = (at) => SLIM_STATES.has(plain[at] ?? "") || SLIM_STATE_PAIRS.has(`${plain[at]} ${plain[at + 1]}`);
+    let first = 0, end = words.length;
+    while (first < end && SLIM_LINKS.has(plain[first]))
+      first++;
+    if ((n > 0 || inside) && (/^\d/.test(piece) || stateAt(first)))
+      break;
+    let last = end;
+    while (last > 0 && SLIM_LINKS.has(plain[last - 1]))
+      last--;
+    for (let joined = true;joined; ) {
+      const length = SLIM_STATE_PAIRS.has(`${plain[last - 2]} ${plain[last - 1]}`) ? 2 : SLIM_STATES.has(plain[last - 1] ?? "") ? 1 : 0;
+      joined = false;
+      if (length === 0)
+        break;
+      for (end = last -= length;last > 0; last--) {
+        const joint = SLIM_JOINTS.has(words[last - 1].toLowerCase());
+        if (!joint && !SLIM_LINKS.has(plain[last - 1]))
+          break;
+        joined ||= joint;
+      }
+      end = last;
+    }
+    kept += (n > 0 && end > 0 ? ", " : "") + words.slice(0, end).join(" ");
+    if (end < words.length)
+      break;
+  }
+  return trimTail(kept.trim(), ",;:. ");
+}
+function slimName(line) {
+  const text = tidy(line.replace(/^[\p{So}\ufe0f ]+/u, "").replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (all, round, square) => {
+    const kept = beforeState((round ?? square).split(/: | [-–—]{1,2} /)[0], true);
+    return kept === "" ? "" : `${all[0]}${kept}${all.at(-1)}`;
+  }));
+  const parts = text.split(/(: | [-–—]{1,2} )/);
+  let name = "";
+  for (let n = 0;n < parts.length; n += 2) {
+    const part = beforeState(parts[n], false);
+    if (part === "") {
+      if (name === "")
+        continue;
+      break;
+    }
+    name += name === "" ? part : parts[n - 1] + part;
+    if (!SLIM_BARE.test(part))
+      break;
+  }
+  return name.replace(/^\(([^()]*)\)$/, "$1");
+}
+var namesLane = (line) => !SLIM_NO_NAME.test(slimName(line));
+var saying = (line) => ({ line, text: line });
+var more = (said, words, point) => {
+  if (said.text.length < SLIM_LINE)
+    said.text += `${point || /^[\p{L}\p{N} ]{1,40}: /u.test(words) ? "; " : " "}${words}`;
+};
+function slimLabel(line, title) {
+  const words = line.includes("_") ? line.replace(/^[a-z]+(?:_[a-z]+)+(?= ?:)/i, (name) => name.replaceAll("_", " ")) : line;
+  const marked = title || /[:–—-]/.test(words), found = marked ? SLIM_FIELD.exec(words) : null;
+  if (found) {
+    const name = found[1], label = name.toLowerCase(), brackets = found[2] ?? "", written = found[3] ?? found[4], of = /\d+/.exec(label)?.[0] ?? /\bpass (\d{1,3})\b/i.exec(brackets)?.[1];
+    if (written === undefined && !title || label === "pass" && !(found[3] && /^[\p{L}\p{N}]/u.test(found[3])))
+      return null;
+    const kind = label.endsWith("lanes") ? "lanes" : label === "goal" && of === undefined ? "goal" : label.endsWith("goal") ? "pass goal" : label.startsWith("next") ? "next" : label.endsWith("pass") ? "current" : "status";
+    const number = kind === "current" ? /^ ?\((?:pass #?(\d{1,3})(?![\w.-]*\w)|#?(\d{1,3})(?: ?(?:of|\/) ?\d{1,3})?\))/i.exec(brackets) : null;
+    return { kind, name, number: number && Number(number[1] ?? number[2]), value: written || (kind === "current" && /\d/.test(brackets) ? brackets.replace(/^ ?\(|\)$/g, "") : ""), of: of === undefined || kind === "current" ? null : Number(of), mute: brackets !== "" && of === undefined && kind !== "lanes" && kind !== "current", other: false };
+  }
+  const own = SLIM_NOTES.exec(words), notes = own ?? (marked ? SLIM_OTHER_NOTES.exec(words) : null), value = notes?.[1] ?? notes?.[2];
+  return notes && (own || title || value !== undefined) ? { kind: "notes", name: "", value: value ?? "", of: null, mute: false, other: !own } : null;
+}
+var SLIM_ELSEWHERE = -2;
+var SLIM_CURRENT = -1;
+function slimFacts(lines) {
+  const passes = new Map, mentioned = new Set;
+  const fields = new Map, places = new Map;
+  const lanes = [];
+  let divided = 0;
+  let dropped = false, blanks = 0, near = null, nearPass = null;
+  const add = (form, name, under, said, loose = false) => {
+    if (lanes.length < SLIM_KEPT)
+      lanes.push({ form, name, under, near: nearPass, said, loose });
+    else
+      dropped = true;
+  };
+  const held = [], titled = lines.reduce((sum, { level }) => sum + (level === 1 ? 1 : 0), 0) === 1;
+  const hold = (kind, at, over = {}) => {
+    const holder = { kind, level: at.level, indent: at.indent, list: at.list, flush: false, under: held.at(-1)?.under ?? null, blanks, said: null, put: null, body: "none", name: "", from: lanes.length, cut: dropped, numbered: false, first: 0, sentence: false, plain: true, kept: 0, open: false, named: false, grouped: false, ...over };
+    held.push(holder);
+    return holder;
+  };
+  const takeBack = (at) => {
+    lanes.length = at.from;
+    dropped = at.cut;
+    at.body = "none";
+    at.plain = true;
+  };
+  const drop = () => {
+    const at = held.pop();
+    if (at.kind === "lanes" && at.body === "text" && at.sentence && at.plain)
+      takeBack(at);
+  };
+  const split = (at, line) => {
+    const whole = line.includes("(") ? line.replace(/\([^()]*\)/g, (brackets) => brackets.replaceAll(";", "\x01")) : line;
+    for (let from = 0;from <= whole.length; ) {
+      const mark = whole.indexOf(";", from), end = mark < 0 ? whole.length : mark;
+      const part = whole.slice(from, end).trim().slice(0, SLIM_LINE).replaceAll("\x01", ";");
+      if (from === 0 && at.kept > 0 && !at.open) {
+        if (at.said && at.said.line.length < SLIM_LINE)
+          at.said.text = at.said.line += ` ${part}`;
+      } else if (at.kept === PROJECT_PLAN_LIMITS.itemsPerPlan) {
+        if (end > from) {
+          const last = lanes.at(-1);
+          last.more = (last.more ?? 0) + 1;
+        }
+      } else {
+        at.said = null;
+        if (namesLane(part)) {
+          add(2, at.name, at.under, at.said = saying(part));
+          at.kept++;
+          if (lanes.length === SLIM_KEPT && dropped)
+            break;
+        }
+      }
+      from = end + 1;
+    }
+    at.open = whole.endsWith(";");
+    at.blanks = blanks;
+  };
+  for (const line of lines) {
+    const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
+    if (/^[-*_=]{3,}$/.test(words) || /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/.test(line.text)) {
+      blanks++;
+      for (let top = held.at(-1);top && !(top.put || top.level && top.kind !== "lanes" || (top.kind === "notes" || top.level) && top.body === "none"); top = held.at(-1))
+        drop();
+      continue;
+    }
+    if (words === "") {
+      blanks++;
+      continue;
+    }
+    const list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text), pass = SLIM_PASS.exec(words), number = pass && Number(pass[1]), isLane = SLIM_LANE.test(words);
+    const after = pass && words.slice(pass[0].length), next = after && /^ (\p{L}+)/u.exec(after)?.[1], namesPass = pass !== null && (!next || next === "of" || /^\p{Lu}/u.test(next) || SLIM_STATES.has(next.toLowerCase()));
+    const bold = !line.level && !list && !(held.at(-1)?.put && !slimLabel(words, true)) && /^\s*(\*\*|__)[^*_]+\1\s*$/.test(line.text) && (pass !== null || isLane || !words.includes(":")), level = bold ? 7 : line.level;
+    const at = { level, indent: line.level ? 0 : /^[ \t]*/.exec(line.text)[0].replaceAll("\t", "    ").length, list };
+    if (level) {
+      near = null;
+      nearPass = null;
+      if (level <= divided)
+        divided = 0;
+    }
+    const names = isLane || !level && !list && (/^\s*(\*\*|__)[^*_:]+\1/.test(line.text) || /\(@[\w.-]+\)/.test(words));
+    for (let top = held.at(-1);top && !(level ? top.level > 0 && level > top.level : top.level || at.indent > top.indent || at.indent === top.indent && (top.put ? !top.list || !list : top.flush && !top.list)); top = held.at(-1))
+      drop();
+    const label = slimLabel(words, level > 0);
+    let taken = false;
+    for (let top = held.at(-1);top && !taken; top = held.at(-1)) {
+      const deeper = !level && at.indent > top.indent, gap = blanks > top.blanks, flushLabel = label !== null && !list && !deeper;
+      const goesOn = deeper && !list && top.said !== null && (top.list || !gap);
+      if (top.kind === "lane" && !deeper && top.flush && (!list || isLane || namesPass || label?.kind === "lanes" || label?.kind === "current"))
+        drop();
+      else if (top.kind === "lane" && gap && !top.level && !top.list && !list)
+        drop();
+      else if (top.kind === "lane") {
+        more(top.said, words, list || level > 0);
+        taken = true;
+      } else if (top.kind === "other") {
+        if (top.under !== SLIM_ELSEWHERE && (number !== null || label?.kind === "current"))
+          mentioned.add(number ?? SLIM_CURRENT);
+        taken = true;
+      } else if (top.kind === "notes") {
+        if (flushLabel && (!level || bold)) {
+          drop();
+          continue;
+        }
+        if (!top.level && !deeper && (list ? top.body === "told" && gap : top.body === "told" || top.body === "list" || top.body === "text" && gap)) {
+          drop();
+          continue;
+        }
+        if (!deeper && top.body !== "told")
+          top.body = list ? "list" : "text";
+        if (!deeper)
+          top.blanks = blanks;
+        taken = true;
+      } else if (top.kind === "pass") {
+        if (!goesOn || label || isLane)
+          break;
+        more(top.said, words, false);
+        taken = true;
+      } else if (top.kind === "lanes") {
+        if (label && !(label.other && (list || label.value !== ""))) {
+          if (top.named && !level && !list && label.kind !== "lanes") {
+            top.body = "after";
+            top.blanks = blanks;
+            break;
+          }
+          if (!list || top.level || !deeper || top.body !== "list") {
+            drop();
+            continue;
+          }
+          hold("other", at);
+          taken = true;
+          continue;
+        }
+        if (!list && (level || words.endsWith(":")) && slimGroup(words) && (top.grouped || top.body === "none" || top.body === "text" && top.sentence && top.plain)) {
+          if (top.body === "text" && top.sentence && top.plain)
+            takeBack(top);
+          top.body = "none";
+          top.from = lanes.length;
+          top.cut = dropped;
+          top.grouped = true;
+          top.said = null;
+          top.blanks = blanks;
+          taken = true;
+          continue;
+        }
+        if (level || words.startsWith("|") || (list ? namesPass && !deeper : pass)) {
+          if (top.body === "text" && top.level && !top.named)
+            takeBack(top);
+          if (level && !pass && !SLIM_LANE_HEAD.test(words))
+            divided = top.level;
+          drop();
+          continue;
+        }
+        if (list) {
+          if (top.body === "text" && !top.named) {
+            if (top.level || !gap || top.sentence && top.plain)
+              takeBack(top);
+            else {
+              drop();
+              continue;
+            }
+          }
+          const numbered = /^\s*\d/.test(line.text);
+          if (top.body === "list" && top.numbered !== numbered && at.indent <= top.first) {
+            drop();
+            continue;
+          }
+          if (top.body === "after") {
+            dropped = true;
+            hold("other", at);
+            taken = true;
+            continue;
+          }
+          if (top.body === "none") {
+            top.numbered = numbered;
+            top.first = at.indent;
+          }
+          top.body = "list";
+        } else if (top.named && !names) {
+          if (!/[.!?]$/.test(words) && (!gap || top.level))
+            dropped = true;
+          top.body = "after";
+          top.blanks = blanks;
+          taken = true;
+          continue;
+        } else if ((top.body === "list" || top.body === "after") && !top.named) {
+          if (top.level && !isLane && words.endsWith(":")) {
+            top.body = "after";
+            taken = true;
+            continue;
+          }
+          if (isLane || /^[^:]{1,60}:(?: |$)/.test(words) || gap && !top.level) {
+            drop();
+            continue;
+          }
+          if (gap)
+            top.body = "after";
+          else if (top.body === "list" && top.said)
+            more(top.said, words, false);
+          taken = true;
+          continue;
+        } else {
+          if (words.endsWith(":")) {
+            if (top.body === "none") {
+              taken = true;
+              continue;
+            }
+            if (top.level) {
+              top.body = "after";
+              taken = true;
+            } else
+              drop();
+            continue;
+          }
+          if (top.body === "text" && gap && !(names && !top.plain)) {
+            if (!(top.sentence && top.plain)) {
+              if (top.level && !/[.!?]$/.test(words))
+                dropped = true;
+              drop();
+              continue;
+            }
+            takeBack(top);
+            if (!top.level) {
+              drop();
+              continue;
+            }
+          }
+          top.body = "text";
+          top.sentence = /[.!?]$/.test(words);
+          top.named ||= names;
+          top.plain &&= !names && !/: | [-–—]{1,2} |;/.test(words);
+        }
+        top.blanks = blanks;
+        top.said = null;
+        taken = true;
+        if (SLIM_NO_LANES.test(words)) {
+          add(0, top.name, top.under, null);
+          if (!list) {
+            top.body = "none";
+            top.from = lanes.length;
+          }
+        } else if (namesLane(words)) {
+          const said = top.said = saying(words);
+          add(0, top.name, top.under, said, !list);
+          hold("lane", at, { said, flush: names && !list });
+          if (names && !list)
+            near = { under: SLIM_ELSEWHERE };
+        }
+      } else if (top.kind === "line") {
+        if (list && !label && !namesPass && top.kept < 2 && (deeper || top.level || !gap || top.kept === 0)) {
+          takeBack(top);
+          top.kind = "lanes";
+          continue;
+        }
+        const goes = !level && !list && !label && !gap;
+        if (goes && (top.open || whole.includes(";") && !isLane && !pass && !/^[^:;]{1,60}: /.test(words))) {
+          split(top, whole);
+          taken = true;
+        } else if (goes && deeper && top.said) {
+          more(top.said, words, false);
+          taken = true;
+        } else {
+          if (isLane)
+            takeBack(top);
+          drop();
+        }
+      } else if (top.put) {
+        const { put } = top;
+        top.put = null;
+        top.blanks = blanks;
+        if (top.kind === "next" && list && /^\s*\S+[ \t]+(?:\[[xX]\]|~~)/.test(line.text)) {
+          top.put = put;
+          hold("other", at);
+          taken = true;
+          continue;
+        }
+        if (label) {
+          if (top.kind === "next" && !list || !top.level && !deeper) {
+            drop();
+            continue;
+          }
+          break;
+        }
+        if (level) {
+          if (top.kind === "current" && pass) {
+            put(words);
+            hold("pass", at, { under: number });
+            taken = true;
+          } else if (top.kind === "next")
+            taken = true;
+          break;
+        }
+        if (words.startsWith("|") || !list && words.endsWith(":"))
+          break;
+        top.said = put(words);
+        top.flush = top.kind === "next" && list;
+        taken = true;
+      } else if (top.kind === "next") {
+        if (!top.level && !deeper && !list) {
+          drop();
+          continue;
+        }
+        if (label && !(list && deeper && !top.level)) {
+          if (!list) {
+            drop();
+            continue;
+          }
+          break;
+        }
+        if (list || level)
+          hold("other", at);
+        else if (goesOn)
+          more(top.said, words, false);
+        taken = true;
+      } else {
+        if (!goesOn || label || pass || isLane)
+          break;
+        more(top.said, words, false);
+        taken = true;
+      }
+    }
+    if (taken)
+      continue;
+    const under = held.at(-1)?.under ?? null;
+    if (near?.gap !== undefined && blanks > near.gap && !(list && near.listed))
+      near.own = undefined;
+    if (near && list)
+      near.listed = true;
+    if (label?.kind === "notes" && level === 1 && titled)
+      continue;
+    if (label?.kind === "notes" && label.other && level) {
+      hold("other", at, { under: SLIM_ELSEWHERE });
+      continue;
+    }
+    if (label?.kind === "notes") {
+      hold("notes", at, { flush: true, body: label.value === "" || level ? "none" : "told" });
+      continue;
+    }
+    if (label?.kind === "lanes") {
+      const over = { flush: true, name: label.name, under: label.of ?? under };
+      if (label.value === "" || /^\d+$/.test(label.value))
+        hold("lanes", at, over);
+      else if (SLIM_NO_LANES.test(label.value))
+        add(2, label.name, over.under, null);
+      else
+        split(hold("line", at, over), whole.slice(words.length - label.value.length));
+      continue;
+    }
+    if (label) {
+      const { kind } = label, ticked = kind === "next" && list && /^\s*\S+[ \t]+\[[xX]\]/.test(line.text), its = kind !== "current" && (near?.own === "all" || near?.own === "points" && list), mine = label.of ?? (its ? near.under : under), beside = label.of === null && kind !== "status" && kind !== "current" && !its ? near : null;
+      const put = (value) => {
+        if (label.mute || ticked)
+          return null;
+        const said = { ...saying(value), number: label.number ?? null }, group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
+        if (!place)
+          places.set(group, { first: beside, led: beside === null, several: false, apart: beside === null });
+        else if (beside === null)
+          place.apart = true;
+        else if (place.first === null)
+          place.first = beside;
+        else if (place.first !== beside)
+          place.several = true;
+        if (fields.size >= SLIM_KEPT && !fields.has(key))
+          dropped = true;
+        else if (!fields.has(key))
+          fields.set(key, { kind, under: mine, near: beside, said });
+        return said;
+      };
+      const holder = hold(kind, at, { under: kind === "current" ? SLIM_CURRENT : under });
+      if (label.value === "")
+        holder.put = put;
+      else {
+        holder.said = put(label.value);
+        holder.flush = kind === "next" && label.value.endsWith(":");
+      }
+      if (kind === "current" && !level) {
+        near = { under: SLIM_CURRENT };
+        nearPass = SLIM_CURRENT;
+      }
+      continue;
+    }
+    if (number !== null) {
+      if (level || at.indent < 2 && namesPass) {
+        const said = saying(words), known = passes.get(number);
+        if (!known || known.line.length === SLIM_PASS.exec(known.line)[0].length && after !== "")
+          passes.set(number, said);
+        hold("pass", at, { under: number, said: level ? null : said });
+        if (!level) {
+          near = { under: number, own: list ? undefined : "points", gap: blanks };
+          nearPass = number;
+        }
+        continue;
+      }
+      mentioned.add(number);
+    }
+    if (level ? SLIM_LANE_HEAD.test(words) : isLane) {
+      const said = saying(words);
+      if (near?.cut === false)
+        dropped = false;
+      add(1, words.slice(0, 4), under, said);
+      hold("lane", at, { said });
+      if (!level)
+        near = { under: SLIM_ELSEWHERE, own: list ? undefined : "points", gap: blanks };
+    } else if (list || level && SLIM_LANE_ID.test(words)) {
+      if (near?.cut !== undefined && near.own)
+        dropped = true;
+      hold("other", at);
+    } else if (level > 1) {
+      near = { under: SLIM_ELSEWHERE };
+      if (divided) {
+        near.own = bold ? "points" : "all";
+        near.cut = dropped;
+        if (!bold)
+          dropped = true;
+      }
+    }
+  }
+  while (held.length)
+    drop();
+  for (const [key, at] of fields) {
+    const { first, led, several, apart } = places.get(key.slice(0, key.lastIndexOf(" ")));
+    if (at.near ? several || apart : first && apart && !led && !several)
+      at.under = at.near?.under ?? SLIM_ELSEWHERE;
+  }
+  if (new Set(lanes.flatMap((at) => at.under === null && at.near !== null ? [at.near] : [])).size > 1)
+    for (const at of lanes)
+      at.under ??= at.near;
+  return { passes, mentioned, fields, lanes, dropped };
+}
+function readSlimProgress(text) {
+  const lines = linesOf(text), { passes, mentioned, fields, lanes, dropped } = slimFacts(lines);
+  const field = (kind, mine) => {
+    for (const at of fields.values())
+      if (at.kind === kind && mine(at.under))
+        return said(at.said.text, PROJECT_PLAN_TEXT.goal);
+    return null;
+  };
+  const unlessNone = (words) => words === null || NOTHING.test(words) ? null : words;
+  const named = (words) => {
+    const states = new Map;
+    for (const [, before, first, second, other, over] of words.matchAll(SLIM_STATUS_PASS))
+      for (const number of [first, second ?? other])
+        if (number !== undefined)
+          states.set(Number(number), !before && !over);
+    return states;
+  };
+  const beside = [...fields.values()].find((at) => at.kind === "current")?.said.number ?? null;
+  const written = field("current", () => true), stated = unlessNone(written), states = named(field("status", (under) => under === null) ?? "");
+  const only = passes.size === 1 && [...mentioned].every((number) => passes.has(number)) ? [...passes.keys()][0] : null, [seen, running] = states.size === 1 ? [...states][0] : [null, false];
+  const statedNumber = (words) => {
+    const at = /^(?:pass )?#?(\d{1,3})(?![\w.]*\w)/i.exec(words), number = at && Number(at[1]), all = named(/^\d/.test(words) ? `pass ${words}` : words);
+    if (all.size > 1 && [...all].some(([other, open]) => open !== (other === number)))
+      return null;
+    return beside === null || number === beside ? number : number === null && [...all.keys()].every((other) => other === beside) ? beside : null;
+  };
+  const current = written !== null ? stated === null ? null : statedNumber(stated) : seen !== null && (running || seen === only) ? seen : states.size === 0 ? only : null;
+  const here = (under) => under === SLIM_CURRENT || current !== null && under === current, title = current === null ? null : said(passes.get(current)?.text ?? `Pass ${current}`, PROJECT_PLAN_TEXT.goal);
+  const pass = {
+    name: stated !== null && !/^(?:pass )?#?\d{1,3}$/i.test(stated) ? stated : title,
+    goal: unlessNone(field("pass goal", here) ?? field("pass goal", (under) => under === null) ?? field("goal", here) ?? (current === null && passes.size === 0 ? field("pass goal", () => true) : null)),
+    next: unlessNone(field("next", (under) => under === null || here(under)))
+  };
+  const own = lanes.some((at) => at.under === SLIM_CURRENT), all = current === null && !own, mine = lanes.filter((at) => all || at.under === null || here(at.under));
+  const idOf = (at) => SLIM_LANE_ID.exec(at.said.line)?.[1].toLowerCase() || null;
+  const choose = (mine) => {
+    const none = new Set(mine.filter((at) => at.said === null).map((at) => at.under)), every = none.has(null) || none.size > 0 && !all;
+    const forms = [0, 1, 2].map((form) => mine.filter((at) => at.form === form && at.said !== null && !(form === 1 && (every || none.has(at.under)))));
+    const told = forms[2].filter((at) => !SLIM_BARE.test(slimName(at.said.line))).length;
+    if (told > 1 && told >= new Set(forms[1].map(idOf)).size)
+      forms[1] = [];
+    const ids = new Set, found = forms.find((at) => at.length) ?? [], shown = (found === forms[0] && found.every((at) => at.loose && idOf(at)) ? [...found, ...forms[1]] : found).filter((at) => {
+      const id = idOf(at), key = `${current === null ? at.under : null} ${id}`;
+      if (id === null)
+        return true;
+      if (ids.has(key) || ids.has(`null ${id}`) || at.under === null && ids.has(id))
+        return false;
+      ids.add(key).add(id);
+      return true;
+    });
+    return { shown, counted: found.reduce((sum, { more = 0 }) => sum + more, 0), unread: found === forms[0] && found.length > 0 && found.every(idOf) && forms[1].some((at) => !ids.has(idOf(at))) };
+  };
+  const byPass = new Map;
+  if (all && mine.every((at) => at.under !== null))
+    for (const at of mine) {
+      const same = byPass.get(at.under);
+      if (same)
+        same.push(at);
+      else
+        byPass.set(at.under, [at]);
+    }
+  const chosen = (byPass.size ? [...byPass.values()] : [mine]).map(choose), shown = chosen.flatMap((at) => at.shown), counted = chosen.reduce((sum, at) => sum + at.counted, 0), unread = chosen.some((at) => at.unread);
+  let items = shown.map(({ name, said }, at) => {
+    if (at >= PROJECT_PLAN_LIMITS.itemsPerPlan)
+      return raw2(null, "", "unknown", "none");
+    const item = raw2(null, slimName(said.line) || said.line, "unknown", "none");
+    item.details = [{ name: clean(name, PROJECT_PLAN_TEXT.detailName), text: clean(said.text, PROJECT_PLAN_TEXT.detail) }];
+    return item;
+  });
+  const goals = new Map;
+  for (const { kind, under, said: { text } } of fields.values()) {
+    const goal = under !== null && under >= 0 && kind.endsWith("goal") && !goals.has(under) ? said(text, PROJECT_PLAN_TEXT.goal) : null;
+    if (goal !== null)
+      goals.set(under, goal);
+  }
+  if (!items.length && passes.size > 1)
+    items = [...passes].map(([number, said]) => {
+      const label = said.line.slice(0, SLIM_PASS.exec(said.line)[0].length), title = slimName(said.line.slice(label.length).replace(/^ ?(?:of|\/) ?\d{1,3}\b/i, "").replace(/^[ :.–—-]+/, ""));
+      const item = raw2(title === "" ? null : label, title || label, "unknown", "none"), goal = goals.get(number);
+      item.details = [{ name: "Pass", text: clean(said.text, PROJECT_PLAN_TEXT.detail) }, ...goal === undefined ? [] : [{ name: "Goal", text: goal }]];
+      return item;
+    });
+  const content = finish(items, { title: firstTitle(lines), goal: field("goal", (under) => under === null) ?? field("pass goal", (under) => under === null) ?? pass.goal, openspec: openspecOf(text) });
+  const { counts, complete } = content;
+  return { ...content, counts: { ...counts, total: counts.total + counted, unknown: counts.unknown + counted }, complete: complete && counted === 0 && !dropped && !unread, pass };
+}
+var isSlimFinished = (text) => {
+  const rest = /^\s*(?:---\s+)?(?:[-*][ \t]+)?[*`]{0,3}status[*`]{0,3}:[*`]{0,3}[ \t]*[*`]{0,3}completed(?![\w-])([^\r\n]*)([\r\n])?/i.exec(text.slice(0, 200));
+  return rest !== null && (rest[2] !== undefined || text.length <= 200) && saysNoMore(rest[1]);
+};
+function frontmatter(text) {
+  const keys = new Map, lines = text.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---")
+    return keys;
+  const bare = (value) => {
+    const quoted = /^(["'])(.*?)\1/.exec(value);
+    if (quoted)
+      return quoted[2];
+    const comment = value.search(/\s#/);
+    return (comment < 0 ? value : value.slice(0, comment)).trim();
+  };
+  let open = null;
+  for (const line of lines.slice(1).map(oneLine)) {
+    if (line.trim() === "---")
+      return keys;
+    const entry = /^\s*-\s+(.*)$/.exec(line);
+    if (entry) {
+      open?.push(bare(entry[1]));
+      continue;
+    }
+    if (/^\s/.test(line) || line.trim() === "" || line.startsWith("#"))
+      continue;
+    const pair = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
+    open = null;
+    if (!pair)
+      continue;
+    const value = pair[2], list = /^\[(.*?)\]/.exec(value);
+    if (list)
+      keys.set(pair[1], list[1].split(",").map((at) => bare(at.trim())).filter((at) => at !== ""));
+    else if (value === "" || value.startsWith("#")) {
+      open = [];
+      keys.set(pair[1], open);
+    } else
+      keys.set(pair[1], bare(value));
+  }
+  return new Map;
+}
+function afterFrontmatter(text) {
+  const lines = text.split(/\r?\n/), end = lines[0].trim() === "---" ? lines.findIndex((line, n) => n > 0 && line.trim() === "---") : -1;
+  return end < 0 ? text : lines.slice(end + 1).join(`
+`);
+}
+var word = (keys, name) => {
+  const value = keys.get(name);
+  return typeof value === "string" ? value : "";
+};
+var GSD_CODE = "(?:[A-Z][A-Z0-9_]*-)?";
+var GSD_NUMBER = "\\d+[A-Za-z]?(?:\\.\\d+)*";
+var GSD_PLAN_ID = `${GSD_NUMBER}-\\d+[A-Za-z]?`;
+var eitherCase = (text) => text.replace(/[A-Z]/g, (at) => `[${at}${at.toLowerCase()}]`);
+var gsdEnding = (word) => `-${eitherCase(word)}\\.[Mm][Dd]$`;
+function gsdForms(plan) {
+  const numbered = (word) => new RegExp(`^${GSD_CODE}(${plan})(?:-[A-Za-z0-9._-]+?)?${gsdEnding(word)}`);
+  return { plan: numbered("PLAN"), summary: numbered("SUMMARY") };
+}
+var GSD_FILES = gsdForms(GSD_PLAN_ID);
+var GSD_MILESTONE_RUN = "\\d+(?:-\\d{2}[A-Za-z]?(?:\\.\\d+)*)+";
+var GSD_MILESTONE_FILES = gsdForms(GSD_MILESTONE_RUN);
+var GSD_MILESTONE = new RegExp(`^[A-Z][A-Z0-9_]*-(${GSD_MILESTONE_RUN})(?:-|$)`);
+var GSD_FOLDER = new RegExp(`^${GSD_CODE}(${GSD_NUMBER})(?:-|$)`);
+var gsdPhase = (folder) => GSD_FOLDER.exec(folder)?.[1] ?? null;
+var phaseKey = (number) => number.toUpperCase().replace(/(^|[.-])0+(?=\d)/g, "$1");
+var phaseOfFolder = (folder) => {
+  const number = GSD_MILESTONE.test(folder) ? null : gsdPhase(folder);
+  return number === null ? null : phaseKey(number);
+};
+function gsdFiles(folder, files) {
+  const run = GSD_MILESTONE.exec(folder)?.[1], forms = run === undefined ? GSD_FILES : GSD_MILESTONE_FILES;
+  let own = phaseKey(run ?? gsdPhase(folder) ?? "");
+  const ids = run === undefined ? [] : files.flatMap((name) => {
+    const id = forms.plan.exec(name)?.[1];
+    return id === undefined ? [] : [phaseKey(id)];
+  });
+  for (let cut = own.lastIndexOf("-");cut > 0 && ids.some((id) => id.startsWith(own.slice(0, cut + 1)) && id !== own && !id.startsWith(`${own}-`)); cut = own.lastIndexOf("-"))
+    own = own.slice(0, cut);
+  const number = eitherCase(own.replaceAll(".", "\\.").replace(/\d+/g, "0*$&"));
+  return { ...forms, verification: new RegExp(`^${GSD_CODE}${number}${gsdEnding("VERIFICATION")}`) };
+}
+var GSD_CODED = new RegExp(`^${GSD_CODE}`);
+function gsdSummaries(forms, files) {
+  const named = (form, ending) => files.flatMap((file) => {
+    const id = form.exec(file)?.[1];
+    return id === undefined ? [] : [{ file, id: id.toLowerCase(), name: file.slice(0, -ending.length).replace(GSD_CODED, "").toLowerCase() }];
+  });
+  const plans = named(forms.plan, "-PLAN.md"), own = new Map, others = new Map;
+  for (const { file, id, name } of named(forms.summary, "-SUMMARY.md")) {
+    const same = plans.filter((plan) => plan.name === name), of = same.length ? same : plans.filter((plan) => plan.id === id && plan.name.startsWith(`${name}-`));
+    if (of.length !== 1)
+      others.set(id, file);
+    else if (same.length || !own.has(of[0].file))
+      own.set(of[0].file, file);
+  }
+  const ids = new Map(plans.map((plan) => [plan.file, plan.id]));
+  return (plan) => {
+    const mine = own.get(plan), other = others.get(ids.get(plan) ?? "");
+    return mine !== undefined ? { file: mine, own: true } : other !== undefined ? { file: other, own: false } : null;
+  };
+}
+var GSD_HEADING = new RegExp(`^\\W*(?:[Pp]hase|PHASE)\\s+${GSD_CODE}(${GSD_NUMBER})(?:\\s*\\([^)]{0,200}\\))?\\s*(?::|[—–-](?!\\d))\\s*(.+)$`);
+var GSD_ROADMAP_PLAN = new RegExp(`^\`?${GSD_CODE}(${GSD_PLAN_ID})(?:-[Pp][Ll][Aa][Nn]\\.[Mm][Dd])?\`?\\s*[:—–-]\\s*(.+)$`);
+function readGsdRoadmap(text) {
+  const phases = new Map;
+  let phase = null;
+  for (const line of linesOf(text)) {
+    if (line.level) {
+      const found = GSD_HEADING.exec(line.heading);
+      phase = found ? { title: clean(`Phase ${found[1]}: ${found[2]}`, PROJECT_PLAN_TEXT.title), goal: null, dependsOn: null, plans: new Map } : null;
+      if (found && phase)
+        phases.set(phaseKey(found[1]), phase);
+      continue;
+    }
+    if (!phase)
+      continue;
+    phase.goal ??= named([line], "Goal");
+    phase.dependsOn ??= named([line], "Depends on");
+    const plan = checkbox(line.text), entry = plan && GSD_ROADMAP_PLAN.exec(tidy(plan.text));
+    if (entry)
+      phase.plans.set(entry[1].toLowerCase(), entry[2]);
+  }
+  return phases;
+}
+var gsdRoadmapPhase = (roadmap, folder) => {
+  const key = phaseOfFolder(folder);
+  return key === null ? null : roadmap?.get(key) ?? null;
+};
+var GSD_AT = `${GSD_CODE}(${GSD_NUMBER})\\b(-\\d)?`;
+var GSD_CURRENT = new RegExp(`^${GSD_AT}`);
+var GSD_CURRENT_LINE = new RegExp(`^[ \\t]*(?:\\*\\*)?(?:(?:[Cc]urrent|CURRENT) )?(?:[Pp]hase|PHASE):(?:\\*\\*)?[ \\t]*${GSD_AT}`, "m");
+function readGsdCurrent(text) {
+  const found = GSD_CURRENT.exec(word(frontmatter(text), "current_phase")) ?? GSD_CURRENT_LINE.exec(text);
+  return found === null || found[2] !== undefined ? null : phaseKey(found[1]);
+}
+var isGsdCurrent = (current, folder) => current !== null && phaseOfFolder(folder) === current;
+function readGsdVerification(text) {
+  const status = word(frontmatter(text), "status").toLowerCase();
+  return status === "passed" ? "passed" : status === "gaps_found" ? "gaps" : status === "human_needed" ? "person" : "other";
+}
+var SHORT_REF = /^(\d+)([a-z]?)$/i;
+var GSD_REFS = [GSD_MILESTONE_RUN, GSD_PLAN_ID].map((id) => new RegExp(`^${GSD_CODE}(${id})(?=-|$)`));
+function readGsdPhase(all, phase, beyond = []) {
+  const files = all.filter(({ text }) => word(frontmatter(text ?? ""), "status").toLowerCase() !== "superseded");
+  const names = new Set, ids = new Set, shared = new Set;
+  for (const { id } of files) {
+    const at = id.toLowerCase();
+    if (ids.has(at))
+      shared.add(at);
+    ids.add(at);
+  }
+  for (const id of beyond)
+    shared.add(id.toLowerCase());
+  const phaseOf = (id) => id.slice(0, id.lastIndexOf("-") + 1);
+  const place = (own, number) => `${own}${Number(number[1])}${number[2].toLowerCase()}`, places = new Map;
+  for (const { id } of files) {
+    const own = phaseOf(id), number = SHORT_REF.exec(id.slice(own.length));
+    if (number && !places.has(place(own, number)))
+      places.set(place(own, number), id);
+  }
+  const inPhase = (ref, id) => {
+    const number = SHORT_REF.exec(ref), own = phaseOf(id);
+    return number ? places.get(place(own, number)) ?? own + ref : ref;
+  };
+  const named = (ref, id) => {
+    if (ids.has(ref.toLowerCase()))
+      return ref;
+    const cut = GSD_REFS.flatMap((form) => form.exec(ref)?.[1] ?? []);
+    return cut.find((at) => ids.has(at.toLowerCase())) ?? (new Set(cut).size === 1 ? cut[0] : inPhase(ref, id));
+  };
+  const items = files.map(({ id, text, summary: found }) => {
+    const summary = found !== null && !found.own && shared.has(id.toLowerCase()) ? { text: null } : found;
+    const keys = frontmatter(text ?? ""), objective = /<objective>\s*([^<]*)/i.exec(text ?? "")?.[1]?.split(/\r?\n\s*\r?\n/)[0];
+    const stopped = summary !== null && ["halted", "blocked"].includes(word(frontmatter(summary.text ?? ""), "status").toLowerCase());
+    const item = raw2(id, phase?.plans.get(id.toLowerCase()) ?? said(objective, PROJECT_PLAN_TEXT.title) ?? said(/^#[ \t]+(?:Plan[ \t]+[\w.-]+[ \t]*:[ \t]*)?(.+)$/m.exec(afterFrontmatter(text ?? ""))?.[1], PROJECT_PLAN_TEXT.title) ?? id, summary === null ? "open" : summary.text === null ? "unknown" : stopped ? "stopped" : "done", summary === null || summary.text === null ? "none" : "summary");
+    item.kind = "plan";
+    const wave = Number(word(keys, "wave"));
+    if (word(keys, "wave") !== "" && Number.isSafeInteger(wave) && wave >= 0)
+      item.wave = wave;
+    const needs = keys.get("depends_on"), list = typeof needs === "string" ? needs.split(",") : needs ?? [];
+    item.refs = [...new Set(list.map((at) => at.trim().replace(/-PLAN(?:\.md)?$/i, "")).filter((at) => !NOTHING.test(at)).map((at) => named(at, id)))];
+    for (const piece of (text ?? "").split(/<task(?=[\s>])/i).slice(1)) {
+      const tag = piece.indexOf(">"), end = piece.search(/<\/task>/i);
+      if (tag < 0 || end < tag)
+        continue;
+      const body = piece.slice(tag + 1, end), options = body.search(/<options?[\s>]/i);
+      const name = /<name>([^<]*)/i.exec(options < 0 ? body : body.slice(0, options))?.[1] ?? /<(?:decision|what-built|action)>([^<]*)/i.exec(body)?.[1] ?? "";
+      item.steps.push({ text: clean(tidy(name).replace(/^Task \d+ ?: ?/i, ""), PROJECT_PLAN_TEXT.step) || "…", done: null, person: /\stype\s*=\s*["']checkpoint/i.test(piece.slice(0, tag)) });
+    }
+    for (const [key, name] of [["files_modified", "Files"], ["requirements", "Requirements"]]) {
+      const value = keys.get(key), listed = Array.isArray(value) ? value.join("; ") : value ?? "";
+      if (listed)
+        item.details.push({ name, text: clean(listed, PROJECT_PLAN_TEXT.detail) });
+    }
+    for (const change of (text ?? "").matchAll(/\bopenspec\/changes\/[A-Za-z0-9._/-]+/g))
+      names.add(change[0]);
+    return item;
+  });
+  return finish(items, { title: phase?.title ?? null, goal: phase?.goal ?? null, dependsOn: phase && !NOTHING.test((phase.dependsOn ?? "").replace(/\(.*\)/, "")) ? phase.dependsOn : null, openspec: openspecOf([...names].join(`
+`)) });
+}
+function record5(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+function objectOf(text) {
+  try {
+    return record5(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+// service/superpowers-places.ts
+var HEAD_BYTES = 4096;
+var isPlanOf = (place, text) => (SUPERPOWERS_ELSEWHERE.includes(place) ? isSuperpowersPlan : namesSuperpowers)(text);
+async function planAt(d, base, path, place) {
+  let at = 0;
+  const got = await readConfined(d, base, path.split("/"), HEAD_BYTES, "head", (stat) => {
+    at = Math.max(0, Math.floor(stat.modifiedMs));
+  });
+  if (got.state !== "read" || got.bytes.includes(0))
+    return null;
+  try {
+    return isPlanOf(place, new TextDecoder("utf-8", { fatal: true }).decode(got.bytes, { stream: got.truncated })) ? at : null;
+  } catch {
+    return null;
+  }
+}
+var beginsAsPlan = async (d, base, path, place) => await planAt(d, base, path, place) !== null;
+var waiting = new WeakMap;
+var WAITING = 3;
+async function findSuperpowersPlans(d, base, search) {
+  const { until, places = SUPERPOWERS_ELSEWHERE } = search, open = new Set(places.map((place) => place.folder)), found = [], cut = new Set;
+  const held = waiting.get(d) ?? new Map;
+  waiting.set(d, held);
+  if (held.has(base) || held.size >= WAITING)
+    return { found, cut: [...open] };
+  let timer, ended = false;
+  const looking = lookIn(d, base, search, places, found, cut, open).then(() => {
+    ended = true;
+  });
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, until - Date.now()));
+  });
+  try {
+    await Promise.race([looking, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!ended) {
+    held.set(base, (held.get(base) ?? 0) + 1);
+    looking.catch(() => {}).finally(() => {
+      const left = held.get(base) - 1;
+      if (left)
+        held.set(base, left);
+      else
+        held.delete(base);
+    });
+    for (const folder of open)
+      cut.add(folder);
+  }
+  return { found: [...found], cut: places.map((place) => place.folder).filter((folder) => cut.has(folder)) };
+}
+async function lookIn(d, base, { heads, each = heads, until, first = false }, places, found, cut, open) {
+  let left = heads;
+  for (const place of places) {
+    if (Date.now() >= until) {
+      cut.add(place.folder);
+      continue;
+    }
+    const at = await locate(d, base, place.folder.split("/"), "directory");
+    const listed = at.ok ? await listFolder(d, at.target, at.stats[at.stats.length - 1], PROJECT_PLAN_LIMITS.folderEntries) : null;
+    if (!listed?.ok) {
+      open.delete(place.folder);
+      continue;
+    }
+    if (!listed.complete)
+      cut.add(place.folder);
+    let here = each;
+    for (const { name, kind } of listed.entries.reverse()) {
+      const path = place.folder === "" ? name : `${place.folder}/${name}`;
+      if (kind !== "file" || planPlaceOf(place.tool, path) !== place || !isRelativeFor(d.flavor, path))
+        continue;
+      if (left <= 0 || here <= 0 || Date.now() >= until) {
+        cut.add(place.folder);
+        break;
+      }
+      left--;
+      here--;
+      const changed = await planAt(d, base, path, place);
+      if (changed === null)
+        continue;
+      found.push({ path, place, at: changed });
+      if (first)
+        return;
+    }
+    open.delete(place.folder);
+  }
+}
+
 // service/planning-tools.ts
 var TOGETHER = 8;
+var HEADS = 40;
+var HEADS_SHARE = 1 / 3;
+var SHARED = PLAN_PLACES.filter((place) => place.tool === "superpowers" && place.shared);
 function createPlanningToolsCheck(options = {}) {
   const d = options.dialect ?? nodeDialect();
   const deadlineMs = options.requestDeadlineMs ?? PLANNING_TOOLS_LIMITS.requestDeadlineMs;
-  const uses = {
-    openspec: async (folder) => {
-      const entry = await d.lstat(pathOf(d.flavor).join(folder, "openspec"));
-      return entry !== null && entry.kind !== "file";
-    },
-    beads: (folder) => hasBeadsFolder(d, folder)
+  const has = (...names) => async (folder) => {
+    for (const name of names) {
+      const entry = await d.lstat(pathOf(d.flavor).join(folder, ...name.split("/")));
+      if (entry !== null && entry.kind !== "file")
+        return true;
+    }
+    return false;
   };
+  const uses = {
+    openspec: has("openspec"),
+    beads: (folder) => hasBeadsFolder(d, folder),
+    speckit: has(".specify"),
+    superpowers: has("docs/superpowers/plans"),
+    omo: has(".omo/plans", ".sisyphus/plans"),
+    slim: has(".slim/plans", ".slim/deepwork"),
+    gsd: has(".planning")
+  };
+  async function withPlans(folders, elsewhere, until) {
+    const found = new Set, rest = [...folders], places = elsewhere ? [...SHARED, ...SUPERPOWERS_ELSEWHERE] : SHARED;
+    let timer;
+    const looks = Array.from({ length: TOGETHER }, async () => {
+      for (let folder;Date.now() < until && (folder = rest.shift()) !== undefined; ) {
+        const search = await findSuperpowersPlans(d, folder, { heads: Infinity, each: HEADS, until, first: true, places }).catch(() => null);
+        if (search?.found.length)
+          found.add(folder);
+      }
+    });
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, until - Date.now()));
+    });
+    try {
+      await Promise.race([Promise.all(looks), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+    return new Set(found);
+  }
   async function look(request, ended) {
+    const lastMoment = Date.now() + deadlineMs * 0.9, unsure = new Map;
     const used = Object.fromEntries(request.tools.map((tool) => [tool, []]));
     for (let from = 0;from < request.directories.length && !ended(); from += TOGETHER) {
       await Promise.all(request.directories.slice(from, from + TOGETHER).map(async (directory, n) => {
         const folder = await canonicalFolder(d, directory);
-        if (folder !== null) {
-          for (const tool of request.tools)
+        if (folder !== null)
+          for (const tool of request.tools) {
             if (await uses[tool](folder).catch(() => false))
               used[tool].push(from + n);
-        }
+            else if (tool === "superpowers")
+              unsure.set(from + n, folder);
+          }
       }));
+    }
+    if (unsure.size && !ended()) {
+      const found = await withPlans([...new Set(unsure.values())], request.elsewhere === true, Math.min(Date.now() + deadlineMs * HEADS_SHARE, lastMoment));
+      for (const [place, folder] of unsure)
+        if (found.has(folder))
+          used.superpowers.push(place);
     }
     for (const places of Object.values(used))
       places.sort((a, b) => a - b);
@@ -21193,6 +23481,466 @@ function createPlanningToolsCheck(options = {}) {
     } finally {
       clearTimeout(timer);
     }
+  };
+}
+
+// service/project-plans.ts
+import { createHash as createHash17 } from "node:crypto";
+var TOGETHER2 = 4;
+var REQUEST_FILES = 1500;
+var REQUEST_BYTES = 48 * 1024 * 1024;
+var LEDGERS = 100;
+var HEADS2 = 200;
+var EMPTY = { title: null, goal: null, dependsOn: null, openspec: null, groups: [], items: [], counts: { total: 0, done: 0, stopped: 0, unknown: 0 }, complete: true };
+var documentId2 = (path) => `d${createHash17("sha256").update(path).digest("hex").slice(0, 16)}`;
+var nameOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+var isMarkdown = (entry) => (entry.kind === "file" || entry.kind === "link") && /^[^.].*\.md$/i.test(entry.name);
+
+class Reading {
+  d;
+  base;
+  asked;
+  gaps = [];
+  files = 0;
+  bytes = 0;
+  until;
+  changedAt = null;
+  constructor(d, base, asked, until) {
+    this.d = d;
+    this.base = base;
+    this.asked = asked;
+    this.until = until;
+  }
+  gap(reason, file) {
+    if (this.gaps.length < PROJECT_PLAN_LIMITS.gaps && !this.gaps.some((gap) => gap.reason === reason && gap.file === file))
+      this.gaps.push({ reason, file: file !== null && isRelativePath(file) ? file : null });
+  }
+  get over() {
+    if (Date.now() >= this.until) {
+      this.gap("request-timed-out", null);
+      return true;
+    }
+    if (this.files >= REQUEST_FILES || this.bytes >= REQUEST_BYTES) {
+      this.gap("budget-reached", null);
+      return true;
+    }
+    return false;
+  }
+  refused(reason, file) {
+    this.gap(PROJECT_PLAN_GAPS.find((known) => known === reason) ?? "file-unreadable", file);
+    return null;
+  }
+  async text(file) {
+    if (this.over)
+      return null;
+    if (!isRelativeFor(this.d.flavor, file))
+      return this.refused("path-refused", file);
+    this.files++;
+    const got = await readConfined(this.d, this.base, file.split("/"), PROJECT_PLAN_LIMITS.documentBytes, "whole", (stat) => {
+      this.changedAt = Math.max(this.changedAt ?? 0, Math.max(0, Math.floor(stat.modifiedMs)));
+    });
+    if (got.state === "missing")
+      return null;
+    if (got.state === "refused")
+      return this.refused(got.reason, file);
+    this.bytes += got.bytes.length;
+    return decodeText(got.bytes) ?? this.refused("file-not-text", file);
+  }
+  async folder(path) {
+    const found = await locate(this.d, this.base, path.split("/"), "directory");
+    if (!found.ok) {
+      if ("reason" in found.failure)
+        this.refused(found.failure.reason, path);
+      return null;
+    }
+    const listed = await listFolder(this.d, found.target, found.stats[found.stats.length - 1], PROJECT_PLAN_LIMITS.folderEntries);
+    if (!listed.ok) {
+      if ("reason" in listed.failure)
+        this.refused(listed.failure.reason, path);
+      return null;
+    }
+    if (!listed.complete)
+      this.gap("bound-reached", path);
+    if (listed.unsafeNames)
+      this.gap("path-refused", path);
+    return listed.entries;
+  }
+  async modified(path) {
+    const found = await locate(this.d, this.base, path.split("/"), null).catch(() => null);
+    return found?.ok ? Math.max(0, Math.floor(found.stats[found.stats.length - 1].modifiedMs)) : 0;
+  }
+  async markdownIn(path) {
+    const found = await locate(this.d, this.base, path.split("/"), "directory").catch(() => null);
+    const listed = found?.ok ? await listFolder(this.d, found.target, found.stats[found.stats.length - 1], PROJECT_PLAN_LIMITS.folderEntries) : null;
+    return listed?.ok ? listed.entries.filter(isMarkdown).map((entry) => entry.name) : [];
+  }
+  async modifiedFolder(tool, path) {
+    let names = tool === "speckit" ? ["spec.md", "plan.md", "tasks.md"] : ["progress.md"];
+    if (tool === "gsd") {
+      const files = await this.markdownIn(path), { plan, summary, verification } = gsdFiles(nameOf(path), files), forms = [plan, summary, verification];
+      names = files.filter((name) => forms.some((form) => form.test(name))).slice(0, PROJECT_PLAN_LIMITS.filesPerPlan);
+    }
+    let at = 0;
+    for (const name of names)
+      at = Math.max(at, await this.modified(`${path}/${name}`));
+    return at || null;
+  }
+  below(text) {
+    if (text.length > PROJECT_PLAN_LIMITS.directoryChars)
+      return null;
+    const P = pathOf(this.d.flavor), full = trimTail(P.normalize(P.isAbsolute(text) ? text : P.join(this.base, text)), "\\/");
+    for (const root of [this.base, trimTail(P.normalize(this.asked), "\\/")]) {
+      if (full.length > root.length + 1 && samePath(this.d.flavor, full.slice(0, root.length), root) && full[root.length] === P.sep) {
+        const relative = full.slice(root.length + 1).split(P.sep).join("/");
+        return isRelativePath(relative) ? relative : null;
+      }
+    }
+    return null;
+  }
+  isBase(text) {
+    if (text.length > PROJECT_PLAN_LIMITS.directoryChars)
+      return false;
+    const P = pathOf(this.d.flavor), full = trimTail(P.normalize(text), "\\/");
+    return samePath(this.d.flavor, full, this.base) || samePath(this.d.flavor, full, trimTail(P.normalize(this.asked), "\\/"));
+  }
+}
+
+class Around {
+  held = new Map;
+  r;
+  constructor(r) {
+    this.r = r;
+  }
+  once(key, read) {
+    let held = this.held.get(key);
+    if (!held)
+      this.held.set(key, held = read());
+    return held;
+  }
+  async aside(read) {
+    const was = this.r.changedAt;
+    try {
+      return await read();
+    } finally {
+      this.r.changedAt = was;
+    }
+  }
+  specKitCurrent = () => this.once("speckit", () => this.aside(async () => {
+    const named = readSpecKitCurrent(await this.r.text(".specify/feature.json") ?? "");
+    return named === null ? null : this.r.below(named);
+  }));
+  superpowersLedgers = () => this.once("superpowers", () => this.aside(async () => {
+    const home = ".superpowers/sdd", found = new Map, entries = await this.r.folder(home) ?? [];
+    for (const entry of entries)
+      if (entry.kind === "link")
+        this.r.gap("file-linked", `${home}/${entry.name}`);
+    const runs = entries.filter((entry) => entry.kind === "directory");
+    if (runs.length > LEDGERS)
+      this.r.gap("bound-reached", home);
+    for (const { name } of runs.slice(-LEDGERS)) {
+      if (this.r.over)
+        break;
+      const ledger = readSuperpowersLedger(await this.r.text(`${home}/${name}/progress.md`) ?? ""), plan = ledger && this.r.below(ledger.plan);
+      if (!ledger || !plan)
+        continue;
+      const held = found.get(plan);
+      if (!held)
+        found.set(plan, ledger);
+      else
+        for (const id of ledger.done)
+          if (held.done.size < PROJECT_PLAN_LIMITS.itemsPerPlan)
+            held.done.add(id);
+          else if (!held.done.has(id)) {
+            held.cut = true;
+            break;
+          }
+      if (ledger.cut)
+        found.get(plan).cut = true;
+    }
+    if ([...found.values()].some((ledger) => ledger.cut))
+      this.r.gap("bound-reached", home);
+    return found;
+  }));
+  omoWorks = () => this.once("omo", () => this.aside(async () => {
+    const works = [...readOmoWorks(await this.r.text(".sisyphus/boulder.json") ?? ""), ...readOmoWorks(await this.r.text(".omo/boulder.json") ?? "")];
+    return works.flatMap((work) => {
+      const file = work.worktree !== null && !this.r.isBase(work.worktree) ? null : this.r.below(work.plan);
+      return file === null ? [] : [{ ...work, file }];
+    });
+  }));
+  slimRouters = () => this.once("slim", () => this.aside(async () => {
+    const home = ".slim/deepwork", heads = [], entries = await this.r.folder(home);
+    let whole = entries !== null && this.r.gaps.length < PROJECT_PLAN_LIMITS.gaps && !this.r.gaps.some((gap) => gap.file === home);
+    for (const entry of (entries ?? []).filter(isMarkdown)) {
+      const text = this.r.over ? null : await this.r.text(`${home}/${entry.name}`);
+      if (text === null) {
+        whole = false;
+        if (this.r.over)
+          break;
+        continue;
+      }
+      const head = readSlimRouter(text), session = entry.name.replace(/\.md$/i, "");
+      if (head)
+        heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
+    }
+    return { heads, whole };
+  }));
+  gsdRoadmap = () => this.once("roadmap", () => this.aside(async () => {
+    const text = await this.r.text(".planning/ROADMAP.md");
+    return text === null ? null : readGsdRoadmap(text);
+  }));
+  gsdCurrent = () => this.once("state", () => this.aside(async () => {
+    const text = await this.r.text(".planning/STATE.md");
+    return text === null ? null : readGsdCurrent(text);
+  }));
+}
+async function readPlan(r, around, id, place, full) {
+  const { path } = id;
+  if (place.kind === "file") {
+    if (full && SUPERPOWERS_ELSEWHERE.includes(place) && !await beginsAsPlan(r.d, r.base, path, place))
+      return null;
+    const before = r.gaps.length, text = await r.text(path);
+    if (text === null)
+      return r.gaps.length > before && (full || !place.shared) ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    if (place.tool === "superpowers") {
+      if (place.shared && !isPlanOf(place, text))
+        return null;
+      const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
+      return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith("docs/") && design !== path ? [path, design] : [path] };
+    }
+    if (place.tool === "slim")
+      return { content: readSlimPlan(text), beside: {}, documents: [path] };
+    const works = (await around.omoWorks()).filter((work) => work.file === path), last = works.find((work) => work.current) ?? works[works.length - 1], notes = [];
+    if (full) {
+      const root = path.slice(0, path.indexOf("/")), slug = nameOf(path).replace(/\.md$/i, "");
+      if ((await r.folder(`${root}/drafts`))?.some((entry) => isMarkdown(entry) && entry.name === `${slug}.md`))
+        notes.push(`${root}/drafts/${slug}.md`);
+      for (const entry of (await r.folder(`${root}/notepads/${slug}`) ?? []).filter(isMarkdown))
+        notes.push(`${root}/notepads/${slug}/${entry.name}`);
+    }
+    return {
+      content: readOmoPlan(text),
+      documents: [path, ...notes],
+      beside: last ? { work: last.state, current: last.current && last.state !== "completed" && last.state !== "abandoned", sessions: [...new Set(works.flatMap((work) => work.sessions))].slice(-PROJECT_PLAN_LIMITS.sessionsPerPlan) } : {}
+    };
+  }
+  const entries = await r.folder(path);
+  if (entries === null)
+    return null;
+  const files = entries.filter(isMarkdown).map((entry) => entry.name), listed = files.map((name) => `${path}/${name}`);
+  if (place.tool === "speckit") {
+    if (!["spec.md", "plan.md", "tasks.md"].some((name) => files.includes(name)))
+      return null;
+    if (full)
+      for (const inner of ["checklists", "contracts"]) {
+        const kind = entries.find((entry) => entry.name === inner)?.kind;
+        if (kind === "link")
+          r.gap("file-linked", `${path}/${inner}`);
+        if (kind === "directory")
+          for (const entry of (await r.folder(`${path}/${inner}`) ?? []).filter(isMarkdown))
+            listed.push(`${path}/${inner}/${entry.name}`);
+      }
+    const before = r.gaps.length, text = files.includes("tasks.md") ? await r.text(`${path}/tasks.md`) : null, order = ["spec.md", "plan.md", "tasks.md"].map((name) => `${path}/${name}`);
+    return {
+      content: text === null ? { ...EMPTY, complete: r.gaps.length === before } : readSpecKitTasks(text),
+      beside: { current: await around.specKitCurrent() === path },
+      documents: [...order.filter((name) => listed.includes(name)), ...listed.filter((name) => !order.includes(name))]
+    };
+  }
+  if (place.tool === "slim") {
+    const before = r.gaps.length, text = files.includes("progress.md") ? await r.text(`${path}/progress.md`) : null;
+    if (text === null && r.gaps.length === before)
+      return null;
+    const routers = await around.slimRouters(), heads = routers.heads.filter((head) => head.slug === nameOf(path)), active = heads.find((head) => head.state === "active") ?? heads[0];
+    const work = active?.state ?? (routers.whole && text !== null && isSlimFinished(text) ? "completed" : null), first = `${path}/progress.md`;
+    return { content: text === null ? { ...EMPTY, complete: false } : readSlimProgress(text), beside: { work, current: active?.state === "active", sessions: heads.flatMap((head) => head.session ?? []).slice(-PROJECT_PLAN_LIMITS.sessionsPerPlan) }, documents: [first, ...listed.filter((name) => name !== first)] };
+  }
+  const folder = nameOf(path);
+  if (gsdPhase(folder) === null)
+    return null;
+  const forms = gsdFiles(folder, files), plans = files.filter((name) => forms.plan.test(name)), summaryFor = gsdSummaries(forms, files);
+  const taken = plans.slice(0, Math.floor(PROJECT_PLAN_LIMITS.filesPerPlan / 2));
+  if (taken.length < plans.length)
+    r.gap("bound-reached", path);
+  const phase = gsdRoadmapPhase(await around.gsdRoadmap(), folder), read = [];
+  const before = r.gaps.length;
+  for (const name of taken) {
+    const summary = summaryFor(name);
+    read.push({ id: forms.plan.exec(name)[1], text: await r.text(`${path}/${name}`), summary: summary && { text: await r.text(`${path}/${summary.file}`), own: summary.own } });
+  }
+  const report = files.filter((name) => forms.verification.test(name)).sort((a, b) => a.length - b.length)[0], said = report === undefined ? null : await r.text(`${path}/${report}`);
+  const left = plans.slice(taken.length), content = readGsdPhase(read, phase, left.map((name) => forms.plan.exec(name)[1])), cut = taken.length < plans.length || r.gaps.length > before;
+  const unknown = left.filter((name) => summaryFor(name) !== null).length;
+  const counts = { ...content.counts, total: content.counts.total + left.length, unknown: content.counts.unknown + unknown };
+  return {
+    content: { ...content, counts, title: content.title ?? folder },
+    beside: { current: isGsdCurrent(await around.gsdCurrent(), folder), verification: report === undefined ? "none" : said === null ? "other" : readGsdVerification(said) },
+    documents: listed,
+    cut
+  };
+}
+async function planOf(...asked) {
+  const [r, , { path }, place, full] = asked;
+  try {
+    return await readPlan(...asked);
+  } catch {
+    r.gap("file-unreadable", path);
+    return full || !place.shared ? { content: { ...EMPTY, complete: false }, beside: {}, documents: place.kind === "file" ? [path] : [] } : null;
+  }
+}
+function summaryOf3(id, found, changedAt) {
+  const { content, beside } = found;
+  return {
+    id,
+    title: content.title ?? cleanLabel(nameOf(id.path).replace(/\.md$/i, ""), PROJECT_PLAN_TEXT.title).text,
+    counts: content.counts,
+    work: beside.work ?? null,
+    current: beside.current ?? false,
+    sessions: beside.sessions ?? [],
+    verification: beside.verification ?? null,
+    changedAt,
+    complete: content.complete && !found.cut
+  };
+}
+var documentsOf = (found) => [...new Set(found.documents)].filter((path) => isRelativePath(path)).slice(0, PROJECT_PLAN_LIMITS.documentsPerPlan).map((path) => ({ id: documentId2(path), path }));
+function fitted(reading) {
+  if (jsonBytes(reading) <= PROJECT_PLAN_LIMITS.replyBytes)
+    return reading;
+  let less = { ...reading, complete: false, gaps: [...reading.gaps.slice(0, PROJECT_PLAN_LIMITS.gaps - 1), { reason: "budget-reached", file: null }], items: reading.items.map((item) => ({ ...item, details: [] })) };
+  if (jsonBytes(less) > PROJECT_PLAN_LIMITS.replyBytes)
+    less = { ...less, items: less.items.map((item) => ({ ...item, steps: [] })) };
+  if (jsonBytes(less) > PROJECT_PLAN_LIMITS.replyBytes) {
+    const items = takeWithinBudget(less.items, jsonBytes({ ...less, items: [] }), PROJECT_PLAN_LIMITS.replyBytes).items, keys = new Set(items.map((item) => item.key));
+    less = { ...less, items: items.map((item) => ({ ...item, waits: item.waits.filter((key) => keys.has(key)) })) };
+  }
+  return less;
+}
+function createProjectPlans(options = {}) {
+  const d = options.dialect ?? nodeDialect(), deadlineMs = options.requestDeadlineMs ?? PROJECT_PLAN_LIMITS.requestDeadlineMs;
+  let running = 0;
+  async function run(directory, work) {
+    if (running >= TOGETHER2)
+      return { ok: false, code: "busy" };
+    running++;
+    let timer;
+    const until = Date.now() + deadlineMs * 0.8;
+    const reading = (async () => {
+      const base = await canonicalFolder(d, directory);
+      if (base === null)
+        return { ok: false, code: "not-found" };
+      const r = new Reading(d, base, directory, until);
+      return { ok: true, reply: await work(r, new Around(r)) };
+    })().catch(() => ({ ok: false, code: "unavailable" })).finally(() => {
+      running--;
+    });
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, code: "unavailable" }), deadlineMs);
+    });
+    try {
+      return await Promise.race([reading, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function list(r, around, { tools: wanted, elsewhere }) {
+    const rankUntil = Date.now() + deadlineMs / 4;
+    const tools = new Set, plans = [];
+    const others = [];
+    let hidden = 0;
+    const specKit = (!wanted || wanted.includes("speckit")) && (await locate(d, r.base, [".specify"], "directory")).ok;
+    for (const tool of [...new Set(PLAN_PLACES.map((place) => place.tool))].filter((tool) => !wanted || wanted.includes(tool))) {
+      const candidates = [];
+      for (const place of PLAN_PLACES) {
+        if (place.tool !== tool || tool === "speckit" && !specKit)
+          continue;
+        const entries = await r.folder(place.folder);
+        if (entries === null)
+          continue;
+        if (!place.shared)
+          tools.add(tool);
+        for (const entry of entries) {
+          const id = { tool, path: `${place.folder}/${entry.name}` };
+          if (entry.kind === (place.kind === "file" ? "file" : "directory") && planPlaceOf(tool, id.path) === place && (tool !== "gsd" || gsdPhase(entry.name) !== null)) {
+            const files = place.kind === "file" || Date.now() > rankUntil ? null : await r.modifiedFolder(tool, id.path);
+            candidates.push({ id, place, at: files ?? await r.modified(id.path), files });
+          } else if (tool === "gsd" && entry.kind === "directory" && planPlaceOf(tool, id.path) === place)
+            others.push(id.path);
+          else if (entry.kind === "link" && (place.kind === "folder" || isMarkdown(entry)))
+            r.gap("file-linked", id.path);
+        }
+      }
+      if (tool === "superpowers" && elsewhere) {
+        const { found, cut } = await findSuperpowersPlans(d, r.base, { heads: HEADS2, until: Math.min(r.until, Date.now() + deadlineMs / 4) });
+        for (const { path, place, at } of found)
+          candidates.push({ id: { tool, path }, place, at, files: null });
+        for (const folder of cut)
+          r.gap("bound-reached", folder || null);
+      }
+      candidates.sort((a, b) => b.at - a.at || (a.id.path < b.id.path ? -1 : 1));
+      let kept = 0;
+      for (const { id, place, files } of candidates) {
+        if (kept >= PROJECT_PLAN_LIMITS.plansPerTool || r.over) {
+          if (tool === "gsd" || files !== null || place.kind === "file" && !place.shared || SUPERPOWERS_ELSEWHERE.includes(place))
+            hidden++;
+          else
+            r.gap("bound-reached", place.folder);
+          continue;
+        }
+        r.changedAt = null;
+        const found = await planOf(r, around, id, place, false);
+        if (found === null)
+          continue;
+        kept++;
+        tools.add(tool);
+        const summary = summaryOf3(id, found, files ?? r.changedAt);
+        plans.push({ ...summary, sessions: summary.sessions.slice(-5) });
+      }
+    }
+    for (const path of others) {
+      if (r.over)
+        break;
+      if ((await r.folder(path))?.some((entry) => isMarkdown(entry) && entry.name.endsWith("PLAN.md")))
+        r.gap("file-unreadable", path);
+    }
+    const order = (plan) => PLAN_PLACES.findIndex((place) => place.tool === plan.id.tool);
+    plans.sort((a, b) => order(a) - order(b) || (b.changedAt ?? 0) - (a.changedAt ?? 0) || (projectPlanKey(a.id) < projectPlanKey(b.id) ? -1 : 1));
+    return { tools: [...tools], plans, hidden, gaps: r.gaps };
+  }
+  const placed = async (r, id) => {
+    const place = planPlaceOf(id.tool, id.path);
+    return place !== null && (id.tool !== "speckit" || (await locate(d, r.base, [".specify"], "directory")).ok) ? place : null;
+  };
+  return {
+    list: (request) => run(request.directory, (r, around) => list(r, around, request)),
+    plan: ({ directory, id }) => run(directory, async (r, around) => {
+      const place = await placed(r, id), found = place && await planOf(r, around, id, place, true);
+      if (!found)
+        return { plan: null };
+      const read = r.changedAt, changedAt = place.kind === "file" ? read : await r.modifiedFolder(id.tool, id.path) ?? read;
+      const { content } = found, documents = documentsOf(found);
+      if (documents.length < new Set(found.documents).size)
+        r.gap("bound-reached", null);
+      return { plan: fitted({ ...summaryOf3(id, found, changedAt), complete: content.complete && !found.cut && r.gaps.length === 0, goal: content.goal, pass: content.pass ?? null, dependsOn: content.dependsOn, openspec: content.openspec, groups: content.groups, items: content.items, documents, gaps: r.gaps }) };
+    }),
+    document: ({ directory, id, document, cursor }) => run(directory, async (r, around) => {
+      const place = await placed(r, id), found = place && await planOf(r, around, id, place, true), wanted = found && documentsOf(found).find((at) => at.id === document);
+      if (!wanted)
+        return { page: null, reason: null };
+      const before = r.gaps.length, text = await r.text(wanted.path);
+      if (text === null)
+        return { page: null, reason: r.gaps.slice(before)[0]?.reason ?? r.gaps.find((gap) => gap.file === wanted.path || gap.file === null)?.reason ?? null };
+      const mark = createHash17("sha256").update(text).digest("hex").slice(0, 8), after = cursor === null ? null : PROJECT_PLAN_CURSOR.exec(cursor);
+      if (cursor !== null && after?.[2] !== mark)
+        return { page: null, reason: "file-unreadable" };
+      const splits = (at) => at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]) && /[\ud800-\udbff]/.test(text[at - 1]);
+      let from = Math.min(Number(after?.[1] ?? 0), text.length);
+      if (splits(from))
+        from--;
+      let to = Math.min(text.length, from + TEXT_CAPS.documentPage);
+      if (splits(to))
+        to--;
+      return { page: { document, path: wanted.path, text: text.slice(from, to), next: to < text.length ? `p${to}~${mark}` : null }, reason: null };
+    })
   };
 }
 
@@ -21238,7 +23986,7 @@ if (isSetupRequestWorker()) {
       files: fileRoute,
       command,
       evidence: createEvidenceLookup({ store: async () => (await admittedSetup.currentForRequest()).store ?? null })
-    }, undefined, beads, createPlanningToolsCheck());
+    }, undefined, beads, createPlanningToolsCheck(), createProjectPlans());
     if (process.env[OPENCHAMBER_HOST_CALLBACK_URL_ENV])
       marks = new SessionPlanMarkPublisher(new SessionPlanMarkSource(() => admittedSetup.readManagedSelection()), createServiceHost({ env: process.env }));
     server.on("error", () => {

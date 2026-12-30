@@ -29,14 +29,14 @@ const COPY = {
     opening: 'Открытие текущей карты…',
   },
   'zh-CN': {
-    show: '在地图上显示',
+    show: '在依赖图上显示',
     back: '返回历史',
     checking: '正在检查任务历史…',
-    removed: '此任务已不在当前地图上。',
-    unavailable: '无法为此条目核实当前地图。',
-    context: (event: number, current: number) => `历史事件来自修订 ${event}。地图显示修订 ${current} 的当前依赖关系。`,
+    removed: '此任务已不在当前依赖图上。',
+    unavailable: '无法为此条目核实当前依赖图。',
+    context: (event: number, current: number) => `历史事件来自修订 ${event}。依赖图显示修订 ${current} 的当前依赖关系。`,
     changed: (n: number) => `计划已更改。此事件记录于修订 ${n}。`,
-    opening: '正在打开当前地图…',
+    opening: '正在打开当前依赖图…',
   },
 };
 

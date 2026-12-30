@@ -6,6 +6,7 @@
 import { createServer } from 'node:http';
 import { HEALTH, envelope, summary, docRef, setupRead, at } from './fixtures.ts';
 import type { Item } from '../../shared/progress.ts';
+import { GUEST_PERMISSIONS, HOST_CLIPBOARD } from './host-clipboard.ts';
 import { createGuestAssets } from './source-guests.ts';
 
 const port = Number(process.argv[2] ?? 47873);
@@ -46,6 +47,7 @@ const sessions = {
   'proj-beta': [s('Beta-root', null, 'Research helper', 'running', { projectId: 'proj-beta', directory: '/fixture/Beta' })],
 };
 const script = `
+${HOST_CLIPBOARD}
 const T=Date.now(),min=60000;
 const plans=${JSON.stringify([alphaPlan, manyPlan, foreign])},items=${JSON.stringify(items)},contributions=${JSON.stringify(contributions)},links=${JSON.stringify(links)},base=${JSON.stringify(envelope())},theme=${JSON.stringify(theme)};
 const surfaces=['panel','status','page'],frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
@@ -80,6 +82,8 @@ let revision=1;qa.bump=()=>{revision++;return revision};
 // Opt-in Needs you read (inbox revision 1, list extension only): advertised in health and served as
 // one complete, empty window, so a rendered zero is a loaded zero rather than an unsupported inbox.
 qa.inbox=false;
+// Opt-in plan graph (revision 1), advertised in health: a plan with an arrow then opens on its map.
+qa.graph=false;
 const inboxWindow=()=>({protocolVersion:2,schemaVersion:2,needsYouInbox:1,storeId:base.storeId,sourceBinding:base.sourceBinding,readAt:new Date(Date.now()+qa.clock).toISOString(),captureEnabled:qa.capture,
   rows:[],counts:{needsYou:0,alsoBlocked:0},nextCursor:null,coverage:{kind:'observed-current',complete:true,exhausted:true,gapped:false,skippedRecords:0,reasons:[]}});
 // 51 recorded running children of M (one page holds 50), all host-listed; the last one has the
@@ -145,6 +149,7 @@ qa.storage=storage;
 const participants={A:['plan-alpha'],C1:['plan-alpha'],N1:['plan-alpha'],C2:['plan-alpha'],M:['plan-many']};
 addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].find(x=>x.contentWindow===e.source),m=e.data;if(!f||m.channel!=='openchamber.sdk')return;const s=f.dataset.surface;
  const result=payload=>send(s,{type:'result',id:m.id,ok:true,payload});
+ if(hostClipboard.answer(m,reply=>send(s,reply)))return;
  if(m.type==='hello')ready(s);
  else if(m.type==='storage'){const q=m.payload;if(qa.storageError&&q.op==='set'){send(s,{type:'result',id:m.id,ok:false,code:'HOST_UNAVAILABLE',error:'Synthetic write failure'});return;}if(q.op==='set')storage.set(q.key,q.value);if(q.op==='delete')storage.delete(q.key);result({storage:true,op:q.op,found:storage.has(q.key),value:storage.get(q.key)});}
  else if(m.type==='workspace-subscribe'){qa.subs.set(s+'|'+m.payload.subscriptionId,{surface:s,id:m.payload.subscriptionId,query:m.payload.query});result();send(s,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:snapshot(m.payload.query)}});}
@@ -153,10 +158,11 @@ addEventListener('message',e=>{const f=[...document.querySelectorAll('iframe')].
  else if(m.type==='service-request'){
   const q=m.payload;qa.requests.push({surface:s,context:qa.session,method:q.method||'GET',path:q.path,query:q.query});let body=null;const env={...base,captureEnabled:qa.capture,diagnostics:qa.capture?[]:['capture-disabled']};
   const local=plans.filter(p=>p.sourceId==='src-local');
-  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{}),...(qa.inbox?{needsYouInbox:1}:{})};
+  if(q.path==='/health')body={...${JSON.stringify({ ...HEALTH, planCleanup: 1 })},...(qa.capable?{subagentRuns:1}:{}),...(qa.inbox?{needsYouInbox:1}:{}),...(qa.graph?{planGraph:1}:{})};
   else if(q.path==='/v1/setup')body={...${JSON.stringify(setupRead())},captureEnabled:qa.capture};
   else if(q.path==='/v1/plans'){const sid=q.query?.session;body={...env,data:q.query?.archived==='only'?[]:sid?local.filter(p=>(participants[sid]||[]).includes(p.id)):plans,nextCursor:qa.partialPlans?'older':null,...(qa.inbox&&q.query?.needsYou==='1'?{needsYou:inboxWindow()}:{})};}
   else if(q.path==='/v1/plan'){const p=plans.find(p=>p.id===q.query?.plan&&p.sourceId===q.query?.source);if(p)body=p.sourceId!=='src-local'?{...env,plan:p,items:{data:[{id:'task-1',title:'Lookalike task',kind:'task',status:'working'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]}:p.id==='plan-alpha'?{...env,plan:p,items:{data:items,nextCursor:null},contributions:{data:contributions,nextCursor:null},links}:{...env,plan:p,items:{data:[{id:'m-1',title:'Migrate every table',kind:'task',status:'working',assigneeSessionId:'M'}],nextCursor:null},contributions:{data:[],nextCursor:null},links:[]};}
+  else if(q.path==='/v1/plan-graph'&&qa.graph){const p=plans.find(p=>p.id===q.query.plan&&p.sourceId===q.query.source);if(p?.id==='plan-alpha')body={protocolVersion:2,schemaVersion:2,planGraph:1,storeId:q.query.storeId,sourceBinding:JSON.parse(q.query.binding),source:p.sourceId,plan:p.id,revision:p.revision,structuralRevision:p.structuralRevision,cleanup:{state:'visible',revision:Number(q.query.cleanupRev)},complete:true,itemCount:items.length,items:items.map(i=>({id:i.id,kind:i.kind,status:i.status,parentId:i.parentId??null,dependencies:i.dependencies??[]}))};}
   else if(q.path==='/v1/document')body={...env,document:${JSON.stringify(docRef())},text:'# Release preparation\\n\\nSynthetic example.',nextCursor:null};
   else if(q.path==='/v1/history')body={...env,data:[1,2,3,4].map(r=>({revision:r,structuralRevision:1,lifecycle:'active',reportedAt:plans[0].reportedAt})),nextCursor:null};
   else if(q.path==='/v1/subagent-runs')body=runRead(q.query);
@@ -178,7 +184,7 @@ const server = createServer((req, res) => {
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Sub-agent activity fixture</title><style>body{margin:0;background:#fafafa;color:#202124;font:14px system-ui}section{margin:16px;width:360px}h1{font-size:14px;margin:0 0 10px}iframe{width:100%;height:900px;border:0;display:block}section[data-surface=status] iframe{height:240px}section:not([data-surface=panel]){display:none}</style></head><body><script>${script}</script>${['panel', 'status', 'page'].map(x => `<section data-surface="${x}"><h1>Agent progress · ${x}</h1><iframe data-surface="${x}" title="${x}" src="/ui/${x}/index.html"></iframe></section>`).join('')}</body></html>`);
   } else if (/^\/ui\/(panel|status|page)\/(index\.html|main\.js)$/.test(pathname)) {
-    res.setHeader('content-type', pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(assets.read(pathname));
+    res.setHeader('content-type', pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); res.end(assets.read(pathname));
   } else { res.statusCode = pathname === '/favicon.ico' ? 204 : 404; res.end(); }
 });
 server.listen(port, '127.0.0.1', () => console.log(`Synthetic sub-agent activity fixture ready on loopback port ${(server.address() as { port: number }).port}`));

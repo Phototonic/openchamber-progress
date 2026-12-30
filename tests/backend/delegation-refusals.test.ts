@@ -66,15 +66,79 @@ test(`current ${mode} recovery suppresses only fully assigned refusals without c
   assert.equal(f.store.delegationRefusals(f.source.id,'A').refusals.length,1,'suppression follows current assignments only');
 }));
 
-test('legacy, malformed and bounded receipt evidence never fabricates a refusal or leaks text',async()=>fixture(async f=>{
+test('legacy and malformed receipt evidence is incomplete, never fabricates a refusal and is not worth a note',async()=>fixture(async f=>{
   const r=f.request();f.declare(r);f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
   f.store.db.exec("UPDATE receipts SET receipt=json_remove(receipt,'$.delegation.declaration') WHERE oid='declare'");
   assert.deepEqual(f.store.delegationRefusals(f.source.id,'A'),{sourceId:f.source.id,sessionId:'A',complete:false,refusals:[]});
-  assert.equal(delegationRefusalText(f.store.delegationRefusals(f.source.id,'A')),'Additional refusal evidence may be unavailable or omitted.');
+  assert.equal(delegationRefusalText(f.store.delegationRefusals(f.source.id,'A')),'');
   for(let n=0;n<=DELEGATION_VIEW_LIMITS.receipts;n++)f.store.apply({op:'change',plan:'plan-alpha',oid:`noise-${n}`,rev:n+1,changes:[{id:'task-2',status:'working'}]},f.actor());
-  const bounded=f.store.delegationRefusals(f.source.id,'A');assert.equal(bounded.complete,false);assert.deepEqual(bounded.refusals,[]);
-  assert.equal(delegationRefusalText(bounded),'Additional refusal evidence may be unavailable or omitted.');
-  assert.equal(delegationRefusalText({...bounded,complete:true}),'');
+  const later=f.store.delegationRefusals(f.source.id,'A');assert.equal(later.complete,false,'ordinary reports do not push the unreadable declaration out of view');assert.deepEqual(later.refusals,[]);
+  assert.equal(delegationRefusalText(later),'');
+}));
+
+/** Many synthetic rows at once. */
+function inOne(f:{store:Store},insert:()=>void){f.store.db.exec('BEGIN IMMEDIATE');insert();f.store.db.exec('COMMIT');}
+test('receipts of other sessions and ordinary reports neither hide a refusal nor make the evidence incomplete',async()=>fixture(async f=>{
+  f.declare();f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
+  const noise=(plan:string,sessionId:string,count:number)=>{
+    f.store.apply({op:'start',plan,title:'Synthetic',oid:'start',rev:0,items:[{id:'other',title:'Task',kind:'task',status:'pending'}]},f.actor(sessionId));
+    const add=f.store.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+    inOne(f,()=>{for(let n=0;n<count;n++)add.run(f.source.id,plan,`noise-${n}`,'0'.repeat(64),JSON.stringify({plan,rev:1}));});
+  };
+  noise('plan-other','S',1000);
+  // Another session's own refusals, more than the window holds, one of them unreadable.
+  const foreign=f.store.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)'),declaration=(oid:string)=>({oid,coordinatorSessionId:'S',declaredRevision:1,taskIds:['other'],dispatch:null});
+  inOne(f,()=>{for(let n=0;n<=DELEGATION_VIEW_LIMITS.receipts;n++)foreign.run(f.source.id,'plan-other',`refused-${n}`,'0'.repeat(64),JSON.stringify({plan:'plan-other',rev:1,delegation:{state:'retired',reason:'conflict',sourceId:f.source.id,...(n?{declaration:declaration(`refused-${n}`)}:{})}}));});
+  // A session that never declared anything, with a plan of its own and without one.
+  noise('plan-quiet','Q',DELEGATION_VIEW_LIMITS.receipts+1);
+  for(const quiet of ['Q','new-session'])assert.deepEqual(f.store.delegationRefusals(f.source.id,quiet),{sourceId:f.source.id,sessionId:quiet,complete:true,refusals:[]});
+  // The refusal that matters is older than all of that, and than the later reports of its own plan.
+  const later=f.store.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+  inOne(f,()=>{for(let n=0;n<=DELEGATION_VIEW_LIMITS.receipts;n++)later.run(f.source.id,'plan-alpha',`later-${n}`,'0'.repeat(64),JSON.stringify({plan:'plan-alpha',rev:1}));});
+  const read=f.store.delegationRefusals(f.source.id,'A');
+  assert.equal(read.complete,true);assert.deepEqual(read.refusals.map(r=>[r.plan,r.reason]),[['plan-alpha','dispatch-unconfirmed']]);
+  assert.doesNotMatch(delegationRefusalText(read),/Additional refusal evidence/);
+  const busy=f.store.delegationRefusals(f.source.id,'S');
+  assert.equal(busy.complete,false,'more declarations than the window holds');assert.equal(busy.refusals.length,1,'only the latest one counts');
+}));
+
+test('a refusal of a plan that has finished is over',async()=>fixture(async f=>{
+  f.declare();f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
+  const read=()=>f.store.delegationRefusals(f.source.id,'A');
+  assert.equal(read().refusals.length,1);
+  f.store.apply({op:'finish',plan:'plan-alpha',oid:'finish',rev:1,outcome:'cancelled'},f.actor());
+  assert.deepEqual(read(),{sourceId:f.source.id,sessionId:'A',complete:true,refusals:[]});
+  // A state that cannot be read does not prove the plan has finished.
+  for(const damage of ["json_remove(snapshot,'$.lifecycle')","json_set(snapshot,'$.lifecycle','unknown')"]){
+    f.store.db.exec(`UPDATE plans SET snapshot=${damage} WHERE id='plan-alpha'`);
+    assert.equal(read().complete,false);assert.equal(read().refusals.length,1);
+  }
+}));
+
+test('evidence that is out of reach is reported as incomplete',async()=>fixture(async f=>{
+  f.declare();f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
+  // So many later reports of the plan itself that its declaration is not looked at any more.
+  const add=f.store.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+  inOne(f,()=>{for(let n=0;n<DELEGATION_VIEW_LIMITS.planReceipts;n++)add.run(f.source.id,'plan-alpha',`far-${n}`,'0'.repeat(64),'{}');});
+  assert.deepEqual(f.store.delegationRefusals(f.source.id,'A'),{sourceId:f.source.id,sessionId:'A',complete:false,refusals:[]});
+  f.store.db.exec("DELETE FROM receipts WHERE oid='far-0'");
+  assert.equal(f.store.delegationRefusals(f.source.id,'A').refusals.length,1);
+  // Plans past the byte budget are not searched; the newest one always is.
+  f.store.apply({op:'start',plan:'plan-large',title:'Synthetic',oid:'start',rev:0,items:[{id:'other',title:'Task',kind:'task',status:'pending'}]},f.actor('S'));
+  f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.padding',?) WHERE id='plan-large'").run('x'.repeat(DELEGATION_VIEW_LIMITS.inputBytes));
+  assert.deepEqual(f.store.delegationRefusals(f.source.id,'A'),{sourceId:f.source.id,sessionId:'A',complete:false,refusals:[]});
+  assert.equal(f.store.delegationRefusals(f.source.id,'S').complete,false);
+  // A plan that does not fit is not read, also when it is the only one left to search.
+  const {row}=f.store.db.prepare('SELECT rowid AS row FROM plans WHERE id=?').get('plan-alpha')!;
+  f.store.db.exec("UPDATE plans SET rowid=1000000 WHERE id='plan-alpha'");
+  assert.equal(f.store.delegationRefusals(f.source.id,'S').complete,false,'the last plan is over the budget');
+  f.store.db.prepare("UPDATE plans SET rowid=? WHERE id='plan-alpha'").run(row!);
+  // An older plan that is still in use is found through its recent declaration.
+  f.store.db.exec("DELETE FROM receipts WHERE oid LIKE 'far-%'");
+  const found=f.store.delegationRefusals(f.source.id,'A');
+  assert.equal(found.complete,false);assert.deepEqual(found.refusals.map(r=>[r.plan,r.reason]),[['plan-alpha','dispatch-unconfirmed']]);
+  assert.deepEqual(f.store.delegationRefusals(f.source.id,'S').refusals,[],'never for another session');
+  f.store.setEnabled(false);assert.equal(f.store.delegationRefusals(f.source.id,'A').complete,false,'recording is off');
 }));
 
 for(const fault of ['mismatched-link','oversized','malformed'] as const)

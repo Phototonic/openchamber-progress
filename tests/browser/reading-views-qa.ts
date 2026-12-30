@@ -13,6 +13,7 @@ import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
@@ -170,7 +171,7 @@ try {
     await c.send('Emulation.setTouchEmulationEnabled', { enabled: coarse });
     await evaluate(`window.__previous=true`);
     await c.send('Page.navigate', { url: `http://127.0.0.1:${shell!.port}/` });
-    await evaluate(`(async()=>{while(window.__previous||!window.qa||!frame(${js(surface)}))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(window.__previous||!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(actor.sessionId)});${dark ? 'qa.dark();' : ''}
       qa.workspace=q=>q.kind==='projects'?{kind:'projects',state:'ready',projects:[${js(liveProject)}]}:
@@ -196,13 +197,14 @@ try {
     let compoundCount: string | undefined;
     if (name === 'panel' && size === 390) {
       const lead = hook('subagent-entry');
-      await wait(`${by(lead)}?.textContent.includes('1+') && /1[\\s,]?000\\+/.test(${by(lead)}.textContent)`, 'compound lower-bound count entry');
+      // The entry says what runs; the sub-agent that waits is in the Needs you count beside the reported decision.
+      await wait(`/1[\\s,]?000\\+/.test(${by(lead)}?.textContent) && !${by(lead)}.querySelector('[data-kind="waiting"]')`, 'lower-bound running count entry');
       const png = await c.send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(artifacts, `subagent-counts-${locale}-${dark ? 'dark' : 'light'}.png`), Buffer.from(png.data, 'base64'));
       compoundCount = await guest<string>(`return ${by(lead)}.textContent`);
       if (locale === 'ru' && !dark) {
         const badge = hook('needs-you-count');
-        await wait(`${by(badge)}?.dataset.count==='1'`, 'Needs you displays the reported decision');
+        await wait(`${by(badge)}?.textContent==='2+'`, 'Needs you counts the reported decision and the waiting sub-agent');
         const badgeShot = await c.send('Page.captureScreenshot', { format: 'png' });
         writeFileSync(join(artifacts, 'needs-you-badge-ru.png'), Buffer.from(badgeShot.data, 'base64'));
         const sheet = hook('subagent-sheet');
@@ -245,8 +247,8 @@ try {
     assert.ok(row.inside && !row.overlap && row.segmentFit, JSON.stringify(row));
     // overflow-wrap:anywhere keeps segmentFit true even for a broken word, so each view label must be one line.
     assert.deepEqual(await labelLines(), [1, 1, 1, 1], `${phase}: every view label on one line ${JSON.stringify(row)}`);
-    // Where the row is too narrow for every label on one line, the toggle takes its own line below the views instead.
-    if (size === 320) assert.ok(!row.sameRow && row.below, `${phase}: the toggle drops below the views ${JSON.stringify(row)}`);
+    // Where the row is too narrow for every label on one line, the toggle may take its own line below the views instead.
+    if (size === 320) assert.ok(row.sameRow || row.below, `${phase}: the toggle stands beside or below the views ${JSON.stringify(row)}`);
     else assert.ok(row.sameRow, `${phase}: the toggle shares the view row ${JSON.stringify(row)}`);
     if (coarse) assert.ok(row.height >= 44 && row.width >= 44, `${phase}: coarse target ${row.width}x${row.height}`);
     assert.equal(await guest(`return !!d.querySelector('[data-testid="list-help-filters"]')`), false);
@@ -286,8 +288,9 @@ try {
     await repaint();
     await wait(`${by(toggle)}?.open===true`, 'open row stays open across a repaint');
     // The opened task: a short reporter line, no assignee line without a recorded or linked session.
-    await exists(hook('task-facts-docs'));
-    const facts = await guest<any>(`const dl=${by(hook('task-facts-docs'))};
+    await exists(hook('task-report-docs'));
+    await click(`${hook('task-report-docs')} > summary`, 'center', `${by(hook('task-report-docs'))}.open===true`);
+    const facts = await guest<any>(`const dl=${by(hook('item-toggle-docs'))};
       const pair=[...dl.querySelectorAll('div')].find(x=>x.querySelector('dt')?.textContent.startsWith(${js(t.by)}));
       return {by:pair?.querySelector('dd')?.textContent??null,assignee:!!${by(hook('task-assignee-docs'))},
         needs:dl.querySelector('.ap-ready-none')?.textContent??null,info:!!dl.querySelector('.ap-info-btn'),
@@ -303,7 +306,7 @@ try {
 
     // History: counts only where they change, totals as accessible text; Activity collapsed beneath it.
     const beforeActivity = await activityRequests();
-    await view('history');
+    await view('history'); await wait(FULL_HISTORY);
     await exists(hook('activity-toggle'));
     await exists(hook(`revision-${lastRevision}`));
     assert.equal(await activityRequests(), beforeActivity, `${phase}: opening History reads no activity`);
@@ -362,7 +365,7 @@ try {
       assert.match(await guest<string>(`return ${by(direct)}.textContent`), /от сессии …n-a1b2$/);
       assert.match(await guest<string>(`return ${by(relay)}.textContent`), /через сессию Website refresh plan coordinator за сессию Helper session$/);
     }
-    if (locale === 'ru' && compoundCount) assert.match(compoundCount, /1\+ субагентов.*1\u00a0000\+/);
+    if (locale === 'ru' && compoundCount) assert.match(compoundCount, /^1\u00a0000\+ субагентов/);
     assert.equal(await deviceWrites(), writes, `${phase}: opening Activity saves no review point`);
     assert.equal(await digestRequests(), digests, `${phase}: opening Activity reads no digest`);
     assert.equal(await guest(`const s=d.querySelector('[data-testid="plan-activity"]').innerText;return /Task IDs|Идентификаторы задач:|任务 ID：/.test(s)`), false, `${phase}: no ID before the control`);

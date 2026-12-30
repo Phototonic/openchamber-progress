@@ -193,3 +193,97 @@ test('dismissal survives reload without removing access to the remaining inbox w
   assert(loaded);
   assert(reloadedDevice.dismissed('panel', identity), 'explicit reopening does not erase the saved dismissal');
 });
+
+/** One indicator over successive paints, as the frame drives it. Without a state the first read of runs is under way. */
+function painter() {
+  const { page, internals: { IncompleteCounts } } = load('incomplete-counts-view');
+  const { internals: focus } = loadUi('ui/shared/focus-targets.ts', { page });
+  const counter = new IncompleteCounts(() => {});
+  let refresh = 0;
+  const paint = (reasons: string[], state: object = {}, store = 'example', extra: object = {}) => {
+    const root = page.el('main');
+    counter.paint(root, { facts: { ...counts.emptyCountFacts(), reasons }, store, surface: 'panel', device: null, inbox: null, locale: 'en', lastGoodAt: null, refresh: ++refresh,
+      runs: { read: null, state: 'loading', reconciling: false, hasMore: false, ...state }, ...extra });
+    page.document.body.replaceChildren(root, ...page.document.body.querySelectorAll('.ap-sr'));
+    page.flushFrames();
+    return root;
+  };
+  /** Every announcement so far, in order. */
+  const announced = () => page.spoken('[data-testid="incomplete-counts-announcer"]');
+  return { focus, paint, announced };
+}
+const answered = { state: 'ready', read: { readAt: 1000, capture: {}, recovery: { state: 'complete' } } };
+const unasked = { state: 'ready', read: { readAt: 1000, capture: {}, recovery: { state: 'not-requested' } } };
+
+test('a first read under way draws and announces nothing; a complete answer leaves it that way', () => {
+  const { paint, announced } = painter();
+  const root = paint(['runs-unavailable', 'host-not-checked']);
+  assert.equal(root.childElementCount, 0, 'no line, and no space kept for one');
+  assert.deepEqual(announced(), []);
+  assert.equal(paint(['history-not-loaded'], { ...unasked, reconciling: true }).childElementCount, 0, 'nor while the first history request runs');
+  assert.equal(paint([], answered).childElementCount, 0);
+  assert.deepEqual(announced(), []);
+});
+
+test('a first read answered with a gap shows the line and announces it once', () => {
+  const { paint, announced } = painter();
+  // The reasons are the same before and after the answer: being held back must not count as being announced.
+  paint(['history-not-loaded']);
+  assert.deepEqual(announced(), []);
+  const root = paint(['history-not-loaded'], answered);
+  assert.ok(root.hook('incomplete-counts'));
+  assert.deepEqual(announced(), ['Counts may be incomplete.']);
+  assert.ok(paint(['history-not-loaded'], answered).hook('incomplete-counts'));
+  assert.deepEqual(announced(), ['Counts may be incomplete.'], 'a further paint does not repeat it');
+});
+
+test('a line that stands stays while history is requested, and Load more keeps its focus', () => {
+  const { paint, focus } = painter();
+  let asked = 0;
+  const partial = { state: 'ready', read: { readAt: 1000, capture: {}, recovery: { state: 'partial' } }, retryHistory: () => { asked++; } };
+  const before = paint(['history-not-loaded'], partial);
+  before.hook('incomplete-counts-toggle')!.click();
+  const more = before.hook('incomplete-counts-more')!;
+  more.focus(); more.click();
+  assert.equal(asked, 1);
+  const key = focus.focusKey(before);
+  const during = paint(['history-not-loaded'], { ...partial, reconciling: true });
+  const busy = during.hook('incomplete-counts-more');
+  assert.equal(busy?.getAttribute('aria-disabled'), 'true');
+  assert.equal(focus.focusOwner(during, key), busy, 'the focus has a control to return to');
+  assert.ok(paint(['history-not-loaded'], { ...partial, reconciling: true }).hook('incomplete-counts'), 'and in every paint until it ends');
+  assert.equal(paint([], answered).hook('incomplete-counts'), null);
+  assert.equal(paint(['history-not-loaded'], { ...unasked, reconciling: true }).hook('incomplete-counts'), null, 'once it is gone, the next read shows none');
+});
+
+test('the session list alone does not hold the line back', () => {
+  const { paint, announced } = painter();
+  assert.ok(paint(['host-not-checked'], answered).hook('incomplete-counts'));
+  assert.deepEqual(announced(), ['Counts may be incomplete.']);
+});
+
+test('another store starts afresh, and coming back is a new start too', () => {
+  const { paint } = painter();
+  assert.ok(paint(['history-not-loaded'], answered, 'one').hook('incomplete-counts'));
+  assert.equal(paint(['runs-unavailable'], {}, 'two').childElementCount, 0);
+  assert.equal(paint(['runs-unavailable'], {}, 'one').childElementCount, 0);
+  assert.ok(paint(['runs-unavailable'], { state: 'error' }, 'one').hook('incomplete-counts'));
+});
+
+test('a failed read keeps its own line while another is under way, and a failed first read shows the indicator', () => {
+  const { paint, announced } = painter();
+  const root = paint(['runs-unavailable', 'plans-not-checked'], {}, 'example', { inbox: { model: { moreFailed: true, canContinue: true }, retry() {}, more() {} } });
+  assert.ok(root.hook('incomplete-counts-load-error'));
+  assert.ok(root.hook('incomplete-counts-retry'));
+  assert.equal(root.hook('incomplete-counts'), null);
+  assert.ok(paint(['runs-unavailable'], { state: 'error' }).hook('incomplete-counts'));
+  assert.deepEqual(announced(), ['Counts may be incomplete.']);
+});
+
+test('a dismissed note keeps its quiet Load more for after the first read, then through later ones', () => {
+  const { paint } = painter();
+  const dismissed = { device: { dismissed: () => true }, inbox: { model: { canContinue: true }, more() {} } };
+  assert.equal(paint(['plans-not-checked'], {}, 'example', dismissed).childElementCount, 0);
+  assert.ok(paint(['plans-not-checked'], answered, 'example', dismissed).hook('incomplete-counts-reopen'));
+  assert.ok(paint(['plans-not-checked'], { ...answered, reconciling: true }, 'example', dismissed).hook('incomplete-counts-reopen'));
+});

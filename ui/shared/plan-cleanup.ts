@@ -218,7 +218,7 @@ export function createPlanCleanup<U>(deps: PlanCleanupDeps<U>) {
   }
   function cancelCleanup() {
     if (cleanupBusy) return;
-    cleanup = initialCleanup(); askFocus('cleanup-delete'); deps.paint('action');
+    cleanup = initialCleanup(); askFocus('more-trigger'); deps.paint('action');
   }
   function requestDelete(plan: PlanView) {
     const { read, health } = deps.facts();

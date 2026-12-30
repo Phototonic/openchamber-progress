@@ -1236,18 +1236,53 @@ function searchState(db, binding, storeId, keys) {
 
 // shared/open-plan-scan.ts
 var LIFECYCLE_BYTES = 8 * 1024 * 1024;
+var HEAD_CHARACTERS = 2048;
+var TAIL_BYTES = 2048;
+var TEXT = String.raw`"(?:[^"\\]|\\.)*"`;
+var HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+var LAST_FIELD = ',"document":{"';
+function headLifecycle(head, source, id, revision) {
+  const m = HEAD.exec(head);
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+}
+function endsWhole(tail) {
+  const at = tail.indexOf(LAST_FIELD);
+  if (at < 0)
+    return false;
+  try {
+    JSON.parse(`{${tail.slice(at + 1)}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function openPlanScan(db, source, cleanupInstalled) {
-  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes, CASE
-      ${cleanupInstalled ? "WHEN EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible') THEN 1" : ""}
-      WHEN octet_length(p.snapshot)>${LIFECYCLE_BYTES} THEN 0
-      WHEN NOT json_valid(p.snapshot) THEN 0
-      WHEN json_extract(p.snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
-      ELSE 0 END AS closed
+  const row = (bound) => db.prepare(`SELECT p.id, p.revision, octet_length(p.snapshot) AS bytes,
+      ${cleanupInstalled ? "EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=p.source AND c.plan=p.id AND c.state<>'visible')" : "0"} AS hidden,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN substr(p.snapshot,1,${HEAD_CHARACTERS}) END AS head,
+      CASE WHEN octet_length(p.snapshot)<=${LIFECYCLE_BYTES} THEN CAST(substr(CAST(p.snapshot AS BLOB),-${TAIL_BYTES}) AS TEXT) END AS tail
     FROM plans p WHERE p.source=? ${bound} ORDER BY p.id LIMIT 1`);
   const first = row(""), next = row("AND p.id>?");
+  const whole = db.prepare(`SELECT CASE WHEN NOT json_valid(snapshot) THEN 0
+      WHEN json_extract(snapshot,'$.lifecycle') IN ('finished','cancelled','failed') THEN 1
+      ELSE 0 END AS closed FROM plans WHERE source=? AND id=?`);
   return (after) => {
     const r = after === null ? first.get(source) : next.get(source, after);
-    return r && { id: r.id, revision: r.revision, bytes: r.bytes, closed: r.closed === 1 && typeof r.id === "string" };
+    if (!r)
+      return;
+    const plan = (closed) => ({ id: r.id, revision: r.revision, bytes: r.bytes, closed });
+    if (typeof r.id !== "string")
+      return plan(false);
+    if (r.hidden === 1)
+      return plan(true);
+    if (typeof r.head !== "string" || typeof r.tail !== "string")
+      return plan(false);
+    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    if (lifecycle === "active")
+      return plan(false);
+    if (lifecycle && endsWhole(r.tail))
+      return plan(true);
+    return plan(whole.get(source, r.id)?.closed === 1);
   };
 }
 
@@ -1789,6 +1824,8 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 // shared/delegation-view.ts
 var DELEGATION_VIEW_LIMITS = Object.freeze({
   receipts: 128,
+  plans: 2048,
+  planReceipts: 4096,
   tasks: 50,
   identifierCodeUnits: 200,
   reasonCodeUnits: BLOCKER_LIMITS.textCodeUnits,
@@ -1929,7 +1966,7 @@ function settleIntent(db, i, receipt, reason) {
 }
 function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) {
   const current = db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(Math.max(0, budget), sourceId, plan);
-  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false };
+  const result = { bytes: Number(current?.bytes ?? 0), complete: true, recovered: false, finished: false };
   if (!current)
     return result;
   if (typeof current.snapshot !== "string") {
@@ -1940,15 +1977,31 @@ function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) 
     const p = JSON.parse(current.snapshot);
     if (p.sourceId !== sourceId || p.id !== plan || p.sessionId !== sessionId || !Number.isSafeInteger(p.revision) || !Array.isArray(p.items) || !Array.isArray(p.links))
       result.complete = false;
-    else
+    else {
+      result.finished = p.lifecycle === "active" ? false : ["finished", "failed", "cancelled"].includes(p.lifecycle) ? true : null;
       result.recovered = p.revision > a.declaredRevision && a.taskIds.length > 0 && a.taskIds.every((id) => {
         const item = p.items.find((i) => i?.id === id);
         return item?.kind === "task" && identifier(item.assigneeSessionId) && item.assigneeSessionId !== sessionId && p.links.some((l) => l?.sessionId === item.assigneeSessionId && Array.isArray(l.itemIds) && l.itemIds.includes(id));
       });
+    }
   } catch {
     result.complete = false;
   }
   return result;
+}
+function coordinatedPlans(db, sourceId, sessionId) {
+  const rows = db.prepare("SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.plans + 1);
+  let bytes = 0, admitted = 0;
+  while (admitted < rows.length && admitted < DELEGATION_VIEW_LIMITS.plans && bytes + Number(rows[admitted].bytes) <= DELEGATION_VIEW_LIMITS.inputBytes)
+    bytes += Number(rows[admitted++].bytes);
+  const owned = !admitted ? [] : db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
+    WHERE owner=? OR owner IS NULL`).all(sourceId, rows[admitted - 1].row, sessionId);
+  const ids = new Set(owned.filter((r) => r.owner !== null).map((r) => String(r.id))), covered = admitted === rows.length;
+  if (!covered)
+    for (const r of db.prepare(`SELECT DISTINCT plan FROM (SELECT source,plan,receipt FROM receipts ORDER BY rowid DESC LIMIT ?)
+    WHERE source=? AND json_valid(receipt) AND ? IN (json_extract(receipt,'$.delegation.declaration.coordinatorSessionId'),json_extract(receipt,'$.labelledDelegation.declaration.coordinatorSessionId'))`).all(DELEGATION_VIEW_LIMITS.planReceipts, sourceId, sessionId))
+      ids.add(String(r.plan));
+  return { ids: [...ids], complete: covered && owned.every((r) => r.owner !== null) };
 }
 function delegationRefusals(db, binding, sourceId, sessionId) {
   requireProgress(identifier(sourceId) && identifier(sessionId));
@@ -1962,8 +2015,17 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     result.complete = false;
     return result;
   }
-  const rows = db.prepare("SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.receipts + 1);
-  result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
+  const plans = coordinatedPlans(db, sourceId, sessionId);
+  result.complete = plans.complete;
+  if (!plans.ids.length)
+    return result;
+  const own = JSON.stringify(plans.ids), scope = "FROM receipts WHERE source=? AND plan IN (SELECT value FROM json_each(?))";
+  const beyond = db.prepare(`SELECT rowid AS row ${scope} ORDER BY rowid DESC LIMIT 1 OFFSET ?`).get(sourceId, own, DELEGATION_VIEW_LIMITS.planReceipts);
+  const rows = db.prepare(`SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt ${scope} AND rowid>?
+    AND CASE WHEN json_valid(receipt) THEN json_type(receipt,'$.delegation') IS NOT NULL OR json_type(receipt,'$.labelledDelegation') IS NOT NULL ELSE 1 END
+    ORDER BY rowid DESC LIMIT ?`).all(sourceId, own, beyond?.row ?? -1, DELEGATION_VIEW_LIMITS.receipts + 1);
+  if (beyond || rows.length > DELEGATION_VIEW_LIMITS.receipts)
+    result.complete = false;
   let bytes = 0;
   const seen = new Set, unreadablePlans = new Set;
   for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
@@ -2030,9 +2092,9 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       continue;
     const recovery = delegationAssignmentRecovery(db, sourceId, r.plan, sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes - bytes);
     bytes += recovery.bytes;
-    if (!recovery.complete)
+    if (!recovery.complete || recovery.finished === null)
       result.complete = false;
-    if (recovery.recovered)
+    if (recovery.recovered || recovery.finished && reason !== "closed")
       continue;
     if (result.refusals.length === 3) {
       result.complete = false;
@@ -5647,7 +5709,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.14.0";
+var RELEASE = "2.0.0";
 
 // setup/cli.ts
 try {

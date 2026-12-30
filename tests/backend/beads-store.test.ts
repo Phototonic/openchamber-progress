@@ -319,6 +319,16 @@ test('a folder that only claims to be a worktree of another project gets nothing
   for (const pointer of [`${main}/.git/modules/x`, `${main}/worktrees/x`, 'nonsense']) assert.deepEqual(await stores.find({ directory: worktreeOf(main, { pointer }) }), { state: 'none' }, pointer);
 });
 
+test('a `.git` file or redirect full of blanks or slashes is judged quickly', { skip: skipWindows }, async () => {
+  const started = performance.now(), fill = (mark: string, size: number) => `a${mark.repeat(size)}b`;
+  for (const mark of [' ', '\t', '\\']) {
+    const dir = folder();
+    writeFileSync(path.join(dir, '.git'), `gitdir: ${fill(mark, 16_000)}\n`);
+    for (let n = 0; n < 5; n++) assert.deepEqual(await stores.find({ directory: dir }), { state: 'none' });
+  }
+  assert.ok(performance.now() - started < 1000, `${Math.round(performance.now() - started)} ms`);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Identity and freshness
 // ---------------------------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { readList } from '../../ui/shared/source.ts';
 import { parseSetup } from '../../ui/shared/adapter.ts';
 import { ReportingHealth, setupFacts, supportSummary, type HealthClaim } from '../../ui/shared/reporting-health.ts';
+import type { CopyResult } from '../../ui/shared/clipboard.ts';
 import { managedCopy } from '../../ui/shared/managed-copy.ts';
 import { emptyCountFacts } from '../../ui/shared/incomplete-counts.ts';
 
@@ -18,7 +19,7 @@ async function fixture(){
  const service={serviceRequest:async(q:any)=>{calls.push(q.path);const response=q.path==='/v1/setup'?{status:200,body:JSON.stringify(setup)}:await fetch(url+q.path+'?'+new URLSearchParams(q.query),{headers:{authorization:'Bearer fixture-only'}}).then(async r=>({status:r.status,body:await r.text()}));if(hold===q.path){hold=null;held=true;await new Promise<void>(r=>release=r);}return response;}};
  const result=await readList(service,{},1);assert(result.ok&&result.read);calls.length=0;
  const claim:HealthClaim={key:'one',read:result.read,plan:result.read.plans[0],stale:false};
- const controller=new ReportingHealth({service:own=>({serviceRequest:q=>own()?service.serviceRequest(q):Promise.reject(Error('retired'))}),visible:()=>true,changed:()=>{},copy:async text=>{if(copyFail)throw Error('private-error');copied.push(text);}});
+ const controller=new ReportingHealth({service:own=>({serviceRequest:q=>own()?service.serviceRequest(q):Promise.reject(Error('retired'))}),visible:()=>true,changed:()=>{},copyText:async text=>{if(copyFail)return 'refused';copied.push(text);return 'copied';}});
  const panel=()=>controller.claim(claim);const until=async(fn:()=>boolean)=>{for(let i=0;i<1000;i++){if(fn())return;await new Promise(r=>setTimeout(r,2));}throw Error('timeout');};
  return {f,claim,controller,panel,calls,copied,until,setSetup:(patch:any)=>Object.assign(setup,patch),hold:(path:string)=>{held=false;hold=path;},held:()=>held,release:()=>release(),copyFail:()=>copyFail=true,stop:async()=>{release();await new Promise<void>(r=>server.close(()=>r()));f.cleanup();}};
 }
@@ -97,11 +98,11 @@ test('service failures, stale viewer and source mismatch are independent observa
  }finally{await x.stop();}
 });
 test('hidden observations and delayed clipboard results lose authority',async()=>{
- let visible=true,resolve:(v:any)=>void=()=>{},copied:()=>void=()=>{};
- const c=new ReportingHealth({service:()=>({serviceRequest:()=>new Promise(r=>resolve=r)}),visible:()=>visible,changed:()=>{},copy:()=>new Promise<void>(r=>copied=r)});
+ let visible=true,resolve:(v:any)=>void=()=>{},copied:(result:CopyResult)=>void=()=>{};
+ const c=new ReportingHealth({service:()=>({serviceRequest:()=>new Promise(r=>resolve=r)}),visible:()=>visible,changed:()=>{},copyText:()=>new Promise<CopyResult>(r=>copied=r)});
  const claim:HealthClaim={key:'one',read:null,plan:null,stale:false};const panel=()=>c.claim(claim);
  panel().toggle();visible=false;c.retire();resolve({status:200,body:JSON.stringify({configured:false,installed:false,separateLifecycle:true})});await new Promise(r=>setTimeout(r,0));visible=true;assert.equal(panel().facts,null);
- panel().toggle();resolve({status:200,body:JSON.stringify({configured:false,installed:false,separateLifecycle:true})});await new Promise(r=>setTimeout(r,0));panel().copySummary();panel().toggle();copied();await new Promise(r=>setTimeout(r,0));assert.equal(panel().copy,'');assert.equal(panel().facts,null);
+ panel().toggle();resolve({status:200,body:JSON.stringify({configured:false,installed:false,separateLifecycle:true})});await new Promise(r=>setTimeout(r,0));panel().copySummary();panel().toggle();copied('copied');await new Promise(r=>setTimeout(r,0));assert.equal(panel().copy,'');assert.equal(panel().facts,null);
 });
 test('count facts append identically to copied support summaries in all interface languages', async () => {
  const x=await fixture();try {

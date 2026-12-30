@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -44,7 +44,7 @@ try {
     for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   };
   const hostTheme = (mode: 'light' | 'dark') => ({ mode, tokens: mode === 'dark' ? { background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee', muted: '#a4a9b4', border: '#414650', hover: '#343944', mutedSurface: '#2d313a', focus: '#90b8ff', primary: '#83aff7', font: 'system-ui, sans-serif' } : { background: '#fafafa', elevated: '#ffffff', foreground: '#202124', muted: '#64676e', border: '#dedfe3', hover: '#f0f1f3', mutedSurface: '#f3f4f6', focus: '#376bc4', primary: '#316ac3', font: 'system-ui, sans-serif' } });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+  await openPage(c, `http://127.0.0.1:${fixture.port}/`);
   await wait(`!!d.querySelector('[data-testid="more-trigger"]')`);
   await evaluate(`document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');qa.context(${js(fixture.session)});true`);
   const cases: [number, 'en' | 'ru' | 'zh-CN', 'light' | 'dark', boolean][] = [];

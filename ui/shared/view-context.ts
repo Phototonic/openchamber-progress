@@ -2,8 +2,10 @@
 import type { HostClient, HostReadyContext, SessionSnapshot } from '@openchamber/sdk';
 import type { SetupAction } from './adapter.ts';
 import type { SelectionRequest, CleanupPlan, CleanupScan, CleanupState, CleanupTarget } from './cleanup.ts';
+import type { CopyResult } from './clipboard.ts';
 import type { Env } from './components.ts';
 import type { LiveSnapshot } from './live.ts';
+import type { Replies, ReplyDeps } from './needs-you-reply.ts';
 import type { ProgressContextState } from './session-context.ts';
 import type { DocumentBody, HealthView, HistoryEntry, PlanActivityView, PlanDetail, PlanView, ReadingState, SetupTargets, SetupView, StoreRead } from './model.ts';
 import type { DigestPanel } from './change-digest.ts';
@@ -18,9 +20,8 @@ import type { Census } from './census.ts';
 import type { OverlayOwner } from './overlay.ts';
 import type { LanguageSnapshot } from './language.ts';
 import type { InterfaceLanguage, LanguagePreference } from './i18n.ts';
-import type { BeadsReading } from './beads-shell.ts';
 import type { PlanningTools } from './planning-tools.ts';
-import type { OpenSpecReading } from './openspec-shell.ts';
+import type { ToolPlans } from './project-plans-shell.ts';
 import type { ProjectKnowledge } from './project-knowledge.ts';
 import type { WorkflowRunsPanel } from './workflow-runs.ts';
 
@@ -118,6 +119,10 @@ export interface ViewContext<U> {
    */
   handoff: (h: Handoff) => void;
   summary: (plan: PlanView) => SummaryView | null;
+  /** Copies exactly this text through the host, or says why not. */
+  copyText: (text: string) => Promise<CopyResult>;
+  /** Rail only: starts a new session with this plan's handoff, or a closed plan's steps, as an unsent draft; null when it cannot be offered. */
+  continueSession?: (plan: PlanView) => { disabled: boolean; run: () => void } | null;
   /** Full-page History digest of this plan in the current read; null elsewhere (rail, status). */
   digest: (plan: PlanView) => DigestPanel | null;
   /** Rail/Work Status only. Claim during paint with the whole admitted session list. */
@@ -141,18 +146,18 @@ export interface ViewContext<U> {
    */
   inbox: InboxPanel | null;
   /**
-   * The OpenSpec reading of the rail and the board: null unless the entry is built in, the surface is the rail or the board
-   * and the service advertises OpenSpec reading. It is the frame's second kind of reading beside the plan reading.
+   * Project plans of the rail and the board: the plans the project keeps in its planning tools, read beside agents' reports
+   * and never a source of task status. Null on Work Status.
    */
-  openspec: OpenSpecReading | null;
-  /** The Beads reading of the rail and the board, under the same rules; null on Work Status. */
-  beads: BeadsReading | null;
-  /** Which of the two the menus offer, and the reader's choice about it. Null on Work Status. */
+  toolPlans: ToolPlans | null;
+  /** Which planning tools are offered, and the reader's choice about each. Null on Work Status. */
   planningTools: PlanningTools | null;
   /** OpenChamber's own plans and to-dos of the project `wantKnowledge` names; null on Work Status. Never task evidence. */
   knowledge: ProjectKnowledge | null;
   /** OpenChamber's own workflow runs of `spec.workflowSession`; null while there is none to show, whatever the reason. */
   workflows: WorkflowRunsPanel | null;
+  /** That list was read but may lack runs, also when it holds none. */
+  workflowsMayMiss: boolean;
 }
 
 /** See ViewContext.handoff. `notice` is the outcome; ", so focus moved to <heading>." is appended. */
@@ -171,7 +176,7 @@ export interface Handoff {
 /** One poll's bounded freshness read in place of the list read; `identity` asks for the list read instead. */
 export type Freshness = (service: ServiceHost) => Promise<FreshnessResult>;
 
-export type SummaryMode = 'progress' | 'handoff';
+export type SummaryMode = 'progress' | 'handoff' | 'steps';
 export interface SummaryView {
   preview: { generation: number; mode: SummaryMode; text: string | null; message: string; canRetry: boolean; canSummaryOnly: boolean; copying: boolean; status: string } | null;
   /** False when this view is stale (its reading moved on): nothing was opened. */
@@ -221,6 +226,8 @@ export interface ViewSpec<U> {
   reconcilePaint?: (previous: HTMLElement, next: HTMLElement) => HTMLElement;
   /** Optional retry notification on the existing successful refresh cadence; no additional poller. */
   refreshed?: (vc: ViewContext<U>) => void;
+  /** The held inbox changed outside a refresh, for example because a continuation or recheck began or ended. */
+  inboxMoved?: (vc: ViewContext<U>) => void;
   /** A refresh failed. Unlike a paint, this never waits for an open popup or a text selection. */
   readFailed?: (vc: ViewContext<U>) => void;
   /** The account, store or binding changed: what was read under the previous one ends now, before the next read or paint. */
@@ -282,6 +289,8 @@ export interface ViewSpec<U> {
    * of each ordinary list read; absent asks for nothing.
    */
   needsYou?: InboxDemand;
+  /** Rail and board only: the answers typed in Needs you. A factory, so that Work Status does not carry them. */
+  reply?: (deps: ReplyDeps) => Replies;
   /** The one session on screen whose native workflow runs are followed; null follows none. */
   workflowSession?: (vc: ViewContext<U>) => string | null;
 }

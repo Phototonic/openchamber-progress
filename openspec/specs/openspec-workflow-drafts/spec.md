@@ -8,11 +8,15 @@ Offer Explore, Propose, Apply and Archive as fixed drafts added to the active ch
 
 ### Requirement: Four workflow drafts that the reader sends
 
-The interface SHALL offer Explore and Propose on the stage board and Apply and Archive on an open change. Activating one SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
+The interface SHALL offer Explore and Propose, labelled Explore an idea and Propose a change, on the last card of Project plans, and Apply, labelled Continue in chat, and Archive on an open change. Apply SHALL be the change's main action until every task is checked, and Archive after that. No draft SHALL be offered for one task or task group, whose names are written by others.
 
 #### Scenario: Apply
 - **WHEN** the reader activates Apply on the change `add-export`
 - **THEN** the composer holds a draft that names the upstream apply workflow and the change, and no message has been sent
+
+### Requirement: A draft is added to the chat and nothing else happens
+
+Activating one of the four drafts SHALL append a fixed draft to the active chat's composer through the host, and MUST NOT send it, start a session, run a command, call a model or change a file. Sending SHALL remain the reader's own action.
 
 #### Scenario: Existing draft text
 - **WHEN** the composer already holds text
@@ -48,7 +52,7 @@ A draft SHALL be built from one fixed template per workflow in the interface lan
 
 ### Requirement: Availability follows the reading
 
-Apply SHALL be offered only for an active change whose apply step is not known to be blocked and whose tasks are not all checked; otherwise the change SHALL say what is missing. Archive SHALL be offered for any active change, and its description SHALL state unchecked tasks or unknown coverage. Neither SHALL be offered for an archived change. Explore and Propose SHALL not depend on any change.
+Apply SHALL be offered only for an active change whose apply step is not known to be blocked and whose tasks are not all checked; otherwise the change SHALL say what is missing. Archive SHALL be offered for any active change, and its description SHALL state unchecked tasks, that no tasks are written yet, or unknown coverage. Neither SHALL be offered for an archived change. Explore and Propose SHALL not depend on any change.
 
 #### Scenario: Apply is blocked
 - **WHEN** the apply step still misses the tasks artifact
@@ -57,6 +61,10 @@ Apply SHALL be offered only for an active change whose apply step is not known t
 #### Scenario: Archive with unchecked tasks
 - **WHEN** an active change has three unchecked tasks
 - **THEN** Archive is offered and its description says that three tasks are unchecked, and the draft text is the same as for a finished change
+
+#### Scenario: Archive without tasks
+- **WHEN** an active change has no tasks yet
+- **THEN** Archive is offered but is not the main action, its description says that no tasks are written yet, and the draft text is the same as for a finished change
 
 #### Scenario: Archived change
 - **WHEN** an archived change is open
@@ -87,5 +95,5 @@ Drafts SHALL need no host capability beyond those already declared, and MUST NOT
 - **THEN** it requests no prompt, file or model capability
 
 #### Scenario: Nothing to edit
-- **WHEN** the reader inspects the stage board and every view of a change
+- **WHEN** the reader inspects the list and every view of a change
 - **THEN** no control edits, renames, deletes or generates anything

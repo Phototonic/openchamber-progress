@@ -18,7 +18,7 @@ AI assistance is welcome. You remain responsible for the change and its verifica
 
 ### Change proposals
 
-Larger changes to behaviour, storage or compatibility are proposed under `openspec/changes/<name>/` (proposal, design, requirement scenarios and tasks) and validated with `openspec validate <name> --strict`. OpenSpec artifacts are written in English. A proposal describes one change and how it will be delivered; the guides in `docs/` remain the contract of record and are updated in the same change as the behaviour. Small fixes and routine changes need no proposal.
+Larger changes to behaviour, storage or compatibility are proposed under `openspec/changes/<name>/` (proposal, design, requirement scenarios and tasks) and validated with `openspec validate <name> --strict`. OpenSpec artifacts are written in English. A proposal describes one change and how it will be delivered; the guides in `docs/` remain the contract of record and are updated in the same change as the behaviour. Small fixes and routine changes need no proposal. A requirement in `openspec/specs/` has at most 500 characters before its first scenario; a test checks this.
 
 ## Local development
 
@@ -107,26 +107,27 @@ Backend fixtures that acquire target-derived Setup coordination ports run in a
 separate `--test-concurrency=1` invocation; the rest remain parallel. Distinct
 synthetic directories can hash to the same port, which correctly refuses a
 concurrent writer. Keep new fenced HTTP/worker test files in the list in
-`scripts/ci-backend.ts`. For standalone mixed setup/managed suite runs use
-`--test-concurrency=1`, and do not overlap portable CI runs on the same machine.
+`scripts/ci-backend.ts`; a file left out fails in the parallel group (see below).
+For standalone mixed setup/managed suite runs use `--test-concurrency=1`, and do not
+overlap portable CI runs on the same machine.
 This isolates tests, not product requests; no port override or relaxed refusal
 is used.
 
 That serial group is the longest part of the run. It is one request after another,
 each starting a worker thread, plus a few deliberate deadline waits, so it is bound by
-latency rather than by cores; no other group acquires Setup ports (checked with a probe
-on the acquisition call). `scripts/ci.ts`
+latency rather than by cores; no other group may acquire Setup ports. `scripts/ci.ts`
 and `bun run test:all` therefore run it in one lane beside a second lane that
 holds both typechecks, the parallel backend group and the browser-model and
 automation tests (`scripts/test-plan.ts`, `scripts/test-lanes.ts`). The second
 lane is capped at the machine's cores minus two and runs under `nice`, so the
 timing assertions in the serial group keep their headroom (the cap never goes below
 one worker, so on one to three cores the lane runs one worker at a time). A file that takes
-a Setup port belongs in the serial group; never add one to the other lane. A listen probe
-(a preload on `net.Server.prototype.listen`, covering worker threads, child processes and the
-bundled `build/service/main.js`) found that no file in the parallel group or the browser and
-automation tests takes one in the CI configuration. One file does in one configuration CI does
-not use: `plan-cleanup-service.test.ts` runs the built service when `CP_BUILT_SERVICE=1`, and the
+a Setup port belongs in the serial group; never add one to the other lane. There the preload
+`scripts/test-port-guard.ts` refuses 25000–28999 in the test process and in the workers and
+child processes that inherit its `NODE_OPTIONS`, so such a file fails every time and its error
+output names the list. A fixture that starts a process with an environment of its own is not
+covered: check such a file yourself. One file takes Setup ports in one configuration CI does not
+use: `plan-cleanup-service.test.ts` runs the built service when `CP_BUILT_SERVICE=1`, and the
 plan then moves it into the serial group (`fencedWhenSet` in `scripts/ci-backend.ts`).
 
 The runner (`scripts/test-lanes.ts`) is POSIX-first: it prints each step's output whole under its
@@ -168,7 +169,7 @@ The [workflow](.github/workflows/ci.yml) runs on pushes to `main` and `dev`, on 
 
 To avoid running each check twice, all three workflows skip their check jobs on pull requests whose head is this repository's literal `main` or `dev`, **except when the base is `main`**: push checks already validate those heads, but a distribution proposal must be checked as a distribution. A lightweight Bash gate compares branch names case-sensitively, receiving event values through environment variables rather than script interpolation. Feature branches (including `Dev` and `MAIN`) and forks (even forks named `main` or `dev`) still receive PR checks against the proposed merge. Direct pushes to both branches retain all checks; `main` push publication is unchanged. Same-repository `main`/`dev` PRs into another branch deliberately check the head, not the PR's synthetic merge commit; the resulting merge is checked on its destination push. The duplicate PR workflow still runs its gate, but its check jobs do no work. GitHub reports job-condition skips as success, unlike a cancelled check or a workflow omitted by branch/path filters (which can leave required checks pending). Existing job and check names are unchanged. Before adding required checks, account for these successful skips: a skipped PR job is not evidence that its head's push passed. The existing docs-only skip below is unchanged.
 
-Pull requests that change only documentation or OpenSpec text also skip the Linux CI and CodeQL check jobs. For pull requests only, the gate checks out the code without credentials and lists the files changed since the merge base, counting renames as a delete plus an add. If every path is under `docs/` or `openspec/`, or is `README.md`, `CONTRIBUTING.md`, `AGENTS.md` or `.github/PULL_REQUEST_TEMPLATE.md`, those checks are skipped. Three exceptions still run them: `docs/setup.md` (packaged), `docs/tracking.md` (excluded from the Git package by name) and `openspec/changes/archive/` (read by tests). Any other path, an empty list or a failed listing keeps those checks. The secrets scan always runs, and pushes to `main` and `dev` still run all jobs, so a merged docs change is checked on its destination push. Release notes and the changelog are not docs-only: they feed the release scripts.
+Pull requests that change only documentation or OpenSpec text also skip the Linux CI and CodeQL check jobs. For pull requests only, the gate checks out the code without credentials and lists the files changed since the merge base, counting renames as a delete plus an add. If every path is under `docs/` or `openspec/`, or is `README.md`, `CONTRIBUTING.md`, `AGENTS.md` or `.github/PULL_REQUEST_TEMPLATE.md`, those checks are skipped. Four exceptions still run them: `docs/setup.md` (packaged), `docs/tracking.md` (excluded from the Git package by name), and `openspec/changes/archive/` and `openspec/specs/` (read by tests). Any other path, an empty list or a failed listing keeps those checks. The secrets scan always runs, and pushes to `main` and `dev` still run all jobs, so a merged docs change is checked on its destination push. Release notes and the changelog are not docs-only: they feed the release scripts.
 
 Windows selection is independent of the unchanged Linux/CodeQL docs-only gate.
 Outside promotion PRs into `main`, PRs limited to `ui/`, `background/`,
@@ -414,7 +415,7 @@ the field themselves. Remove it when the pin next moves.
 ##### Beads issues on a real host
 
 `--beads` adds one step per pair that uses the real web interface: update from the previous release, the approval
-that asks for, then Beads issues in the side panel and on the board, with a change made by `bd`, a linked
+that asks for, then the Beads epics in Project plans in the side panel and on the board, with a change made by `bd`, a linked
 worktree, a missing `bd` and a project without Beads. It checks that every store keeps its bytes and that no
 private copy is left. Pass an official Linux x64 `bd` 1.4.2 that you downloaded and checked yourself, and an installed
 Chromium; neither is fetched. Both run offline on made-up projects only.

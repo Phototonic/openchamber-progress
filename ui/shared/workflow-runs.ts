@@ -107,7 +107,7 @@ export class WorkflowRuns {
 
   private look() {
     const panel = this.panel();
-    return panel ? JSON.stringify([panel.data, panel.outdated, panel.opening, panel.refused]) : '';
+    return panel ? JSON.stringify([panel.data, panel.outdated, panel.opening, panel.refused]) : this.mayMiss ? 'may-miss' : '';
   }
   /** The subscription starts again on every session switch. A repaint for nothing could swallow a click made just then. */
   private report() {
@@ -115,6 +115,12 @@ export class WorkflowRuns {
     const look = this.look();
     if (look === this.said) return;
     this.said = look; this.changed();
+  }
+
+  /** The list was read, but runs may be missing from it, also when it holds none. False while nothing was read, whatever the reason. */
+  get mayMiss() {
+    const { data } = this.watch.current;
+    return this.session !== null && !!data && (data.coverage !== 'complete' || this.outdated);
   }
 
   panel(): WorkflowRunsPanel | null {

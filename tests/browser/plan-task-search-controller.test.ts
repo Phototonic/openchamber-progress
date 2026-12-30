@@ -52,7 +52,8 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
       retire: (reason: 'reset' | 'hidden' | 'dispose') => { if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
     } : {}),
   };
-  const guest = startGuest(spec, { page, globals: { requestAnimationFrame: queueMicrotask, navigator: { clipboard: { writeText: async (text: string) => { copies.push(text); } } } }, host: {
+  const guest = startGuest(spec, { page, globals: { requestAnimationFrame: queueMicrotask }, host: {
+    writeClipboard: async (text: string) => { copies.push(text); },
     serviceRequest: (q: GuestRequest) => svc.serviceRequest(q), storage: new Device().storage(), openSession: async () => { throw new Error('search must never open a session'); },
   } });
   const ready = () => guest.ready({ connection: { connected: true, account } });

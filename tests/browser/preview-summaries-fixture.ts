@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
 import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 import { pagedSummaryItems, SUMMARY_ITEMS } from '../fixtures/preview-summaries.ts';
+import { GUEST_PERMISSIONS, HOST_CLIPBOARD } from './host-clipboard.ts';
 import { readDetail, type DetailResult } from '../../ui/shared/source.ts';
 import { formatHandoff, formatProgressUpdate, formatSummaryOnly } from '../../ui/shared/summary.ts';
 
@@ -26,6 +27,7 @@ const DARK = { background: '#191b20', elevated: '#24272e', foreground: '#e6e8ee'
 // requests reach the service afterwards); otherwise the actual reply is held. qa.faults: sticky
 // synthetic replies [{surface,path,plan,cursor,status,error}] for deterministic fault injection.
 const script = `
+${HOST_CLIPBOARD}
 const light=${JSON.stringify(LIGHT)},dark=${JSON.stringify(DARK)},theme=JSON.parse(JSON.stringify(light)),storage=new Map();
 const surfaces=['panel','status','page'],frame=s=>document.querySelector('iframe[data-surface="'+s+'"]');
 const send=(s,m)=>frame(s).contentWindow.postMessage({channel:'openchamber.sdk',v:1,...m},'*');
@@ -41,6 +43,7 @@ addEventListener('message',async e=>{
  const f=[...document.querySelectorAll('iframe')].find(f=>f.contentWindow===e.source),m=e.data;if(!f||m.channel!=='openchamber.sdk')return;const s=f.dataset.surface;
  qa.messages.push({surface:s,type:m.type});
  const result=payload=>send(s,{type:'result',id:m.id,ok:true,payload});
+ if(hostClipboard.answer(m,reply=>send(s,reply)))return;
  if(m.type==='hello')ready(s);
  else if(m.type==='workspace-subscribe'){result();const q=m.payload.query;send(s,{type:'workspace',payload:{subscriptionId:m.payload.subscriptionId,snapshot:q.kind==='projects'?{kind:'projects',state:'ready',projects:[]}:{kind:q.kind,state:'ready',projectId:q.projectId,sessions:[],worktrees:[],coverage:[]}}})}
  else if(m.type==='workspace-unsubscribe')result();
@@ -109,7 +112,7 @@ export async function startPreviewFixture() {
     try {
       if (url.pathname === '/') { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html); }
       else if (/^\/ui\/(page|panel|status)\/(index\.html|main\.js)$/.test(url.pathname)) {
-        res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.end(readFileSync(`.${url.pathname}`));
+        res.setHeader('content-type', url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html'); res.setHeader(...GUEST_PERMISSIONS); res.end(readFileSync(`.${url.pathname}`));
       } else if (url.pathname === '/service' && req.method === 'POST') {
         let body = ''; for await (const part of req) body += part;
         res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(await relay(JSON.parse(body))));

@@ -83,6 +83,9 @@ try {
   };
   await send('Runtime.enable'); await send('Network.enable'); await send('DOM.enable'); await send('Accessibility.enable');
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  // The page is in a zone where it is about noon, so that what the fixture says began minutes or hours ago is of the same day at any time of night.
+  const zone = 12 - new Date().getUTCHours();
+  await send('Emulation.setTimezoneOverride', { timezoneId: zone ? `Etc/GMT${zone > 0 ? '-' : '+'}${Math.abs(zone)}` : 'Etc/GMT' });
   await send('Page.navigate', { url: `http://127.0.0.1:${fixturePort}/` });
   const guest = <T = any>(s: string, code: string) => evaluate<T>(`(()=>{const d=frame('${s}').contentDocument,w=d.defaultView;${code}})()`);
   // The rail keeps its roster in the footer bar's sheet: a rail wait opens the sheet whenever its
@@ -494,7 +497,7 @@ try {
   await noClutter('page', 'page');
   const board = await lineParts('page', '[data-testid="plan-detail"]');
   // The board's census of the coordinator is complete, so its current counts are exact.
-  check('board: leads with current counts; finished and unknown behind Show more', JSON.stringify(board) === JSON.stringify({ lead: ['1 waiting for you', '1 running', '1 failed', '1 interrupted'], later: ['4 finished', '1 unknown'] }), board);
+  check('board: leads with current counts, the waiting one left to Needs you; finished and unknown behind Show more', JSON.stringify(board) === JSON.stringify({ lead: ['1 running', '1 failed', '1 interrupted'], later: ['4 finished', '1 unknown'] }), board);
   await shot('page', 'subagents-line-board-1100', 4000, true);
   await shot('page', 'page-history-expanded');
   await evaluate(`qa.context(null);qa.context('A');qa.context('B');true`);
@@ -554,25 +557,23 @@ try {
 
   // A waiting child on the unloaded page (rail and board): 51 recorded running children, the first
   // page holds 50, and the host shows W50 waiting for an answer. Waiting takes precedence without a
-  // 52nd child: 1+ waiting and 50+ running until W50's record loads, then exact. A waiting sub-agent
-  // is counted on the sub-agents line only; the loaded, complete Needs you read stays at zero.
+  // 52nd child: 1+ waiting and 50+ running until W50's record loads, then exact. Needs you counts it
+  // with the same mark, though the complete inbox read holds nothing; the board's line leaves it to that.
   await evaluate(`qa.inbox=true;qa.context('M');qa.fiftyOne('W','waiting-question');true`);
   const waitingChild = async (s: 'panel' | 'page', scope: string, label: string) => {
     const inScope = (sel: string) => `d.querySelector(${javascriptLiteral(`${scope} ${sel}`)})`;
     const counts = async () => (await lineParts(s, scope)).lead;
-    const inbox = () => guest<{ availability: string | null; hidden: boolean | null; count: string | null; exact: string | null; rows: number; mentions: boolean }>(s, `const b=d.querySelector('[data-testid="needs-you-inbox"]'),c=d.querySelector('[data-testid="needs-you-count"]');return {availability:b?.dataset.availability??null,hidden:b?b.hidden:null,count:c?.dataset.count??null,exact:c?.dataset.exact??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length,mentions:/Parallel batch/.test(d.querySelector('[data-testid="needs-you-inbox"]')?.textContent??'')}`);
-    const noNeedsYou = async (when: string) => {
-      const n = await inbox();
-      // Rail: a complete, empty read paints no Needs you entry in the footer bar. Board: the trigger stays but carries no number or badge.
-      const ok = n.rows === 0 && !n.mentions && (s === 'panel' ? n.availability === null && n.count === null : n.availability === 'ready' && n.count === null && n.exact === null);
-      check(`waiting child ${when} (${label}): the waiting sub-agent adds nothing to Needs you`, ok, n);
+    const needsYou = async (when: string, count: string) => {
+      const n = await guest<{ availability: string | null; count: string | null; rows: number }>(s, `return {availability:d.querySelector('[data-testid="needs-you-inbox"]')?.dataset.availability??null,count:d.querySelector('[data-testid="needs-you-count"]')?.textContent??null,rows:d.querySelectorAll('[data-testid="needs-you-row"]').length}`);
+      check(`waiting child ${when} (${label}): Needs you counts it as ${count} and reports no task`, n.availability === 'ready' && n.count === count && n.rows === 0, n);
     };
+    const lead = (waiting: string, running: string) => JSON.stringify(s === 'panel' ? [waiting, running] : [running]);
     // Neutral readiness (W0's record loaded, W50 still host-only and waiting), so a wrong count fails
     // the check below with the actual parts instead of timing out.
-    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && ${s === 'panel' ? `!d.querySelector('[data-testid="needs-you-inbox"]') && qa.requests.some(q=>q.surface==='panel'&&q.query?.needsYou==='1')` : `d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`}`, `${label}: waiting child before paging`);
+    await wait(s, `${inScope(`${sec} [data-session="W0"][data-run]`)} && ${inScope(`${sec} [data-session="W50"]:not([data-run])[data-ran="waiting"]`)} && ${inScope('[data-testid="subagent-count"]')} && d.querySelector('[data-testid="needs-you-inbox"][data-availability="ready"]')`, `${label}: waiting child before paging`);
     const before = await counts();
-    check(`waiting child before paging (${label}): 1+ waiting for you, 50+ running`, JSON.stringify(before) === JSON.stringify(['1+ waiting for you', '50+ running']), before);
-    await noNeedsYou('before paging');
+    check(`waiting child before paging (${label}): 1+ waiting for you, 50+ running`, JSON.stringify(before) === lead('1+ waiting for you', '50+ running'), before);
+    await needsYou('before paging', '1+');
     await shot(s, `waiting-child-${label}-before`, 4000, true);
     // The board's sub-agent line expands in place before its records can open.
     if (await has(s, `${scope} [data-testid="subagent-line"]:not([open])`)) await click(s, `${scope} [data-testid="subagent-line"] > summary`);
@@ -584,8 +585,8 @@ try {
     }
     await wait(s, `${inScope(`${sec} [data-session="W50"][data-run]`)}`, `${label}: W50 record loaded`);
     const after = await counts();
-    check(`waiting child after paging (${label}): 1 waiting for you, 50 running`, JSON.stringify(after) === JSON.stringify(['1 waiting for you', '50 running']) && await has(s, `${scope} ${sec} [data-session="W50"][data-run][data-ran="waiting"]`), after);
-    await noNeedsYou('after paging');
+    check(`waiting child after paging (${label}): 1 waiting for you, 50 running`, JSON.stringify(after) === lead('1 waiting for you', '50 running') && await has(s, `${scope} ${sec} [data-session="W50"][data-run][data-ran="waiting"]`), after);
+    await needsYou('after paging', '1');
     await shot(s, `waiting-child-${label}-after`, 4000, true);
     // All 51 are running or waiting cards: once the last page is in, nothing is left for the quiet group.
     check(`waiting child after paging (${label}): every record is a card, no quiet group left`, !(await has(s, `${scope} [data-testid="observed-more"]`)) && (await guest<number>(s, `return d.querySelectorAll(${javascriptLiteral(`${scope} ${sec} .ap-sub-cards > li`)}).length`)) >= 51);
@@ -607,9 +608,19 @@ try {
   await settle(1200);
   check('steady Work Status: no further height requests', (await evaluate<number>(`qa.resizes.length`)) === quiet);
   const fits = `(()=>{const f=frame('status'),m=f.contentDocument.querySelector('main');return !!m&&f.clientHeight===Math.ceil(m.getBoundingClientRect().height)})()`;
+  // A card painted while its section is closed has no size to report: it does so when the section opens, without another paint.
+  for (const recording of [false, true]) {
+    await show('panel'); await evaluate(`qa.resizes=[];qa.capture=${recording};qa.bump();true`);
+    await wait('status', `!d.querySelector('[data-testid="capture-off"]')===${recording}`, 'painted without a size');
+    const asked = await evaluate<unknown[]>(`qa.resizes`);
+    await show('status', 280); await settle(700);
+    check(`Work Status painted while closed: the frame fits when it opens (${recording ? 'shorter' : 'taller'})`, asked.length === 0 && await evaluate<boolean>(fits), { asked, height: await evaluate(`frame('status').clientHeight`) });
+  }
   await evaluate(`qa.context('A');true`);
   await wait('status', `d.querySelector('[data-testid="plan-plan-alpha"]')&&!d.querySelector('[data-testid="status-stale-time"]')`, 'fresh status before recording change');
-  await evaluate(`(async()=>{let n=-1;for(let i=0;i<40;i++){if(qa.resizes.length===n)return true;n=qa.resizes.length;await new Promise(r=>setTimeout(r,250))}return false})()`);
+  // Steady means: no request for a while, and the frame has the height of the card as it is now, not of a line that has just gone.
+  await evaluate(`(async()=>{let n=-1;for(let i=0;i<40;i++){if(qa.resizes.length===n&&${fits})return true;n=qa.resizes.length;await new Promise(r=>setTimeout(r,250))}return false})()`);
+  const cardBefore = await guest<string>('status', `return d.querySelector('main').innerText`);
   const beforeResize = await evaluate<number>(`frame('status').clientHeight`);
   // Recording-off changes the real five-line card. Its qualification and activity
   // counts can change wrapping in either direction; recovery must fit the new size,
@@ -623,7 +634,7 @@ try {
   await guest('status', `return new Promise(resolve=>{let frames=48;const tick=()=>--frames? w.requestAnimationFrame(tick):resolve(true);w.requestAnimationFrame(tick)})`);
   const resizes = await evaluate<{ h: number; dropped: boolean }[]>(`qa.resizes`);
   const dropped = resizes.find((x) => x.dropped);
-  check('dropped Work Status height: changed size recovers with bounded requests', recovered && !!dropped && dropped.h !== beforeResize && resizes.some(x => x.h === dropped.h && !x.dropped) && resizes.length <= 4, { beforeResize, recovered, resizes: resizes.map((x) => `${x.h}${x.dropped ? '(dropped)' : ''}`) });
+  check('dropped Work Status height: changed size recovers with bounded requests', recovered && !!dropped && dropped.h !== beforeResize && resizes.some(x => x.h === dropped.h && !x.dropped) && resizes.length <= 4, { beforeResize, cardBefore, recovered, resizes: resizes.map((x) => `${x.h}${x.dropped ? '(dropped)' : ''}`) });
   await evaluate(`qa.capture=true;qa.bump();true`);
   await wait('status', `!d.querySelector('[data-testid="capture-off"]')`, 'recording restored');
   await evaluate(`qa.context('A');true`);

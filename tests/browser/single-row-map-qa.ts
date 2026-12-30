@@ -15,31 +15,37 @@ const chain = [
 await checkReadingSurfaces(fx => {
   fx.reportMap('P-map', { op: 'revise', title: 'Release notes', items: chain });
 }, async ({ frame, fx, run, guest, wait, click, hook, node, screenshot, swipe }) => {
-  await run(`window.frame('${frame}').style.height='844px'`);
+  const viewport = hook('map-viewport'), world = node(hook('map-world')), card = (id: string) => hook('map-card-' + id);
+  const size = async (width: number, height: number) => {
+    await run(`qa.show(['${frame}'],${width});window.frame('${frame}').style.height='${height}px'`);
+    await wait(`w.innerWidth===${width}&&w.innerHeight===${height}`);
+  };
+  await size(390, 844);
   await click(hook('plan-view-list') + ' button');
-  await wait('!' + node(hook('map-world')));
+  await wait('!' + world);
   await click(hook('plan-view-map') + ' button');
-  const viewport = hook('map-viewport');
-  const card = (id: string) => hook('map-card-' + id);
-  const world = node(hook('map-world'));
   await wait(node(hook('map-region')) + "?.dataset.pointer==='coarse' && " + node(hook('map-card-who-B')) + '?.textContent');
-  await wait(node(card('B')) + '.getBoundingClientRect().width === 220');
   const geometry = async () => guest(`(()=>{
     const box = ${node(viewport)}.getBoundingClientRect();
     const cards = [...d.querySelectorAll('.ap-map-card')].map(e => e.getBoundingClientRect());
+    const down = new Set(cards.map(r=>Math.round(r.left))).size === 1 && cards.length > 1;
     const edges = [...d.querySelectorAll('.ap-map-edge')];
     const aligned = edges.every(edge => {
       const start = edge.getPointAtLength(0).matrixTransform(edge.getScreenCTM());
       const end = edge.getPointAtLength(edge.getTotalLength()).matrixTransform(edge.getScreenCTM());
       const bounds = id => d.querySelector('[data-testid="map-card-'+id+'"]').getBoundingClientRect();
       const from = bounds(edge.dataset.from), to = bounds(edge.dataset.to);
-      return Math.abs(start.y - (from.top+from.height/2)) < 1 && Math.abs(end.y - (to.top+to.height/2)) < 1
-        && Math.abs(start.x - from.right) < 2 && Math.abs(end.x - to.left) < 2;
+      return down ? Math.abs(start.x - (from.left+from.width/2)) < 1 && Math.abs(end.x - (to.left+to.width/2)) < 1
+          && Math.abs(start.y - from.bottom) < 2 && Math.abs(end.y - to.top) < 2
+        : Math.abs(start.y - (from.top+from.height/2)) < 1 && Math.abs(end.y - (to.top+to.height/2)) < 1
+          && Math.abs(start.x - from.right) < 2 && Math.abs(end.x - to.left) < 2;
     });
-    return { height:box.height, above:Math.min(...cards.map(r=>r.top))-box.top,
-      below:box.bottom-Math.max(...cards.map(r=>r.bottom)), rows:new Set(cards.map(r=>r.top)).size,
-      visible:cards.filter(r=>r.left>=box.left && r.right<=box.right).length, width:cards[0].width,
-      revision:${node(hook('map-region'))}.dataset.revision, edges:edges.length, aligned };
+    const zoom = new w.DOMMatrix(w.getComputedStyle(${world}).transform).a, title = d.querySelector('.ap-map-card-title');
+    return { height:box.height, above:Math.min(...cards.map(r=>r.top))-box.top, below:box.bottom-Math.max(...cards.map(r=>r.bottom)),
+      before:Math.min(...cards.map(r=>r.left))-box.left, after:box.right-Math.max(...cards.map(r=>r.right)),
+      rows:new Set(cards.map(r=>Math.round(r.top))).size, columns:new Set(cards.map(r=>Math.round(r.left))).size,
+      visible:cards.filter(r=>r.left>=box.left && r.right<=box.right && r.top>=box.top && r.bottom<=box.bottom).length,
+      text:parseFloat(w.getComputedStyle(title).fontSize)*zoom, edges:edges.length, aligned };
   })()`);
   const capture = async (stage: string) => {
     const dir = process.env.MAP_ROW_ARTIFACTS;
@@ -48,58 +54,53 @@ await checkReadingSurfaces(fx => {
     await guest(`${node(viewport)}.scrollIntoView({block:'center'})`);
     await writeFile(join(dir, frame + '-' + stage + '.png'), await screenshot('.ap-map-stage'));
   };
+  const at = (axis: 'e' | 'f') => guest(`new w.DOMMatrix(w.getComputedStyle(${world}).transform).${axis}`);
+  /** One finger on the background pans the map and leaves the page where it is. */
+  const pans = async (x: number, y: number) => {
+    await guest(`${node(viewport)}.scrollIntoView({block:'center'})`);
+    const top = await guest('d.scrollingElement.scrollTop');
+    assert.ok(await guest(`(()=>{const view=${node(viewport)},r=view.getBoundingClientRect(),hit=d.elementFromPoint(r.left+${x}*r.width,r.top+${y}*r.height);return view.contains(hit)&&!hit?.closest('.ap-map-card')})()`), 'background under the finger');
+    const before = await at('e');
+    await swipe(viewport, x, x > .5 ? .5 : x + .4, y);
+    await wait(`Math.abs(new w.DOMMatrix(w.getComputedStyle(${world}).transform).e - ${before}) > 20`);
+    assert.equal(await guest('d.scrollingElement.scrollTop'), top);
+  };
+
+  // A tall phone shows the chain from top to bottom: all of it, at a size to read, with background beside it for a finger.
+  await wait(`(()=>{const cards=[...d.querySelectorAll('.ap-map-card')].map(e=>Math.round(e.getBoundingClientRect().left));return cards.length===4&&new Set(cards).size===1})()`);
   const opening = await geometry();
   await capture('opening');
-  assert.equal(opening.rows, 1);
-  assert.equal(opening.edges, 3);
+  assert.deepEqual([opening.columns, opening.rows, opening.edges, opening.visible], [1, 4, 3, 4], JSON.stringify(opening));
   assert.ok(opening.aligned, JSON.stringify(opening));
-  assert.equal(opening.width, 220);
-  assert.ok(opening.above >= 44 && opening.below >= 44, JSON.stringify(opening));
+  assert.ok(opening.text >= 11, JSON.stringify(opening));
+  assert.ok(opening.before >= 44 && opening.after >= 44, JSON.stringify(opening));
   await click(card('B'));
   await wait(node(card('B')) + "?.getAttribute('aria-current')==='true'");
-  await guest(`${node(viewport)}.scrollIntoView({block:'center'})`);
-  const scrollTop = await guest('d.scrollingElement.scrollTop');
-  // Start each gesture in the background below the cards.
-  const x = () => guest(`new w.DOMMatrix(w.getComputedStyle(${world}).transform).e`);
-  const panY = 1 - opening.below / (2 * opening.height);
-  for (let i = 0; i < 3; i++) {
-    const onBackground = await guest(`(()=>{
-      const view = ${node(viewport)}, r = view.getBoundingClientRect();
-      const hit = d.elementFromPoint(r.left + .88*r.width, r.top + ${panY}*r.height);
-      return view.contains(hit) && !hit?.closest('.ap-map-card');
-    })()`);
-    assert.ok(onBackground);
-    const before = await x();
-    await swipe(viewport, .88, .12, panY);
-    await wait(`new w.DOMMatrix(w.getComputedStyle(${world}).transform).e < ${before - 200}`);
-  }
-  assert.equal(await guest('d.scrollingElement.scrollTop'), scrollTop);
-  const lastInView = await guest(`(()=>{const r=${node(card('L'))}.getBoundingClientRect(),v=${node(viewport)}.getBoundingClientRect();
-    return r.left+r.width/2>=v.left && r.left+r.width/2<=v.right})()`);
-  assert.ok(lastInView);
-  await click(card('L'));
-  await wait(node(card('L')) + "?.getAttribute('aria-current')==='true'");
+  await pans(1 - opening.after / (2 * 358), .5);
   await click(hook('map-fit-all'));
-  await wait(node(card('B')) + '.getBoundingClientRect().width < 220');
-  const fit = await geometry();
-  assert.equal(fit.visible, 4);
-  assert.ok(fit.above >= 44 && fit.below >= 44, JSON.stringify(fit));
-  assert.ok(fit.aligned);
-  await capture('fit');
-  console.log(frame, {opening, fit});
+  await wait(`Math.abs(${node(card('B'))}.getBoundingClientRect().left-${node(viewport)}.getBoundingClientRect().left-${opening.before})<2`);
+
+  // Turned on its side, the same chain is one row, with background above and below it.
+  await size(844, 390);
+  await wait(`new Set([...d.querySelectorAll('.ap-map-card')].map(e=>Math.round(e.getBoundingClientRect().top))).size===1`);
+  await click(hook('map-fit-all'));
+  const row = await geometry();
+  await capture('row');
+  assert.deepEqual([row.rows, row.columns, row.edges, row.visible], [1, 4, 3, 4], JSON.stringify(row));
+  assert.ok(row.aligned && row.text >= (frame === 'panel' ? 11 : 9), JSON.stringify(row));
+  assert.ok(row.above >= 40 && row.below >= 40, JSON.stringify(row));
+  await pans(.88, 1 - row.below / (2 * row.height));
+  console.log(frame, { opening, row });
+
   if (frame === 'panel') {
-    fx.reportMap('P-map', { op:'revise', items:[...chain, { id:'extra', title:'Check spelling', kind:'task', dependencies:['B'] }] });
-    await wait(node(card('extra')));
-    const multi = await geometry();
-    assert.equal(multi.rows, 2);
-    assert.equal(multi.height, 257);
+    await size(390, 844);
     fx.reportMap('P-map', { op:'revise', items:[chain[0]] });
-    await wait('!' + node(card('extra')) + ' && !' + node(card('C')) + ' && ' + node(card('B')));
+    await wait('!' + node(card('C')) + ' && ' + node(card('B')));
     await click(hook('map-fit-all'));
-    await wait(node(card('B')) + '.getBoundingClientRect().width === 220');
     const lone = await geometry();
-    assert.ok(lone.above >= 44 && lone.below >= 44, JSON.stringify(lone));
+    assert.ok(lone.above >= 44 && lone.below >= 44 && lone.visible === 1, JSON.stringify(lone));
+    const width = await guest(`${node(card('B'))}.getBoundingClientRect().width`);
     await click(hook('map-zoom-in'));
-    await wait(node(card('B')) + '.getBoundingClientRect().width > 220');
+    await wait(node(card('B')) + `.getBoundingClientRect().width > ${width}`);
   }
 }, { width:390, touch:true });
