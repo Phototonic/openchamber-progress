@@ -1915,7 +1915,8 @@ reads the document once more from its start.
 - **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
   status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
-  as done", never that work began. Any other GSD summary says that a plan was carried out;
+  as done", never that work began. A status column of OmO-Slim that adds more to `done` than when, by what change
+  or that all of it was accepted (`completed except the export`) is `unknown`, and its words are in the details. Any other GSD summary says that a plan was carried out;
   whether the result holds is `verification`.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and

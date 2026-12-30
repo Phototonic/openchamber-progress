@@ -370,6 +370,8 @@ export function readOmoPlan(text: string): PlanContent {
   };
   const sections = lines.some(line => line.level === 2 && /^(?:TODOs|Final Verification Wave)$/i.test(line.heading));
   const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
+  // These plans write `T3` for task 3, and the other way round.
+  const otherForm = (id: string) => /^t/i.test(id) ? id.slice(1) : `T${id}`;
   // The dependency table fills in for tasks whose own lines do not say.
   const byLabel = new Map<string, RawItem>();
   for (const item of items) { const label = item.label?.toLowerCase(); if (label !== undefined && !byLabel.has(label)) byLabel.set(label, item); }
@@ -377,15 +379,14 @@ export function readOmoPlan(text: string): PlanContent {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
-      const label = OMO_ROW.exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && byLabel.get(label);
+      const label = OMO_ROW.exec(tidy(row[id] ?? ''))?.[1]?.toLowerCase(), item = label && (byLabel.get(label) ?? byLabel.get(otherForm(label).toLowerCase()));
       if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
       const named = prerequisites(row[needs] ?? '', OMO_ID);
       item.refs = named.refs; item.waitText = named.text;
     }
   }
-  // These plans write `T3` for task 3, and the other way round.
   const labels = new Set(items.map(item => item.label?.toLowerCase()));
-  for (const item of items) item.refs = item.refs.map(ref => { const other = /^t/i.test(ref) ? ref.slice(1) : `T${ref}`; return !labels.has(ref.toLowerCase()) && labels.has(other.toLowerCase()) ? other : ref; });
+  for (const item of items) item.refs = item.refs.map(ref => { const other = otherForm(ref); return !labels.has(ref.toLowerCase()) && labels.has(other.toLowerCase()) ? other : ref; });
   return finish(items, { title: firstTitle(lines), goal: named(lines, 'What you[’\']ll get'), openspec: openspecOf(text) });
 }
 
@@ -447,6 +448,9 @@ function tablesOf(lines: readonly Line[]): Table[] {
 /** A text as a pattern that matches only itself. */
 const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+const SLIM_DONE = /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)(?![\p{L}\p{N}])/u;
+/** What a finished row may add without taking anything back: the same said twice, a pull request, a commit, or all of a count. */
+const SLIM_PROOF = /\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
 export function readSlimPlan(text: string): PlanContent {
   const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
   const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
@@ -470,7 +474,7 @@ export function readSlimPlan(text: string): PlanContent {
   const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
   return finish(rows.map(({ row, label, rest }, at) => {
     const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
-      : /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)/.test(word) ? 'done' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
+      : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, '').replace(SLIM_PROOF, '')) ? 'done' : 'unknown' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
       : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
     const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status');
     // A row past the limit is only counted.
@@ -487,7 +491,7 @@ export function readSlimPlan(text: string): PlanContent {
   }), about);
 }
 /** Whatever a line says after `completed` than when, and that all of it was accepted, may be what is not finished. */
-const saysNoMore = (rest: string): boolean => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| UTC)?/g, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
+const saysNoMore = (rest: string): boolean => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| ?UTC| ?GMT|[+-]\d{2}:?\d{2})?/gi, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
 /** `.slim/deepwork/<session>.md`: which work a session is on, and whether it is finished. */
 export function readSlimRouter(text: string): { slug: string; state: ProjectWorkState } | null {
   const slug = /^[ \t]*(?:[-*][ \t]+)?`?slug`?:[ \t]*`?([^\s`]+)`?[ \t]*$/m.exec(text)?.[1], status = /^[ \t]*(?:[-*][ \t]+)?`?status`?:[ \t]*`?([a-z_-]+)([^\r\n]*)/mi.exec(text), state = status?.[1]!.toLowerCase();

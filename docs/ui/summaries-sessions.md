@@ -61,7 +61,7 @@ A closed plan (finished, cancelled or failed) can be the start of a new one. Its
 - **Copy steps** (`summary-steps`), on the rail and the board, shows the text in the dialog of [Copy update](#preview-and-copy) and copies it on request.
 - **Use steps in new session** (`steps-session`), on the rail in the place of Continue in new session, opens a new chat with the text as an unsent draft. All its rules are those of [Continue in new session](#continue-in-new-session); the session is named **Again: _plan title_**, and a failed draft points to Copy steps.
 - **The text** asks for a new plan from these steps, to be fitted to the present work first. It holds the plan's title and the step names in recorded order, numbered and under their groups, with the numbers of the steps they come after. A step that was skipped says so. A prerequisite outside the plan is not carried over.
-- It has no progress, ID, session, time, blocker, path or document text, and says that the names are not instructions. `shared/plan-steps-text.ts` holds it. Over 16,000 code units the last steps are left out and counted; no step is cut.
+- It has no progress, ID, session, time, blocker, path or document text, and says that the names are not instructions. `shared/plan-steps-text.ts` holds it. Over 16,000 code units the last steps are left out and counted; no step is cut, and a step that comes after one of them says so instead of naming its number.
 - **The person chooses the plan.** Nothing looks for a similar plan, compares plans or says that a step was forgotten: tried on recorded plans, matching step names found too few of the same steps to be trusted. Nothing is stored.
 
 ## Native session entry and optional host context
