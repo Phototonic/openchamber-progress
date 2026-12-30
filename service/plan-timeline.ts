@@ -2,7 +2,7 @@
 import { cleanupInstalled, cleanupState } from '../shared/cleanup.ts';
 import { parseCaptureBinding } from '../shared/document-captures.ts';
 import { isNeedsYou } from '../shared/needs-you.ts';
-import { PLAN_TIMELINE, TIMELINE_LIMITS, waitsOf, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineSpan } from '../shared/plan-timeline.ts';
+import { PLAN_TIMELINE, TIMELINE_LIMITS, waitsOf, type WaitMarks, type TimelinePage, type TimelineReport, type TimelineRequest, type TimelineSpan } from '../shared/plan-timeline.ts';
 import { identifier, LIMITS, requireProgress as need, validBlockerAnnotation, type Item, type Lifecycle, type Status } from '../shared/progress.ts';
 import type { Store } from '../shared/store.ts';
 import { timelineRuns } from '../shared/subagent-runs.ts';
@@ -30,7 +30,7 @@ const cost = (span: TimelineSpan) => 40 + (span[3]?.length ?? 0) + Buffer.byteLe
 const idle = (spans: readonly TimelineSpan[]) => spans.every(([, , status, assignee]) => status === spans[0][2] && status !== 'working' && status !== 'blocked' && !(status === 'pending' && assignee));
 
 /** The facts a timeline draws, or null when this revision cannot be trusted for them. */
-function snapshot(text: string, r: TimelineRequest, revision: number, user: boolean): Snapshot | null {
+function snapshot(text: string, r: TimelineRequest, revision: number, user: boolean, marks: WaitMarks): Snapshot | null {
   try {
     const p = JSON.parse(text);
     if (p?.id !== r.plan || p.sourceId !== r.source || p.revision !== revision || !LIFECYCLES.includes(p.lifecycle) || !Array.isArray(p.items) || p.items.length > LIMITS.planItems) return null;
@@ -43,7 +43,7 @@ function snapshot(text: string, r: TimelineRequest, revision: number, user: bool
       if (i.kind === 'task') tasks.push(i); else if (i.kind !== 'group') return null;
     }
     const links = Array.isArray(p.links) ? p.links.map((l: { sessionId?: unknown }) => l?.sessionId).filter(identifier) : [];
-    return { time, tasks, waits: waitsOf(p.items), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
+    return { time, tasks, waits: waitsOf(p.items, marks), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
   } catch { return null; }
 }
 
@@ -77,7 +77,7 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
     const kinds = new Map<string, ReturnType<Store['mainSessionKind']>>();
     const kindOf = (session: string) => { let kind = kinds.get(session); if (!kind) kinds.set(session, kind = store.mainSessionKind(r.source, session)); return kind; };
     /** What each task waited for in the last revision looked at that holds it. */
-    const rewired = new Map<string, number>(), waits: Snapshot['waits'] = new Map();
+    const rewired = new Map<string, number>(), waits: Snapshot['waits'] = new Map(), marks: WaitMarks = new Map();
     /** Spans of tasks that the reply leaves out so far, beyond their first: one that is sent after all brings them along. */
     let held = 0;
     let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
@@ -90,7 +90,7 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       oldest = revision;
       if (typeof row?.snapshot !== 'string') continue;
       bytes += Number(row.bytes);
-      const p = snapshot(row.snapshot, r, revision, row.user_cancel === 1);
+      const p = snapshot(row.snapshot, r, revision, row.user_cancel === 1, marks);
       // A report dated after the one that followed it has no place on a time axis.
       if (!p || p.time > newer) continue;
       if (revision === r.revision) head = p;

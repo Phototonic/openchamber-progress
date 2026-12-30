@@ -61,18 +61,39 @@ export interface TimelinePage {
   runs: TimelineRuns | null;
 }
 
-/** What each task waits for by its own prerequisites and those of the groups around it, as a text to compare. Which group it is in does not matter. */
-export function waitsOf(items: readonly { id: string; kind: string; parentId?: string | null; dependencies?: readonly string[] }[]): Map<string, string> {
-  const byId = new Map(items.map(i => [i.id, i])), own = (i: { dependencies?: readonly string[] }) => Array.isArray(i.dependencies) ? [...new Set(i.dependencies)].sort() : [];
-  const around = new Map<string, string[]>();
-  /** The prerequisites of a group and those around it. */
-  const above = (id: string | null | undefined): string[] => {
-    const path: string[] = [];
-    let at = id;
-    for (; at && !around.has(at) && !path.includes(at) && byId.has(at); at = byId.get(at)!.parentId) path.push(at);
-    let sum = at ? around.get(at) ?? [] : [];
-    for (const group of path.reverse()) around.set(group, sum = own(byId.get(group)!).length ? [...new Set([...sum, ...own(byId.get(group)!)])].sort() : sum);
-    return sum;
-  };
-  return new Map(items.filter(i => i.kind === 'task').map(i => [i.id, JSON.stringify([own(i), above(i.parentId)])]));
+interface PlanItem { id: string; kind: string; parentId?: string | null; dependencies?: readonly string[] }
+/** Random numbers for the ids seen so far. Only what was read with the same marks can be compared. */
+export type WaitMarks = Map<string, { a: number; b: number; around: number }>;
+/**
+ * What each task waits for by its own prerequisites and those of the groups around it, as a short text to compare. Which group it is
+ * in does not matter. The text stands for the two sets by the sum of their marks: groups in groups would make the sets themselves
+ * far longer than the plan, and a timeline reads hundreds of revisions.
+ */
+export function waitsOf(items: readonly PlanItem[], marks: WaitMarks): Map<string, string> {
+  const known = new Set(items.map(i => i.id)), inside = new Map<string | null, PlanItem[]>(), found = new Map<string, string>();
+  for (const i of items) { const place = i.parentId && known.has(i.parentId) ? i.parentId : null, held = inside.get(place); if (held) held.push(i); else inside.set(place, [i]); }
+  const own = (i: PlanItem) => new Set(Array.isArray(i.dependencies) ? i.dependencies : []);
+  const mark = (id: string) => { let at = marks.get(id); if (!at) marks.set(id, at = { a: Math.random() * 2 ** 32 | 0, b: Math.random() * 2 ** 32 | 0, around: 0 }); return at; };
+  // The prerequisites of the groups around the item that is read now. One that several groups have counts once.
+  let a = 0, b = 0, size = 0;
+  const next = (inside.get(null) ?? []).map(item => ({ item, left: false }));
+  for (let at = next.pop(); at; at = next.pop()) {
+    const { item, left } = at, needs = own(item);
+    if (item.kind === 'task') {
+      let x = 0, y = 0;
+      for (const id of needs) { const m = mark(id); x ^= m.a; y ^= m.b; }
+      found.set(item.id, `${needs.size} ${x} ${y} ${size} ${a} ${b}`);
+      continue;
+    }
+    for (const id of needs) {
+      const m = mark(id);
+      if (left ? --m.around === 0 : m.around++ === 0) { a ^= m.a; b ^= m.b; size += left ? -1 : 1; }
+    }
+    if (left) continue;
+    next.push({ item, left: true });
+    for (const child of inside.get(item.id) ?? []) next.push({ item: child, left: false });
+  }
+  // Groups that lie in each other are no plan: nothing about their tasks is known, so they are like no other.
+  for (const i of items) if (i.kind === 'task' && !found.has(i.id)) found.set(i.id, `? ${Math.random()}`);
+  return found;
 }

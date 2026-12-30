@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createProgressServer } from '../../service/server.ts';
 import { blockedTiming } from '../../service/blocked-timing.ts';
 import { planTimeline } from '../../service/plan-timeline.ts';
-import { TIMELINE_LIMITS, type TimelineRequest } from '../../shared/plan-timeline.ts';
+import { TIMELINE_LIMITS, waitsOf, type TimelineRequest, type WaitMarks } from '../../shared/plan-timeline.ts';
 import { LIMITS } from '../../shared/progress.ts';
 import { USER_CANCEL_ACTOR } from '../../shared/user-cancel.ts';
 import { joinTimeline, pageData, parseTimelinePage, timelineView, type TimelineData } from '../../ui/shared/timeline-model.ts';
@@ -65,6 +65,22 @@ test('sorting tasks into a group that waits for nothing changes no prerequisite,
     f.report(30, { op: 'revise', items: [group('g', ['away']), group('h', [], { parentId: 'g' }), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'h' }), task('away')] });
     assert.deepEqual(read(f).rewired.sort(), [['api', 3], ['away', 3], ['ship', 3]], 'a group further out counts');
   } finally { f.cleanup(); }
+});
+
+test('the prerequisites of a task are compared as sets, however deep its groups lie', () => {
+  const marks: WaitMarks = new Map(), group = (id: string, parentId: string | null, dependencies: string[]) => ({ id, kind: 'group', parentId, dependencies }), task = (parentId: string | null, dependencies: string[]) => ({ id: 'x', kind: 'task', parentId, dependencies });
+  const of = (...items: Parameters<typeof waitsOf>[0]) => waitsOf(items, marks).get('x');
+  const known = of(group('g', null, ['a', 'b']), task('g', ['c', 'd']));
+  assert.equal(of(task('h', ['d', 'c', 'c']), group('h', 'g', ['b', 'a']), group('g', null, ['a']), group('other', null, ['z'])), known, 'order, repeats and the groups themselves do not count');
+  for (const items of [[group('g', null, ['a']), task('g', ['c', 'd'])], [group('g', null, ['a', 'b']), task('g', ['c'])], [group('g', null, ['a', 'b']), task(null, ['c', 'd'])], [task(null, ['a', 'b', 'c', 'd'])], [group('g', null, ['c', 'd']), task('g', ['a', 'b'])]]) assert.notEqual(of(...items), known);
+  assert.equal(of(task('gone', ['a'])), of(task(null, ['a'])));
+  const circle = () => of(group('g', 'h', []), group('h', 'g', []), task('g', []));
+  assert.notEqual(circle(), circle(), 'groups in each other prove nothing');
+  // Written out, the prerequisites around these tasks would be two hundred times as long as the plan.
+  const deep = [...Array.from({ length: 480 }, (_, n) => group(`g${n}`, n ? `g${n - 1}` : null, Array.from({ length: 16 }, (_, k) => `t${(n * 7 + k * 31) % 500}`))), ...Array.from({ length: 500 }, (_, n) => ({ id: `t${n}`, kind: 'task', parentId: `g${479 - n % 50}`, dependencies: [] }))];
+  const first = waitsOf(deep, marks);
+  assert.deepEqual([first.size, waitsOf(deep.toReversed(), marks).get('t7') === first.get('t7')], [500, true]);
+  assert.ok([...first.values()].every(text => text.length < 80));
 });
 
 test('the timeline says until when a task or group had other prerequisites', () => {

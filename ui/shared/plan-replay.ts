@@ -5,7 +5,7 @@ import { el, testid } from './components.ts';
 import { SHORT_TEXT } from './dependency-map-copy.ts';
 import { formatCount } from './format.ts';
 import { planChange } from './history-updates.ts';
-import { waitsOf } from '../../shared/plan-timeline.ts';
+import { waitsOf, type WaitMarks } from '../../shared/plan-timeline.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { MapMoment, ReplayCamera } from './dependency-map-reading.ts';
 import { statusLabel, summaryText, type ItemStatus, type PlanDetail, type PlanSummary, type PlanView } from './model.ts';
@@ -97,6 +97,7 @@ export class PlanReplay {
   private steady: { scope: string; map: ReadonlyMap<string, ItemStatus>; tasks: readonly { id: string; title: string }[]; revision: number; waits: ReadonlyMap<string, string> } | null = null;
   /** What on screen has other prerequisites than in the revision the timeline was read for. Null: that is not known. */
   private rewired: ReadonlySet<string> | null = null;
+  private marks: WaitMarks = new Map();
   private memo: { data: TimelineData; steady: unknown; moments: TimelineMoments } | null = null;
   private shown: { index: number; time: number } | null = null;
   private late = 0;
@@ -112,14 +113,14 @@ export class PlanReplay {
     if (!timeline || !data) return null;
     if (detail?.revision === data.revision && (this.steady?.scope !== timeline.scope || this.steady.revision !== data.revision)) {
       const tasks = detail.items.filter(i => i.kind === 'task');
-      this.steady = { scope: timeline.scope, revision: data.revision, waits: waitsOf(detail.items), tasks: tasks.map(({ id, title }) => ({ id, title })), map: new Map(tasks.filter(i => !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
+      this.steady = { scope: timeline.scope, revision: data.revision, waits: waitsOf(detail.items, this.marks), tasks: tasks.map(({ id, title }) => ({ id, title })), map: new Map(tasks.filter(i => !data.tasks.has(i.id)).map(i => [i.id, i.status])) };
     }
     // Newer reports arrive before the timeline is read again: what was constant until then still was.
     if (this.steady?.scope !== timeline.scope) return null;
     // A window that was read again leaves out other tasks: one that is in neither has a state here that nothing tells yet, and
     // one from before every report of this window may have changed since.
     const { map, tasks, revision, waits } = this.steady;
-    this.rewired = !detail || revision !== data.revision ? null : detail.revision === revision ? new Set() : new Set([...waitsOf(detail.items)].filter(([id, at]) => waits.get(id) !== at).map(([id]) => id));
+    this.rewired = !detail || revision !== data.revision ? null : detail.revision === revision ? new Set() : new Set([...waitsOf(detail.items, this.marks)].filter(([id, at]) => waits.get(id) !== at).map(([id]) => id));
     if (revision !== data.revision && ((data.reports.at(-1)?.revision ?? Infinity) > revision || tasks.some(({ id }) => !map.has(id) && !data.tasks.has(id)))) return null;
     if (this.memo?.data !== data || this.memo.steady !== this.steady.map) this.memo = { data, steady: this.steady.map, moments: timelineMoments(data, this.steady.map) };
     return this.memo.moments;
