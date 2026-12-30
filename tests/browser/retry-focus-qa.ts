@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { checkReadingSurfaces } from './reading-surface-fixture.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 interface Part {
   id: string; path: string;
@@ -35,7 +36,7 @@ await checkReadingSurfaces(fx => {
   const missed: string[] = [], passed: string[] = [];
   let reports = 0;
   const report = () => fx.recordDocument('P-map', `# Plan ${++reports}\n\n- [x] First\n`);
-  const view = async (id: string) => { await click(`${hook(`plan-view-${id}`)} button`); };
+  const view = async (id: string) => { await click(`${hook(`plan-view-${id}`)} button`); if (id === 'history') await wait(FULL_HISTORY); };
   const parts: Part[] = [
     { id: 'task details', path: '/v1/plan', retry: `${hook('detail-loading')} button`, waiting: 'detail-loading', landing: 'plan-title', clears: 'refresh' },
     { id: 'document', path: '/v1/document', view: 'document', retry: `${hook('document-loading')} button`, waiting: 'document-loading', landing: 'plan-title', clears: 'report' },
@@ -77,10 +78,10 @@ await checkReadingSurfaces(fx => {
     };
     const focusRetry = () => guest(`${node(part.retry)}.focus()`);
     const onRetry = () => guest(`d.activeElement===${node(part.retry)}`);
-    // The retry goes when its part starts reading; what follows can take a moment longer.
+    // The retry goes when its part starts reading; a map is drawn as current only by the next refresh, three seconds later.
     const expect = async (at: string, when: string) => {
       let is = '';
-      for (let n = 0; n < 12 && is !== at; n++) { await new Promise(r => setTimeout(r, 250)); is = await focused(); }
+      for (let n = 0; n < 24 && is !== at; n++) { await new Promise(r => setTimeout(r, 250)); is = await focused(); }
       if (is !== at) missed.push(`${frame} ${part.id}: ${when}, focus is on ${is}, not ${at}`); else passed.push(`${frame} ${part.id}: ${when}`);
     };
     const said = async (when: string) => { if (part.ownNotice) return; const note = await guest(`${node(hook('focus-handoff-notice'))}?.textContent??null`); if (!note?.includes('so focus moved to')) missed.push(`${frame} ${part.id}: ${when}, nothing is said (${note})`); };

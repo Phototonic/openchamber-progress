@@ -31,7 +31,7 @@
 `ui/shared/phone-layout.ts` owns this for the rail and board, which are offered on the host's mobile surfaces. Work Status and the map keep their own rules.
 
 - `applyDeviceHooks` turns the host's hints into `data-device-form-factor`, `data-device-pointer` and the `--ap-safe-*` and `--ap-keyboard-height` variables on every ready event. An absent, unknown, negative or implausible value (over 4,096 px) removes the hook. Hints affect presentation only, never identity, permission, visibility or reads.
-- With a coarse pointer (the hint, else the media query) controls are at least 44 × 44 px and inputs use at least 16 px text.
+- With a coarse pointer (the hint, else the media query) controls are at least 44 × 44 px and inputs use at least 16 px text. The one exception is a [lane](document-history.md#replay) of the strip under the map, a second way to its card.
 - **Insets.** The phone rail uses 14 px or the guest viewport's own top inset, because the outer shell already cleared the reported one. Elsewhere the larger of the reported inset and normal padding applies. Missing hints fall back to `env()`. A focused or last control can always scroll above the keyboard and the footer bar.
 - At 480 px and below the board uses smaller padding and gaps. In landscape a phone board keeps one column and no pinned list. On a landscape coarse rail, the view switch and map tools share a row when the map is at least 620 px wide.
 - View labels are never cut; buttons wrap whole.

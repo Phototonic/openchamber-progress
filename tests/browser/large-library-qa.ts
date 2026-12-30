@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startSearchShell } from './plan-task-search-shell.ts';
-import { launchChromium } from './phone-cdp.ts';
+import { launchChromium, openPage } from './phone-cdp.ts';
 import { boardInput } from './board-qa.ts';
 import { summarizeWindow } from './refresh-attribution.ts';
 import { searchStatusText } from '../../ui/shared/search.ts';
@@ -78,6 +78,8 @@ const select = async (s: string, title: string, id: string) => {
   }
   throw Error('Fixture option unavailable');
 };
+/** The longest a surface may be blocked at once in any measured window. The usual figure is below 150. */
+const LONGEST_BLOCKED_MS = 400;
 const result: any = { shape: { bulkPlans: 500, tasksPerBulk: '30–80', histories: 12, selectedTasks: 60, selectedHistory: 80, runs: 600, projects: 6, sources: 2 }, measurements: [] };
 const save = () => fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(result, null, 2));
 async function window(s: string, label: string, run: () => Promise<unknown>) {
@@ -95,7 +97,7 @@ async function window(s: string, label: string, run: () => Promise<unknown>) {
 }
 async function searchJourney() {
   measure.surface = 'page';
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', `!!d.querySelector('#ap-search-q')`);
   await evaluate(`qa.show(['page'],1100);for(const f of ['page','panel','status'])qa.visibility(f,f==='page');true`);
   await guest('page', `w.focus();d.querySelector('#ap-search-q').focus();return true`);
@@ -135,7 +137,7 @@ try {
   if (!args.includes('--search-only')) {
   for (const s of ['page', 'panel']) {
     measure.surface = s;
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+    await openPage(c, `http://127.0.0.1:${fx.port}/`);
     await wait(s, `!!d.querySelector('[data-testid="plan-view-map"] button')`);
     await evaluate(`qa.show(['${s}'],${s === 'page' ? 1280 : 600});for(const f of ['page','panel','status']){qa.visibility(f,f==='${s}');frame(f).style.height='1000px'};qa.context('M');qa.setProjects(Array.from({length:6},(_,i)=>({id:'project-'+i,name:'Project '+i,directory:'/fixture/project-'+i})));qa.setSessions('project-0',[{id:'M',title:'Synthetic root',directory:'/fixture/main',parentId:null},...Array.from({length:600},(_,i)=>({id:'run-child-'+i,title:'Synthetic child '+i,directory:'/fixture/main',parentId:'M',busy:i%20===0}))]);true`);
     await select(s, 'Synthetic selected plan', 'A000-target');
@@ -184,7 +186,7 @@ try {
   }
   // Outside the timed windows: responsive board and count/accessibility observations.
   measure.surface = 'page';
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${fx.port}/` });
+  await openPage(c, `http://127.0.0.1:${fx.port}/`);
   await wait('page', `!!d.querySelector('.ap-plan-list [role="listbox"]')`);
   await evaluate(`qa.show(['page'],1100);for(const f of ['page','panel','status'])qa.visibility(f,f==='page');true`);
   await guest('page', `d.querySelector('.ap-plan-list [role="listbox"]').focus();return true`);
@@ -211,5 +213,8 @@ try {
   }
   await searchJourney();
   result.errors = browser.page.errors; save();
-  if (!result.search.passed) process.exitCode = 1;
+  // A layout for each of the bars of the board's list once blocked the page for a second, most often during the drag.
+  const blocked = result.measurements.filter((m: any) => m.longTasks.max > LONGEST_BLOCKED_MS).map((m: any) => `${m.surface} ${m.label}: ${Math.round(m.longTasks.max)} ms`);
+  if (blocked.length) console.error(`Blocked for longer than ${LONGEST_BLOCKED_MS} ms: ${blocked.join('; ')}`);
+  if (!result.search.passed || blocked.length) process.exitCode = 1;
 } finally { await browser.stop(); await fx.stop(); }

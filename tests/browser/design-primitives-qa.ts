@@ -228,7 +228,7 @@ async function overlayQa(q: Q, ax: () => Promise<any[]>, listeners: () => Promis
     check(id('menu-drill-in-label-and-back'), (await label('more')) === 'Settings' && (await active()) === 'more-settings-back' && (await text('more-settings-back')) === '‹ More');
     check(id('menu-drill-in-rows'), JSON.stringify(await rowsOf('more')) === JSON.stringify(['settings-back', 'language', 'setup', 'tools']));
     check(id('menu-drill-row-affordance'), await g(`const l=d.querySelector('${T('more-language')}'),t=d.querySelector('${T('more-tools')}');return l.getAttribute('aria-haspopup')==='menu'&&t.getAttribute('aria-haspopup')==='menu'&&t.hasAttribute('data-drill')&&getComputedStyle(t,'::after').content.includes('›')`));
-    check(id('menu-every-drill-row-is-marked-with-one-cue'), await g(`const l=d.querySelector('${T('more-language')}'),t=d.querySelector('${T('more-tools')}');return l.getAttribute('data-drill')==='language'&&t.getAttribute('data-drill')===''&&getComputedStyle(l,'::after').content==='none'&&getComputedStyle(t,'::after').content.includes('›')&&l.textContent.endsWith('›')`));
+    check(id('menu-every-drill-row-is-marked-with-one-cue'), await g(`const l=d.querySelector('${T('more-language')}'),t=d.querySelector('${T('more-tools')}');return [l,t].every(n=>n.getAttribute('data-drill')===''&&getComputedStyle(n,'::after').content.includes('›')&&!n.textContent.includes('›'))`));
     await key('ArrowDown'); await key('ArrowRight');
     check(id('menu-language-inside-settings'), (await label('more')) === 'Language' && (await active()) === 'more-language-back' && (await text('more-language-back')) === '‹ Settings' && await open('more-language-auto'));
     await key('ArrowLeft');

@@ -1,0 +1,71 @@
+import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
+
+/**
+ * Wording of the Setup screens themselves (docs/ui/setup.md Screens). The managed copy that reviews,
+ * Troubleshooting and Reporting health share stays in managed-copy.ts, unchanged.
+ */
+const en = {
+  lead: 'See what your agents plan to do, what they are working on and what is done.',
+  adds: 'Setup adds three things',
+  folder: { title: 'A private folder on this computer', body: 'Plans and their history are kept here.' },
+  connect: { title: 'A connection to OpenCode', body: 'It gives your agents a tool to report their plans.' },
+  record: { title: 'Recording', body: 'It saves what agents report. You can turn it off here at any time.' },
+  next: 'Continue',
+  nextNote: 'Nothing changes yet. You review every step first.',
+  otherFolder: 'Use a different folder',
+  tryTitle: 'Try it',
+  tryBody: 'Start a chat and ask the agent to plan its work. The plan shows up here when the agent reports it.',
+  tryHelp: 'No plan after a while? Restart OpenCode and start a new chat.',
+  showPlans: 'Show plans',
+  recordingOn: 'Agents can save their plans and progress.',
+  recordingOff: 'Agents cannot save new progress. Plans and history you already have are kept.',
+  turnOff: 'Agents stop saving new progress. Plans and history you already have are kept. OpenCode may need a restart before recording stops everywhere.',
+  turnOn: 'Agents can save new progress again. Plans and history you already have are kept. Open sessions may need an OpenCode restart.',
+  turnAck: 'I understand what this changes',
+  saved: 'Your change is saved.',
+  exact: 'Folders and effects in full',
+};
+const ru: typeof en = {
+  lead: 'Смотрите, что планируют агенты, над чем они работают и что уже сделано.',
+  adds: 'Настройка добавит три вещи',
+  folder: { title: 'Приватная папка на этом компьютере', body: 'Здесь хранятся планы и их история.' },
+  connect: { title: 'Подключение к OpenCode', body: 'Агенты получат инструмент, чтобы сообщать о своих планах.' },
+  record: { title: 'Запись', body: 'Сохраняет то, о чём сообщают агенты. Её можно выключить здесь в любой момент.' },
+  next: 'Далее',
+  nextNote: 'Пока ничего не меняется. Сначала вы проверите каждый шаг.',
+  otherFolder: 'Выбрать другую папку',
+  tryTitle: 'Попробуйте',
+  tryBody: 'Начните чат и попросите агента составить план работы. План появится здесь, когда агент о нём сообщит.',
+  tryHelp: 'План долго не появляется? Перезапустите OpenCode и начните новый чат.',
+  showPlans: 'Показать планы',
+  recordingOn: 'Агенты могут сохранять планы и прогресс.',
+  recordingOff: 'Агенты не могут сохранять новый прогресс. Имеющиеся планы и история сохраняются.',
+  turnOff: 'Агенты перестанут сохранять новый прогресс. Имеющиеся планы и история сохраняются. Чтобы запись остановилась везде, может понадобиться перезапуск OpenCode.',
+  turnOn: 'Агенты снова смогут сохранять прогресс. Имеющиеся планы и история сохраняются. Открытым сессиям может понадобиться перезапуск OpenCode.',
+  turnAck: 'Я понимаю, что изменится',
+  saved: 'Изменение сохранено.',
+  exact: 'Папки и последствия полностью',
+};
+const zh: typeof en = {
+  lead: '查看智能体计划做什么、正在做什么以及已完成什么。',
+  adds: '设置会添加三项内容',
+  folder: { title: '此计算机上的私有文件夹', body: '计划及其历史保存在这里。' },
+  connect: { title: '与 OpenCode 的连接', body: '为智能体提供报告计划的工具。' },
+  record: { title: '记录', body: '保存智能体报告的内容。你可以随时在这里关闭。' },
+  next: '继续',
+  nextNote: '目前不会更改任何内容。你会先审阅每个步骤。',
+  otherFolder: '使用其他文件夹',
+  tryTitle: '试一试',
+  tryBody: '开始一个聊天，让智能体规划它的工作。智能体报告后，计划会显示在这里。',
+  tryHelp: '一直没有计划？请重启 OpenCode 并开始新的聊天。',
+  showPlans: '显示计划',
+  recordingOn: '智能体可以保存计划和进度。',
+  recordingOff: '智能体无法保存新进度。已有的计划和历史会保留。',
+  turnOff: '智能体将停止保存新进度。已有的计划和历史会保留。可能需要重启 OpenCode，记录才会在各处停止。',
+  turnOn: '智能体可以再次保存新进度。已有的计划和历史会保留。已打开的会话可能需要重启 OpenCode。',
+  turnAck: '我了解这会更改什么',
+  saved: '你的更改已保存。',
+  exact: '完整的文件夹和影响',
+};
+const catalogs: Record<InterfaceLanguage, typeof en> = { en, ru, 'zh-CN': zh };
+export const setupCopy = (locale = 'en') => catalogs[resolveLanguage('auto', locale)];

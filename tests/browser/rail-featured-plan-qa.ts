@@ -102,7 +102,7 @@ try {
 
   await c.send('Page.navigate', { url: `http://127.0.0.1:${shell.port}/` });
   // Rail and Work Status side by side, as in the host's sidebar and section.
-  await evaluate(`(async()=>{while(!window.qa||!frame('panel')||!frame('status'))await new Promise(r=>requestAnimationFrame(r));
+  await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
     document.querySelector('#outside').hidden=true;document.body.style.cssText+=';display:flex;align-items:flex-start';
     for(const s of ['panel','status']){const n=frame(s).closest('section');n.style.display='block';n.style.width=(s==='panel'?380:300)+'px'}
     frame('panel').style.height='560px';

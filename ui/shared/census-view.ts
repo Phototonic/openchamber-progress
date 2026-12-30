@@ -17,6 +17,7 @@ import { recovers } from './focus-handoff.ts';
 import { partRecovery } from './notices.ts';
 import { bindOverlayEntry, sheetPanel, type OverlayOwner } from './overlay.ts';
 import { sessionFallback } from './live.ts';
+import { latestFact, latestRowLine } from './latest-call.ts';
 
 export interface SubagentsView extends RosterInput {
   surface: 'panel' | 'page';
@@ -292,12 +293,15 @@ function taskText(a: NonNullable<SubagentEntry['accepted']>, language: Interface
   return c.acceptedMany(a.tasks.length + a.omitted, parts, a.omitted);
 }
 
+/** The accessible name of a way into one sub-agent's session. */
+export const openSessionName = (e: Pick<SubagentEntry, 'title' | 'titleSuffix'>, locale: string) => COPY[resolveLanguage('auto', locale)].openSession(e.title, e.titleSuffix);
+export const inWorkflow = (name: string, locale: string) => COPY[resolveLanguage('auto', locale)].inWorkflow(name);
 function openButton(e: SubagentEntry, env: Env) {
   const c = COPY[languageOf(env)];
   if (!env.openSession || !e.openable || !e.sessionId) return null;
   const b = testid(el('button', 'ap-sub-open', c.open), `open-observed-${e.sessionId}`);
   b.type = 'button';
-  b.setAttribute('aria-label', c.openSession(e.title, e.titleSuffix));
+  b.setAttribute('aria-label', openSessionName(e, env.locale));
   const open = env.openSession, id = e.sessionId;
   b.addEventListener('click', () => open(id));
   return b;
@@ -330,11 +334,13 @@ function card(e: SubagentEntry, v: SubagentsView) {
   title.append(spokenComma(language));
   summary.append(icon('chevron-down'), title, chipNode(chip, language, !!meta));
   if (meta) summary.append(meta);
+  if (e.running) summary.append(latestRowLine(e.running, env));
   d.append(summary);
   const body = el('div', 'ap-sub-card-body');
   const facts = el('dl', 'ap-sub-facts');
   const add = (term: string, value: Node, hook: string) => { const f = el('div'); f.dataset.fact = hook; f.append(el('dt', '', term)); const dd = el('dd'); dd.append(value); f.append(dd); facts.append(f); };
   add(c.ran, runFact(e, env, language), 'ran');
+  if (e.running) facts.append(latestFact(e.running, env));
   if (e.claimed) add(c.says, saysFact(e.claimed, env, language), 'claimed');
   if (e.accepted) add(c.task, el('span', 'ap-obs-assign', taskText(e.accepted, language)), 'accepted');
   if (workflow) {
@@ -547,25 +553,25 @@ function markSection(node: HTMLElement, r: Roster, v: SubagentsView) {
   node.dataset.scope = JSON.stringify([v.plan!.sourceId, v.plan!.id, v.currentSession]);
 }
 
-/** The parts the rail footer entry states, each with its noun on the first: waiting, running, failed, interrupted. */
+/** The parts the rail footer entry can state, with the noun on the first. */
 const ENTRY_KINDS: SummaryPart['kind'][] = ['waiting', 'running', 'failed', 'interrupted'];
 type EntryWords = Record<'waiting' | 'running' | 'failed' | 'interrupted', (n: string, form: Intl.LDMLPluralRule) => string>;
 const ru = (form: Intl.LDMLPluralRule) => form === 'one' ? 'субагент' : form === 'few' ? 'субагента' : 'субагентов';
 const ENTRY: Record<InterfaceLanguage, EntryWords> = {
   en: {
-    waiting: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} waiting for you`,
+    waiting: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} waiting`,
     running: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} running`,
     failed: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} failed`,
     interrupted: (n, f) => `${n} ${f === 'one' ? 'sub-agent' : 'sub-agents'} interrupted`,
   },
   ru: {
-    waiting: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'ждёт вас' : 'ждут вас'}`,
+    waiting: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'ожидает' : 'ожидают'}`,
     running: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'выполняется' : 'выполняются'}`,
     failed: (n, f) => `${n} ${ru(f)} с ошибкой`,
     interrupted: (n, f) => `${n} ${ru(f)} ${f === 'one' ? 'прерван' : 'прерваны'}`,
   },
   'zh-CN': {
-    waiting: n => `${n} 个子智能体等待你处理`,
+    waiting: n => `${n} 个子智能体等待中`,
     running: n => `${n} 个子智能体运行中`,
     failed: n => `${n} 个子智能体失败`,
     interrupted: n => `${n} 个子智能体已中断`,
@@ -573,21 +579,32 @@ const ENTRY: Record<InterfaceLanguage, EntryWords> = {
 };
 const ENTRY_NAME: Record<InterfaceLanguage, string> = { en: 'Sub-agents: ', ru: 'Субагенты: ', 'zh-CN': '子智能体：' };
 const ENTRY_SEPARATOR: Record<InterfaceLanguage, string> = { en: ', ', ru: ', ', 'zh-CN': '，' };
+const WAITING: Record<InterfaceLanguage, (n: string, form: Intl.LDMLPluralRule) => string> = {
+  en: n => `${n} waiting`, ru: (n, f) => `${n} ${f === 'one' ? 'ожидает' : 'ожидают'}`, 'zh-CN': n => `${n} 个等待中`,
+};
+/** A lower bound ("2+") takes the plural that counts many, never the singular. */
+const formOf = (s: SummaryPart, language: InterfaceLanguage): Intl.LDMLPluralRule => s.partial ? 'many' : new Intl.PluralRules(language).select(s.count);
+/**
+ * What a closed entry or line says of the counts. Needs you counts and lists the sub-agents that wait, so beside another
+ * count they are left to it, to the open sheet's count line and to their own cards; alone they are said, without a call.
+ */
+function calmParts(parts: SummaryPart[], language: InterfaceLanguage): SummaryPart[] {
+  const rest = parts.filter(s => s.kind !== 'waiting');
+  return rest.length ? rest : parts.map(s => ({ ...s, text: WAITING[language](subagentQuantity(s.count, s.partial, language), formOf(s, language)) }));
+}
 /**
  * The rail footer entry's words: the lead line made self-describing with the noun on its first part
  * ("1 sub-agent running · 2 failed"), with plural forms and plus marks; with no current part but
  * records to open, "Nothing running now", or "None seen running" when the running count could be low.
- * A lower bound ("2+") takes the plural that counts many, never the singular.
  */
 export function subagentEntryText(summary: SummaryPart[], livePartial: boolean, language: InterfaceLanguage): { kind: string; text: string }[] {
   const c = COPY[language];
-  const parts = summary.filter(s => ENTRY_KINDS.includes(s.kind));
+  const parts = calmParts(summary.filter(s => ENTRY_KINDS.includes(s.kind)), language);
   if (!parts.length) return [{ kind: 'none', text: livePartial ? c.noneSeen : c.none }];
   return parts.map((s, i) => {
     if (i) return { kind: s.kind, text: s.text };
     const number = subagentQuantity(s.count, s.partial, language);
-    const form: Intl.LDMLPluralRule = s.partial ? 'many' : new Intl.PluralRules(language).select(s.count);
-    return { kind: s.kind, text: ENTRY[language][s.kind as keyof EntryWords](number, form) };
+    return { kind: s.kind, text: ENTRY[language][s.kind as keyof EntryWords](number, formOf(s, language)) };
   });
 }
 
@@ -656,7 +673,7 @@ export function subagentLine(v: SubagentsView): HTMLElement | null {
   section.setAttribute('aria-label', c.subagents);
   const line = testid(el('details', 'ap-sub-line'), 'subagent-line');
   const summary = el('summary', 'ap-sub-line-summary');
-  summary.append(el('span', 'ap-h ap-sub-line-title', c.subagents), summaryNode(r, lead, language, false, 'span'));
+  summary.append(el('span', 'ap-h ap-sub-line-title', c.subagents), summaryNode(r, calmParts(lead, language), language, false, 'span'));
   line.append(summary);
   const body = el('div', 'ap-sub-line-body');
   const about = el('div', 'ap-sub-line-about');

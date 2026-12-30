@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isMarkdownDocument, parseDocumentMarkdown, webDocumentUrl } from '../../ui/shared/document-markdown.ts';
+import { isMarkdownDocument, parseDocumentMarkdown, webDocumentUrl, withoutMarkup } from '../../ui/shared/document-markdown.ts';
 import { buildIndex, domOffsets, findOffsets, foldText, type Segment, type TextIndex } from '../../ui/shared/document-find.ts';
 
 test('only the final Markdown suffix selects formatted document reading', () => {
@@ -113,4 +113,34 @@ test('an unchanged document is parsed once across repaints, and only a few texts
   for (const n of [1, 2, 3]) parseDocumentMarkdown(`# Other ${n}`);
   assert.notEqual(parseDocumentMarkdown('# Same'), first);
   assert.deepEqual(parseDocumentMarkdown('# Same')?.map(t => t.type), first?.map(t => t.type));
+});
+
+test('the words of a planning file go without its header block and the tags around its parts', () => {
+  const file = ['---', 'wave: 1', 'depends_on: []', '---', '<objective>', 'Scaffold the app', '</objective>', '', '<task type="auto">', '  <name>Task 1: Start</name>', '  <action>Use `<name>` here', 'and give <count> items</action>', '</task>', '', 'Run `add <file>`', 'and <file>', '```html', '<objective>', '```', ''].join('\n');
+  assert.equal(withoutMarkup(file), ['', 'Scaffold the app', '', '', '', '\nTask 1: Start\n', '\nUse `<name>` here', 'and give <count> items\n', '', '', 'Run `add <file>`', 'and <file>', '```html', '<objective>', '```', ''].join('\n'));
+  assert.equal(withoutMarkup('<tasks>\n<task><name>Write the form</name></task>\n<task><name>Check it</name></task>\n</tasks>'), '\n\nWrite the form\n\n\nCheck it\n\n');
+  // A rule at the top is not a header block, and a file without either is untouched.
+  for (const same of ['---\nWords\n---\nMore', '# Title\n\n- a < b\n- <T> and <br>\n', '---\nname: open']) assert.equal(withoutMarkup(same), same);
+  assert.equal(withoutMarkup('---\r\nstatus: complete\r\n---\r\n# Done\r\n'), '# Done\r\n');
+  assert.equal(withoutMarkup('---\nphase: 01-setup\nrequires: []\n# What it needs\n"tech stack":\n  added: [vite]\nfiles:\n- a.ts\n-  b.ts\ntags: [\n  a,\n]\n\nnote: |\n  Some words\n---\n# Done\n'), '# Done\n');
+  // Two rules around somebody's words are no header, whatever one of the lines looks like.
+  for (const same of ['---\n\n# Proposal\n\nWarning: this drops the users table.\n\n## Why\nBecause.\n\n---\n\n## What\nrest\n', '---\n# Overview\n\nSee https://x.invalid\nGoal: ship\n\n---\n', '---\nWarning: this drops the table.\nIt cannot be undone.\n---\nMore'])
+    assert.equal(withoutMarkup(same), same);
+  const long = '---\n' + 'a: b\n'.repeat(50_000), before = performance.now();
+  assert.equal(withoutMarkup(long), long); assert.ok(performance.now() - before < 1000);
+});
+
+test('a tag in the words of a line keeps both halves, and its line the indentation', () => {
+  for (const same of ['Press the key called <kbd>Enter</kbd>', '- <b>Bold item</b>', '- parent\n  - child <i>x</i>', 'x<sup>2</sup>', '<b>Bold</b> and more', 'See <a>\nthe page</a>', 'Use `<b>` and `</b>`',
+    '<b>Bold</b> then <i>x</i>']) assert.equal(withoutMarkup(same), same);
+  // The part's own tags go, the words' own stay.
+  assert.equal(withoutMarkup('<action>\n- parent\n    - press <kbd>Enter</kbd></action>'), '\n- parent\n    - press <kbd>Enter</kbd>\n');
+  assert.equal(withoutMarkup('<action>Use `<action>` and <b>this</b></action>'), '\nUse `<action>` and <b>this</b>\n');
+  // One half in the words of a line: the other half stays with it.
+  assert.equal(withoutMarkup('Then <note>\nread this\n</note>'), 'Then <note>\nread this\n</note>');
+});
+
+test('a line of nothing but tags takes time in step with its length', () => {
+  const time = (line: string) => { const from = performance.now(); withoutMarkup(line); return performance.now() - from; };
+  for (const [name, one] of [['closing', '</a>'], ['pairs', '<a></a>'], ['opening', '<a>'], ['ticks', '`<a>`'], ['spaces', '<a> </a> '], ['unfinished', '<a ']] as const) for (const line of [one.repeat(240_000 / one.length), '<a>' + one.repeat(240_000 / one.length)]) assert.ok(time(line) < 1000, name);
 });

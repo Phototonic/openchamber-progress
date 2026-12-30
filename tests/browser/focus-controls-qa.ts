@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { startFocusFixture } from './focus-controls-fixture.ts';
 import { progressInput } from './progress-qa.ts';
 import { CORE_ITEMS } from './focus-controls-fixtures.ts';
+import { openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts');
@@ -91,7 +92,7 @@ try {
   await c.send('Page.enable');
   // Reduced motion is set before navigation so every guest starts under it.
   await c.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await c.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await openPage(c, `http://127.0.0.1:${port}/`);
 
   const evaluate = async <T = any>(expression: string): Promise<T> => {
     const r = await c.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -349,7 +350,9 @@ try {
       await frameRaf('panel');
     };
     const skippedFold = '[data-testid="progress-group-skipped"] > details';
-    for (const open of [true, false]) {
+    // A short plan shows both at first; the reader's own choice then stands.
+    check('Q4:short-plan-starts-unfolded', await guest('panel', `return d.querySelector('${doneFold}').open&&d.querySelector('${skippedFold}').open`));
+    for (const open of [false, true, false]) {
       for (const fold of [doneFold, skippedFold]) {
         const selector = `${fold} > summary`;
         await guest('panel', `w.focus();d.querySelector('${selector}').focus();return true`);
@@ -473,7 +476,7 @@ try {
     await progressUi.expand('page', 'R');
     await shot('page', 'page-controls-dark', '[data-testid="plan-view-row"]');
     // Same-plan views keep the reading state; host A/B/null leave the board alone.
-    for (const view of ['document', 'history', 'list'] as const) await progressUi.view('page', view);
+    for (const view of ['map', 'history', 'list'] as const) await progressUi.view('page', view);
     await wait('page', `d.querySelector('${art} .ap-tasks[data-complete]')`);
     check('Q4:page-tabs-keep-reading', await fmode('page') === 'unfinished' && await guest<boolean>('page', `return d.querySelector('${art} [data-testid="item-toggle-R"]').open&& !d.querySelector('${art} [data-testid="item-toggle-B1"]').open`));
     await context('B'); await context(null);
@@ -852,6 +855,7 @@ try {
     await setUnfinished('panel', false);
     await progressUi.expand('panel', 'D');
     await wait('panel', `d.querySelector('${doneFold}').open`);
+    await click('panel', `${doneFold} > summary`); await wait('panel', `!d.querySelector('${doneFold}').open`, 'Done folded by the reader');
     await guest('panel', `d.querySelector('${art} [data-testid="item-W"]').focus({preventScroll:true});return true`);
     const focusedW = await active();
     await evaluate(`qa.update('P-focus',p=>{p.items=[];p.summary.structuralRevision++});true`);
@@ -862,7 +866,7 @@ try {
     await repainted('same IDs reintroduced');
     const back = await guest('panel', `return {doneOpen:d.querySelector('${doneFold}').open,heading:d.activeElement?.matches('.ap-tasks-h'),active:d.activeElement?.dataset?.testid??null}`);
     race.emptyThenSameIds = { focusedBefore: focusedW, focusAtTasksWhenEmpty: emptyFocus, ...back };
-    results.push({ id: 'Q6:complete-empty-detail-not-a-loading-gap', pass: focusedW === 'item-W' && emptyFocus && !back.doneOpen && back.heading === true && back.active !== 'item-W', detail: race.emptyThenSameIds });
+    results.push({ id: 'Q6:complete-empty-detail-not-a-loading-gap', pass: focusedW === 'item-W' && emptyFocus && back.doneOpen && back.heading === true && back.active !== 'item-W', detail: race.emptyThenSameIds });
     // Narrow board: explicit selection reveals once, a jump scrolls once, a poll scrolls nowhere.
     await show('page', 360);
     await evaluate(`frame('page').style.height='430px';true`);
@@ -973,11 +977,18 @@ try {
     await shot('page', 'group-only', 'article[data-testid="plan-P-groups"]');
     // A task-parent's own people remain source-safe and once in its expanded facts.
     const relayArt = (source: string) => `article[data-testid="plan-P-relay"][data-source="${source}"]`;
-    const relayFacts = (s: string, a: string) => guest<Record<string, any>>(s, `const a=d.querySelector('${a}'),facts=a.querySelector('[data-testid="task-facts-TP"]'),r=facts.querySelector('[data-report="parent-relay"]');return {open:a.querySelector('[data-testid="item-toggle-TP"]').open,count:facts.querySelectorAll('[data-report="parent-relay"]').length,inFacts:!!r,visible:!!r?.checkVisibility(),relay:r?.textContent??'',chip:facts.querySelector('[data-testid="task-assignee-TP"]')?.textContent??'',summary:facts.textContent}`);
+    const openReport = async (s: string, a: string) => {
+      const fold = `${a} [data-testid="task-report-TP"]`;
+      await wait(s, `d.querySelector('${fold}')`, 'the fold about the report');
+      if (!await guest<boolean>(s, `return d.querySelector('${fold}').open`)) await click(s, `${fold} > summary`);
+      await wait(s, `d.querySelector('${fold}')?.open`, 'the fold about the report opened');
+    };
+    const relayFacts = (s: string, a: string) => guest<Record<string, any>>(s, `const a=d.querySelector('${a}'),facts=a.querySelector('[data-testid="task-facts-TP"]'),fold=a.querySelector('[data-testid="task-report-TP"]'),r=fold.querySelector('[data-report="parent-relay"]');return {open:a.querySelector('[data-testid="item-toggle-TP"]').open&&fold.open,count:a.querySelectorAll('[data-testid="item-TP"] [data-report="parent-relay"]').length,inFacts:!!r,visible:!!r?.checkVisibility(),relay:r?.textContent??'',chip:a.querySelector('[data-testid="task-assignee-TP"]')?.textContent??'',summary:facts.textContent+fold.textContent}`);
     await click('page', '[data-testid="plan-row-P-relay"][data-source="source-focus-other"]');
     await prepareProgress('page');
     await wait('page', `d.querySelector('${relayArt('source-focus-other')} [data-testid="item-toggle-TP"]')`, 'foreign relay plan');
     await progressUi.expand('page','TP');
+    await openReport('page', relayArt('source-focus-other'));
     const foreignParent = await relayFacts('page', relayArt('source-focus-other'));
     visual.taskParentForeign = foreignParent;
     check('Q5:task-parent-relay-foreign-source-safe', foreignParent.open && foreignParent.count === 1 && foreignParent.inFacts && foreignParent.visible && foreignParent.relay === 'Session A, relayed for Session C'
@@ -992,10 +1003,11 @@ try {
     await prepareProgress('panel');
     await wait('panel', `d.querySelector('${relayArt('source-focus')} [data-testid="item-toggle-TP"]')`, 'rail relay plan', 15_000);
     await progressUi.expand('panel','TP');
+    await openReport('panel', relayArt('source-focus'));
     const boundParent = await relayFacts('panel', relayArt('source-focus'));
     visual.taskParentBound = boundParent;
     check('Q5:task-parent-relay-bound-in-expanded-facts', boundParent.open && boundParent.count === 1 && boundParent.inFacts && boundParent.visible && boundParent.relay === 'Planner session, relayed for Session C' && /Review session/.test(boundParent.chip), boundParent);
-    await shot('panel', 'task-parent-relay-280-dark', `${relayArt('source-focus')} [data-testid="task-facts-TP"]`);
+    await shot('panel', 'task-parent-relay-280-dark', `${relayArt('source-focus')} [data-testid="item-TP"]`);
     await context('A');
     await prepareProgress('panel');
     await wait('panel', `d.querySelector('${art} .ap-tasks[data-complete]')`, 'rail A after relay check', 15_000);
