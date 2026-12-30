@@ -63,7 +63,7 @@ Where the service has the [timeline read](../contracts.md#plan-timeline), Histor
 
 ### Updates
 
-**What changed** lists the reports that changed a task, newest first, 20 at a time: the state's mark, the task, the new state and the clock time, with a line for each day when there are several. A row names three tasks and counts the others; the plan's first report says only how many tasks it had. Added and removed tasks and a closed or reopened plan are said too. Reports that changed no task's state have no row here; they are among the revisions.
+**What changed** lists the reports that changed a task, newest first, 20 at a time: the state's mark, the task, the new state and the clock time, with a line for each day when there are several. A row names three tasks and counts the others; the plan's first report says only how many tasks it had. Added and removed tasks and a closed or reopened plan are said too. Reports that changed no task's state have no row here; they are among the revisions. After an update that could not be read, the next one says that its changes are unknown instead of taking them for its own, and a task that is done behind such a gap has no finish time.
 
 A row is a button that shows [the map as that report had it](#replay), at its first task. Focus goes to that task's card, or for a row without a task of the plan to the slider, which says the moment. Where the plan has no map, or while its task list still loads, rows are text; they are drawn at once, so that nothing below them moves.
 

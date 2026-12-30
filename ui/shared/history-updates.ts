@@ -20,7 +20,7 @@ const EN = {
   title: 'What changed', show: 'Show on the map as it was', more: (n: string) => `Show ${n} earlier`, none: 'No task changed in these reports.',
   started: ['Plan started with {n} task', 'Plan started with {n} tasks', 'Plan started with {n} tasks'] as Forms, added: ['{n} task added', '{n} tasks added', '{n} tasks added'] as Forms,
   removed: ['{n} task removed', '{n} tasks removed', '{n} tasks removed'] as Forms, others: ['and {n} more', 'and {n} more', 'and {n} more'] as Forms,
-  closed: 'Plan closed: {state}', reopened: 'Plan reopened', start: 'Plan started', all: 'All updates and details',
+  closed: 'Plan closed: {state}', reopened: 'Plan reopened', gap: 'Changes unknown: the update before could not be read', start: 'Plan started', all: 'All updates and details',
 };
 const COPY: Record<InterfaceLanguage, typeof EN> = {
   en: EN,
@@ -28,13 +28,13 @@ const COPY: Record<InterfaceLanguage, typeof EN> = {
     title: 'Что изменилось', show: 'Показать на карте, как было тогда', more: n => `Показать более ранние: ${n}`, none: 'В этих отчётах задачи не менялись.',
     started: ['План начат: {n} задача', 'План начат: {n} задачи', 'План начат: {n} задач'], added: ['Добавлена {n} задача', 'Добавлены {n} задачи', 'Добавлено {n} задач'],
     removed: ['Удалена {n} задача', 'Удалены {n} задачи', 'Удалено {n} задач'], others: ['и ещё {n}', 'и ещё {n}', 'и ещё {n}'],
-    closed: 'План закрыт: {state}', reopened: 'План открыт снова', start: 'План начат', all: 'Все обновления и подробности',
+    closed: 'План закрыт: {state}', reopened: 'План открыт снова', gap: 'Изменения неизвестны: предыдущее обновление не удалось прочитать', start: 'План начат', all: 'Все обновления и подробности',
   },
   'zh-CN': {
     title: '变更内容', show: '在依赖图上显示当时的状态', more: n => `再显示 ${n} 条较早的`, none: '这些报告中没有任务变更。',
     started: ['计划开始，共 {n} 个任务', '', '计划开始，共 {n} 个任务'], added: ['新增 {n} 个任务', '', '新增 {n} 个任务'],
     removed: ['移除 {n} 个任务', '', '移除 {n} 个任务'], others: ['另有 {n} 个', '', '另有 {n} 个'],
-    closed: '计划已关闭：{state}', reopened: '计划已重新打开', start: '计划开始', all: '全部更新和详情',
+    closed: '计划已关闭：{state}', reopened: '计划已重新打开', gap: '变更未知：上一次更新无法读取', start: '计划开始', all: '全部更新和详情',
   },
 };
 const count = (n: number, forms: Forms, locale: InterfaceLanguage) => {
@@ -48,6 +48,7 @@ export function planChange(u: TimelineUpdate, locale: InterfaceLanguage): string
   if (u.started !== null) return count(u.started, t.started, locale);
   if (u.closed) return u.user ? cancelCopy(locale).history : t.closed.replace('{state}', () => lifecycleLabel(u.closed === 'finished' ? 'completed' : u.closed!, locale));
   if (u.reopened) return t.reopened;
+  if (u.gap && !u.changes.length) return t.gap;
   return u.joined.length ? count(u.joined.length, t.added, locale) : u.removed ? count(u.removed, t.removed, locale) : null;
 }
 
@@ -94,6 +95,7 @@ function row(u: TimelineUpdate, titles: ReadonlyMap<string, string>, o: UpdatesO
   };
   if (u.closed) line(u.closed === 'finished' ? statusMark('done', { decorative: true, className: 'ap-glyph', locale }) : icon('close'), [u.user ? cancelCopy(locale).history : t.closed.replace('{state}', () => lifecycleLabel(u.closed === 'finished' ? 'completed' : u.closed!, locale))]);
   if (u.reopened) line(null, [t.reopened]);
+  if (u.gap) line(null, [t.gap]);
   if (u.started !== null) line(null, [o.whole ? count(u.started, t.started, locale) : t.start]);
   // The first report set every task; it says how many. The row stays one line, whether or not they are known yet.
   const changes = u.started === null ? u.changes : [];
