@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { TimelinePage, TimelineRequest, TimelineRun, TimelineSpan } from '../../shared/plan-timeline.ts';
-import { joinTimeline, parseTimelinePage, SILENCE_MS, timelineMoments, timelineUpdates, timelineView, trimTimeline, TIMELINE_WINDOW, type TimelineData } from '../../ui/shared/timeline-model.ts';
+import { joinTimeline, joinUpdates, parseTimelinePage, SILENCE_MS, timelineMoments, timelineUpdates, timelineView, trimTimeline, TIMELINE_WINDOW, type TimelineData } from '../../ui/shared/timeline-model.ts';
 
 const START = Date.parse('2026-03-02T08:00:00.000Z'), MIN = 60_000;
 const iso = (minutes: number) => new Date(START + minutes * MIN).toISOString();
@@ -173,6 +173,23 @@ test('updates name what each report changed, and claim nothing about reports the
   assert.deepEqual(part.map(u => u.revision), [3]); assert.equal(part[0].started, null);
   const reopened = timelineUpdates(timelineMoments(data([0, 10, 20], { a: [[1, 3, 'pending', null]] }, { closed: [2] }), new Map()));
   assert.deepEqual(reopened.map(u => [u.revision, u.closed, u.reopened]), [[3, null, true], [2, 'finished', false], [1, null, false]]);
+});
+
+test('what changed around a report that could not be read is credited to no report', () => {
+  const spans: Tasks = { a: [[4, 5, 'done', null], [1, 2, 'working', null]], b: [[5, 5, 'done', null], [4, 4, 'working', null], [1, 2, 'working', null]], late: [[4, 5, 'pending', null]] };
+  const d = data([0, 10, null, 30, 40], spans), updates = timelineUpdates(timelineMoments(d, new Map()));
+  assert.deepEqual(updates.map(u => [u.revision, u.gap, u.changes.map(c => c.id), u.joined, u.removed]), [[5, false, ['b'], [], 0], [4, true, [], [], 0], [1, false, ['a', 'b'], [], 0]]);
+  assert.equal(timelineView(d)!.rows.find(r => r.id === 'a')!.done, null, 'the unread report may have finished it');
+  assert.equal(timelineView(d)!.rows.find(r => r.id === 'b')!.done, START + 40 * MIN);
+  // Passed together, only what is proven after the gap is named.
+  const joined = joinUpdates([...updates].reverse())!;
+  assert.deepEqual([joined.gap, joined.changes.map(c => c.id)], [true, ['b']]);
+  assert.deepEqual(joinUpdates([updates[2], updates[1]])!.changes, []);
+  // Nothing is different behind the gap: nothing to say.
+  assert.deepEqual(timelineUpdates(timelineMoments(data([0, null, 20], { a: [[1, 3, 'working', null]] }), new Map())).map(u => u.revision), [1]);
+  // A closed plan takes no report but the one that reopens it, so the report that shows it closed closed it.
+  const closed = timelineUpdates(timelineMoments(data([0, null, 20], { a: [[3, 3, 'done', null], [1, 1, 'working', null]] }, { closed: [3] }), new Map()))[0];
+  assert.deepEqual([closed.closed, closed.gap, closed.changes], ['finished', true, []]);
 });
 
 test('a row says when its task became done only while nothing later changed that', () => {

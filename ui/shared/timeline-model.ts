@@ -214,7 +214,8 @@ export function timelineView(d: TimelineData): TimelineView | null {
     }
     let finished = last;
     while (finished >= 0 && states[finished]?.[2] === 'done') finished--;
-    if (finished < last && finished >= 0) row.done = at[finished + 1];
+    // Behind a report that could not be read, only the state is known, not when it came to be.
+    if (finished < last && finished >= 0 && reports[finished + 1].revision === reports[finished].revision + 1) row.done = at[finished + 1];
     row.first = Math.min(row.stretches[0]?.from ?? Infinity, row.done ?? Infinity);
     rows.push(row);
   }
@@ -363,17 +364,20 @@ export interface TimelineUpdate {
   started: number | null;
   closed: Exclude<TimelineReport['lifecycle'], 'active'> | null;
   reopened: boolean; user: boolean;
+  /** The report before it could not be read, and something is different since: which of the two changed it is not known, so nothing is named. */
+  gap: boolean;
 }
 const RANK: Record<Status, number> = { done: 0, blocked: 1, working: 2, skipped: 3, pending: 4 };
 const byNews = (a: TimelineChange, b: TimelineChange) => RANK[a.status] - RANK[b.status];
 /** What several reports, oldest first, changed together: each task from its state before the first to the one after the last. */
-export function joinUpdates(updates: readonly TimelineUpdate[]): TimelineUpdate | null {
-  const last = updates.at(-1); if (!last) return null;
+export function joinUpdates(all: readonly TimelineUpdate[]): TimelineUpdate | null {
+  // What was named before a report that could not be read may be out of date behind it.
+  const updates = all.slice(Math.max(0, all.findLastIndex(u => u.gap))), last = updates.at(-1); if (!last) return null;
   if (updates.length === 1) return last;
   const changes = new Map<string, TimelineChange>();
   for (const u of updates) for (const c of u.changes) changes.set(c.id, { ...c, before: changes.has(c.id) ? changes.get(c.id)!.before : c.before });
   return { ...last, changes: [...changes.values()].filter(c => c.before !== c.status).sort(byNews), joined: [...new Set(updates.flatMap(u => u.joined))], removed: updates.reduce((n, u) => n + u.removed, 0),
-    started: updates[0].started, closed: updates.findLast(u => u.closed)?.closed ?? null, reopened: updates.some(u => u.reopened) };
+    started: updates[0].started, closed: updates.findLast(u => u.closed)?.closed ?? null, reopened: updates.some(u => u.reopened), gap: updates[0].gap };
 }
 /** Newest first. Without the plan's first report nothing is said about how the oldest one shown came to be. */
 export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
@@ -381,9 +385,9 @@ export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
   let before: ReadonlyMap<string, Status> = new Map(), was: TimelineReport['lifecycle'] = 'active';
   for (const [i, report] of m.reports.entries()) {
     const now = m.states(i), initial = i === 0;
-    const known = !initial || report.revision === 1;
+    const known = !initial || report.revision === 1, gap = !initial && m.reports[i - 1].revision !== report.revision - 1;
     const update: TimelineUpdate = { revision: report.revision, at: report.at, changes: [], joined: [], removed: 0, started: initial && known ? now.size : null,
-      closed: known && report.lifecycle !== 'active' && was === 'active' ? report.lifecycle : null, reopened: !initial && was !== 'active' && report.lifecycle === 'active', user: report.user };
+      closed: known && report.lifecycle !== 'active' && was === 'active' ? report.lifecycle : null, reopened: !initial && was !== 'active' && report.lifecycle === 'active', user: report.user, gap: false };
     if (known) {
       for (const [id, status] of now) {
         const previous = before.get(id) ?? null;
@@ -394,7 +398,8 @@ export function timelineUpdates(m: TimelineMoments): TimelineUpdate[] {
       for (const id of before.keys()) if (!now.has(id)) update.removed++;
       update.changes.sort(byNews);
     }
-    if (update.changes.length || update.joined.length || update.removed || update.started !== null || update.closed || update.reopened) out.push(update);
+    if (gap && (update.changes.length || update.joined.length || update.removed || update.reopened)) Object.assign(update, { changes: [], joined: [], removed: 0, reopened: false, gap: true });
+    if (update.changes.length || update.joined.length || update.removed || update.started !== null || update.closed || update.reopened || update.gap) out.push(update);
     before = now; was = report.lifecycle;
   }
   return out.reverse();
