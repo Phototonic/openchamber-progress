@@ -55,11 +55,14 @@ OpenChamber 2.10.2 itself is built with OpenCode 2.5.1 and also starts 2.2.4.
 ### Host release rehearsal
 
 [`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64 on
-2026-12-22 against a test build of the 1.13 source, numbered 1.13.0 and updating from 1.12.2, with official
-release builds and without a network, browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
+2026-12-30 against 2.0.0, updating from 1.14.0, with official release builds and without a network,
+browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
 **OpenChamber 2.11.1 with OpenCode 2.6.6** each passed all 17 checks: folder, ZIP and Git installers,
 first install, update and uninstall on a running host, the native-only backend tests, and refusal of
-three damaged packages. The browser interface, desktop builds, Windows and macOS are not covered.
+three damaged packages. On the same day
+[`bun run verify:newest`](../CONTRIBUTING.md#check-against-the-newest-openchamber) passed the same 17 checks on
+**OpenChamber 2.12.1 with OpenCode 2.6.7**, and there the Work Status section, the side panel and the board were
+also opened in headless Chromium. Desktop builds, Windows and macOS are not covered.
 
 ### OpenCode tool changes after 2.2.4
 
