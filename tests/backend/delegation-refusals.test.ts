@@ -102,6 +102,14 @@ test('receipts of other sessions and ordinary reports neither hide a refusal nor
   assert.equal(busy.complete,false,'more declarations than the window holds');assert.equal(busy.refusals.length,1,'only the latest one counts');
 }));
 
+test('a refusal of a plan that has finished is over',async()=>fixture(async f=>{
+  f.declare();f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
+  const read=()=>f.store.delegationRefusals(f.source.id,'A');
+  assert.equal(read().refusals.length,1);
+  f.store.apply({op:'finish',plan:'plan-alpha',oid:'finish',rev:1,outcome:'cancelled'},f.actor());
+  assert.deepEqual(read(),{sourceId:f.source.id,sessionId:'A',complete:true,refusals:[]});
+}));
+
 test('evidence that is out of reach is reported as incomplete',async()=>fixture(async f=>{
   f.declare();f.store.beforeRun(key,f.actor(),'subagent',{},1000);f.store.afterRun(key,0,undefined,'unconfirmed');
   // So many later reports of the plan itself that its declaration is not looked at any more.
@@ -115,6 +123,11 @@ test('evidence that is out of reach is reported as incomplete',async()=>fixture(
   f.store.db.prepare("UPDATE plans SET snapshot=json_set(snapshot,'$.padding',?) WHERE id='plan-large'").run('x'.repeat(DELEGATION_VIEW_LIMITS.inputBytes));
   assert.deepEqual(f.store.delegationRefusals(f.source.id,'A'),{sourceId:f.source.id,sessionId:'A',complete:false,refusals:[]});
   assert.equal(f.store.delegationRefusals(f.source.id,'S').complete,false);
+  // An older plan that is still in use is found through its recent declaration.
+  f.store.db.exec("DELETE FROM receipts WHERE oid LIKE 'far-%'");
+  const found=f.store.delegationRefusals(f.source.id,'A');
+  assert.equal(found.complete,false);assert.deepEqual(found.refusals.map(r=>[r.plan,r.reason]),[['plan-alpha','dispatch-unconfirmed']]);
+  assert.deepEqual(f.store.delegationRefusals(f.source.id,'S').refusals,[],'never for another session');
   f.store.setEnabled(false);assert.equal(f.store.delegationRefusals(f.source.id,'A').complete,false,'recording is off');
 }));
 

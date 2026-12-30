@@ -471,8 +471,11 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
       // This request gets no guidance, but recording is on: what the conversation already holds stays as it was sent.
       const onlyDelivered = () => {
         removeOwned();
-        const notes = memories.get(notesKey(event.sessionID))?.notes;
-        if (notes) applyNotes(event.messages, placeNotes(event.messages, notes), notes);
+        const memory = memories.get(notesKey(event.sessionID));
+        if (!memory) return;
+        // This is use as well: the least recently used session is dropped first.
+        memories.delete(notesKey(event.sessionID)); memories.set(notesKey(event.sessionID), memory);
+        applyNotes(event.messages, placeNotes(event.messages, memory.notes), memory.notes);
       };
       try {
         // A reused host array may carry an old section or note, never a reusable

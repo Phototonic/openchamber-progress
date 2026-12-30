@@ -1125,6 +1125,15 @@ test('a second copy of the companion code finds the notes of the first; another 
   const b = await start(copy.registerActivation); assert.equal(await b.send(two), '10', 'the note is still on the first message'); await b.dispose();
 }));
 
+test('a conversation in use without the report tool is not the first one dropped', async () => fixture(async f => {
+  f.seed();
+  const hinted = async (id: string) => { const t = conversation(f, true, id); await f.after({ ...writeEvent('docs/plans/search.md', `w-${id}`), sessionID: id }); t.user(); assert.equal(t.added(await t.request(true, false)).length, 1, id); return t; };
+  const busy = await hinted('ses_busy'), idle = await hinted('ses_idle');
+  for (let i = 0; i < 511; i++) { await hinted(`ses_n${i}`); await busy.request(false, false); }
+  assert.equal(busy.added(await busy.request(false, false)).length, 1);
+  assert.equal(idle.added(await idle.request(false, false)).length, 0);
+}));
+
 test('an armed capsule waits for a request with a carrier; an assigned child brief rides any tool continuation', async () => {
   await fixture(async f => {
     f.seed(); await f.compact();

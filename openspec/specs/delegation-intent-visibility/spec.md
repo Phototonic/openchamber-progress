@@ -31,11 +31,11 @@ The next eligible coordinator context SHALL expose a genuine delegation refusal 
 #### Scenario: Restricted context or bounded evidence gap
 - **WHEN** the tool is restricted or disposition evidence cannot be established within its bounds
 - **THEN** no permission is expanded and no successful binding is asserted
-- **AND** the limitation is explicit rather than an inferred absence of conflicts
+- **AND** no absence of conflicts is asserted: a refusal from incomplete evidence says so, and nothing is reported as cleared
 
 ### Requirement: Refusal guidance concerns the session's own delegations
 
-Coordinator guidance SHALL be selected from the delegation receipts of plans the session coordinates, before any read limit applies. Activity of other sessions and ordinary reports MUST NOT hide a refusal or make the evidence incomplete. Evidence that was not read or could not be verified MUST be treated as incomplete: it clears nothing, and it is mentioned only together with a refusal.
+Coordinator guidance SHALL be selected from the delegation receipts of plans the session coordinates, before the receipt window applies. Activity of other sessions and ordinary reports MUST NOT take part of that window. In a source with more plans than one read searches, the evidence is incomplete, and a plan with a recent declaration of the session MUST still be found. A refusal of a plan that has finished SHALL be left out unless closing the plan was its reason. Evidence that was not read or could not be verified MUST be treated as incomplete: it clears nothing, and it is mentioned only together with a refusal.
 
 #### Scenario: A busy source and a session without delegations
 - **WHEN** a source holds more receipts of other sessions than one read admits, and the session has declared no delegation
@@ -44,6 +44,14 @@ Coordinator guidance SHALL be selected from the delegation receipts of plans the
 #### Scenario: An older refusal in a busy source
 - **WHEN** the session's latest declaration was refused and many later receipts belong to other sessions or are ordinary reports
 - **THEN** the refusal is delivered
+
+#### Scenario: An old plan still in use in a very large source
+- **WHEN** a source holds more newer plans of other sessions than one read searches, and a declaration for an older plan of the session was just refused
+- **THEN** the refusal is delivered, with the line about incomplete evidence
+
+#### Scenario: The plan has finished
+- **WHEN** a declaration was refused and the session later finished the plan
+- **THEN** the refusal is no longer reported, and one already delivered is reported as cleared
 
 #### Scenario: Incomplete evidence without a refusal
 - **WHEN** a read reaches a limit or meets unreadable evidence and finds no refusal

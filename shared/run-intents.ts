@@ -130,22 +130,22 @@ export interface DelegationRefusals {
  * Recovery suppresses a note, never grants authority or changes a receipt. */
 export function delegationAssignmentRecovery(db:DatabaseSync,sourceId:string,plan:string,sessionId:string,a:DelegationDeclaration,budget:number) {
   const current=db.prepare('SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?').get(Math.max(0,budget),sourceId,plan);
-  const result={bytes:Number(current?.bytes??0),complete:true,recovered:false};
+  const result={bytes:Number(current?.bytes??0),complete:true,recovered:false,finished:false};
   if(!current)return result;
   if(typeof current.snapshot!=='string'){result.complete=false;return result;}
   try{
     const p=JSON.parse(current.snapshot);
     if(p.sourceId!==sourceId||p.id!==plan||p.sessionId!==sessionId||!Number.isSafeInteger(p.revision)||!Array.isArray(p.items)||!Array.isArray(p.links))result.complete=false;
-    else result.recovered=p.revision>a.declaredRevision&&a.taskIds.length>0&&a.taskIds.every(id=>{
+    else{result.finished=p.lifecycle!=='active';result.recovered=p.revision>a.declaredRevision&&a.taskIds.length>0&&a.taskIds.every(id=>{
       const item=p.items.find((i:any)=>i?.id===id);
       return item?.kind==='task'&&identifier(item.assigneeSessionId)&&item.assigneeSessionId!==sessionId&&p.links.some((l:any)=>l?.sessionId===item.assigneeSessionId&&Array.isArray(l.itemIds)&&l.itemIds.includes(id));
-    });
+    });}
   }catch{result.complete=false;}
   return result;
 }
-/** The plans this session coordinates, newest first. Only a plan's own session can declare for it and a plan never
- * changes its session, so receipts of every other plan are irrelevant to it. Counts and bytes bound the read, never
- * time: the same Store must give the same answer, or a note built from it would change by itself. */
+/** The plans this session coordinates. Only a plan's own session can declare for it and a plan never changes its
+ * session, so receipts of every other plan are irrelevant to it. Where the newest plans do not cover the source, the
+ * latest declarations name older plans still in use. Counts and bytes bound the read, never time: the same Store must give the same answer, or a note built from it would change by itself. */
 function coordinatedPlans(db:DatabaseSync,sourceId:string,sessionId:string):{ids:string[];complete:boolean} {
   const rows=db.prepare('SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?').all(sourceId,DELEGATION_VIEW_LIMITS.plans+1);
   let bytes=0,admitted=0;
@@ -153,7 +153,10 @@ function coordinatedPlans(db:DatabaseSync,sourceId:string,sessionId:string):{ids
   if(!admitted)return {ids:[],complete:true};
   const owned=db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
     WHERE owner=? OR owner IS NULL`).all(sourceId,rows[admitted-1]!.row!,sessionId);
-  return {ids:owned.filter(r=>r.owner!==null).map(r=>String(r.id)),complete:admitted===rows.length&&owned.every(r=>r.owner!==null)};
+  const ids=new Set(owned.filter(r=>r.owner!==null).map(r=>String(r.id))), covered=admitted===rows.length;
+  if(!covered)for(const r of db.prepare(`SELECT DISTINCT plan FROM (SELECT source,plan,receipt FROM receipts ORDER BY rowid DESC LIMIT ?)
+    WHERE source=? AND json_valid(receipt) AND ? IN (json_extract(receipt,'$.delegation.declaration.coordinatorSessionId'),json_extract(receipt,'$.labelledDelegation.declaration.coordinatorSessionId'))`).all(DELEGATION_VIEW_LIMITS.planReceipts,sourceId,sessionId))ids.add(String(r.plan));
+  return {ids:[...ids],complete:covered&&owned.every(r=>r.owner!==null)};
 }
 /** Bounded receipt window, never an authority check or an intent mutation. It holds
  * the delegation receipts of this session's own plans: neither other sessions nor
@@ -219,7 +222,8 @@ export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:s
     const recovery=delegationAssignmentRecovery(db,sourceId,r.plan,sessionId,a,DELEGATION_VIEW_LIMITS.inputBytes-bytes);
     bytes+=recovery.bytes;
     if(!recovery.complete)result.complete=false;
-    if(recovery.recovered)continue;
+    // Nothing is left to hand out in a finished plan. Only closing it with a declaration still waiting is worth a note.
+    if(recovery.recovered||recovery.finished&&reason!=='closed')continue;
     if(result.refusals.length===3){result.complete=false;continue;}
     const reasons=['relevant-change','conflict','structural-change','closed','assignment','source-unverified','unverified','incomplete-proof','missing-proof','budget','dispatch-unconfirmed','binding','disabled','capture-disabled','not-found','storage','corrupt','schema','busy'];
     result.refusals.push({plan:r.plan,...(label===undefined?{}:{label}),declaration:{oid:a.oid,coordinatorSessionId:sessionId,declaredRevision:a.declaredRevision,taskIds:[...a.taskIds],dispatch:a.dispatch?{tool:'subagent',messageId:a.dispatch.messageId,callId:a.dispatch.callId}:null},reason:reasons.includes(reason)?reason:'unverified',recovery:'redeclare-or-link'});

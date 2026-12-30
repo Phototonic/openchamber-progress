@@ -839,7 +839,10 @@ coordinates. Only a plan's own session can declare for it, and a plan never chan
 its session, so receipts of other plans, and ordinary reports, take no part of the
 window of 128. It searches the newest 2,048 plans of the source, up to 8 MiB of plan
 text, and the newest 4,096 receipts of the session's plans; reaching a bound makes
-the read incomplete. No bound is a time, so an unchanged Store gives an unchanged
+the read incomplete. Where a source has more plans, the plans the session declared
+for in the newest 4,096 receipts of the Store are read as well, so a plan that is
+old but in use is found. A refusal of a plan that has since finished is left out,
+unless closing the plan was itself the reason. No bound is a time, so an unchanged Store gives an unchanged
 note.
 
 A request without the report tool, as from another agent of the same conversation,
@@ -848,9 +851,9 @@ notes already delivered: taking them out would change messages the provider alre
 has. Every other path that removes the section (capture off or unavailable, source
 unverified, an epoch change, disposal, a failure in the hook) also removes every
 added note from that request. The memory of a Store and source is cleared only when
-capture is read as off or the source binding changes. A control that cannot be
-read, a transient failure and disposal keep it, and the notes return with the
-section.
+capture is read as off. A control that cannot be read, a transient failure, disposal
+and a companion bound to another Store or source keep it: the notes return with the
+section, and only under the Store and source that delivered them.
 
 Hints also travel in completed tool results, independently of forwarded system
 text. The latest verified eligible context must expose both the report tool and
