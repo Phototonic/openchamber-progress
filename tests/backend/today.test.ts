@@ -55,6 +55,25 @@ test('finished twice counts once at the last finish, and reopened, skipped or re
   } finally { f.cleanup(); }
 });
 
+test('a task finished again on a later day belongs to that day alone', () => {
+  const f = todayFixture(), AFTER = [at('04:00', 13), at('04:00', 14)] as const;
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(4));
+    f.change(at('05:00'), 'P', { T1: 'done', T2: 'done', T3: 'done' });
+    f.change(at('05:00', 13), 'P', { T1: 'working', T3: 'pending' });
+    f.change(at('06:00', 13), 'P', { T1: 'done' });
+    f.change(at('07:00', 13), 'P', { T4: 'done' });
+    const [day, after] = [f.read(...DAY), f.read(...AFTER)];
+    assert.deepEqual(rows(day)[0]![1], ['T2@12T05:00', 'T3@12T05:00 open']);
+    assert.deepEqual([day.plans[0]!.finishedCount, day.plans[0]!.partial], [1, false]);
+    assert.deepEqual(rows(after)[0]![1], ['T4@13T07:00', 'T1@13T06:00']);
+    // A restructuring names no task: it can reopen one as well.
+    f.report(at('08:00', 13), 'P', { op: 'revise', items: tasks(4).map(t => ({ ...t, status: t.id === 'T2' ? 'working' : 'done' })) });
+    f.change(at('09:00', 13), 'P', { T2: 'done' });
+    assert.deepEqual(rows(f.read(...DAY)), []);
+  } finally { f.cleanup(); }
+});
+
 test('a plan that closed in the day is named, also one the person cancelled, and not once it was reopened', () => {
   const f = todayFixture();
   try {

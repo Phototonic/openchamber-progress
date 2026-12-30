@@ -4491,4 +4491,6 @@ Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when e
 - `rewired`: `[id, revision]` per task or group whose prerequisites or group changed inside this reply, or that was not in the plan all the time. The revision is the newest listed one that differs from the one listed after it. Later listed revisions have the prerequisites of `from`. Tasks that are left out of `tasks` are here too.
 - `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
 
+A reply that would be larger than the service may send has its titles, reasons and descriptions cut shorter, never fewer entries.
+
 The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

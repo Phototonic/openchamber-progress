@@ -13,7 +13,19 @@ const STATUSES: readonly Status[] = ['pending', 'working', 'blocked', 'done', 's
 const LIFECYCLES: readonly Lifecycle[] = ['active', 'finished', 'cancelled', 'failed'];
 interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; wiring: Map<string, string>; links: string[]; owner: string | null }
 
-const cut = (title: string) => title.length > TIMELINE_LIMITS.title ? `${[...title].slice(0, TIMELINE_LIMITS.title - 1).join('')}…` : title;
+const cut = (text: string, most: number = TIMELINE_LIMITS.title) => text.length > most ? `${[...text].slice(0, most - 1).join('')}…` : text;
+/** A reply above what the service may send has shorter words, never fewer facts. */
+function fit(page: TimelinePage): TimelinePage {
+  for (const most of [80, 24]) {
+    if (Buffer.byteLength(JSON.stringify(page)) <= LIMITS.responseBytes) break;
+    for (const task of page.tasks) {
+      task.title = cut(task.title, most);
+      for (const span of task.spans) if (typeof span[4] === 'string') span[4] = cut(span[4], most);
+    }
+    for (const run of page.runs?.rows ?? []) if (run.description) run.description = cut(run.description, most);
+  }
+  return page;
+}
 const idle = (spans: readonly TimelineSpan[]) => spans.every(([, , status, assignee]) => status === spans[0][2] && status !== 'working' && status !== 'blocked' && !(status === 'pending' && assignee));
 
 /** The facts a timeline draws, or null when this revision cannot be trusted for them. */
@@ -92,12 +104,16 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
         if (joined && span && span[0] === revision + 1 && span[2] === item.status && span[3] === assignee && (span[4] ?? undefined) === reason && !!span[5] === asks) span[0] = revision;
         else {
           task.spans.push([revision, revision, item.status, assignee, ...(asks ? [reason ?? null, true] : reason === undefined ? [] : [reason])] as TimelineSpan);
-          if (!task.sent && !idle(task.spans)) { task.sent = true; output += Buffer.byteLength(task.title) + item.id.length + 40; }
           if (task.sent) output += 40 + (assignee?.length ?? 0) + Buffer.byteLength(reason ?? '');
         }
       }
+      // What the reply below sends: also a task that kept one state but was not in the plan all the time.
+      for (const [id, task] of tasks) if (!task.sent && (task.seen < reports.length || !idle(task.spans))) {
+        task.sent = true; output += Buffer.byteLength(task.title) + id.length + 40;
+        for (const span of task.spans) output += 40 + (span[3]?.length ?? 0) + Buffer.byteLength(span[4] ?? '');
+      }
     }
-    return {
+    return fit({
       protocolVersion: 2, schemaVersion: 2, planTimeline: PLAN_TIMELINE, storeId: r.storeId, sourceBinding: { ...r.binding }, source: r.source, plan: r.plan,
       cleanupRev: r.cleanupRev, revision: r.revision, from: r.from, oldest, next: oldest > r.after ? last && last < r.from ? last : oldest : null, reports,
       // Constant and idle through the whole reply: nothing to draw, and leaving it out says exactly that.
@@ -105,6 +121,6 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       rewired: [...rewired],
       runs: r.from === r.revision && head && r.binding.verified && r.binding.sourceId === r.source
         ? timelineRuns(db, { source: r.source, plan: r.plan, owner: head.owner, children: head.links }, TIMELINE_LIMITS.runs) : null,
-    };
+    });
   });
 }

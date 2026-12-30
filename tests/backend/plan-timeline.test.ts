@@ -6,6 +6,7 @@ import { createProgressServer } from '../../service/server.ts';
 import { blockedTiming } from '../../service/blocked-timing.ts';
 import { planTimeline } from '../../service/plan-timeline.ts';
 import { TIMELINE_LIMITS, type TimelineRequest } from '../../shared/plan-timeline.ts';
+import { LIMITS } from '../../shared/progress.ts';
 import { USER_CANCEL_ACTOR } from '../../shared/user-cancel.ts';
 import { joinTimeline, pageData, parseTimelinePage, timelineView, type TimelineData } from '../../ui/shared/timeline-model.ts';
 import { timelineFixture, timelineStory } from '../fixtures/plan-timeline.ts';
@@ -66,6 +67,30 @@ test('the timeline says until when a task or group had other prerequisites', () 
     assert.equal(page.tasks.some(t => t.id === 'docs'), false, 'also for a task that kept one state');
     assert.deepEqual(read(f, { from: 4 }).rewired.sort(), [['docs', 2], ['names', 2], ['ship', 2]]);
     assert.deepEqual(read(f, { after: 5 }).rewired, []);
+  } finally { f.cleanup(); }
+});
+
+test('a reply stays below what the service may send, whatever the plan holds', () => {
+  const size = (page: object) => Buffer.byteLength(JSON.stringify(page)), many = (set: number, more: object) => Array.from({ length: 1000 }, (_, n) => ({ id: `t${set}-${n}`, kind: 'task', title: `${n} ${'x'.repeat(190)}`, ...more }));
+  const f = timelineFixture(), { db } = f.store;
+  /** Revisions written as the store keeps them; a request of this size comes in chunks. */
+  const write = (revision: number, items: object[]) => { for (const table of ['plans', 'revisions']) db.prepare(`UPDATE ${table} SET snapshot=json_set(snapshot,'$.items',json(?)) WHERE ${table === 'plans' ? 'id' : 'plan'}=? AND revision=?`).run(JSON.stringify(items), f.plan, revision); };
+  try {
+    f.report(60, { op: 'start', title: 'Many', items: [{ id: 'a', kind: 'task', title: 'A' }] });
+    for (let n = 1; n < 6; n++) f.change(60 - n, { id: 'a', status: n % 2 ? 'working' : 'pending' });
+    // Every revision has other tasks, none of which ever moves.
+    for (let n = 1; n <= 6; n++) write(n, many(n, { status: 'pending', dependencies: [] }));
+    const first = read(f);
+    assert.ok(size(first) < LIMITS.responseBytes && first.next !== null, `${size(first)} bytes, then a next reply`);
+    const { data } = all(f);
+    assert.deepEqual([data.reports.length, data.tasks.size], [6, 6000]);
+    // One revision alone is too large: its words are shorter, its facts are all there.
+    const blocker = (n: number) => ({ category: 'external', reason: `${n} ${'等'.repeat(500)}`, reporterSessionId: f.actor.sessionId, attributedSessionId: f.actor.sessionId, mode: 'direct', reportedAt: new Date(0).toISOString(), reportedRevision: 6, validAtRevision: 6 });
+    write(6, many(6, {}).map((item, n) => ({ ...item, status: 'blocked', blocker: blocker(n) })));
+    const page = read(f), at = page.tasks.find(t => t.id === 't6-7')!;
+    assert.ok(size(page) <= LIMITS.responseBytes, `${size(page)} bytes`);
+    assert.equal(page.tasks.filter(t => t.spans[0]![2] === 'blocked').length, 1000);
+    assert.match(at.spans[0]![4]!, /^7 等+…$/);
   } finally { f.cleanup(); }
 });
 

@@ -344,7 +344,8 @@ function documentBlock(slot: FilePlanSlot): HTMLElement {
   const chosen = r.documents.find(at => at.id === state.document) ?? tasks ?? r.documents[0];
   if (!chosen) { box.append(testid(el('p', 'ap-note', psay('noDocuments', locale)), 'tool-plan-no-documents')); return box; }
   state.document = chosen.id;
-  const sections = chosen === tasks && r.items.length > 0, shown = sections ? state.mode : 'text';
+  // Sections that leave out tasks would pass for the whole document.
+  const sections = chosen === tasks && r.items.length > 0 && r.complete, shown = sections ? state.mode : 'text';
   // Its text is read when it is shown, not when the plan is; the sections are part of the plan as read.
   if (shown === 'text' && !state.documents.has(chosen.id)) queueMicrotask(() => { if (!state.documents.has(chosen.id)) calls.readDocument(chosen.id); });
   const counted = r.counts.total > 0 && !isUntracked(r) ? { done: r.counts.done, total: r.counts.total } : null, pass = r.items.length ? null : passRow(slot);

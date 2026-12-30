@@ -114,6 +114,12 @@ try {
   await wait(`!at('timeline-stale')`);
   assert.equal(asked.length, failedAt + 1);
 
+  // A run that begins without any report from the agent is drawn too, also on the board, which reads runs for this view.
+  const runsDrawn = () => guest<number>(`return at('history-timeline-view').querySelectorAll('.ap-tl-run').length`), drawn = await runsDrawn(), revision = f.revision();
+  f.run(f.session('ses-writer'), .15, null, 'Write the last tests');
+  for (let n = 0; n < 4 && await runsDrawn() === drawn; n++) { await refresh(); await evaluate(`new Promise(r=>setTimeout(()=>r(true),300))`); }
+  assert.deepEqual([await runsDrawn(), f.revision()], [drawn + 1, revision]);
+
   // A hidden frame drops its read and starts no other, whatever repaints it; showing it again reads once more.
   await evaluate(`qa.holds.push({tag:'slow',kind:'service',surface:'page',path:'/v1/plan-timeline'});true`);
   await click('plan-view-list'); await wait(`!!at('item-toggle-review')`);

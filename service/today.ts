@@ -142,7 +142,8 @@ type Found = { id: string; title: string; at: string | null };
 /**
  * Tasks whose last step to done lies inside the day, newest first, and whether the plan closed in it. Revision order decides;
  * the times only say where the day begins and ends, so a day is found by halving, however long the history is. Where the clock
- * was set back, every time is looked at, and a finish recorded outside the day is not the day's.
+ * was set back, every time is looked at, and a finish recorded outside the day is not the day's. A task that was reopened after
+ * the day and finished again belongs to the day of that finish.
  */
 function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, head: PlanState, start: string, end: string, work: Work): { found: Found[]; closed: { at: string } | null; gap?: TodayGap } | typeof FULL {
   const { id } = slot;
@@ -228,6 +229,16 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   // Only where times go forward does everything between the two states belong to the day.
   if (gap && order.forward) for (const [task, now] of after) {
     if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !settled.has(task)) found.set(task, { id: task, title: now.title, at: null });
+  }
+  // Reopened after the day and done again now: the last finish is a later one, and that day has it.
+  const again = new Set([...found.keys()].filter(task => head.items.some(i => i.id === task && i.status === 'done')));
+  for (let revision = slot.revision - 1; revision > last && again.size; revision--) {
+    const named = report.get(source, id, revision)?.ids, ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
+    if (Array.isArray(ids) && ids.length && !ids.some(x => again.has(String(x)))) continue;
+    const later = read(revision);
+    if (later === FULL) return FULL;
+    if (typeof later === 'string') { gap ??= later; break; }
+    for (const task of again) if (later.items.get(task)?.status !== 'done') { again.delete(task); found.delete(task); }
   }
   return { found: [...found.values()], closed, gap };
 }
