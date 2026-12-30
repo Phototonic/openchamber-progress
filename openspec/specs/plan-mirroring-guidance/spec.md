@@ -198,7 +198,7 @@ The companion's section of the system prompt SHALL contain only text that does n
 
 ### Requirement: Delivered context notes stay in place on later requests
 
-Delivered notes SHALL replay unchanged on their remembered carriers, except for confirmed loss of child assignments as specified below. A current capsule or refusal SHALL be delivered again only if its text changes or its last carrier is absent. A delivered refusal that clears on a complete read SHALL receive the existing fixed cleared line. Delivered notes MUST survive the host loading the companion again within one OpenCode process, and MUST NOT be written to disk. Notes MUST be removed from a request when capture is off or unavailable, the source is unverified or the hook fails; a request that only lacks the report tool or a known caller SHALL keep them and receive no new one.
+Delivered notes SHALL replay unchanged on their carriers, except for confirmed loss of child assignments as specified below, and MUST survive the companion being loaded again in one OpenCode process, never written to disk. A capsule or refusal SHALL be delivered again only if its text changes or its last carrier is absent. A refusal that clears on a complete read SHALL receive the fixed cleared line. When recording is off or unverified, or the hook fails, every added note MUST be removed.
 
 #### Scenario: Later requests keep earlier notes
 - **WHEN** a later request extends the same stored history and no child assignment note is being cleared

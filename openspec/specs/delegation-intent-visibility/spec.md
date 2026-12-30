@@ -35,7 +35,7 @@ The next eligible coordinator context SHALL expose a genuine delegation refusal 
 
 ### Requirement: Refusal guidance concerns the session's own delegations
 
-Coordinator guidance SHALL be selected from the delegation receipts of plans the session coordinates, before the receipt window applies. Activity of other sessions and ordinary reports MUST NOT take part of that window. In a source with more plans than one read searches, the evidence is incomplete, and a plan with a recent declaration of the session MUST still be found. A refusal of a plan that has finished SHALL be left out unless closing the plan was its reason. Evidence that was not read or could not be verified MUST be treated as incomplete: it clears nothing, and it is mentioned only together with a refusal.
+Guidance SHALL come from delegation receipts of plans the session coordinates; other sessions and ordinary reports MUST NOT take part of the receipt window. A plan with a recent declaration of the session MUST be found even in a source with more plans than one read searches. A refusal of a finished plan SHALL be left out unless closing the plan was its reason. Unread or unverifiable evidence is incomplete: it MUST clear nothing, and SHALL be mentioned only together with a refusal.
 
 #### Scenario: A busy source and a session without delegations
 - **WHEN** a source holds more receipts of other sessions than one read admits, and the session has declared no delegation
