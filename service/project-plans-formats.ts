@@ -137,7 +137,7 @@ const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;
 /** Numbers a range such as T010-T014 may stand for, and all the ranges of one text together. */
 const RANGE = 50, RANGES = L.itemsPerPlan;
 /** A wave or phase is an order and not a task, and so are the numbers after it; `8 tasks` is a count. After one wave, a comma begins something else. */
-const NUMBER = String.raw`#?\d+(?:\.\d+)*(?!\w|\.\w)`, JOIN = String.raw`(?:and|or|to|through|[-–—&+/])`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
+const NUMBER = String.raw`[#"'\x60]*\d+(?:\.\d+)*(?!\w|\.\w)["'\x60]*`, JOIN = String.raw`(?:and|or|to|through|[-–—&+/])`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
 const plural = (word: string) => word === 'batch' ? 'batches' : `${word}s`;
 /** Not the last number of a list, as in `2, 3 tasks`. */
 const COUNT = String.raw`(?<!\d\s?(?:[,&–-]|\band|\bto)\s?)(?<![\w.-])\d+\s+(?:tasks|todos|units|items|others)\b`;
@@ -157,7 +157,9 @@ function prerequisites(source: string, id: RegExp, own: string | null = null): {
   const listed = String.raw`${before}(?:${id.source})(?:\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*(?:${id.source}))?${after}`;
   // Whatever is an id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
   // `not T003` takes out what it names; a wave or a count leaves only its word.
-  const denied = String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?${listed}(?:\s*(?:\bor\b|\bnor\b|\band\b|/)\s*${listed})*`;
+  // An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold.
+  const quoted = String.raw`["'#[\]\x60]*${listed}["'\]\x60]*`;
+  const denied = String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${quoted}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${quoted})*)`;
   const placed = whole.replace(new RegExp(`(?:${COUNT})()|${one}|(${denied})|(${placesOf(own)})`, 'gi'), (found, count?: string, not?: string, place?: string) => count !== undefined || place !== undefined ? ' (wave) ' : not !== undefined ? ' other ' : found);
   // The tasks of a wave may be named in brackets after it.
   const all = placed.replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(new RegExp(listed, 'gi'), ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
