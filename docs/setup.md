@@ -451,6 +451,8 @@ An update that asks for more needs one new approval, described next.
 
 ### Approve new permissions after an update
 
+Version 2.0.0 asks for nothing new when you come from 1.14.0, so that update needs no approval.
+
 Version 1.14.0 adds one program to **Run a local service**: `bd`, the Beads command. The line under it now says
 **Runs: openspec, bd, node, taskkill**. Everyone who updates is asked, also without Beads: `bd` starts only when
 you open [Beads issues](#beads-issues-command-and-private-copy). Nothing else is new in the list when you come from 1.13.

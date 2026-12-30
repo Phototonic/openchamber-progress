@@ -4,6 +4,47 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-30
+
+OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2, and stored data is unchanged. The manifest declares the same permissions and programs as 1.14.0.
+
+### Added
+
+- Open plans on their map, with a bar of one block per task, details under the map and a strip that replays the plan's reports (#464).
+- Show the plans a project keeps in Beads, GSD, Oh My OpenAgent, OmO-Slim, OpenSpec, Spec Kit and Superpowers on one read-only screen, **Project plans**. Three new routes read the plan files, announced by `projectPlans: 1` (#459, #464, #465, #474, #477, #478).
+- Put an answer typed on the map or in Needs you, unsent, into the message box of the chat that asked (#464).
+- List reported decisions and reviews together with the waits OpenChamber shows for sub-agents and workflow runs, and mark the closed panel's icon when a plan newly needs the reader (#456, #468).
+- Add **Timeline** to History, through `GET /v1/plan-timeline`, announced by `planTimeline: 1` (#460).
+- Add **Today** to the board, through `GET /v1/today`, announced by `planToday: 1` (#461).
+- Continue a plan in a new session from the rail, and copy or reuse the steps of a closed plan (#457, #463).
+- Show the latest tool call of a session proven to be running (#454).
+- Draft a prompt from a Beads issue that `bd` calls ready (#458).
+- Say what was done in a plan kept in files since it was last read on the device. One device record, `plan-seen.v1`, holds scrambled ids, counts and times (#479).
+
+### Changed
+
+- Redesign the Setup screens. Steps, consent, requests and stored data are unchanged (#453).
+- Move OpenSpec changes and Beads issues into Project plans, and offer Automatic, Always show or Hide for all seven tools. Automatic reads the first 4 KB of possible Superpowers plans (#464, #478).
+- Show one progress reading at a time on the rail (#458).
+- Open the plan that its tool recorded for the rail's session when several are unfinished (#472).
+- Arrange narrow maps with independent tasks beside the plan, draw the small map of every visible card, and settle a map's opening view only once it is on screen (#466, #469, #476).
+- Style large maps without `:has()`, so that a small change no longer restyles the whole frame (#462).
+- Say beside **Archive** that an OpenSpec change has no tasks yet (#470).
+
+### Fixed
+
+- Keep delivered notes on their message when OpenCode loads the companion again, when a request lacks the report tool and when the recording control cannot be read (#481).
+- Select delegation refusals from the plans a session coordinates instead of the newest 128 receipts of the whole source, and add no note when evidence is incomplete without a refusal (#481).
+- Copy through the host's clipboard, so that copy buttons work in sandboxed frames (#464).
+- Keep closed plans from using up the Needs you read and the resume lookup, and list all OpenSpec changes from the files when the command fails (#462).
+- Say that counts may be incomplete only after a read has ended (#467).
+
+### Verification
+
+- Test the length and form of every main OpenSpec requirement (#475).
+- Publish the synthetic host only after its last frame, and refuse Setup ports outside the serial test group (#473).
+- Update `postcss-selector-parser` to 7.1.8 for an advisory (#455) and two pinned CodeQL actions (#413).
+
 ## [1.14.0] - 2026-12-23
 
 OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2. The manifest declares one more program, `bd`, so the update needs one approval; the extension is off until then.
@@ -697,7 +738,10 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.2...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.14.0...v2.0.0
+[1.14.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.13.0...v1.14.0
+[1.13.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.2...v1.13.0
 [1.12.2]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...v1.12.0
