@@ -36,6 +36,22 @@ test('a long plan leaves out its last steps whole and says how many', () => {
   assert.equal(lines.at(-1), `Steps left out here because the text would be too long: ${601 - kept.length}.`);
 });
 
+test('a step names no prerequisite by a number that was left out', () => {
+  const last = 't99', items = Array.from({ length: 100 }, (_, i) => task(`t${i}`, `${i} ${'x'.repeat(480)}`, { dependencies: i === 0 ? [last] : i === 2 ? ['t0', last, 't98'] : i === 3 ? ['t1'] : [] }));
+  for (const [language, missing] of [['en', '(after a step left out here)'], ['ru', '(после шага, который сюда не вошёл)'], ['zh-CN', '（在 此处未包含的步骤 之后）']] as const) {
+    const text = formatPlanSteps(read(items), language)!, lines = steps(text);
+    assert.ok(text.length <= 16_000 && text.length > 15_000);
+    assert.ok(lines[0]!.endsWith(missing), lines[0]);
+    assert.doesNotMatch(text, /(?:after|после|在) (?:\d+, )*(?:99|100)\b/);
+  }
+  const lines = steps(formatPlanSteps(read(items)));
+  assert.ok(lines[2]!.endsWith('(after 1, a step left out here)')); assert.ok(lines[3]!.endsWith('(after 2)'));
+  // Every step waits for the last one: the longer words still fit.
+  const all = formatPlanSteps(read(Array.from({ length: 1000 }, (_, i) => task(`t${i}`, `s${i}`, { dependencies: i < 999 ? ['t999'] : [] }))))!;
+  assert.ok(all.length <= 16_000 && all.length > 15_900);
+  assert.equal(all.match(/ \(after a step left out here\)/g)!.length + Number(/too long: (\d+)\./.exec(all)![1]), 1000);
+});
+
 test('no text without a step or for another revision; every language has its own words', () => {
   assert.equal(formatPlanSteps(read([group('g')])), null);
   assert.equal(formatPlanSteps(read([task('a')], { revision: 5 })), null);

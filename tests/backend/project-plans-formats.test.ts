@@ -206,6 +206,10 @@ test('Oh My OpenAgent: its own rules say which boxes count, and a named blocker 
   // The table fills in for a task that does not say, never for one that says it waits for nothing.
   assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  Blocked By: none\n- [ ] 3. c\n- [ ] 4. d\n  Blocked By: <tasks>\n\n## Order\n| Task | Depends On |\n|--|--|\n| 2 | 1 |\n| 3 | 1 |\n| 4 | 1 |\n')), { 3: ['1'], 4: ['1'] });
   // Words of an instruction are not a field.
+  // The table may name a task in the other form; the form that a task has itself comes first.
+  assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n- [ ] 3. c\n\n## Order\n| Task | Depends On |\n|--|--|\n| T2 | T1 |\n| T3 | 1, T2 |\n')), { 2: ['1'], 3: ['1', '2'] });
+  assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] T1. a\n- [ ] T2. b\n\n## Order\n| Task | Depends On |\n|--|--|\n| 2 | 1 |\n')), { T2: ['T1'] });
+  assert.deepEqual(waits(readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n- [ ] T2. c\n\n## Order\n| Task | Depends On |\n|--|--|\n| T2 | 1 |\n')), { T2: ['1'] });
   const prose = readOmoPlan('## TODOs\n- [ ] 1. a\n- [ ] 2. b\n  What to do: Show Blocked By: 1 in the example\n- [ ] 3. c\n  **Parallelization**: Can Parallel: YES | Wave 2 | Blocks: none | Blocked By: 1\n');
   assert.deepEqual([waits(prose), prose.items[1]!.details, prose.items[2]!.parallel, prose.items[2]!.wave], [{ 3: ['1'] }, [{ name: 'What to do', text: 'Show Blocked By: 1 in the example' }], true, 2]);
   // Without the sections, or with nothing counted in them, every box at the margin is a task.
@@ -258,6 +262,10 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(brief(plan), ['U1 done Store', 'U2 open Queue', 'U10 stopped Merge', 'U11 unknown Ship']);
   assert.deepEqual(waits(plan), { U2: ['U1'], U10: ['U1', 'U2', '"U1, U2; schema frozen"'], U11: ['U10', '?U99'] });
   assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
+  // A status that takes something back is not done; what only proves it is.
+  const said = (status: string) => readSlimPlan(`| Unit | Outcome | Prerequisites | Status |\n|--|--|--|--|\n| U1 | a | none | ${status} |\n`).items[0]!.state;
+  for (const status of ['done', 'Done.', 'Completed', '**complete**', '✅', '✅ Done', '✅ Completed', '[x]', 'x', 'yes', 'done (2026-12-20)', 'done and verified', 'merged (#12)', 'Merged in PR #12', 'done, commit `4f2a9c1`', 'done 5/5', 'completed 5 of 5', 'done (100%)']) assert.equal(said(status), 'done', status);
+  for (const status of ['completed except the export', 'completed 3 of 5 steps', 'done 3/5', 'done, tests pending', 'passed 2 of 3', '✅ partly', 'done?? not sure', 'merged, not deployed', 'complete: no', 'done (90%)', 'doneness', 'xyz']) assert.equal(said(status), 'unknown', status);
   // An id is taken as a whole: U1.3 is not U1.
   const dotted = readSlimPlan('| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | a | none |\n| U2 | b | U1.3 |\n| U3.1 | c | U1. |\n| U4 | d | U3.1, U1 |\n');
   assert.deepEqual(waits(dotted), { U2: ['?U1.3'], 'U3.1': ['U1'], U4: ['U3.1', 'U1'] });
