@@ -455,7 +455,7 @@ Version 2.0.0 asks for nothing new when you come from 1.14.0, so that update nee
 
 Version 1.14.0 adds one program to **Run a local service**: `bd`, the Beads command. The line under it now says
 **Runs: openspec, bd, node, taskkill**. Everyone who updates is asked, also without Beads: `bd` starts only when
-you open [Beads issues](#beads-issues-command-and-private-copy). Nothing else is new in the list when you come from 1.13.
+you open Project plans and its [Beads issues](#beads-issues-command-and-private-copy) are read. Nothing else is new in the list when you come from 1.13.
 
 Version 1.13.0 needs OpenChamber 2.10.2 or later and asks for two more permissions: **Read project plans and todos** and
 **See workflow runs**. An update from a version before OpenSpec reading also adds the other
