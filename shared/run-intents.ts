@@ -143,7 +143,21 @@ export function delegationAssignmentRecovery(db:DatabaseSync,sourceId:string,pla
   }catch{result.complete=false;}
   return result;
 }
-/** Bounded receipt window, never an authority check or an intent mutation. Old
+/** The plans this session coordinates, newest first. Only a plan's own session can declare for it and a plan never
+ * changes its session, so receipts of every other plan are irrelevant to it. Counts and bytes bound the read, never
+ * time: the same Store must give the same answer, or a note built from it would change by itself. */
+function coordinatedPlans(db:DatabaseSync,sourceId:string,sessionId:string):{ids:string[];complete:boolean} {
+  const rows=db.prepare('SELECT rowid AS row,octet_length(snapshot) AS bytes FROM plans WHERE source=? ORDER BY rowid DESC LIMIT ?').all(sourceId,DELEGATION_VIEW_LIMITS.plans+1);
+  let bytes=0,admitted=0;
+  while(admitted<rows.length&&admitted<DELEGATION_VIEW_LIMITS.plans&&bytes<=DELEGATION_VIEW_LIMITS.inputBytes)bytes+=Number(rows[admitted++]!.bytes);
+  if(!admitted)return {ids:[],complete:true};
+  const owned=db.prepare(`SELECT id,owner FROM (SELECT id,CASE WHEN json_valid(snapshot) THEN json_extract(snapshot,'$.sessionId') END AS owner FROM plans WHERE source=? AND rowid>=?)
+    WHERE owner=? OR owner IS NULL`).all(sourceId,rows[admitted-1]!.row!,sessionId);
+  return {ids:owned.filter(r=>r.owner!==null).map(r=>String(r.id)),complete:admitted===rows.length&&owned.every(r=>r.owner!==null)};
+}
+/** Bounded receipt window, never an authority check or an intent mutation. It holds
+ * the delegation receipts of this session's own plans: neither other sessions nor
+ * ordinary reports of these plans use it up. Old
  * receipts without exact declaration identity are unavailable, not guessed.
  * Current plan assignments can suppress recovered refusals, never grant authority.
  * No scan of run payloads, prompts or titles is needed. */
@@ -153,8 +167,16 @@ export function delegationRefusals(db:DatabaseSync,binding:RunBinding,sourceId:s
   if(!binding.verified||binding.sourceId!==sourceId||db.prepare('SELECT verified FROM sources WHERE id=?').get(sourceId)?.verified!==1){result.complete=false;return result;}
   const control=runControl(db);
   if(!control.enabled){result.complete=false;return result;}
-  const rows=db.prepare('SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?').all(sourceId,DELEGATION_VIEW_LIMITS.receipts+1);
-  result.complete=rows.length<=DELEGATION_VIEW_LIMITS.receipts;
+  const plans=coordinatedPlans(db,sourceId,sessionId);
+  result.complete=plans.complete;
+  if(!plans.ids.length)return result;
+  const own=JSON.stringify(plans.ids), scope='FROM receipts WHERE source=? AND plan IN (SELECT value FROM json_each(?))';
+  // Older receipts than this are not looked at, whatever they are.
+  const beyond=db.prepare(`SELECT rowid AS row ${scope} ORDER BY rowid DESC LIMIT 1 OFFSET ?`).get(sourceId,own,DELEGATION_VIEW_LIMITS.planReceipts);
+  const rows=db.prepare(`SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt ${scope} AND rowid>?
+    AND CASE WHEN json_valid(receipt) THEN json_type(receipt,'$.delegation') IS NOT NULL OR json_type(receipt,'$.labelledDelegation') IS NOT NULL ELSE 1 END
+    ORDER BY rowid DESC LIMIT ?`).all(sourceId,own,beyond?.row??-1,DELEGATION_VIEW_LIMITS.receipts+1);
+  if(beyond||rows.length>DELEGATION_VIEW_LIMITS.receipts)result.complete=false;
   let bytes=0;
   const seen=new Set<string>(), unreadablePlans=new Set<string>();
   for(const row of rows.slice(0,DELEGATION_VIEW_LIMITS.receipts)){

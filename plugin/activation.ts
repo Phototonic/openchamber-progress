@@ -104,7 +104,7 @@ function restoreNotes(messages: unknown) {
 export const CLEARED_REFUSAL = 'Agent Progress note (delegation): the earlier delegation refusal no longer applies; read the current plan before you declare or link.';
 const CLEARED_ASSIGNMENT = 'Agent Progress note: the earlier assignment note is no longer current.';
 const NOTE_SEPARATOR = '\n\n';
-const MAX_NOTE_SESSIONS = 128, MAX_NOTE_CARRIERS = 256, MAX_NOTE_BYTES = 128 * 1024;
+const MAX_NOTE_SESSIONS = 512, MAX_NOTE_CARRIERS = 256, MAX_NOTE_BYTES = 128 * 1024, MAX_PROCESS_NOTE_BYTES = 16 * 1024 * 1024;
 interface ChildCapsuleSpan { start: number; end: number; delivery: number }
 /** One delivered note and where it sits. Text is exactly what was added. */
 interface DeliveredNote { key: string; id?: string; index: number; text: string; childCapsules?: ChildCapsuleSpan[] }
@@ -125,11 +125,26 @@ function withoutChildCapsules(text: string, spans: ChildCapsuleSpan[], replaceme
 /** Last delivered standing text and the carrier it went out on. */
 interface Standing { text: string; key: string }
 /**
- * `refusal` is the last refusal text of any kind delivered (a refusal, the omission text or the
- * cleared line); `real` the last real refusal; `cleared` the cleared line delivered since.
+ * `refusal` is the last refusal text of any kind delivered (a refusal or the cleared line); `real` the last real refusal; `cleared` the cleared line delivered since.
  */
 interface NoteMemory { notes: Map<string, DeliveredNote>; capsule?: Standing; refusal?: Standing; real?: Standing; cleared?: Standing }
 const REFUSAL_HEADER = '## Delegation not applied';
+/**
+ * Delivered notes of this process. The host can load the companion again at any time, when a project was idle or its
+ * configuration changed, while the conversations go on. Notes kept by one instance would be lost then, and every
+ * message that had one would change. So the instances share them; they are never written to disk.
+ */
+interface DeliveredNotes {
+  /** By Store, source and session, least recently used first. `owner` names the Store and source. */
+  sessions: Map<string, NoteMemory & { owner: string; bytes: number }>;
+  /** Capsule order, independent of later hints/refusals on the same carrier. */
+  capsules: number;
+}
+const DELIVERED = Symbol.for('openchamber-agent-progress.delivered-notes.v1');
+function deliveredNotes(): DeliveredNotes {
+  const process = globalThis as { [DELIVERED]?: DeliveredNotes };
+  return process[DELIVERED] ??= { sessions: new Map(), capsules: 0 };
+}
 
 const record = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const boundedID = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 512;
@@ -251,7 +266,8 @@ const REFUSAL_REASONS:Record<string,string>={
 };
 /** Fixed prose plus validated IDs only; no task titles, document or tool text. */
 export function delegationRefusalText(selection:DelegationRefusals):string {
-  if(!selection.refusals.length)return selection.complete?'':'Additional refusal evidence may be unavailable or omitted.';
+  // Without a refusal there is nothing to act on: incomplete evidence alone is not worth a note.
+  if(!selection.refusals.length)return '';
   const header='## Delegation not applied';
   const recovery='Read current state. To recover, re-declare at the current revision before a new dispatch (include [ap:LABEL] in the native description for a labelled declaration), or explicitly link the verified returned child session to its tasks. A refusal grants no assignment and changes no task status.';
   const lines:string[]=[];let omitted=!selection.complete;
@@ -293,13 +309,14 @@ function resumeText(selection: ResumeSelection, assignedOnly = false): string {
 }
 
 /** Advisory only; optional bounded read projection, never executor/receipt/capture/mutation access. */
-export async function registerActivation(ctx: Plugin.Context, source: { id: string; verified: boolean }, enabled: () => boolean, recovery?: ResumeActivation, onContext?: (handler:(event:SessionHooks['context'])=>Promise<void>)=>void) {
+export async function registerActivation(ctx: Plugin.Context, source: { id: string; verified: boolean }, enabled: () => boolean | undefined, recovery?: ResumeActivation, onContext?: (handler:(event:SessionHooks['context'])=>Promise<void>)=>void) {
   const pending = new Map<string, number>(); // max128; low bits=context, high bits=result
   const recent = new Set<string>(); // max256 qualifying source/session/message/call IDs
   const eligibility = new Map<string, Set<string>>(); // latest context, max128 sessions
   const noted = new Set<string>(); // max256 source/session/model-message IDs
-  const memories = new Map<string, NoteMemory>(); // delivered context notes; max128 sessions, least recently used first
-  let capsuleDelivery = 0; // capsule order, independent of later hints/refusals on the same carrier
+  // Without a Store nothing identifies the notes to another instance.
+  const delivered: DeliveredNotes = recovery ? deliveredNotes() : { sessions: new Map(), capsules: 0 };
+  const memories = delivered.sessions;
   const owned = Symbol('agent-progress-section');
   // The section is fixed text: it must be byte-identical on every request, or
   // a provider's prompt cache misses from this point on. Anything that varies
@@ -330,11 +347,21 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
     for (const attempt of compactions.values()) eventFloor = Math.max(eventFloor, attempt.fence);
     compactions.clear(); held?.abort();
   }
+  const owner = () => JSON.stringify([recovery?.storeId, source.id]);
+  function forgetNotes(of: string) { for (const [sessionKey, memory] of memories) if (memory.owner === of) memories.delete(sessionKey); }
   function control() {
     const current = JSON.stringify([source.id, source.verified, recovery?.storeId]);
-    if (current !== binding) { binding = current; retireRecovery(); pending.clear(); eligibility.clear(); noted.clear(); memories.clear(); disableEpoch++; }
-    try { if (enabled() === true) return true; } catch { /* unavailable control is not enabled */ }
-    pending.clear(); eligibility.clear(); noted.clear(); memories.clear(); retireRecovery(); disableEpoch++; return false;
+    if (current !== binding) {
+      const [id, , storeId] = JSON.parse(binding); forgetNotes(JSON.stringify([storeId, id]));
+      binding = current; retireRecovery(); pending.clear(); eligibility.clear(); noted.clear(); disableEpoch++;
+    }
+    let on: boolean | undefined;
+    try { on = enabled(); } catch { /* unavailable control is not enabled */ }
+    if (on === true) return true;
+    // Only recording that is known to be off retires what was delivered. A control that could not be read, or an
+    // instance the host is replacing, says nothing about it.
+    if (on === false) forgetNotes(owner());
+    pending.clear(); eligibility.clear(); noted.clear(); retireRecovery(); disableEpoch++; return false;
   }
   function remember(set: Set<string>, key: string, cap: number) {
     set.add(key);
@@ -345,6 +372,7 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
     if (pending.size > 128) pending.delete(pending.keys().next().value!);
   }
   const key = (sessionID: string) => JSON.stringify([source.id, sessionID]);
+  const notesKey = (sessionID: string) => JSON.stringify([recovery?.storeId, source.id, sessionID]);
   function retain(sessionKey: string, attempt: Compaction, created: number) {
     compactions.delete(sessionKey); compactions.set(sessionKey, attempt);
     if (compactions.size > 128) {
@@ -373,7 +401,7 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
     finally { if (timer !== undefined) clearTimeout(timer); }
   }
   async function dispose() {
-    disposed = true; pending.clear(); recent.clear(); eligibility.clear(); noted.clear(); memories.clear(); retireRecovery(); replay.clear();
+    disposed = true; pending.clear(); recent.clear(); eligibility.clear(); noted.clear(); retireRecovery(); replay.clear();
     await stopRecovery?.();
     for (const registration of registrations.splice(0)) {
       try { await registration.dispose(); } catch { /* host scope also owns cleanup */ }
@@ -422,10 +450,29 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
         }
       } catch { /* observation must never fail or change the original tool */ }
     }));
+    /** Remembered notes whose carrier this request holds. */
+    const placeNotes = (messages: unknown, notes: ReadonlyMap<string, DeliveredNote>) => {
+      const ids = new Map<string, number>(), placed = new Map<string, Carrier>();
+      if (Array.isArray(messages)) messages.forEach((message, i) => { if (record(message) && message.role === 'user' && boundedID(message.id) && !ids.has(message.id)) ids.set(message.id, i); });
+      for (const note of notes.values()) {
+        // A shared user identifier: the position the note was delivered at wins.
+        const at = note.id === undefined ? note.index : Array.isArray(messages) && record(messages[note.index]) && messages[note.index].id === note.id ? note.index : ids.get(note.id) ?? -1;
+        const found = carrierAt(messages, at);
+        if (found?.key === note.key) placed.set(note.key, found);
+      }
+      return placed;
+    };
+    const applyNotes = (messages: SessionHooks['context']['messages'], placed: ReadonlyMap<string, Carrier>, notes: ReadonlyMap<string, DeliveredNote>) => {
+      for (const [noteKey, carrier] of placed) messages[carrier.index] = carrier.apply(notes.get(noteKey)!.text) as typeof messages[number];
+    };
     const context = async (event:SessionHooks['context']) => {
-      const removeOwned = () => {
-        for (let i = event.system.length - 1; i >= 0; i--) if (Object.prototype.hasOwnProperty.call(event.system[i], owned)) event.system.splice(i, 1);
-        restoreNotes(event.messages);
+      const removeSection = () => { for (let i = event.system.length - 1; i >= 0; i--) if (Object.prototype.hasOwnProperty.call(event.system[i], owned)) event.system.splice(i, 1); };
+      const removeOwned = () => { removeSection(); restoreNotes(event.messages); };
+      // This request gets no guidance, but recording is on: what the conversation already holds stays as it was sent.
+      const onlyDelivered = () => {
+        removeOwned();
+        const notes = memories.get(notesKey(event.sessionID))?.notes;
+        if (notes) applyNotes(event.messages, placeNotes(event.messages, notes), notes);
       };
       try {
         // A reused host array may carry an old section or note, never a reusable
@@ -447,13 +494,15 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
         attempt.pending = false; clearWindow(attempt);
         attempt.fence = Math.max(attempt.fence, Date.now());
         if (recovery && active) retain(sessionKey, attempt, attempt.fence);
-        if (!source.verified || !Object.prototype.hasOwnProperty.call(event.tools, REPORT_TOOL) || !active) {
-          pending.delete(sessionKey); removeOwned(); return;
-        }
+        if (!source.verified || !active) { pending.delete(sessionKey); removeOwned(); return; }
+        // Another agent of the same conversation may not have the tool.
+        if (!Object.prototype.hasOwnProperty.call(event.tools, REPORT_TOOL)) { pending.delete(sessionKey); onlyDelivered(); return; }
         const epoch = disableEpoch;
-        const caller = await session(event.sessionID);
+        let caller: Awaited<ReturnType<typeof session>>;
+        try { caller = await session(event.sessionID); } catch { /* the same as an unknown caller */ }
         if (disposed || epoch !== disableEpoch) { removeOwned(); return; }
-        if (!caller || !control()) { pending.delete(sessionKey); removeOwned(); return; }
+        if (!control() || !source.verified) { pending.delete(sessionKey); removeOwned(); return; }
+        if (!caller) { pending.delete(sessionKey); onlyDelivered(); return; }
         let capsule = '';
         let childCapsule = false, clearChildCapsules = false;
         // A new note needs a carrier valid for the latest message's role. Without one
@@ -499,12 +548,12 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
           finally { if (timer !== undefined) clearTimeout(timer); controller.abort(); }
         }
         if (disposed || !control() || epoch !== disableEpoch || !source.verified || !Object.prototype.hasOwnProperty.call(event.tools, REPORT_TOOL)) { removeOwned(); return; }
-        // 'failed' adds nothing; 'cleared' is a successful, complete read that found no refusal.
+        // 'failed' adds nothing, and so does an incomplete read that found no refusal; 'cleared' is a successful, complete read that found no refusal.
         let refusal='',refusalRead:'failed'|'read'|'cleared'='failed';
         try {
           const selection=carried?recovery?.refusals?.(event.sessionID):undefined;
           if(selection?.sourceId===source.id&&selection.sessionId===event.sessionID){
-            refusal=delegationRefusalText(selection);refusalRead=refusal?'read':'cleared';
+            refusal=delegationRefusalText(selection);refusalRead=refusal?'read':selection.complete?'cleared':'failed';
           }
         } catch { refusal='';refusalRead='failed'; /* Optional bounded receipt read never enables a report or blocks guidance. */ }
         if(disposed||!control()||epoch!==disableEpoch||!source.verified||!Object.prototype.hasOwnProperty.call(event.tools,REPORT_TOOL)){removeOwned();return;}
@@ -521,18 +570,10 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
         const messages = event.messages;
         // An overlapping request on a reused array may have added its copies since the top.
         restoreNotes(messages);
-        const current = memories.get(sessionKey);
+        const current = memories.get(notesKey(event.sessionID));
         const notes = new Map(current?.notes);
         let { capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared } = current ?? {} as NoteMemory;
-        const ids = new Map<string, number>();
-        if (Array.isArray(messages)) messages.forEach((message, i) => { if (record(message) && message.role === 'user' && boundedID(message.id) && !ids.has(message.id)) ids.set(message.id, i); });
-        const placed = new Map<string, Carrier>(); // remembered notes whose carrier this request still holds
-        for (const note of notes.values()) {
-          // A shared user identifier: the position the note was delivered at wins.
-          const at = note.id === undefined ? note.index : record(messages?.[note.index]) && messages[note.index].id === note.id ? note.index : ids.get(note.id) ?? -1;
-          const found = carrierAt(messages, at);
-          if (found?.key === note.key) placed.set(note.key, found);
-        }
+        const placed = placeNotes(messages, notes);
         let latest = Array.isArray(messages) ? carrierAt(messages, messages.length - 1) : undefined;
         // A user identifier shared with a message that already holds a note is not this message's key.
         if (latest?.id !== undefined && placed.has(latest.key) && placed.get(latest.key)!.index !== latest.index) latest = carrierAt(messages, messages.length - 1, true);
@@ -570,7 +611,7 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
               const capsuleStart = (before ? before.text.length + NOTE_SEPARATOR.length : 0)
                 + (hintNote ? hintNote.length + NOTE_SEPARATOR.length : 0);
               const childCapsules = capsuleDue && childCapsule
-                ? [...(before?.childCapsules ?? []), { start: capsuleStart, end: capsuleStart + capsule.length, delivery: ++capsuleDelivery }]
+                ? [...(before?.childCapsules ?? []), { start: capsuleStart, end: capsuleStart + capsule.length, delivery: ++delivered.capsules }]
                 : before?.childCapsules;
               notes.delete(latest.key);
               notes.set(latest.key, { key: latest.key, id: latest.id, index: latest.index, text, childCapsules });
@@ -593,12 +634,17 @@ export async function registerActivation(ctx: Plugin.Context, source: { id: stri
           const victim = [...notes.values()].find(note => !placed.has(note.key)) ?? notes.values().next().value!;
           notes.delete(victim.key); placed.delete(victim.key); bytes -= Buffer.byteLength(victim.text);
         }
-        for (const [noteKey, carrier] of placed) messages[carrier.index] = carrier.apply(notes.get(noteKey)!.text) as typeof messages[number];
+        applyNotes(messages, placed, notes);
         // Applied: now record. A session's memory exists only once it holds a note.
         if (current || recorded) {
-          memories.delete(sessionKey);
-          memories.set(sessionKey, { notes, capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared });
-          if (memories.size > MAX_NOTE_SESSIONS) memories.delete(memories.keys().next().value!);
+          memories.delete(notesKey(event.sessionID));
+          memories.set(notesKey(event.sessionID), { owner: owner(), bytes, notes, capsule: lastCapsule, refusal: lastRefusal, real: lastReal, cleared: lastCleared });
+          let held = 0;
+          for (const memory of memories.values()) held += memory.bytes;
+          for (const [oldest, memory] of memories) {
+            if (memories.size <= MAX_NOTE_SESSIONS && held <= MAX_PROCESS_NOTE_BYTES) break;
+            memories.delete(oldest); held -= memory.bytes;
+          }
         }
         if (consumed) {
           const remaining = (pending.get(sessionKey) ?? 0) & ~7;

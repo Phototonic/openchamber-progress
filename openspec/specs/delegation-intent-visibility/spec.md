@@ -33,6 +33,22 @@ The next eligible coordinator context SHALL expose a genuine delegation refusal 
 - **THEN** no permission is expanded and no successful binding is asserted
 - **AND** the limitation is explicit rather than an inferred absence of conflicts
 
+### Requirement: Refusal guidance concerns the session's own delegations
+
+Coordinator guidance SHALL be selected from the delegation receipts of plans the session coordinates, before any read limit applies. Activity of other sessions and ordinary reports MUST NOT hide a refusal or make the evidence incomplete. Evidence that was not read or could not be verified MUST be treated as incomplete: it clears nothing, and it is mentioned only together with a refusal.
+
+#### Scenario: A busy source and a session without delegations
+- **WHEN** a source holds more receipts of other sessions than one read admits, and the session has declared no delegation
+- **THEN** its evidence is complete and empty, and no note is added
+
+#### Scenario: An older refusal in a busy source
+- **WHEN** the session's latest declaration was refused and many later receipts belong to other sessions or are ordinary reports
+- **THEN** the refusal is delivered
+
+#### Scenario: Incomplete evidence without a refusal
+- **WHEN** a read reaches a limit or meets unreadable evidence and finds no refusal
+- **THEN** nothing is added, and a refusal delivered earlier is not reported as cleared
+
 ### Requirement: Refusal guidance rests on validated receipt evidence
 
 Before coordinator guidance infers from a delegation receipt that cleanup retired a waiting delegation, a pending or reserved receipt SHALL be checked as the per-plan reader checks it: pending names no dispatch, reserved names one, and both name at least one task. A receipt that fails MUST NOT produce a refusal; it SHALL make the guidance incomplete, as other unreadable evidence does. Other receipts SHALL be read as before. The check MUST NOT change a receipt, the store or any reply.
