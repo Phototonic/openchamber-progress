@@ -25,6 +25,8 @@ export interface MapMoment {
   label: string;
   /** What else the reports prove about a task then; what is absent or null is left out of its card. */
   task?(id: string): { asks: boolean; session: string | null; ms: number | null };
+  /** The prerequisites of this task then, its own or those of a group around it, need not be those the map draws. */
+  rewired(id: string): boolean;
   /** While a replay plays: the tasks that change with this moment, marked once, and those of them that were finished. */
   changed?: { ids: readonly string[]; done: readonly string[] };
 }
@@ -208,7 +210,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
   };
   /**
    * A task's mark and words, now or at an earlier time. `word` is whole, `short` is what a card has room for. At an earlier
-   * time Ready and Waiting are said only when the statuses of that time prove them.
+   * time Ready and Waiting are said only when the statuses and prerequisites of that time prove them.
    */
   const shownState = (item: ItemView, moment: MapMoment | null | undefined) => {
     const wait = (n: number | null) => n ? SHORT_TEXT[language].waits(mapNumber(n, language)) : null;
@@ -219,7 +221,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
     const status = moment.statusOf(item.id);
     if (status === 'blocked' && own && moment.task?.(item.id).asks) return { kind: status, word: c.needsYou, needs: true, short: SHORT_TEXT[language].needsYou };
     if (status !== 'pending') return { kind: status ?? 'pending' as Mark, word: status ? marks[status] : '', needs: false, short: status ? SHORT_TEXT[language][status] : '' };
-    const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && !ancestors(item.id).some(group => group.dependencies?.length);
+    const proven = !externalPrereqs.some(row => row.item === item.id) && relations?.coverage === 'complete' && !moment.rewired(item.id) && !ancestors(item.id).some(group => group.dependencies?.length);
     const left = proven ? waitsFor(item.id, id => moment.statusOf(id)) : null, kind: Mark = left === null ? 'pending' : left ? 'waiting' : 'ready';
     return { kind, word: marks[kind], needs: false, short: (kind === 'waiting' ? wait(left) : null) ?? SHORT_TEXT[language][kind] };
   };

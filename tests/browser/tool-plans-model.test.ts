@@ -170,6 +170,15 @@ test('a draft is one fixed sentence that carries the plan’s path and a task’
   assert.ok(drafts.planDraft(planOf('Sync'), 'en').text, 'a plan whose progress is not tracked can be continued');
 });
 
+test('a plan its tool closed is not continued, whatever its boxes say', () => {
+  const plan = planOf('Share an album'), open = plan.items.find(at => at.label === 'T011')!, [albums] = deepworkPlans() as [any];
+  for (const work of ['completed', 'abandoned']) {
+    assert.deepEqual([drafts.planDraft({ ...plan, work }, 'en'), drafts.itemDraft({ ...plan, work }, open, 'en'), drafts.planDraft({ ...albums, work }, 'en')], [null, null, null], work);
+    assert.ok(drafts.planDraft({ ...plan, work, verification: 'gaps' }, 'en').text, 'one whose verification asks for more is not over');
+  }
+  assert.ok(drafts.planDraft({ ...plan, work: 'paused' }, 'en').text);
+});
+
 test('a path or an id with anything but plain characters never enters a draft', () => {
   for (const path of ['specs/001 one', 'specs/`x`', 'specs/a"b', 'specs/a\nb', 'specs/проект', '../specs/a', 'specs/../../a', '/etc/a', '-rf', 'specs/a$(b)', 'specs/a;b', '', 'a'.repeat(201)]) {
     assert.equal(drafts.draftPath(path), false, JSON.stringify(path));

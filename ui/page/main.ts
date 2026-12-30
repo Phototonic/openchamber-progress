@@ -603,7 +603,7 @@ function openInbox(vc: ViewContext<Ui>, row: InboxRowView) {
 const compactInbox = new CompactInbox();
 /**
  * The waits OpenChamber shows for the coordinator of the plan on screen, from what its detail pane reads for this paint: run
- * records only on Map and List, else the host's own list. None while something else than a plan stands in the board's place.
+ * records only on Map, List and History, else the host's own list. None while something else than a plan stands in the board's place.
  */
 function boardWaits(vc: ViewContext<Ui>, plan: PlanView | null) {
   const { env, workflows } = vc;
@@ -614,8 +614,8 @@ function boardWaits(vc: ViewContext<Ui>, plan: PlanView | null) {
   }, { panel: workflows, mayMiss: vc.workflowsMayMiss }, resolveLanguage('auto', env.locale));
   return observedList(waits, 'page', env, workflows, { announce: text => vc.announce(text, vc.currentContext), offerSession: true });
 }
-/** The plan's own run request on the views that show sub-agents. */
-const planRunRequest = (vc: ViewContext<Ui>, plan: PlanView) => vc.read && (vc.ui.tab === 'progress' || vc.ui.tab === 'map') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
+/** The plan's own run request on the views that show sub-agents: History draws their runs and is read again when a run changes. */
+const planRunRequest = (vc: ViewContext<Ui>, plan: PlanView) => vc.read && (vc.ui.tab === 'progress' || vc.ui.tab === 'map' || vc.ui.tab === 'history') ? runClaim(vc.read, plan.ownerSessionId, plan) : null;
 /** One run visit for this plan's verified coordinator, shared by Needs you, the separate roster and the map cards. */
 const planRuns = (vc: ViewContext<Ui>, plan: PlanView, census: Census | null) => {
   const request = planRunRequest(vc, plan);

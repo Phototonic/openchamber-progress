@@ -55,6 +55,55 @@ test('finished twice counts once at the last finish, and reopened, skipped or re
   } finally { f.cleanup(); }
 });
 
+test('the reports after a day are looked at only up to a limit, and the plan says so', () => {
+  const f = todayFixture(), db = f.store.db;
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(3));
+    f.change(at('05:00'), 'P', { T1: 'done' });
+    f.change(at('05:00', 13), 'P', { T2: 'done' });
+    // The last report again and again, as a plan that is worked on for months has them.
+    const repeat = (from: number, to: number) => {
+      const count = `WITH RECURSIVE n(r) AS (SELECT ${from} UNION ALL SELECT r+1 FROM n WHERE r<${to})`;
+      db.exec(`INSERT INTO revisions ${count} SELECT source,plan,n.r,json_set(snapshot,'$.revision',n.r),actor FROM revisions,n WHERE revision=3`);
+      db.exec(`INSERT INTO contributions ${count} SELECT source,plan,n.r,json_set(payload,'$.revision',n.r) FROM contributions,n WHERE revision=3`);
+      db.exec(`UPDATE plans SET revision=${to},snapshot=json_set(snapshot,'$.revision',${to})`);
+    };
+    const day = () => { const w = f.read(...DAY); return [rows(w), w.coverage.complete, w.coverage.reasons]; };
+    repeat(4, TODAY_LIMITS.later);
+    assert.deepEqual(day(), [[['P', ['T1@12T05:00'], null]], true, []]);
+    repeat(TODAY_LIMITS.later + 1, TODAY_LIMITS.later + 10);
+    assert.deepEqual(day(), [[['P', ['T1@12T05:00'], null]], false, ['revision-bound']]);
+  } finally { f.cleanup(); }
+});
+
+test('a task finished again on a later day belongs to that day alone', () => {
+  const f = todayFixture(), AFTER = [at('04:00', 13), at('04:00', 14)] as const;
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(4));
+    f.change(at('05:00'), 'P', { T1: 'done', T2: 'done', T3: 'done' });
+    f.change(at('05:00', 13), 'P', { T1: 'working', T3: 'pending' });
+    f.change(at('06:00', 13), 'P', { T1: 'done' });
+    f.change(at('07:00', 13), 'P', { T4: 'done' });
+    const [day, after] = [f.read(...DAY), f.read(...AFTER)];
+    assert.deepEqual(rows(day)[0]![1], ['T2@12T05:00', 'T3@12T05:00 open']);
+    assert.deepEqual([day.plans[0]!.finishedCount, day.plans[0]!.partial], [1, false]);
+    assert.deepEqual(rows(after)[0]![1], ['T4@13T07:00', 'T1@13T06:00']);
+    // Reopened on the day itself, or open again after the later finish: the later day has it all the same.
+    f.start(at('10:00', 10), 'Q', 'Other', tasks(3));
+    f.change(at('05:00'), 'Q', { T1: 'done', T2: 'done' });
+    f.change(at('06:00'), 'Q', { T1: 'working' });
+    f.change(at('05:00', 13), 'Q', { T1: 'done', T2: 'pending' });
+    f.change(at('06:00', 13), 'Q', { T2: 'done' });
+    f.change(at('07:00', 13), 'Q', { T2: 'working' });
+    assert.deepEqual(rows(f.read(...DAY))[1], ['Q', [], null], 'it is here for the work under way');
+    assert.deepEqual(rows(f.read(...AFTER))[1]![1], ['T2@13T06:00 open', 'T1@13T05:00']);
+    // A restructuring names no task: it can reopen one as well.
+    f.report(at('08:00', 13), 'P', { op: 'revise', items: tasks(4).map(t => ({ ...t, status: t.id === 'T2' ? 'working' : 'done' })) });
+    f.change(at('09:00', 13), 'P', { T2: 'done' });
+    assert.deepEqual(rows(f.read(...DAY)), [['Q', [], null]]);
+  } finally { f.cleanup(); }
+});
+
 test('a plan that closed in the day is named, also one the person cancelled, and not once it was reopened', () => {
   const f = todayFixture();
   try {

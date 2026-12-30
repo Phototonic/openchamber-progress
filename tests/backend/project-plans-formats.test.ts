@@ -242,6 +242,74 @@ test('Oh My OpenAgent: recorded works, in the newest and the older form', () => 
   assert.deepEqual([readOmoWorks('[1]'), readOmoWorks('{'), readOmoWorks('{}')], [[], [], []]);
 });
 
+test('Oh My OpenAgent: a wave, a count and what a task blocks are no prerequisites', () => {
+  const omo = (needs: string) => { const { 9: found } = waits(readOmoPlan(`## TODOs\n${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `- [ ] ${n}. t${n}\n`).join('')}- [ ] 9. x\n  ${needs}\n`)) as Record<string, string[] | undefined>; return found ?? []; };
+  for (const [text, found] of [
+    ['Wave 1', ['"Wave 1"']], ['all of Wave 3', ['"all of Wave 3"']], ['Waves 1-2', ['"Waves 1-2"']], ['Waves 1, 2 and 3', ['"Waves 1, 2 and 3"']], ['Phase 2', ['"Phase 2"']], ['all 8 tasks', ['"all 8 tasks"']],
+    ['Wave 1 (todos 1, 2)', ['1', '2', '"Wave 1 (todos 1, 2)"']], ['Wave 1 (1-3)', ['1', '2', '3', '"Wave 1 (1-3)"']], ['Wave 1 (Tasks: 1, 2)', ['1', '2', '"Wave 1 (Tasks: 1, 2)"']], ['2, 3 tasks', ['2', '3']], ['1, 2, and 3 tasks', ['1', '2', '3']], ['1 or 2 tasks', ['1', '2', '"1 or 2 tasks"']], ['Task 4 items', ['4', '"Task 4 items"']], ['#1 and #2 tasks', ['1', '2']], ['1 and 3 others', ['1', '"1 and 3 others"']], ['Wave 1 — 1, 2, 3', ['1', '2', '3', '"Wave 1 — 1, 2, 3"']], ['Wave 1 – 1-3', ['1', '2', '3', '"Wave 1 – 1-3"']], ['Wave 1 - 2', ['"Wave 1 - 2"']], ['3 that blocks UI work, and 4', ['3', '4', '"3 that blocks UI work, and 4"']], ['1, blocks both 2 and 3', ['1', '"1, blocks both 2 and 3"']], ['Wave 1 (8 tasks)', ['"Wave 1 (8 tasks)"']], ['Wave 1 (except 3)', ['"Wave 1 (except 3)"']],
+    ['Wave 1, 5', ['5', '"Wave 1, 5"']], ['5 and Wave 1', ['5', '"5 and Wave 1"']], ['1, 2 (Wave 1)', ['1', '2']], ['1 (failed twice), 2', ['1', '2']],
+    ['2; Blocks: 5', ['2', '"2; Blocks: 5"']], ['2, blocks 5', ['2', '"2, blocks 5"']], ['2, can run in parallel with 3', ['2', '"2, can run in parallel with 3"']], ['1, not 3', ['1', '"1, not 3"']], ['1, not 3 or 4', ['1', '"1, not 3 or 4"']], ['1, not `3`', ['1', '"1, not `3`"']], ['1, not "3"', ['1', '"1, not "3""']], ['1, not #3', ['1', '"1, not #3"']], ['1, not task `3` or `4`', ['1', '"1, not task `3` or `4`"']], ['1, not `3`-`5`', ['1', '"1, not `3`-`5`"']], ['1, not [3, 4]', ['1', '"1, not [3, 4]"']], ['not `3` but `1`, 2', ['1', '2', '"not `3` but `1`, 2"']], ['Wave `1`', ['"Wave `1`"']], ['Waves `1` and `2`', ['"Waves `1` and `2`"']],
+    ['not 3 but 1, 2', ['1', '2', '"not 3 but 1, 2"']], ['all except 3-4', ['"all except 3-4"']], ['Cannot start without 1, 2', ['1', '2', '"Cannot start without 1, 2"']],
+    ['Waves 1, 2, and 3', ['"Waves 1, 2, and 3"']], ['Waves 1 through 3', ['"Waves 1 through 3"']], ['Wave 1–2', ['"Wave 1–2"']], ['Wave 1 and 2', ['"Wave 1 and 2"']], ['Wave 1 & 2', ['"Wave 1 & 2"']], ['Waves 1/2', ['"Waves 1/2"']], ['Waves 1 or 2', ['"Waves 1 or 2"']], ['Wave 1 tasks (1, 2, 3)', ['1', '2', '3', '"Wave 1 tasks (1, 2, 3)"']],
+    ['Can run in parallel after Task 1', ['1', '"Can run in parallel after Task 1"']], ['blocking tasks 1, 2', ['1', '2', '"blocking tasks 1, 2"']], ['2, blocking 5', ['2', '"2, blocking 5"']], ['none; blocks 5', ['"none; blocks 5"']],
+    ['the building blocks from 4', ['4', '"the building blocks from 4"']], ['tasks 1, 2 and 3', ['1', '2', '3']], ['None', []],
+  ] as const) assert.deepEqual(omo(`Blocked By: ${text}`), found, text);
+  assert.deepEqual(omo('Parallelization: Wave 2, Blocked By: 2, Blocks: 5'), ['2', '"2, Blocks: 5"']);
+  const wave = (...lines: string[]) => readOmoPlan(`## TODOs\n- [ ] 1. a\n${lines.map(line => `  - ${line}\n`).join('')}`).items[0]!.wave;
+  assert.deepEqual([wave('Parallel Group: Wave 1 (with Task 2)', 'Blocks: Wave 2 tasks'), wave('Parallel Group: Wave 2', 'Blocked By: Wave 1'), wave('Parallelization: Wave 3 | Blocked by: Wave 2 | Blocks: Wave 4'), wave('Blocks: Wave 2')], [1, 2, 3, null]);
+});
+
+test('Oh My OpenAgent: a row of the dependency table counts for every task it names', () => {
+  const table = (rows: string) => waits(readOmoPlan(`## TODOs\n${[1, 2, 3, 4, 5].map(n => `- [ ] ${n}. t${n}\n`).join('')}- [ ] 6. t6\n  Blocked By: none\n\n## Final Verification Wave\n- [ ] F1. a\n- [ ] F2. b\n- [ ] F3. c\n\n## Order\n| Todo | Depends on |\n|--|--|\n${rows}`));
+  assert.deepEqual(table('| 4, 5 | 1, 2 |\n| F1-F3 | 1-5 |\n'), { 4: ['1', '2'], 5: ['1', '2'], F1: ['1', '2', '3', '4', '5'], F2: ['1', '2', '3', '4', '5'], F3: ['1', '2', '3', '4', '5'] });
+  assert.deepEqual(table('| `2` | 1 |\n| [3] | 1 |\n| #4 | 1 |\n| **5** | 1 |\n'), { 2: ['1'], 3: ['1'], 4: ['1'], 5: ['1'] });
+  assert.deepEqual(table('| 2. Mail to 3 people | 1 |\n| Task 4: Export | 1 |\n| Wave 1 | 1 |\n| Tasks 5 and 6 | 1 |\n'), { 2: ['1'], 4: ['1'], 5: ['1'] }, 'a name after the id names no other task, and what a task says itself wins');
+  assert.deepEqual(table('| 2, 3 | 1 |\n| 3 | 2 |\n| 4 | - |\n| 4-5 | 1 |\n'), { 2: ['1'], 3: ['2'], 5: ['1'] }, 'a row of its own says more');
+  // A summary by wave above the matrix takes nothing from it.
+  assert.deepEqual(table('| 2, 3 | Wave 1 |\n| 4 | Wave 2 |\n| 5 | Wave 2 |\n\n| Task | Depends On |\n|--|--|\n| 3 | 1, 2 |\n| 4 | 3 |\n'), { 2: ['"Wave 1"'], 3: ['1', '2'], 4: ['3'], 5: ['"Wave 2"'] });
+});
+
+test('OmO-Slim: the ids of the table come before any word that is looked for', () => {
+  const slim = (ids: string[], needs: string, head = '| Unit | Outcome | Prerequisites |', cell = (id: string) => `| ${id} | x |`) => (waits(readSlimPlan(`${head}\n|--|--|--|\n${ids.map(id => `${cell(id)} - |`).join('\n')}\n${cell('99')} ${needs} |\n`)) as Record<string, string[]>)['99'] ?? [];
+  for (const [ids, needs] of [[['schema', 'block-storage'], 'schema, block-storage'], [['Block 1', 'Block 2'], 'Block 1, Block 2'], [['blocks', 'api'], 'blocks, api'], [['Enable auth', 'auth'], 'Enable auth'], [['net', 'blocking-io', 'unblock-ui'], 'net, blocking-io and unblock-ui'], [['Phase 1', 'Phase 2'], 'Phase 1, Phase 2'], [['not-found', 'x1'], 'not-found, x1']] as const)
+    assert.deepEqual(slim([...ids], needs), needs.split(/, | and /), needs);
+  assert.deepEqual(slim(['Group 1', '1.2'], 'Group 1 tasks, 1.2 tasks'), ['Group 1', '1.2']);
+  assert.deepEqual(slim(['schema', 'block-storage'], 'schema; blocks block-storage'), ['schema', '"schema; blocks block-storage"']);
+  // A table that has no other name column numbers its phases: the number after the word is the id of a row.
+  const phases = '| # | Phase | Prerequisites |';
+  assert.deepEqual(slim(['1', '2'], 'Phase 1, Phase 2', phases), ['1', '2', '"Phase 1, Phase 2"']);
+  assert.deepEqual(slim(['1', '2'], 'Phases 1 and 2', phases), ['1', '2', '"Phases 1 and 2"']);
+  assert.deepEqual(slim(['1', '2'], 'Wave 1', phases), ['"Wave 1"']);
+  assert.deepEqual(slim(['1', '2'], 'Phase 1'), ['"Phase 1"']);
+});
+
+test('Spec Kit: a denied dependency is none, and what else a task says about others neither', () => {
+  const kit = (text: string) => { const plan = readSpecKitTasks(`- [ ] T001 a\n- [ ] T002 b\n- [ ] T003 ${text}\n- [ ] T004 d\n`); return [plan.items[2]!.title, (waits(plan) as Record<string, string[]>).T003 ?? []]; };
+  for (const text of ['Cache (does not depend on T001)', 'Cache (no longer depends on T001)', 'Cache does not depend on T001', "Cache doesn't depend on T001", 'Cache, does not directly depend on T001', 'Cache (nothing depends on T001)'])
+    assert.deepEqual(kit(text), [text, []]);
+  assert.deepEqual(kit('Cache (does not depend on T001; depends on T002)'), ['Cache (does not depend on T001)', ['T002']]);
+  assert.deepEqual(kit('Note it, depends on T001'), ['Note it', ['T001']]);
+  for (const text of ['Add email column NOT NULL', 'Create index if not exists', 'Ensure None values']) assert.deepEqual(kit(`${text} depends on T001`), [text, ['T001']]);
+  for (const [text, found] of [
+    ['(depends on T002; blocks T004)', ['T002', '"T002; blocks T004"']], ['(depends on T002, blocks T004)', ['T002', '"T002, blocks T004"']], ['(depends on T001 and blocks T004)', ['T001', '"T001 and blocks T004"']],
+    ['(depends on: none; blocks T004)', ['"none; blocks T004"']], ['(depends on T002, can run in parallel with T004)', ['T002', '"T002, can run in parallel with T004"']], ['(depends on T001, required by T004)', ['T001', '"T001, required by T004"']],
+    ['(depends on T001, not t002 or T003)', ['T001', '"T001, not t002 or T003"']], ['(depends on T001 and t002)', ['T001', '"T001 and t002"']],
+    ['(depends on blocking tasks T001-T002)', ['T001', 'T002', '"blocking tasks T001-T002"']], ['(depends on T001 and the blocking task T002)', ['T001', 'T002', '"T001 and the blocking task T002"']],
+    ['(depends on Phase 2)', ['"Phase 2"']], ['(depends on T001, T002)', ['T001', 'T002']],
+  ] as const) assert.deepEqual(kit(`Cache ${text}`), [found.some(at => at.startsWith('"')) ? `Cache ${text}` : 'Cache', found], text);
+});
+
+test('a comment that is opened only inside inline code hides nothing', () => {
+  const states = (text: string) => brief(readSpecKitTasks(text));
+  assert.deepEqual(states('- [x] T1 Treat an unclosed `<!--` as text\n- [ ] T2 b\n'), ['T1 done Treat an unclosed `<!--` as text', 'T2 open b']);
+  assert.deepEqual(states('- [x] T1 a ``<!-- ` `` b <!-- c\n- [ ] T2 b\n-->\n- [ ] T3 c\n'), ['T1 done a ``<!-- ` `` b', 'T3 open c'], 'the one after the code does');
+  assert.deepEqual(states('- [x] T1 a <!-- old ` --> b <!-- ` c\n- [ ] T2 b\n-->\n- [ ] T3 c\n'), ['T1 done a b', 'T3 open c'], 'backticks in two comments begin no code');
+  assert.deepEqual(states('- [ ] T1 a \\` <!-- b \\`\n- [x] T2 b\n-->\n- [ ] T3 c\n'), ['T1 open a \\`', 'T3 open c'], 'a backtick after a backslash begins no code');
+  assert.deepEqual(states('- [ ] T1 a \\\\`<!--` b\n- [ ] T2 `<!-- \\` c\n- [ ] T3 \\``<!--` d\n'), ['T1 open a \\\\`<!--` b', 'T2 open `<!-- \\` c', 'T3 open \\``<!--` d']);
+  assert.deepEqual(states('- [x] T1 a <!-- ` --> `<!--` b\n- [ ] T2 b\n'), ['T1 done a `<!--` b', 'T2 open b']);
+  assert.deepEqual(states('- [x] T1 a <!-- `b` -->c ` <!-- d\n- [ ] T2 b\n'), ['T1 done a c `'], 'an unpaired backtick begins no code');
+});
+
 test('OmO-Slim: units come from the table that has prerequisites, by their exact ids', () => {
   const plan = readSlimPlan(`# Sync engine
 **Goal:** Offline first. See openspec/changes/offline-sync/proposal.md.
@@ -264,8 +332,8 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
   // A status that takes something back is not done; what only proves it is.
   const said = (status: string) => readSlimPlan(`| Unit | Outcome | Prerequisites | Status |\n|--|--|--|--|\n| U1 | a | none | ${status} |\n`).items[0]!.state;
-  for (const status of ['done', 'Done.', 'Completed', '**complete**', '✅', '✅ Done', '✅ Completed', '[x]', 'x', 'yes', 'done (2026-12-20)', 'done (2026-12-20T12:30:00Z)', 'Done 2026-12-20T12:30:00.123Z', 'completed 2026-12-20 12:00 UTC', 'Merged on 2026-12-20T12:30+02:00', 'done and verified', 'merged (#12)', 'Merged in PR #12', 'done, commit `4f2a9c1`', 'done 5/5', 'completed 5 of 5', 'done (100%)']) assert.equal(said(status), 'done', status);
-  for (const status of ['completed except the export', 'completed 3 of 5 steps', 'done 3/5', 'done, tests pending', 'passed 2 of 3', '✅ partly', 'done?? not sure', 'merged, not deployed', 'complete: no', 'done (90%)', 'done 2026-12-20, export missing', 'done until 2026-12-20T12:30:00Z', 'doneness', 'xyz']) assert.equal(said(status), 'unknown', status);
+  for (const status of ['done', 'Done.', 'Completed', '**complete**', '✅', '✅ Done', '✅ Completed', '[x]', 'x', 'yes', 'done (2026-12-20)', 'done (PR 34)', 'done (PR 2/2)', 'merged, PR 2 of 2', 'done — PR 34', 'merged in pull request 34', 'done (2026-12-20T12:30:00Z)', 'Done 2026-12-20T12:30:00.123Z', 'completed 2026-12-20 12:00 UTC', 'Merged on 2026-12-20T12:30+02:00', 'done and verified', 'merged (#12)', 'Merged in PR #12', 'done, commit `4f2a9c1`', 'done 5/5', 'completed 5 of 5', 'done (100%)']) assert.equal(said(status), 'done', status);
+  for (const status of ['completed except the export', 'completed 3 of 5 steps', 'done 3/5', 'done (PR 2/3)', 'done, tests pending', 'passed 2 of 3', '✅ partly', 'done?? not sure', 'merged, not deployed', 'complete: no', 'done (90%)', 'done 2026-12-20, export missing', 'done until 2026-12-20T12:30:00Z', 'doneness', 'xyz']) assert.equal(said(status), 'unknown', status);
   // An id is taken as a whole: U1.3 is not U1.
   const dotted = readSlimPlan('| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | a | none |\n| U2 | b | U1.3 |\n| U3.1 | c | U1. |\n| U4 | d | U3.1, U1 |\n');
   assert.deepEqual(waits(dotted), { U2: ['?U1.3'], 'U3.1': ['U1'], U4: ['U3.1', 'U1'] });
@@ -776,6 +844,14 @@ test('the work on a hostile text grows with its length alone', () => {
     'many lines of a lane': `Lanes:\n- a\n${run('  b\n')}`, 'many lines of a pass': `Pass 1: a\n${run(' b\n')}`, 'many passes': rows(9000, n => `Pass ${n % 1000}: x\nGoal: y\nPass ${n % 1000} goal: z`), 'many next steps': run('Next: a\n'), 'many labels': run('Lanes:\n'), 'many lanes with blank lines': `Lanes:\n${run('- a\n\n')}`, 'many lines below a heading': `# Lane A: x\n${run('b\n')}`, 'a status of many joined passes': `status: ${run('pass 1 and ')}`, 'no lanes at length': `Lanes: no ${run('a')}`, 'no lanes in many words': `Lanes: ${run('no a a ')}`, 'a status of many passes': `status: ${run('pass 1 ')}`, 'spaces before a status': `${run(' ')}status: completed`,
     'a run record of one long id': `# SDD ledger — plan: a\nTask ${run('1.')}: complete`, 'a run record of spaces': `# SDD ledger — plan:${run(' ')}\u2028x`, 'a run record of many tasks': `# SDD ledger — plan: a\n${rows(12_000, n => `Task ${n}: complete`)}`,
     'many tasks of one id': run('## Task 1\n- [x] a\n'), 'spaces after a group': `## Phase${run(' ')}-`,
+    'many waves': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('Wave 1, ')}`, 'waves of many numbers': `## TODOs\n- [ ] 1. a\n  Blocked by: Waves ${run('1, ')}x`, 'waves with brackets': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('Wave 1 (2) ')}`,
+    'many quotes after a denial': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('not `\'[')}`, 'many brackets': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('[')}`, 'one long denial in code': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('`1` or ')}`, 'waves in code': `## TODOs\n- [ ] 1. a\n  Blocked by: Waves ${run('`1`, ')}`,
+    'many denials of ids': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('not 1 or ')}`, 'one long denial': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('1 or ')}`, 'wave ranges': `## TODOs\n- [ ] 1. a\n  Blocked by: Wave ${run('1-')}`, 'backticks of many lengths': `- [ ] T001 ${Array.from({ length: 600 }, (_, n) => '`'.repeat(n + 1)).join(' ')}${run('<!-- a -->', 0.6)}`,
+    'stars after blocks': `- [ ] T001 a (depends on x blocks${run('*')}y)`, 'many blocks': `- [ ] T001 a (depends on ${run('x blocks ')})`, 'colons after blocks': `- [ ] T001 a (depends on x blocks${run(' :')}y)`, 'words before depends': `- [ ] T001 a not ${run('a')} depends on T001`,
+    'many denials': `- [ ] T001 a ${run('not depends on ')}`, 'spaces before depends': `- [ ] T001 a not${run(' ')}depends on T001`, 'code without end': `- [ ] T001 <!-- a --> ${run('` `` ')}<!--`, 'comments in code': `- [ ] T001 ${run('`<!--` ')}`, 'comments beside code': `- [ ] T001 ${run('`a`<!---->')}`,
+    'backslashes before backticks': `- [ ] T001 ${run('\\', 0.5)}${run('\\` ', 0.4)}<!-- a -->`, 'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'long names and empty cells': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|${'a'.repeat(230)} ${n.toString(36)}q|o|${n % 2 ? '-' : 'x'}|`)}`, 'names of many forms': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|w${n.toString(36).replace(/\d/g, at => 'qrstuvwxyz'[Number(at)]!)}1${'|x'.repeat(2)}|`)}`,
+    'rows for ever the same tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1}. a`)}\n\n|id|blocked by|\n|-|-|\n${rows(4000, () => '|1-50, 51-100, 101-150, 151-200, 201-250, 251-300|a|')}`,
+    'rows for many tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(9000, () => '|1-50, 51-100, 101-150|1|')}`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
   for (const [trick, text] of Object.entries(hostile)) for (const read of [readSpecKitTasks, readSuperpowersPlan, readOmoPlan, readSlimPlan, readSlimProgress, isSlimFinished, readSlimRouter, readGsdRoadmap, readGsdCurrent, readGsdVerification, gsdPhase, readSuperpowersLedger,
@@ -785,6 +861,20 @@ test('the work on a hostile text grows with its length alone', () => {
     const took = Math.round(performance.now() - started);
     assert.ok(took < 3000, `${trick}: ${read.name || 'readGsdPhase'} took ${took} ms`);
   }
+});
+
+test('a table for as many tasks as a plan can hold is read to its end', () => {
+  const count = PROJECT_PLAN_LIMITS.itemsPerPlan, each = (line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n + 1)).join('\n');
+  // Twice, as in a plan that repeats its table: the first says it.
+  const table = (needs: (n: number) => string) => `\n\n| Task | Blocked By |\n|--|--|\n${each(n => `| ${n} | ${needs(n)} |`)}\n`;
+  const found = waits(readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}${table(n => n > 1 ? String(n - 1) : '-')}${table(n => n > 1 ? '1' : '-')}`)) as Record<string, string[]>;
+  assert.deepEqual([Object.keys(found).length, found['2'], found[String(count)]], [count - 1, ['1'], [String(count - 1)]]);
+  // Rows that say the same again keep no later row from being read. Where a limit does, the plan says that it is not complete.
+  const again = (rows: number) => readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}\n\n| Task | Blocked By |\n|--|--|\n${'| 1-50 | - |\n'.repeat(rows)}| ${count} | 7 |\n`);
+  // What was read before the limit stays.
+  const early = readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}\n\n| Task | Blocked By |\n|--|--|\n| 2 | 1 |\n${'| 1-50 | - |\n'.repeat(2100)}`);
+  assert.deepEqual([waits(early)['2'], early.complete], [['1'], false]);
+  assert.deepEqual([again(1900), again(2100)].map(plan => [waits(plan)[String(count)], plan.complete]), [[['7'], true], [undefined, false]]);
 });
 
 test('comments, name endings, ranges and values are read as before whatever stands around them', () => {

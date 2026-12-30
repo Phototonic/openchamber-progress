@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { createProgressServer } from '../../service/server.ts';
 import { blockedTiming } from '../../service/blocked-timing.ts';
 import { planTimeline } from '../../service/plan-timeline.ts';
-import { TIMELINE_LIMITS, type TimelineRequest } from '../../shared/plan-timeline.ts';
+import { TIMELINE_LIMITS, waitsOf, type TimelineRequest, type WaitMarks } from '../../shared/plan-timeline.ts';
+import { LIMITS } from '../../shared/progress.ts';
 import { USER_CANCEL_ACTOR } from '../../shared/user-cancel.ts';
 import { joinTimeline, pageData, parseTimelinePage, timelineView, type TimelineData } from '../../ui/shared/timeline-model.ts';
 import { timelineFixture, timelineStory } from '../fixtures/plan-timeline.ts';
@@ -50,6 +51,92 @@ test('the service announces the timeline and answers one plan with its reports, 
     assert.equal((await get({ ...r, revision: r.revision + 1, from: r.revision + 1 })).status, 409);
     assert.equal((await get({ ...r, plan: 'missing' })).status, 404);
   } finally { server.close(); server.closeAllConnections(); f.cleanup(); }
+});
+
+test('sorting tasks into a group that waits for nothing changes no prerequisite, and a task that was away is known again', () => {
+  const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'group', title: id, dependencies, ...more });
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: [task('api'), task('ship', ['api']), task('away', ['api'])] });
+    f.report(50, { op: 'revise', items: [group('g'), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'g' })] });
+    f.report(40, { op: 'revise', items: [group('g'), group('h', [], { parentId: 'g' }), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'h' }), task('away', ['api'])] });
+    assert.deepEqual(read(f).rewired, []);
+    // Here the newest revision of the reply does not hold it: nothing ties it to the reply before.
+    assert.deepEqual(read(f, { from: 2 }).rewired, [['away', 1]]);
+    f.report(30, { op: 'revise', items: [group('g', ['away']), group('h', [], { parentId: 'g' }), task('api', [], { parentId: 'g' }), task('ship', ['api'], { parentId: 'h' }), task('away')] });
+    assert.deepEqual(read(f).rewired.sort(), [['api', 3], ['away', 3], ['ship', 3]], 'a group further out counts');
+  } finally { f.cleanup(); }
+});
+
+test('the prerequisites of a task are compared as sets, however deep its groups lie', () => {
+  const marks: WaitMarks = new Map(), group = (id: string, parentId: string | null, dependencies: string[]) => ({ id, kind: 'group', parentId, dependencies }), task = (parentId: string | null, dependencies: string[]) => ({ id: 'x', kind: 'task', parentId, dependencies });
+  const of = (...items: Parameters<typeof waitsOf>[0]) => waitsOf(items, marks).get('x');
+  const known = of(group('g', null, ['a', 'b']), task('g', ['c', 'd']));
+  assert.equal(of(task('h', ['d', 'c', 'c']), group('h', 'g', ['b', 'a']), group('g', null, ['a']), group('other', null, ['z'])), known, 'order, repeats and the groups themselves do not count');
+  for (const items of [[group('g', null, ['a']), task('g', ['c', 'd'])], [group('g', null, ['a', 'b']), task('g', ['c'])], [group('g', null, ['a', 'b']), task(null, ['c', 'd'])], [task(null, ['a', 'b', 'c', 'd'])], [group('g', null, ['c', 'd']), task('g', ['a', 'b'])]]) assert.notEqual(of(...items), known);
+  assert.equal(of(task('gone', ['a'])), of(task(null, ['a'])));
+  const circle = () => of(group('g', 'h', []), group('h', 'g', []), task('g', []));
+  assert.notEqual(circle(), circle(), 'groups in each other prove nothing');
+  // Written out, the prerequisites around these tasks would be two hundred times as long as the plan.
+  const deep = [...Array.from({ length: 480 }, (_, n) => group(`g${n}`, n ? `g${n - 1}` : null, Array.from({ length: 16 }, (_, k) => `t${(n * 7 + k * 31) % 500}`))), ...Array.from({ length: 500 }, (_, n) => ({ id: `t${n}`, kind: 'task', parentId: `g${479 - n % 50}`, dependencies: [] }))];
+  const first = waitsOf(deep, marks);
+  assert.deepEqual([first.size, waitsOf(deep.toReversed(), marks).get('t7') === first.get('t7')], [500, true]);
+  assert.ok([...first.values()].every(text => text.length < 80));
+});
+
+test('the timeline says until when a task or group had other prerequisites', () => {
+  const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (dependencies: string[] = []) => ({ id: 'g', kind: 'group', title: 'g', dependencies });
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: [group(), task('api'), task('docs'), task('ship', ['api']), task('steady', ['api', 'ship'])] });
+    f.change(50, { id: 'api', status: 'done' });
+    f.report(40, { op: 'revise', items: [group(), task('api', [], { status: 'done' }), task('names'), task('docs', ['names']), task('ship'), task('steady', ['ship', 'api'], { title: 'Renamed' })] });
+    f.change(30, { id: 'names', status: 'working' });
+    f.report(20, { op: 'revise', items: [group(['api']), task('api', [], { status: 'done' }), task('names', [], { status: 'working' }), task('docs', ['names']), task('ship', [], { parentId: 'g' }), task('steady', ['api', 'ship'])] });
+    f.change(10, { id: 'names', status: 'done' });
+    const page = read(f);
+    assert.deepEqual([...page.rewired].sort(), [['docs', 2], ['ship', 4]]);
+    assert.equal(page.tasks.some(t => t.id === 'docs'), false, 'also for a task that kept one state');
+    assert.deepEqual(read(f, { from: 4 }).rewired.sort(), [['docs', 2], ['ship', 2]]);
+    assert.deepEqual(read(f, { after: 5 }).rewired, []);
+  } finally { f.cleanup(); }
+});
+
+test('a reply stays below what the service may send, whatever the plan holds', () => {
+  const size = (page: object) => Buffer.byteLength(JSON.stringify(page)), many = (set: number, more: object) => Array.from({ length: 1000 }, (_, n) => ({ id: `t${set}-${n}`, kind: 'task', title: `${n} ${'x'.repeat(190)}`, ...more }));
+  const f = timelineFixture(), { db } = f.store;
+  /** Revisions written as the store keeps them; a request of this size comes in chunks. */
+  const write = (revision: number, items: object[]) => { for (const table of ['plans', 'revisions']) db.prepare(`UPDATE ${table} SET snapshot=json_set(snapshot,'$.items',json(?)) WHERE ${table === 'plans' ? 'id' : 'plan'}=? AND revision=?`).run(JSON.stringify(items), f.plan, revision); };
+  try {
+    f.report(60, { op: 'start', title: 'Many', items: [{ id: 'a', kind: 'task', title: 'A' }] });
+    for (let n = 1; n < 6; n++) f.change(60 - n, { id: 'a', status: n % 2 ? 'working' : 'pending' });
+    // Every revision has other tasks, none of which ever moves.
+    for (let n = 1; n <= 6; n++) write(n, many(n, { status: 'pending', dependencies: [] }));
+    const first = read(f);
+    assert.ok(size(first) < LIMITS.responseBytes && first.next !== null, `${size(first)} bytes, then a next reply`);
+    const { data } = all(f);
+    assert.deepEqual([data.reports.length, data.tasks.size], [6, 6000]);
+    // Gaps cut the one state of many tasks into spans. They come along when an older revision does not hold those tasks.
+    const cut = timelineFixture();
+    try {
+      cut.report(100, { op: 'start', title: 'Gaps', items: [{ id: 'a', kind: 'task', title: 'A' }] });
+      for (let n = 1; n < 60; n++) cut.change(100 - n, { id: 'a', status: n % 2 ? 'working' : 'pending' });
+      for (let n = 2; n <= 60; n++) for (const table of n === 60 ? ['plans', 'revisions'] : ['revisions']) cut.store.db.prepare(`UPDATE ${table} SET snapshot=json_set(snapshot,'$.items',json(?)) WHERE ${table === 'plans' ? 'id' : 'plan'}=? AND revision=?`).run(n % 2 ? '[{"id":7}]' : JSON.stringify(many(0, { status: 'done', dependencies: [] })), cut.plan, n);
+      let from: number | null = 60, pages = 0;
+      while (from !== null) { const page = read(cut, { from }); assert.ok(size(page) <= LIMITS.responseBytes, `${size(page)} bytes from ${from}`); from = page.next; pages++; }
+      assert.ok(pages > 1 && pages < 20, `${pages} replies`);
+    } finally { cut.cleanup(); }
+    // One revision alone is too large: its words are shorter, its facts are all there.
+    const blocker = (n: number) => ({ category: 'external', reason: `${n} ${'等'.repeat(500)}`, reporterSessionId: f.actor.sessionId, attributedSessionId: f.actor.sessionId, mode: 'direct', reportedAt: new Date(0).toISOString(), reportedRevision: 6, validAtRevision: 6 });
+    write(6, many(6, {}).map((item, n) => ({ ...item, status: 'blocked', blocker: blocker(n) })));
+    const page = read(f), at = page.tasks.find(t => t.id === 't6-7')!;
+    assert.ok(size(page) <= LIMITS.responseBytes, `${size(page)} bytes`);
+    assert.equal(page.tasks.filter(t => t.spans[0]![2] === 'blocked').length, 1000);
+    assert.match(at.spans[0]![4]!, /^7 等+…$/);
+    // A control character is six bytes in the reply.
+    write(6, many(6, {}).map((item, n) => ({ ...item, status: 'blocked', blocker: { ...blocker(n), reason: `${n} ${'\u0001'.repeat(500)}` } })));
+    const odd = read(f);
+    assert.ok(size(odd) <= LIMITS.responseBytes, `${size(odd)} bytes`);
+    assert.match(odd.tasks.find(t => t.id === 't6-7')!.spans[0]![4]!, /^7 +…$/);
+  } finally { f.cleanup(); }
 });
 
 test('replies share one revision and join into the same timeline whatever the page', () => {

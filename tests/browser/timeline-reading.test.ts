@@ -39,7 +39,7 @@ function frame() {
           if (!current()) throw Error('Retired read');
           f.asked.push(request.query); await f.hold;
           const reply: TimelinePage = { protocolVersion: 2, schemaVersion: 2, planTimeline: 1, storeId: 'store', sourceBinding: binding, source: plan.sourceId, plan: plan.id, cleanupRev: plan.cleanup?.revision ?? 0, revision: 2, from: 2, oldest: 1, next: null,
-            reports: [2, 1].map(revision => ({ revision, reportedAt: new Date(revision * 60_000).toISOString(), lifecycle: 'active' as const })), tasks: [], runs: null };
+            reports: [2, 1].map(revision => ({ revision, reportedAt: new Date(revision * 60_000).toISOString(), lifecycle: 'active' as const })), tasks: [], rewired: [], runs: null };
           return { status: 200, body: JSON.stringify(reply) };
         } }),
       }), plan, null)!;

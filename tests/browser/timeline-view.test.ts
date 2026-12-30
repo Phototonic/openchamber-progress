@@ -9,7 +9,7 @@ import { loadUi } from './ui-modules.ts';
 const view = loadUi('ui/shared/timeline-view.ts').exports as typeof timeline;
 const START = Date.parse('2026-03-02T08:00:00.000Z'), iso = (minutes: number) => new Date(START + minutes * 60_000).toISOString();
 const data = (minutes: number[], over: Partial<TimelineData> = {}): TimelineData => ({
-  revision: minutes.length, oldest: 1, runs: null, tasks: new Map(),
+  revision: minutes.length, oldest: 1, rewired: new Map(), runs: null, tasks: new Map(),
   reports: minutes.map((m, i) => ({ revision: i + 1, reportedAt: iso(m), lifecycle: 'active' as const })).reverse(), ...over,
 });
 const paint = (d: TimelineData | null, locale: InterfaceLanguage = 'en', over: Partial<timeline.TimelineBlock> = {}) =>

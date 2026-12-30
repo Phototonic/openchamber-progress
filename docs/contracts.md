@@ -1911,7 +1911,12 @@ reads the document once more from its start.
   OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
   order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
   missing or given twice is `unresolved`. Wording that is more than ids comes along
-  as `waitText`, beside the ids it names.
+  as `waitText`, beside the ids it names. The ids of the plan come first, whatever they
+  read like. Else the numbers after "wave" or "phase" and a count (`8 tasks`) are none,
+  except in a table whose rows are the phases; the ids in brackets after a wave are.
+  What follows on "blocks", "required by" or "in parallel with" is about other tasks, and
+  so is an id after "not". "Does not depend on" names nothing. A row of the dependency table counts for every task in its first cell
+  (`4, 5`, `F1-F4`), but a row for one task alone says more than such a row, wherever the two stand.
 - **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
   status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
@@ -4470,7 +4475,7 @@ Authenticated, body-free **GET `/v1/today`** accepts only `storeId`, `binding`, 
 - **Working.** The report that last named the task gives `at`, `sessionId` and, for a direct report, `agent`. When a later restructuring could have set the state without naming the task, or no such report is within the last 200, `at` is null and only the plan's own `reportedAt` is known. `sessionId` is then the assigned or last reporting session.
 - **Blocked** only says that the plan has such a task, so that a page can name the project of a [Needs you](#needs-you-inbox-revision-1-additive-v2-read) row. That read alone decides what waits for the person.
 
-A window ends after 5,000 plans, 16 MiB of snapshots, 256 KiB of reply, or the first plan after 250 ms, whichever comes first, and `nextCursor` goes on. One plan reads at most 512 snapshots or 8 MiB for a day, and sends at most 100 finished and 50 working tasks within 96 KiB; `finishedMore` and `workingMore` count the rest. `coverage.complete` is true only at the end of a traversal without gaps. Gaps are `invalid-snapshot`, `oversized-snapshot`, `missing-revision`, `revision-bound` and, beyond 20,000 plans, `plan-bound`. `partial` marks the plan they belong to. `otherSources` says that plans of another source exist and are left out; nothing else about them is sent.
+A window ends after 5,000 plans, 16 MiB of snapshots, 256 KiB of reply, or the first plan after 250 ms, whichever comes first, and `nextCursor` goes on. One plan reads at most 512 snapshots or 8 MiB for a day, looks at no more than its newest 5,000 reports for a later finish, and sends at most 100 finished and 50 working tasks within 96 KiB; `finishedMore` and `workingMore` count the rest. `coverage.complete` is true only at the end of a traversal without gaps. Gaps are `invalid-snapshot`, `oversized-snapshot`, `missing-revision`, `revision-bound` and, beyond 20,000 plans, `plan-bound`. `partial` marks the plan they belong to. `otherSources` says that plans of another source exist and are left out; nothing else about them is sent.
 
 `stamp` changes when any plan of the source gets a report, or is archived, restored or deleted. A request with `known` set to the current stamp is answered with the identity and `unchanged: true` only. Windows are observations, not one atomic census: a page keeps the stamp of the first window, so a change during the traversal is read again on the next refresh.
 
@@ -4484,6 +4489,9 @@ Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when e
 
 - `reports`, newest first: `{revision, reportedAt, lifecycle, user?}`. `user: true` is a cancellation by the reader and not an agent's report. A revision between `oldest` and `from` that is not listed could not be used: it is missing, unreadable, larger than 4 MiB, or dated after the report that followed it. It never fails the read.
 - `tasks`: `{id, title, spans}`, spans newest first as `[oldest, newest, status, assignee, reason?, needsYou?]`. A span joins consecutive listed revisions with the same facts and never crosses one that is not listed. A listed revision without a span means that the plan did not hold the task then. A task is left out only if every listed revision holds it in one state that is neither in progress nor blocked, or none holds it. Titles are cut at 200 characters. `reason` is the recorded blocker reason. `needsYou` is only ever `true`: these reports blocked the task on a `decision` or `review`, the plan's own session reported it, and that session is a top-level one, the rule of [Needs you](ui/needs-you.md). `reason` is then null if none was given.
+- `rewired`: `[task, revision]` for a task whose prerequisites, its own or those of a group around it, changed inside this reply. The revision is the newest listed one that differs from the next one that holds the task. A task that `from` does not hold is listed at the newest revision that does, because this reply cannot tell. Later listed revisions have the prerequisites of `from`. Tasks that are left out of `tasks` are here too.
 - `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
+
+A reply that would be larger than the service may send has its titles, reasons and descriptions cut shorter, with spaces for control characters, never fewer entries.
 
 The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

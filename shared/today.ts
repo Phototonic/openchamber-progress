@@ -11,8 +11,8 @@ export const TODAY_LIMITS = Object.freeze({
   plans: 20_000,
   /** Per window: plan slots, snapshot bytes parsed, and the time after which a window that got somewhere ends. */
   planSlots: 5000, inputBytes: 16 * 1024 * 1024, milliseconds: 250,
-  /** Per plan: recorded snapshots read for one day, reports searched for a task in progress, rows sent and their size. */
-  snapshots: 512, reports: 200, finished: 100, working: 50, planBytes: 96 * 1024,
+  /** Per plan: recorded snapshots read for one day, reports after the day looked at, reports searched for a task in progress, rows sent and their size. */
+  snapshots: 512, later: 5000, reports: 200, finished: 100, working: 50, planBytes: 96 * 1024,
 });
 /** Health capability: absent, malformed and unknown revisions mean unavailable, not an empty day. */
 export function supportsToday(value: unknown): value is 1 { return value === PLAN_TODAY; }

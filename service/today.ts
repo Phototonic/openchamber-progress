@@ -142,7 +142,8 @@ type Found = { id: string; title: string; at: string | null };
 /**
  * Tasks whose last step to done lies inside the day, newest first, and whether the plan closed in it. Revision order decides;
  * the times only say where the day begins and ends, so a day is found by halving, however long the history is. Where the clock
- * was set back, every time is looked at, and a finish recorded outside the day is not the day's.
+ * was set back, every time is looked at, and a finish recorded outside the day is not the day's. A task that was reopened after
+ * the day and finished again belongs to the day of that finish.
  */
 function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, head: PlanState, start: string, end: string, work: Work): { found: Found[]; closed: { at: string } | null; gap?: TodayGap } | typeof FULL {
   const { id } = slot;
@@ -228,6 +229,22 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   // Only where times go forward does everything between the two states belong to the day.
   if (gap && order.forward) for (const [task, now] of after) {
     if (now.status === 'done' && base.items.get(task)?.status !== 'done' && !settled.has(task)) found.set(task, { id: task, title: now.title, at: null });
+  }
+  // Reopened after its finish and finished again after the day: the last finish is the later one, and that day has it.
+  const watched = new Set(found.keys()), isDone = (items: Statuses, task: string) => items.get(task)?.status === 'done';
+  // One question for all reports after the day: of each, only whether it names a task that matters here.
+  const later = watched.size && slot.revision > last + 1 ? new Map(db.prepare("SELECT revision, json_extract(payload,'$.itemIds') AS ids FROM contributions WHERE source=? AND plan=? AND revision>? AND revision<? ORDER BY revision DESC LIMIT ?")
+    .all(source, id, last, slot.revision, L.later).map(row => [Number(row.revision), row.ids])) : new Map<number, unknown>();
+  let next = statuses(head);
+  for (let revision = slot.revision - 1; revision >= last && watched.size; revision--) {
+    if (revision > last && slot.revision - revision > L.later) { gap ??= 'revision-bound'; break; }
+    const named = revision === last ? undefined : later.get(revision), ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
+    if (Array.isArray(ids) && ids.length && !ids.some(x => watched.has(String(x)))) continue;
+    const at = revision === last ? edge : read(revision);
+    if (at === FULL) return FULL;
+    if (typeof at === 'string') { gap ??= at; break; }
+    for (const task of watched) if (isDone(next, task) && !isDone(at.items, task)) { watched.delete(task); found.delete(task); }
+    next = at.items;
   }
   return { found: [...found.values()], closed, gap };
 }

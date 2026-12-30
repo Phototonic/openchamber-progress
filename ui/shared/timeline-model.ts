@@ -48,6 +48,7 @@ export function parseTimelinePage(body: string, r: TimelineRequest): TimelinePag
       last = span[0];
     }
   }
+  check(Array.isArray(v.rewired) && v.rewired.length <= 100_000 && v.rewired.every(at => Array.isArray(at) && at.length === 2 && identifier(at[0]) && int(at[1], oldest) && at[1] < r.from));
   if (v.runs !== null) {
     check(isRec(v.runs) && int(v.runs.revision) && typeof v.runs.partial === 'boolean' && Array.isArray(v.runs.rows) && v.runs.rows.length <= TIMELINE_LIMITS.runs);
     for (const run of v.runs.rows) {
@@ -65,6 +66,8 @@ export interface TimelineData {
   oldest: number;
   reports: TimelineReport[];
   tasks: Map<string, TimelineTask>;
+  /** Per task, the newest revision whose prerequisites need not be those of the revision this timeline was read for. */
+  rewired: ReadonlyMap<string, number>;
   runs: TimelineRuns | null;
 }
 
@@ -106,7 +109,7 @@ function steadySide(tasks: Map<string, TimelineTask>, has: ReadonlySet<string>, 
  * Adds the reply below what is known. `newer` null starts a timeline. Null: they list no report together. A skipped revision is
  * `oldest` too, but says nothing about what the other side left out, so the two cannot be joined.
  */
-export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'runs'>): TimelineData | null {
+export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineData, 'revision' | 'oldest' | 'reports' | 'tasks' | 'rewired' | 'runs'>): TimelineData | null {
   if (!newer) return older;
   const last = newer.reports.at(-1);
   if (!last || older.reports[0]?.revision !== last.revision) return null;
@@ -117,9 +120,9 @@ export function joinTimeline(newer: TimelineData | null, older: Pick<TimelineDat
   }
   steadySide(tasks, new Set(newer.tasks.keys()), shared, shared + 1, newer.reports[0].revision, 'newer');
   steadySide(tasks, new Set(older.tasks.keys()), shared, older.oldest, shared - 1, 'older');
-  return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...older.reports.slice(1)], tasks, runs: newer.runs };
+  return { revision: newer.revision, oldest: older.oldest, reports: [...newer.reports, ...older.reports.slice(1)], tasks, rewired: new Map([...older.rewired, ...newer.rewired]), runs: newer.runs };
 }
-export const pageData = (p: TimelinePage): TimelineData => ({ revision: p.revision, oldest: p.oldest, reports: p.reports, tasks: new Map(p.tasks.map(t => [t.id, t])), runs: p.runs });
+export const pageData = (p: TimelinePage): TimelineData => ({ revision: p.revision, oldest: p.oldest, reports: p.reports, tasks: new Map(p.tasks.map(t => [t.id, t])), rewired: new Map(p.rewired), runs: p.runs });
 
 /** Drops what lies below the window after newer reports were added on top. */
 export function trimTimeline(d: TimelineData): TimelineData {
@@ -296,6 +299,8 @@ export interface TimelineMoments {
   states(index: number): ReadonlyMap<string, Status>;
   /** What else that report proves about one task. */
   task(index: number, id: string): MomentTask;
+  /** The prerequisites of a task at that report need not be those of the newest revision. */
+  rewired(index: number, id: string): boolean;
 }
 /** Everything is null or false where the reports do not say it. */
 export interface MomentTask {
@@ -316,8 +321,11 @@ export function timelineMoments(d: TimelineData, steady: ReadonlyMap<string, Sta
   let last: { index: number; map: ReadonlyMap<string, Status> } | null = null;
   const spanAt = (id: string, index: number) => { const revision = reports[index]?.revision; return d.tasks.get(id)?.spans.find(s => s[0] <= revision && revision <= s[1]) ?? null; };
   const times = new Map<string, (number | null)[]>();
+  // Without the newest revision itself nothing ties its prerequisites to those of the reports.
+  const tied = d.reports[0]?.revision === d.revision;
   return {
     reports,
+    rewired: (index, id) => !tied || !reports[index] || (d.rewired.get(id) ?? 0) >= reports[index].revision,
     task(index, id) {
       const span = spanAt(id, index);
       let ms = times.get(id);
