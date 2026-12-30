@@ -797,11 +797,16 @@ has one, else by its position and a digest of its original content) and adds the
 same text in the same place on every later request whose messages still hold that
 carrier. Each request's messages therefore begin with the previous request's
 messages byte for byte, and a later note on a carrier follows the earlier ones
-without rewriting them. The memory is process-local and bounded: 128 sessions,
-least recently used first, and per session 256 carriers and 128 KiB of note text,
-dropping carriers absent from the latest request first, then the oldest. An
-evicted carrier, a restart or a fork loses its note once, which changes the prefix
-once from that message on.
+without rewriting them. The host can dispose of the companion and load it again
+while conversations go on, for example after a configuration change or an idle
+project, so the memory belongs to the OpenCode process and not to one instance: the
+next instance, also one from a newly imported copy of the code, finds the notes
+under the same Store, source and session. It is never written to disk and is
+bounded: 512 sessions and 16 MiB of note text in the process, least recently used
+session first, and per session 256 carriers and 128 KiB of note text, dropping
+carriers absent from the latest request first, then the oldest. An evicted carrier,
+a restart of OpenCode or a fork loses its note once, which changes the prefix once
+from that message on.
 
 A resume capsule or refusal note is delivered again only when its text differs from
 the last one delivered in the session, or when the carrier of that delivery is not
@@ -812,10 +817,11 @@ history after it stops applying, so one fixed line is delivered in the same way:
 `Agent Progress note (delegation): the earlier delegation refusal no longer
 applies; read the current plan before you declare or link.` It is delivered only
 after a successful, complete refusal read that finds no refusal while the last
-refusal delivered is still in the request with its note; a read that fails or is
-incomplete adds no cleared line, and an incomplete read with no refusal still
-delivers the existing omission text, which is not a refusal and does not open the
-cleared-line gate. It counts as the last refusal delivered, so the same refusal
+refusal delivered is still in the request with its note. A read that fails, or is
+incomplete and finds no refusal, adds nothing: it neither clears a refusal nor
+announces that evidence may be missing, because there is nothing to act on. A
+refusal from an incomplete read ends with the line `Additional refusal evidence may
+be unavailable or omitted.` The cleared line counts as the last refusal delivered, so the same refusal
 returning is delivered again, and it is delivered again when that refusal is still
 in the request with its note and the cleared line's carrier is not. The exception
 to unchanged replay is a successful, complete read for the same verified child,
@@ -828,12 +834,26 @@ unchanged. A skipped, failed, incomplete or abridged lookup does not retire a
 capsule. The outgoing message prefix changes from the first removed capsule,
 so cache reuse and thinking bound to the old prefix are not guaranteed there.
 
-Every path that removes the section (capture off, report tool unavailable, source
-unverified, caller lookup failed, an epoch change, disposal, a failure in the hook)
-also removes every added note from that request. The memory is cleared only when
-capture is off or unavailable, the source binding changes or the companion is disposed; a
-transient failure, or a request without the report tool, keeps it and the notes
-return with the section.
+The refusal read looks only at the delegation receipts of the plans the session
+coordinates. Only a plan's own session can declare for it, and a plan never changes
+its session, so receipts of other plans, and ordinary reports, take no part of the
+window of 128. It searches the newest 2,048 plans of the source, up to 8 MiB of plan
+text, and the newest 4,096 receipts of the session's plans; reaching a bound makes
+the read incomplete. Where a source has more plans, the plans the session declared
+for in the newest 4,096 receipts of the Store are read as well, so a plan that is
+old but in use is found. A refusal of a plan that has since finished is left out,
+unless closing the plan was itself the reason. No bound is a time, so an unchanged Store gives an unchanged
+note.
+
+A request without the report tool, as from another agent of the same conversation,
+or with a failed caller lookup, has no section and gets nothing new, but keeps the
+notes already delivered: taking them out would change messages the provider already
+has. Every other path that removes the section (capture off or unavailable, source
+unverified, an epoch change, disposal, a failure in the hook) also removes every
+added note from that request. The memory of a Store and source is cleared only when
+capture is read as off. A control that cannot be read, a transient failure, disposal
+and a companion bound to another Store or source keep it: the notes return with the
+section, and only under the Store and source that delivered them.
 
 Hints also travel in completed tool results, independently of forwarded system
 text. The latest verified eligible context must expose both the report tool and
@@ -929,8 +949,9 @@ observations is not guaranteed to be observed. The final authoritative Store rea
 excludes closed, archived, deleted or no-longer-assigned work. Already dispatched
 text cannot be retracted and remains last-known, subject to the unchanged explicit
 read/expected-revision mutation protocol. No plan payload is cached across turns;
-the companion keeps delivered note text in memory, never on disk, bounded to 128
-sessions, 256 carriers and 128 KiB of note text per session.
+the companion keeps delivered note text in the memory of the OpenCode process, never
+on disk, bounded to 512 sessions, 256 carriers and 128 KiB of note text per session,
+and 16 MiB in all.
 Unavailable recovery observation or lookup suppresses the capsule without
 suppressing otherwise eligible generic guidance or possible-plan-file hints.
 

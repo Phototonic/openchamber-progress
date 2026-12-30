@@ -868,10 +868,14 @@ wording rules and limits.
   tool message, in the shapes proved to work. Any other role or shape gets nothing, and the note waits.
   A Code Mode wrapper result and structured output are never changed. Notes due together are one note:
   hint, capsule, then refusal or cleared line.
-- **Notes stay in place.** Delivered notes are kept in memory (at most 128 sessions, 256 carriers and
-  128 KiB of text per session) and added again at the same place, so each request starts with the
-  previous one. Memory is cleared only when recording is off or unavailable, the binding changes or the
-  companion is disposed.
+- **Notes stay in place.** Delivered notes are kept in memory (at most 512 sessions and 16 MiB, and per
+  session 256 carriers and 128 KiB of text) and added again at the same place, so each request starts
+  with the previous one. The memory belongs to the OpenCode process, because the host can load the
+  companion again in the middle of a conversation. It is cleared only when recording is read
+  as off, and another Store or source never sees it. A request without the report tool gets nothing new but keeps what was delivered.
+- **Refusals of this session only.** The refusal read uses the delegation receipts of the plans the
+  session coordinates. A new session is not told about evidence of others, and an incomplete read that
+  found no refusal says nothing.
 - **When a note is sent again.** A capsule or refusal goes again only when its text changed or its
   message is gone. A refusal that no longer applies gets one fixed cleared line, and only after a
   complete read that finds none. When a complete read shows that a child has no assignments left, its
