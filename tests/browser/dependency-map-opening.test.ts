@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { graphItems } from '../../shared/plan-graph.ts';
+import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { DependencyMapInteraction, fitProjection, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
-import { mapFitLimit, mapFrameInset } from '../../ui/shared/dependency-map-canvas.ts';
+import { DependencyMapInteraction, fitProjection, openingFrame, wholeCardsFrame, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
+import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
+import { mapFrameInset, mapFraming, mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
 import { generateLargePlan } from '../fixtures/large-plan.ts';
@@ -41,36 +43,39 @@ test('opening fits a readable whole plan; a standard two-column rail opens at 80
   }
 });
 
-test('a short plan on the desktop rail keeps a margin instead of being magnified to fill the canvas', () => {
-  const rail = (items: ItemView[]) => {
-    const layout = new DependencyMapLayout().compute(graphItems(items), metrics, 1400);
-    // The same framing the desktop rail passes, in a canvas sized the way the rail sizes it (320 px floor).
-    const f = open(items, 1400, Math.max(320, Math.ceil(layout.height * .8 + 2 * mapFrameInset('rail'))), { framingMax: mapFitLimit('rail', layout), framingInset: mapFrameInset('rail') });
-    const t = f.c.value.transform, h = f.input.viewport.height;
-    return { zoom: t.zoom, top: t.y, bottom: h - t.y - f.input.layout.height * t.zoom, f };
+test('a plan that fits is enlarged to use a mouse canvas, up to a limit, and keeps a margin', () => {
+  const framed = (items: ItemView[], size: { width: number; height: number }, coarse = false) => {
+    const measured = { ...size, room: size.height };
+    const layout = new MapArrangement().arrange(new DependencyMapLayout().compute(graphItems(items), CARD_METRICS, BASE_WIDTH), mapRoom(measured, coarse));
+    const f = open(items, size.width, size.height, { layout, ...mapFraming(layout, size.width, coarse) }), t = f.c.value.transform;
+    return { f, layout, zoom: t.zoom, left: t.x, right: size.width - t.x - layout.width * t.zoom, top: t.y, bottom: size.height - t.y - layout.height * t.zoom };
   };
-  const two = rail([task('A', 'done'), task('B', 'done'), task('C', 'working', ['A', 'B']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])]);
-  assert.equal(two.zoom, 1, 'two rows stay at full size');
-  assert.ok(two.top > 32 && Math.abs(two.top - two.bottom) < 1, `two rows are centred with room to spare (${two.top})`);
-  const three = rail([task('A'), task('B'), task('C'), task('D', 'working', ['A', 'B', 'C'])]);
-  assert.equal(three.zoom, .8);
-  assert.ok(three.top >= 32 - .5 && three.bottom >= 32 - .5, `three rows keep the rail margin (${three.top}, ${three.bottom})`);
-  three.f.c.dispatch({ type: 'fit' });
-  assert.equal(three.f.c.value.transform.zoom, .8, 'Fit all keeps the same margin');
-  // The board and touch rails keep their own framing.
-  assert.equal(mapFrameInset('board'), 16);
-  assert.equal(mapFrameInset('rail', true), 16);
+  const rail = { width: 1006, height: 809 };
+  const five = framed([task('A', 'done'), task('B', 'done'), task('C', 'working', ['A', 'B']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])], rail);
+  assert.equal(five.layout.direction, 'down', 'a tall canvas shows it larger from top to bottom');
+  assert.ok(five.zoom > 1.2 && five.zoom <= 1.4, `it uses the canvas (${five.zoom})`);
+  assert.ok(Math.min(five.left, five.right, five.top, five.bottom) >= 32 - .5, 'inside the margin');
+  assert.ok(Math.abs(five.top - five.bottom) < 1 && Math.abs(five.left - five.right) < 1, 'and in the middle');
+  five.f.c.dispatch({ type: 'pan', x: 60, y: 10 }); five.f.c.dispatch({ type: 'fit' });
+  assert.equal(five.f.c.value.transform.zoom, five.zoom, 'Fit all shows the same');
+  // One or two cards stay near their own size instead of turning into posters.
+  assert.equal(framed([task('A', 'working')], rail).zoom, 1.15);
+  assert.equal(framed([task('A', 'done'), task('B', 'working', ['A'])], rail).zoom, 1.15);
+  // A single touch row is not enlarged: its background is what a finger pans by.
+  assert.equal(framed([task('A', 'done'), task('B', 'working', ['A'])], { width: 760, height: 300 }, true).zoom, 1);
+  assert.deepEqual([mapFrameInset(1006), mapFrameInset(396), mapFrameInset(1006, true)], [32, 16, 16]);
 });
 
 test('current-work opening uses direct neighbours only and picks working before Needs you then ready in stored order', () => {
   const items = [task('N', 'blocked'), task('W1', 'working'), task('W2', 'working'), task('R'), task('D', 'pending', ['W1']), task('T', 'pending', ['D'])];
   const near = open(items, 930, 300, { needsYou: ['N'] });
   assert.equal(near.c.value.transform.zoom, .8);
-  // Work group is too tall: the card is framed alone and its row starts at the top margin (not centred).
-  const slot = near.input.layout.positions.get('W1')!;
-  assert.equal(near.c.value.transform.y, 16 - slot.y * .8);
+  // Work group is too tall: the card is framed alone, in the middle but for the 6 px that give the card above it its margin.
+  const slot = near.input.layout.positions.get('W1')!, centred = 150 - (slot.y + metrics.height / 2) * .8;
+  assert.equal(centred, 10);
+  assert.equal(near.c.value.transform.y, 16);
   const blocked = open(items, 330, 300, { working: [], needsYou: ['N'], ready: ['R'] });
-  assert.equal(blocked.c.value.transform.y, 16, 'Needs you outranks ready; its row (the first) starts at the top');
+  assert.equal(blocked.c.value.transform.y, 16, 'Needs you outranks ready; its row is the first, so the plan starts at the margin');
   const ready = open(items, 330, 300, { working: [], needsYou: [], ready: ['R'] });
   // R sits in the last row: fewer rows remain below than the frame holds, so the plan's last row meets the bottom margin.
   assert.equal(ready.c.value.transform.y, 300 - 16 - ready.input.layout.height * .8);
@@ -200,7 +205,7 @@ test('the current-work frame stays on the plan on rail, phone and board for the 
   }
 });
 
-test('the current card is centred horizontally unless the plan edge meets the margin; its row starts at the top or the plan end meets the bottom margin', () => {
+test('the current card is centred, unless an edge of the plan would then leave a band inside the margin', () => {
   // Middle column of a wide plan: centred.
   const mid = open(studio, 342, 410);
   const w = cardBox(mid, 'W');
@@ -211,13 +216,13 @@ test('the current card is centred horizontally unless the plan edge meets the ma
   // A card in the last column: the plan's right edge meets the right margin.
   const last = open([task('A', 'done'), task('B', 'pending', ['A']), task('C', 'pending', ['B']), task('D', 'working', ['C'])], 330, 300, { readable: 1 });
   assert.equal(contentBox(last).right, 330 - MARGIN);
-  // A card in the last of many rows: its row would start at the top but the plan's last row meets the bottom margin instead.
+  // A card in the last of many rows: the plan's last row meets the bottom margin.
   const rows = Array.from({ length: 6 }, (_, n) => task(`R${n}`, n === 5 ? 'working' : 'pending'));
   const bottom = open([...rows, task('X', 'pending', ['R0']), task('Y', 'pending', ['X']), task('Z', 'pending', ['Y'])], 330, 300, { readable: 1 });
   assert.equal(contentBox(bottom).bottom, 300 - MARGIN);
-  // A card in a middle row starts at the top margin.
+  // A card in a middle row: centred, so neither of its edges fades.
   const middle = open([...Array.from({ length: 10 }, (_, n) => task(`R${n}`, n === 3 ? 'working' : 'pending')), task('X', 'pending', ['R0']), task('Y', 'pending', ['X']), task('Z', 'pending', ['Y'])], 330, 300, { readable: 1 });
-  assert.equal(cardBox(middle, 'R3').top, MARGIN);
+  assert.equal((cardBox(middle, 'R3').top + cardBox(middle, 'R3').bottom) / 2, 150);
 });
 
 test('content shorter than the frame keeps all rows and the reserved room: a single touch row stays centred in its padded frame', () => {
@@ -248,6 +253,44 @@ test('Focus current work equals the opening frame after panning, Fit and filters
     f.c.reconcile({ ...f.input, working: ['W'] });
     assert.deepEqual(f.c.value.transform, panned);
   }
+});
+
+test('the opening view leaves no card at an edge: it moves a little, or is drawn a little smaller', () => {
+  const size = { width: 106, height: 64 };
+  const layoutOf = (places: [number, number][]) => ({ order: places.map((_, i) => `${i}`), positions: new Map(places.map(([x, y], i) => [`${i}`, { x, y, column: 0, row: 0 }])), metrics: size }) as unknown as MapInteractionInput['layout'];
+  const edges = (layout: MapInteractionInput['layout'], t: { x: number; y: number; zoom: number }) => [...layout.positions.values()].map(p => ({ left: p.x * t.zoom + t.x, top: p.y * t.zoom + t.y, right: (p.x + size.width) * t.zoom + t.x, bottom: (p.y + size.height) * t.zoom + t.y }));
+  // Three columns that miss the canvas by a few pixels: at 100% the first card would stand at the left edge and the third at the right one.
+  const wide = layoutOf([[0, 0], [132, 0], [264, 0], [396, 0], [528, 0]]), room = { width: 372, height: 280 };
+  const t = openingFrame(wide, wide.order, ['2'], room, 1, .8);
+  assert.ok(t.zoom >= .85 && t.zoom < 1, `${t.zoom}`);
+  for (const box of edges(wide, t)) for (const gap of [box.left, room.width - box.right]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(box));
+  assert.equal(openingFrame(wide, wide.order, ['2'], room, 1).zoom, 1, 'never under the smallest zoom it is given');
+  // Rows a small move sets free: the target stays whole and the zoom as it was.
+  const tall = layoutOf([[0, 0], [0, 80], [0, 160], [0, 290], [0, 420], [0, 550]]), view = { width: 372, height: 244 };
+  const moved = openingFrame(tall, tall.order, ['2'], view, 1, .8), rows = edges(tall, moved);
+  assert.equal(moved.zoom, 1);
+  assert.ok(rows[2]!.top >= 16 && rows[2]!.bottom <= view.height - 16);
+  for (const box of rows) for (const gap of [box.top, view.height - box.bottom]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(rows));
+});
+
+test('a map with supplied states that cannot open whole opens on whole cards', () => {
+  const size = { width: 212, height: 76 };
+  const layoutOf = (columns: number, rows: number, shift = 0) => ({ order: Array.from({ length: columns * rows }, (_, i) => `${i}`), positions: new Map(Array.from({ length: columns * rows }, (_, i) => [`${i}`, { x: (i % columns) * 264, y: Math.floor(i / columns) * 94 + (i % columns) * shift, column: 0, row: 0 }])), metrics: size }) as unknown as MapInteractionInput['layout'];
+  const crossing = (layout: MapInteractionInput['layout'], t: { x: number; y: number; zoom: number }, room: { width: number; height: number }) => [...layout.positions.values()].map(p => [p.x * t.zoom + t.x, p.y * t.zoom + t.y, (p.x + size.width) * t.zoom + t.x, (p.y + size.height) * t.zoom + t.y] as const)
+    // A few pixels are a sliver, not a cut card.
+    .filter(([left, top, right, bottom]) => right > 0 && bottom > 0 && left < room.width && top < room.height && (left < -9 || top < -9 || right > room.width + 9 || bottom > room.height + 9) && right > 9 && bottom > 9 && left < room.width - 9 && top < room.height - 9).length;
+  // In step, any frame: no half card, never under the smallest zoom, and the wanted card is whole.
+  for (const room of [{ width: 900, height: 420 }, { width: 700, height: 333 }, { width: 1076, height: 505 }, { width: 640, height: 610 }]) for (const target of ['0', '27', '59']) {
+    const layout = layoutOf(6, 10), t = wholeCardsFrame(layout, layout.order, [target], room, 1, .7), at = layout.positions.get(target)!;
+    assert.equal(crossing(layout, t, room), 0, `${room.width}x${room.height} on ${target}: ${JSON.stringify(t)}`);
+    assert.ok(t.zoom >= .7 - .001 && t.zoom <= 1.001);
+    assert.ok(at.x * t.zoom + t.x >= 0 && (at.x + size.width) * t.zoom + t.x <= room.width && at.y * t.zoom + t.y >= 0 && (at.y + size.height) * t.zoom + t.y <= room.height, 'the card it is for is whole');
+  }
+  // Columns out of step with each other cannot all end between two cards: as few as can be are cut.
+  const uneven = layoutOf(6, 10, 31), room = { width: 900, height: 420 }, least = wholeCardsFrame(uneven, uneven.order, ['27'], room, 1, .7);
+  assert.ok(crossing(uneven, least, room) <= crossing(uneven, openingFrame(uneven, uneven.order, ['27'], room, .85, .7), room));
+  assert.deepEqual(mapFraming(uneven, 900, false, true).overview, .7);
+  assert.equal(mapFraming(uneven, 900, false).wholeCards, undefined, 'a reported plan opens as it did');
 });
 
 test('a filter that hides cards frames the visible plan: no band where the hidden cards were', () => {

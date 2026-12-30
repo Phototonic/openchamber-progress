@@ -758,6 +758,49 @@ test('command route: a failed command keeps the command route and marks the read
   });
 });
 
+test('command route: after a failed command every change is still listed from files, page by page, and the command takes over again when it works', { skip: skipWindows }, async () => {
+  const names = Array.from({ length: 20 }, (_, i) => `change-${String(i).padStart(2, '0')}`);
+  const dir = changesRoot(names);
+  let failing: 'list' | 'statusAll' | 'unsupported' | null = 'list';
+  const works = fakeCommand(names), failed = { ok: false, outcome: 'failed', reason: 'command-failed' } as const;
+  const command = fakeCommand(names, {
+    async list(scope, archived) { return failing === 'list' ? failed : failing === 'unsupported' ? { ok: false, outcome: 'unsupported', reason: 'version-mismatch' } : works.list(scope, archived); },
+    async statusAll(scope) { return failing === 'statusAll' ? failed : works.statusAll(scope); },
+  });
+  await withService(depsOf({ command, files: createFileRoute() }), async h => {
+    const page = async (cursor: string | null) => {
+      const reply = await h.post('changes', { directory: dir, ...(cursor === null ? {} : { cursor }) });
+      assert.equal(reply.status, 200);
+      assert.deepEqual(parseOpenSpecChanges(JSON.stringify(reply.body), { directory: dir }), reply.body, 'the guest accepts the reply');
+      return reply.body;
+    };
+    const fromFiles = (body: Record<string, any>) => {
+      assert.deepEqual(body.route, { kind: 'command', reason: null, version: '2.2.0', limitedToDefaultSchema: true });
+      assert.deepEqual(body.completeness, { complete: false, reasons: ['command-failed'] });
+    };
+    for (const kind of ['list', 'statusAll'] as const) {
+      failing = kind;
+      const first = await page(null), second = await page(first.next), third = await page(second.next);
+      for (const body of [first, second, third]) fromFiles(body);
+      assert.deepEqual([first, second, third].map(namesIn), [names.slice(0, 8), names.slice(8, 16), names.slice(16)]);
+      assert.equal(third.next, null);
+    }
+    // It fails between two pages, then works again: no page starts over.
+    failing = null;
+    const first = await page(null);
+    failing = 'list';
+    const second = await page(first.next); fromFiles(second);
+    failing = null;
+    const third = await page(second.next);
+    assert.equal(third.route.limitedToDefaultSchema, false); assert.ok(!third.completeness.reasons.includes('command-failed'));
+    assert.deepEqual([first, second, third].map(namesIn), [names.slice(0, 8), names.slice(8, 16), names.slice(16)]);
+    failing = 'unsupported';
+    const refused = await page(first.next);
+    assert.equal(refused.route.kind, 'file'); assert.deepEqual(namesIn(refused), names.slice(8, 16)); assert.match(refused.next, /^f1\.version-mismatch\./);
+  });
+  assertNoPaths();
+});
+
 test('command route: an unsupported probe keeps its reason and safe version on the board and change', { skip: skipWindows }, async () => {
   const dir = changesRoot(['add-export']);
   const probes: string[] = [];

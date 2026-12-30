@@ -66,6 +66,12 @@ test('task, lifecycle, document and count labels stay distinct in Chinese', () =
   assert.equal(summaryText({ done: 0, total: 0, remaining: 0, skipped: 4 }, 'zh-CN'), '没有剩余可计数任务 · 已跳过 4');
 });
 
+test('one word for the map and one way to address the reader, in every Chinese text', () => {
+  const folders = ['ui/shared', 'ui/page', 'ui/panel', 'ui/status'].filter(folder => readdirSync('ui').includes(folder.slice(3)));
+  // 地图 is a map of places, and 您 is the formal address that the rest of the interface does not use.
+  for (const folder of folders) for (const name of readdirSync(folder)) if (name.endsWith('.ts')) assert.doesNotMatch(readFileSync(join(folder, name), 'utf8'), /地图|您/, name);
+});
+
 test('dates, durations and counts use Chinese Intl output', () => {
   assert.equal(relativeAge('not-a-time', 0, 'zh-CN'), '时间未知');
   assert.equal(elapsedText(0, 'zh-CN'), '<1 分钟');

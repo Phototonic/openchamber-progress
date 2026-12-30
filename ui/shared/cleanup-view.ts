@@ -33,42 +33,39 @@ const zh: typeof en = {
 };
 
 /** An inline confirmation, not a modal. Cancel gets focus; Enter never defaults to delete. */
-export function cleanupBlock<U>(vc: ViewContext<U>, plan: PlanView) {
-  const language = resolveLanguage('auto', vc.env.locale);
-  const text = language === 'ru' ? ru : language === 'zh-CN' ? zh : en;
-  const box = testid(el('section', 'ap-cleanup'), 'cleanup-actions');
-  if (!vc.health?.planCleanup || !cleanupClosed(plan) && plan.cleanup?.state !== 'archived') return box;
-  const state = vc.cleanup;
-  const disabled = state.pending || !!vc.failure;
-  if (state.target?.key === plan.key) {
-    const confirm = testid(el('div', 'ap-cleanup-confirm'), 'cleanup-confirm');
-    confirm.setAttribute('role', 'group');
-    confirm.setAttribute('aria-labelledby', 'cleanup-heading');
-    const heading = el('h3', '', text.heading); heading.id = 'cleanup-heading';
-    confirm.append(heading, el('p', 'ap-cleanup-title', state.target.title), el('p', '', text.effect), el('p', 'ap-note', text.privacy));
-    const actions = el('div', 'ap-row');
-    button(actions, 'cleanup-cancel', text.cancel, vc.cancelCleanup, 'outline', state.pending);
-    button(actions, 'cleanup-confirm-delete', state.pending ? text.deleting : text.delete, vc.confirmDelete, 'destructive', disabled);
-    confirm.append(actions);
-    confirm.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !state.pending) { event.preventDefault(); vc.cancelCleanup(); } });
-    box.append(confirm);
-    // Cancel takes focus without
-    // scrolling, so bring the confirmation into view once per opened confirmation.
-    if (!shown.has(state.target)) {
-      shown.add(state.target);
-      requestAnimationFrame(() => { if (confirm.isConnected) confirm.scrollIntoView({ block: 'nearest' }); });
-    }
-  } else {
-    const archived = plan.cleanup?.state === 'archived';
-    const run = () => vc.runCleanup(archived ? 'restore' : 'archive', plan);
-    const actions = el('div', 'ap-row ap-between');
-    button(actions, archived ? 'cleanup-restore' : 'cleanup-archive', archived ? text.restore : text.archive, run, 'outline', disabled);
-    button(actions, 'cleanup-delete', text.deleteMenu, () => vc.requestDelete(plan), 'ghost', disabled || !cleanupClosed(plan) && vc.health.planCleanupActive !== 1);
-    box.append(actions);
-    // State, not explanation: an archived plan says so. What Archive does is in its own result notice.
-    if (archived) box.append(el('p', 'ap-note', text.archived));
+const copyOf = (locale: string) => { const language = resolveLanguage('auto', locale); return language === 'ru' ? ru : language === 'zh-CN' ? zh : en; };
+
+/** The plan menu's rows for a closed or archived plan: Archive or Restore, then Delete permanently, which asks first. */
+export function cleanupActions<U>(vc: ViewContext<U>, plan: PlanView) {
+  const archived = plan.cleanup?.state === 'archived', closed = cleanupClosed(plan);
+  if (!vc.health?.planCleanup || !closed && !archived) return [];
+  const text = copyOf(vc.env.locale), disabled = vc.cleanup.pending || !!vc.failure;
+  return [
+    { id: archived ? 'cleanup-restore' : 'cleanup-archive', label: archived ? text.restore : text.archive, description: archived ? text.archived : text.help, disabled, run: () => vc.runCleanup(archived ? 'restore' : 'archive', plan) },
+    { id: 'cleanup-delete', label: text.deleteMenu, destructive: true, disabled: disabled || !closed && vc.health.planCleanupActive !== 1, run: () => vc.requestDelete(plan) },
+  ];
+}
+
+/** The question before a permanent deletion, under the plan's header, or null. */
+export function cleanupConfirmation<U>(vc: ViewContext<U>, plan: PlanView): HTMLElement | null {
+  const state = vc.cleanup, { target } = state;
+  if (!vc.health?.planCleanup || target?.key !== plan.key) return null;
+  const text = copyOf(vc.env.locale), confirm = testid(el('div', 'ap-cleanup-confirm'), 'cleanup-confirm');
+  confirm.setAttribute('role', 'group');
+  confirm.setAttribute('aria-labelledby', 'cleanup-heading');
+  const heading = el('h3', '', text.heading); heading.id = 'cleanup-heading';
+  confirm.append(heading, el('p', 'ap-cleanup-title', target.title), el('p', '', text.effect), el('p', 'ap-note', text.privacy));
+  const actions = el('div', 'ap-row');
+  button(actions, 'cleanup-cancel', text.cancel, vc.cancelCleanup, 'outline', state.pending);
+  button(actions, 'cleanup-confirm-delete', state.pending ? text.deleting : text.delete, vc.confirmDelete, 'destructive', state.pending || !!vc.failure);
+  confirm.append(actions);
+  confirm.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !state.pending) { event.preventDefault(); vc.cancelCleanup(); } });
+  // Cancel takes focus without scrolling, so bring the confirmation into view once per opened confirmation.
+  if (!shown.has(target)) {
+    shown.add(target);
+    requestAnimationFrame(() => { if (confirm.isConnected) confirm.scrollIntoView({ block: 'nearest' }); });
   }
-  return box;
+  return confirm;
 }
 
 /** Confirmations already scrolled into view (the controller's target object, one per request). */

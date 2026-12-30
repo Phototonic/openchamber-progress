@@ -64,6 +64,8 @@ export async function inboxIntegration(source: string, plans: { id: string; titl
       apply(alpha, { op: 'commit', upload, chunks: Math.ceil(items.length / 50) });
     },
     conflict() { apply(alpha, { op: 'revise', title: alpha.title }); },
+    /** The agent asks for the same task again, in other words. */
+    ask(reason: string, nextAction: string) { apply(alpha, { op: 'change', changes: [{ id: 'task-a', status: 'blocked', blocker: { category: 'decision', reason, nextAction } }] }); },
     empty() {
       for (const plan of plans) apply(plan, { op: 'revise', items: plan.items.map(i => {
         if (i.blocker?.category !== 'decision' && i.blocker?.category !== 'review') return i;

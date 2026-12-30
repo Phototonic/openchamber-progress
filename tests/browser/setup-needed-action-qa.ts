@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { isolatedEnvironment } from '../fixtures/managed.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
-import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { chromiumPath, launchChromium, openPage } from './phone-cdp.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const artifacts = arg('--artifacts'), captures = arg('--captures'), label = arg('--label') ?? 'run';
@@ -103,7 +103,7 @@ try {
   const action = '[data-testid="setup-needed"] [data-testid="setup-needed-action"] button';
   for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'ru', 'zh-CN'] as const) for (const [surface, sizes] of [['panel', [390, 375, 320]], ['page', [1180, 390, 375]]] as const) for (const size of sizes) {
     const id = `${surface}-${size}-${theme}-${locale}`, words = WORDS[locale];
-    await c.send('Page.navigate', { url: `http://127.0.0.1:${fixture.port}/` });
+    await openPage(c, `http://127.0.0.1:${fixture.port}/`);
     await viewport(size);
     await wait(surface, `!!d.querySelector('[data-testid="${surface === 'panel' ? 'more-trigger' : 'settings-trigger'}"]')`);
     if (theme === 'dark') await evaluate(`qa.dark();document.body.style.background='#191b20';true`);

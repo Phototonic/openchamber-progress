@@ -13,3 +13,7 @@ The board SHALL show bounded retrospective figures from recorded facts with expl
 - **GIVEN** Duration evidence is incomplete
 - **WHEN** the reader inspects closed plans
 - **THEN** unknown intervals are distinguished from zero.
+
+#### Scenario: Leave Insights
+- **WHEN** the reader chooses Back to plans on the Insights page
+- **THEN** the plans are shown as they were left, with the focus on the Plans menu

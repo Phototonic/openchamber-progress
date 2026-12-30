@@ -6,8 +6,8 @@ import { BEADS_LIMITS, BEADS_REASONS, classifyBeads, parseBdBlocked, parseBdList
 import { LIMITS } from '../../shared/progress.ts';
 import { beadsGraphBody, beadsRootsBody, parseHealth } from '../../ui/shared/adapter.ts';
 import { readBeadsGraph, readBeadsRoots } from '../../ui/shared/source.ts';
-import { BeadsKeys, beadsTree, groupNodes, markOfNode, nameOf, type BeadsTree } from '../../ui/shared/beads.ts';
-import { beadsStrings, failureText, heldText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
+import { BeadsKeys, beadsTree, epicCounts, groupNodes, groupOf, markOfNode, miniOfEpic, nameOf, nextNodes, type BeadsTree } from '../../ui/shared/beads.ts';
+import { beadsStrings, cardWord, failureText, heldText, problemsOf, reasonProblem, releasesText, stateSentence, stateWord, unknownText, waitRest, waitText } from '../../ui/shared/beads-copy.ts';
 import { HEALTH } from './fixtures.ts';
 import { internalCopy } from './interface-copy.ts';
 import { NOW, RELEASE_CUSTOM, STORE_ID, beadsWorld, manyRows, releaseRows, row, value, type Row } from './beads-fixture.ts';
@@ -33,8 +33,8 @@ const at = (tree: BeadsTree, id: string) => tree.byId.get(id)!;
 test('issues are grouped by the state they came with, and what releases more comes first', () => {
   const tree = treeOf(releaseRows(), 'app-10');
   assert.deepEqual(groupNodes(tree).map(({ group, nodes }) => [group, nodes.map(node => node.id)]), [
-    ['ready', ['app-12', 'app-17']], ['in-progress', ['app-13', 'app-25']], ['waiting', ['app-14', 'app-15', 'app-16', 'app-18', 'app-19', 'app-20', 'app-23']],
-    ['unknown', ['app-22']], ['outside', ['app-21', 'app-24']], ['done', ['app-11']],
+    ['person', ['app-24']], ['ready', ['app-12', 'app-17']], ['in-progress', ['app-13', 'app-25']], ['waiting', ['app-14', 'app-15', 'app-16', 'app-18', 'app-19', 'app-20', 'app-23']],
+    ['unknown', ['app-22']], ['outside', ['app-21']], ['done', ['app-11']],
   ]);
   assert.equal(tree.nodes.some(node => node.id === 'app-10'), false, 'the opened epic heads the view and is not repeated');
   assert.deepEqual(at(tree, 'app-16').path, ['app-14']);
@@ -75,7 +75,11 @@ test('a waiting issue names its blocker, the ancestor it comes through, a gate a
   const tree = treeOf(releaseRows(), 'app-10'), say = (id: string) => stateSentence(at(tree, id), tree, 'en');
   assert.equal(say('app-14'), 'Waiting for Store changes made without a connection');
   assert.equal(say('app-15'), 'Its parent Send saved changes is waiting for Store changes made without a connection');
-  assert.equal(stateWord(at(tree, 'app-15'), tree, 'en', true), 'Its parent is waiting for Store changes made without a connection');
+  // A card of the map counts them in one short line; the sentence is its name.
+  const card = (id: string, locale: 'en' | 'ru' = 'en') => cardWord(at(tree, id), tree, locale);
+  assert.deepEqual(['app-12', 'app-14', 'app-15', 'app-18', 'app-21', 'app-24', 'app-25'].map(id => card(id)), ['Ready', 'Waits for 1', 'Waits for 1', 'Waits for 2', 'Outside epic', 'By a person', 'review']);
+  assert.equal(card('app-23'), 'Deferred', 'until when is in its name and details');
+  assert.equal(card('app-18', 'ru'), 'Ждёт: 2');
   assert.equal(waitRest(at(tree, 'app-15'), 'en'), null);
   assert.equal(say('app-18'), 'Waiting for Show when the app is offline; Waiting for Move the test servers');
   assert.equal(waitRest(at(tree, 'app-18'), 'en'), 'and 1 more');
@@ -84,7 +88,20 @@ test('a waiting issue names its blocker, the ancestor it comes through, a gate a
   assert.match(say('app-23'), /^Deferred until .*2027$/);
   assert.equal(stateWord(at(tree, 'app-25'), tree, 'en'), 'review', 'a project\'s own state is shown as bd names it');
   assert.match(unknownText(at(tree, 'app-22'), tree, 'en')!, /only if “Turn it on for everyone” fails/);
-  assert.deepEqual(['app-12', 'app-13', 'app-14', 'app-25', 'app-22', 'app-11', 'app-24'].map(id => markOfNode(at(tree, id))), ['ready', 'working', 'waiting', 'working', 'unknown', 'done', 'pending']);
+  assert.deepEqual(['app-12', 'app-13', 'app-14', 'app-25', 'app-22', 'app-11', 'app-24'].map(id => markOfNode(at(tree, id))), ['ready', 'working', 'waiting', 'working', 'unknown', 'done', 'blocked'], 'a gate for a person is not one more thing that waits');
+});
+
+test('the counts, the small map and what comes next follow the states bd gave', () => {
+  const tree = treeOf(releaseRows(), 'app-10');
+  assert.deepEqual(epicCounts(tree), { done: 1, total: 13, working: 2, person: 0, ready: 2 }, 'only issues of the epic are counted');
+  assert.deepEqual(nextNodes(tree, 3).map(node => [node.id, groupOf(node)]), [['app-12', 'ready'], ['app-24', 'person'], ['app-13', 'in-progress']], 'one of each kind first');
+  assert.deepEqual(nextNodes(tree, 5).map(node => node.id), ['app-12', 'app-17', 'app-24', 'app-13', 'app-25']);
+  const mini = miniOfEpic(tree)!, id = (key: string) => tree.byKey.get(key)!.id;
+  assert.equal(mini.length, 13);
+  assert.deepEqual(mini.filter(task => task.mark === 'working').map(task => id(task.id)), ['app-13', 'app-25']);
+  assert.ok(mini.every(task => task.dependencies.every(from => mini.some(other => other.id === from))), 'no arrow from an issue that is not drawn');
+  assert.equal(miniOfEpic(treeOf(manyRows(500), 'big-0')), null, 'too many to draw small');
+  assert.equal(miniOfEpic(treeOf([row('o-1', 'Alone', { issue_type: 'epic' })], 'o-1')), null);
 });
 
 test('two waits for one issue stay two, and its children are not mistaken for it', () => {

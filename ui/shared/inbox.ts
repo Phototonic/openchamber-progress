@@ -9,6 +9,9 @@ import { itemNeedsYou, type InboxRowView, type InboxWindowView, type PlanDetail,
 import { readNeedsYou, type InboxFirst, type ReadFailure, type ServiceHost } from './source.ts';
 import { hiddenItemKey, type DeviceViewState } from './device-view-state.ts';
 
+/** Overlay ID of the rail's sheet. */
+export const NEEDS_YOU_SHEET = 'needs-you';
+
 export type InboxAvailability = 'ready' | 'unsupported' | 'unverified' | 'missing' | 'invalid';
 
 /** Everything the inbox view paints; derived, never stored. */
@@ -20,6 +23,8 @@ export interface InboxModel {
   counts: { needsYou: number; alsoBlocked: number };
   complete: boolean;
   gapped: boolean;
+  /** Plans the traversal could not read. */
+  skipped: number;
   captureEnabled: boolean;
   /** Whether the window carried waiting times (displayed rows only). */
   timing: boolean;
@@ -58,6 +63,13 @@ export function scopeInbox(model: InboxModel, keys: ReadonlySet<string> | null, 
     alsoBlocked: model.alsoBlocked.slice(0, model.counts.alsoBlocked).filter(inside).length,
   }, complete: model.complete && complete },
     hidden: hidden.filter(inside), other: counted.filter(r => !inside(r)).length };
+}
+
+/** Reported and observed waits (observed-waits.ts) as one number, or null for none. It is exact only while every source that adds to it is complete. */
+export function needsYouTotal(m: Pick<InboxModel, 'availability' | 'counts' | 'complete'> | null, observed: { count: number; partial: boolean } | null) {
+  const ready = m?.availability === 'ready';
+  const n = (ready ? m.counts.needsYou : 0) + (observed?.count ?? 0);
+  return n ? { n, exact: ready && m.complete && !observed?.partial } : null;
 }
 
 export interface PlanInbox {
@@ -214,7 +226,7 @@ export class InboxController {
 
   model(): InboxModel | null {
     if (!this.first) return null;
-    const empty = { needsYou: [], alsoBlocked: [], counts: { needsYou: 0, alsoBlocked: 0 }, complete: false, gapped: false, captureEnabled: true, timing: false, canContinue: false, loadingMore: false, moreFailed: null, restarted: false, expanded: false, rechecking: false };
+    const empty = { needsYou: [], alsoBlocked: [], counts: { needsYou: 0, alsoBlocked: 0 }, complete: false, gapped: false, skipped: 0, captureEnabled: true, timing: false, canContinue: false, loadingMore: false, moreFailed: null, restarted: false, expanded: false, rechecking: false };
     if (this.first.state !== 'ready') return { ...empty, availability: this.first.state };
     const windows = [this.first.window, ...this.pages];
     // Old revision-1 services have category groups but no main-session evidence. Never guess.
@@ -236,7 +248,7 @@ export class InboxController {
     return {
       availability: 'ready', needsYou, alsoBlocked, counts,
       complete: (this.recheck === null || this.authoritative) && !this.failed && last.coverage.complete && last.coverage.exhausted && !gapped && last.nextCursor === null,
-      gapped, captureEnabled: last.captureEnabled, timing: this.first.window.timing,
+      gapped, skipped: last.coverage.skippedRecords, captureEnabled: last.captureEnabled, timing: this.first.window.timing,
       canContinue: this.recheck === null && last.nextCursor !== null,
       loadingMore: this.pending !== null && (this.recheck === null || !this.authoritative),
       moreFailed: this.failed, restarted: this.restarted, expanded: this.expanded,

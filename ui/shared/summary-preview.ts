@@ -1,8 +1,9 @@
-// The summary preview of one frame: progress update or handoff Markdown of the plan being read, bound to the exact
+// The summary preview of one frame: progress update, handoff or steps Markdown of the plan being read, bound to the exact
 // reading, revision and capture state it was made from (docs/ui/summaries-sessions.md, Preview and copy).
 import type { PlanView, StoreRead } from './model.ts';
 import type { DetailResult, DetailSnapshot } from './source.ts';
-import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
+import { describeDetailFailure, formatHandoff, formatPlanSteps, formatProgressUpdate, formatSummaryOnly } from './summary.ts';
+import type { CopyResult } from './clipboard.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { FOCUSABLE } from './focus-targets.ts';
 import { matchesSnapshot } from './plan-details.ts';
@@ -11,16 +12,22 @@ import type { SummaryView, SummaryMode } from './view-context.ts';
 const PREVIEW_EN = {
   loading: 'Loading complete plan…', copying: 'Copying…', copied: 'Markdown copied.',
   copyFailed: 'Clipboard unavailable. Select and copy the preview text below.',
+  copyTooLong: 'Too long for this button. Select and copy the preview text below.',
 };
 const PREVIEW_RU: typeof PREVIEW_EN = {
   loading: 'Загрузка полного плана…', copying: 'Копирование…', copied: 'Markdown скопирован.',
   copyFailed: 'Буфер обмена недоступен. Выделите и скопируйте текст сводки ниже.',
+  copyTooLong: 'Текст слишком длинный для этой кнопки. Выделите и скопируйте текст сводки ниже.',
 };
 const PREVIEW_ZH: typeof PREVIEW_EN = {
   loading: '正在加载完整计划…', copying: '正在复制…', copied: '已复制 Markdown。',
   copyFailed: '剪贴板不可用，请选择并复制下方预览文本。',
+  copyTooLong: '文本过长，此按钮无法复制，请选择并复制下方预览文本。',
 };
 const PREVIEW_COPY: Record<InterfaceLanguage, typeof PREVIEW_EN> = { en: PREVIEW_EN, ru: PREVIEW_RU, 'zh-CN': PREVIEW_ZH };
+const COPY_STATE = { idle: null, copying: 'copying', copied: 'copied', 'too-long': 'copyTooLong', refused: 'copyFailed' } as const;
+
+const FORMAT = { progress: formatProgressUpdate, handoff: formatHandoff, steps: formatPlanSteps } satisfies Record<SummaryMode, unknown>;
 
 /** `selection`: the reading a preview belongs to. `key`: that reading at one plan revision, detail generation and capture state. */
 export type PreviewBinding = { selection: string; key: string; plan: PlanView };
@@ -37,12 +44,13 @@ interface SummaryPreviewDeps {
   reload: (p: PlanView) => void;
   /** The reader acted: paint now. */
   repaint: () => void;
+  copyText: (text: string) => Promise<CopyResult>;
   announce: (text: () => string, current: () => boolean) => void;
 }
 
 /** The Markdown preview of the selected plan: what it shows, what it is bound to, and copying it. */
 export function createSummaryPreview(deps: SummaryPreviewDeps) {
-  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | 'copied' | 'failed'; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
+  type Preview = Omit<NonNullable<SummaryView['preview']>, 'status'> & { binding: PreviewBinding; opener: string; language: InterfaceLanguage; copyState: 'idle' | 'copying' | CopyResult; result?: DetailResult; historical?: DetailSnapshot; summaryOnly?: boolean };
   let preview: Preview | null = null;
   let previewGeneration = 0;
   let previewScopeKey: string | null = null;
@@ -80,7 +88,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     if (bound.language !== locale) {
       const r = bound.result;
       const text = bound.summaryOnly && bound.historical && r && !r.ok ? formatSummaryOnly(bound.historical, r.cause, locale)
-        : r?.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, bound.binding.plan) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+        : r?.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, bound.binding.plan) ? FORMAT[bound.mode](r, locale) : null;
       const message = !r ? PREVIEW_COPY[locale].loading : !r.ok ? describeDetailFailure(r.cause, locale) : text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '';
       preview = bound = { ...bound, language: locale, text, message, generation: ++previewGeneration, copying: false, copyState: 'idle' };
     }
@@ -95,7 +103,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     // User actions and binding changes create a fresh preview; a complete read replaces it.
     if (bound.summaryOnly && !r.ok) return;
     const valid = settled.historical && matchesSnapshot(deps.read(), settled.historical, p) ? settled.historical : undefined;
-    const text = r.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, p) ? (bound.mode === 'progress' ? formatProgressUpdate(r, locale) : formatHandoff(r, locale)) : null;
+    const text = r.ok && r.snapshot && matchesSnapshot(deps.read(), r.snapshot, p) ? FORMAT[bound.mode](r, locale) : null;
     const refreshed = { result: r, historical: valid, text, summaryOnly: false,
       message: r.ok ? (text === null ? describeDetailFailure({ kind: 'identity-contract' }, locale) : '') : describeDetailFailure(r.cause, locale), canRetry: text === null, canSummaryOnly: !r.ok && !!valid };
     // A same-binding poll may replace the detail (e.g. confirm its delegation token)
@@ -114,7 +122,7 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
     const shown = bound?.binding.key === binding.key ? bound : null;
     const text = shown?.text ?? null;
     const copy = PREVIEW_COPY[deps.language()];
-    const status = !shown || shown.copyState === 'idle' ? '' : shown.copyState === 'copying' ? copy.copying : shown.copyState === 'copied' ? copy.copied : copy.copyFailed;
+    const said = COPY_STATE[shown?.copyState ?? 'idle'], status = said ? copy[said] : '';
     return {
       preview: shown ? { generation: shown.generation, mode: shown.mode, text, message: shown.message, canRetry: shown.canRetry, canSummaryOnly: shown.canSummaryOnly, copying: shown.copying, status } : null,
       open: (mode, opener) => {
@@ -145,19 +153,14 @@ export function createSummaryPreview(deps: SummaryPreviewDeps) {
         // The user click authorizes exactly this immutable displayed string, never a later read.
         if (!active() || text === null || bound!.copying) return;
         bound!.copying = true; bound!.copyState = 'copying'; deps.repaint();
-        const finish = (success: boolean) => {
+        void deps.copyText(text).then(result => {
           if (!active()) return; // an OS write cannot be revoked; its retired feedback can be discarded
           bound!.copying = false;
-          bound!.copyState = success ? 'copied' : 'failed';
-          deps.announce(() => success ? copy.copied : copy.copyFailed, active);
+          bound!.copyState = result;
+          deps.announce(() => copy[COPY_STATE[result]], active);
           if (canReturnCopyFocus()) previewFocus = { selection: binding.selection, hook: 'summary-copy', generation: bound!.generation };
           deps.repaint();
-        };
-        try {
-          const clipboard = globalThis.navigator?.clipboard;
-          if (!clipboard?.writeText) { finish(false); return; }
-          void clipboard.writeText(text).then(() => finish(true), () => finish(false));
-        } catch { finish(false); }
+        });
       },
     };
   }

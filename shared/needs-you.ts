@@ -2,7 +2,9 @@ import { BLOCKER_LIMITS, SEARCH_LIMITS, type BlockerAnnotation, type BlockerCate
 
 /** Additive read revision 1; no durable inbox, protocol/schema change or report authority. */
 export const NEEDS_YOU_LIMITS = Object.freeze({
-  plans: SEARCH_LIMITS.plans, rows: SEARCH_LIMITS.hits, ancestors: SEARCH_LIMITS.ancestors,
+  /** Open plans per window, with the exhaustion lookup. Closed plans have their own fixed allowance:
+   * a time limit would move the cursor between two reads of the same data and restart the list. */
+  plans: 256, closedPlans: 4096, closedBytes: 256 * 1024 * 1024, rows: SEARCH_LIMITS.hits, ancestors: SEARCH_LIMITS.ancestors,
   inputBytes: SEARCH_LIMITS.inputBytes, responseBytes: SEARCH_LIMITS.responseBytes,
   queryBytes: SEARCH_LIMITS.queryBytes, cursorBytes: SEARCH_LIMITS.cursorBytes,
   timingPlans: SEARCH_LIMITS.hits, timingSnapshotVisits: BLOCKER_LIMITS.snapshotVisits,

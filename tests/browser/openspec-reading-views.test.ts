@@ -1,5 +1,6 @@
 // List, Document and History for a change (ui/shared/openspec-reading-views.ts), drawn on the fake page
-// from synthetic readings: read-only marks, the unfinished-only choice, unread files in place, the document chooser,
+// from synthetic readings: groups that open in place, read-only marks, the unfinished-only choice, unread files in place, the pages of
+// the documents, a task document as sections,
 // inert documents and active web links only, the evidence lists and their states, and the plain-language rule in three
 // languages. The real reader's Find, fit and keyboard path are checked in a rendered browser, not here.
 import { test } from 'node:test';
@@ -10,13 +11,7 @@ import { internalCopy } from './interface-copy.ts';
 import { loadUi } from './ui-modules.ts';
 import type { ChangeReading, DocumentEntry, EvidenceReply, TaskEvidence, TaskRow } from '../../shared/openspec.ts';
 
-/** What each select was given, and how each document view goes back, in the order they were painted. */
-const selects: any[] = [], views: { back: () => void }[] = [];
-const { page, exports: mod, internals } = loadUi('ui/shared/openspec-reading-views.ts', { stubs: { '@openchamber/sdk/ui': (real: any) => ({
-  mountSelect(root: FakeElement, props: any) { selects.push(props); return real.mountSelect(root, props); },
-}) } });
-const { documentView } = internals;
-internals.documentView = (owner: unknown, locale: string, back: () => void, ...rest: unknown[]) => { views.push({ back }); return documentView(owner, locale, back, ...rest); };
+const { page, exports: mod } = loadUi('ui/shared/openspec-reading-views.ts');
 
 // --- synthetic readings -----------------------------------------------------------------------------
 
@@ -67,8 +62,8 @@ function evidence(over: Partial<EvidenceReply> = {}): EvidenceReply {
 
 type Doc = { state: 'loading' } | { state: 'ready'; value: any; at: number } | { state: 'failed'; reason: string; failure: any };
 let scopes = 0;
-function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; changeBudgetCut?: boolean; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; docs?: Record<string, Doc>; unfinished?: boolean } = {}) {
-  const calls = { opened: [] as unknown[], refreshed: 0, views: [] as string[], selected: [] as string[], requested: [] as string[], urls: [] as string[], announced: [] as string[], unfinished: [] as boolean[] };
+function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed'; changeBudgetCut?: boolean; evidence?: EvidenceReply | 'loading' | { failed: string }; selected?: string | null; mode?: 'sections' | 'text'; groups?: Map<string, boolean>; docs?: Record<string, Doc>; unfinished?: boolean } = {}) {
+  const calls = { opened: [] as unknown[], refreshed: 0, views: [] as string[], selected: [] as string[], requested: [] as string[], urls: [] as string[], announced: [] as string[], unfinished: [] as boolean[], modes: [] as string[] };
   const change: any = {
     // Each slot is its own reading, so what one test said is never remembered by the next.
     scopeKey: `scope-${++scopes}`, identity,
@@ -76,7 +71,9 @@ function slot(o: { locale?: Locale; change?: ChangeReading | 'loading' | 'failed
     evidence: o.evidence === 'loading' ? { state: 'loading' } : o.evidence && 'failed' in o.evidence ? { state: 'failed', reason: o.evidence.failed, failure: { kind: 'unavailable', code: o.evidence.failed.toUpperCase(), message: 'private message' } } : { state: 'ready', value: o.evidence ?? evidence(), at: 1 },
     view: 'list', setView: (v: string) => calls.views.push(v),
     unfinished: o.unfinished ?? false, setUnfinished: (v: boolean) => calls.unfinished.push(v),
-    documents: { selected: o.selected ?? null, select: (id: string) => calls.selected.push(id), text: (id: string) => o.docs?.[id] ?? null, request: (id: string) => calls.requested.push(id) },
+    // Every group stands open unless a test is about that.
+    groups: o.groups ?? { get: () => true, set() {} },
+    documents: { mode: o.mode ?? 'sections', setMode: (mode: string) => calls.modes.push(mode), folds: new Map<string, boolean>(), selected: o.selected ?? null, select: (id: string) => calls.selected.push(id), text: (id: string) => o.docs?.[id] ?? null, request: (id: string) => calls.requested.push(id) },
   };
   const callbacks: any = {
     openPlan: (p: unknown) => calls.opened.push(p), back() {}, refresh: () => { calls.refreshed++; }, chooseChange() {}, composeDraft: async () => 'added',
@@ -94,23 +91,29 @@ const history = (s: ReturnType<typeof slot>['slot']) => paint(mod.readingViews.r
 /** The elements whose hook starts with this. */
 const hooksFrom = (root: FakeElement, prefix: string) => root.descendants().filter(n => n.dataset.testid?.startsWith(prefix));
 const text = (n: FakeElement | null | undefined) => (n?.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** The tasks shown with the box each has in the file. */
+const boxes = (root: FakeElement) => root.querySelectorAll('.ap-tick-line').map(line => line.dataset.done === 'true');
+const pages = (root: FakeElement) => root.hooks('tool-document-page');
 
 // --- List ---------------------------------------------------------------------------------------------
 
-test('List shows files, their headings and read-only marks that mirror the files, with the upstream numbers', () => {
+test('List is one row for each group with how many of its tasks are ticked; opened, its tasks stand below with read-only marks that mirror the file', () => {
+  const groups = new Map<string, boolean>(), s = slot({ groups }), rows = (root: FakeElement) => root.hooks('openspec-group'), closed = list(s.slot);
+  assert.deepEqual(closed.querySelectorAll('h3').map(text), ['tasks/backend.md', 'tasks/ui.md'], 'two files: each is named');
+  assert.deepEqual(rows(closed).map(r => [text(r.querySelector('.ap-tp-name')), text(r.querySelector('.ap-tp-count')), r.getAttribute('aria-expanded')]),
+    [['1. Export service', '1/2', 'true'], ['2. Storage', '0/1', 'false'], ['3. Export dialog', '1/2', 'false']], 'the first one that is not done is open');
+  assert.equal(rows(closed)[0]!.getAttribute('aria-label'), '1. Export service. 1 of 2 done.');
+  rows(closed)[2]!.click(); rows(closed)[0]!.click();
+  assert.deepEqual(rows(list(s.slot)).map(r => r.getAttribute('aria-expanded')), ['false', 'false', 'true'], 'what the reader opened or folded stays so');
   const root = list(slot().slot);
-  assert.deepEqual(root.querySelectorAll('h3').map(text), ['tasks/backend.md', 'tasks/ui.md'], 'two files: each is named');
-  assert.deepEqual(root.querySelectorAll('h4').map(text), ['1. Export service', '2. Storage', '3. Export dialog']);
-  const marks = root.querySelectorAll('input');
-  assert.equal(marks.length, 5);
-  assert.ok(marks.every(m => m.type === 'checkbox' && m.disabled), 'no mark can be ticked');
-  assert.deepEqual(marks.map(m => m.checked), [true, false, false, true, false]);
-  assert.deepEqual(marks.map(m => m.getAttribute('aria-label')), ['Checked', 'Not checked', 'Not checked', 'Checked', 'Not checked']);
-  assert.deepEqual(root.querySelectorAll('.ap-os-num').map(text), ['1', '2', '3', '4', '5']);
-  assert.equal(text(root.hook('openspec-task-2')?.querySelector('.ap-trow-title')), 'Limit one export per workspace at a time');
+  assert.equal(root.querySelectorAll('input').length, 0, 'a mark is a picture, never a control');
+  assert.deepEqual(boxes(root), [true, false, false, true, false]);
+  assert.deepEqual(root.querySelectorAll('.ap-tick-line').map(line => text(line.querySelector('.ap-sr'))), ['Done:', 'Not done:', 'Not done:', 'Done:', 'Not done:'], 'and is said');
+  assert.equal(text(root.hook('openspec-task-2')?.querySelector('.ap-tick-text')), 'Limit one export per workspace at a time');
   const one = list(slot({ change: reading({ taskFiles: [{ file: 'tasks.md', state: 'read' }], tasks: [row('tasks.md', 2, 1, 'Only task', null)] }) }).slot);
-  assert.equal(one.querySelectorAll('h3').length, 0, 'a single file is not named');
-  assert.equal(one.querySelectorAll('h4').length, 0, 'a task without a heading has none');
+  assert.equal(one.querySelectorAll('h3').length, 0, 'a single file without a heading is not named');
+  assert.equal(rows(one).length, 0, 'and one group is nothing to open');
+  assert.deepEqual(boxes(one), [false]);
 });
 
 test('an unread file is said in its place with its reason, and the other file keeps its tasks', () => {
@@ -119,7 +122,8 @@ test('an unread file is said in its place with its reason, and the other file ke
   const holders = hooksFrom(root, 'openspec-file-');
   assert.deepEqual(holders.map(h => h.dataset.testid), ['openspec-file-tasks/backend.md', 'openspec-file-tasks/ui.md'], 'the unread file keeps its place');
   assert.equal(text(holders[1]!.hook('openspec-unread-file')), 'tasks/ui.md could not be read: it is larger than 256 KB.');
-  assert.equal(holders[0]!.querySelectorAll('input').length, 3);
+  assert.equal(boxes(holders[0]!).length, 3);
+  assert.equal(root.querySelector('.ap-tp-count'), null, 'no count of a group that may have more tasks');
   assert.equal(text(list(slot({ change: files('file-linked') }).slot).hook('openspec-unread-file')), 'tasks/ui.md could not be read.', 'the size is claimed only for an oversized file');
   const written = list(slot({ change: reading({ taskFiles: [{ file: 'tasks/backend.md', state: 'read' }, { file: 'tasks/ui.md', state: 'not-written' }], tasks: TASKS.slice(0, 3) }) }).slot);
   assert.equal(text(written.hook('openspec-unwritten-file')), 'tasks/ui.md is not written yet.');
@@ -130,16 +134,17 @@ test('both no-task states and an unknown task list each say so in one line', () 
   assert.equal(text(none('none').hook('openspec-no-tasks-no-tracking')), 'This change’s schema has no task list.');
   assert.equal(text(none('not-written').hook('openspec-no-tasks-not-written')), 'No task file is written yet.');
   assert.equal(text(none('unknown').hook('openspec-no-tasks-unknown')), 'The tasks of this change are not known.');
-  for (const tracking of ['none', 'not-written', 'unknown'] as const) assert.equal(none(tracking).querySelectorAll('input').length, 0);
+  for (const tracking of ['none', 'not-written', 'unknown'] as const) assert.equal(boxes(none(tracking)).length, 0);
 });
 
 test('the reading holds the unfinished-only choice, and List draws no toggle of its own', () => {
   const all = list(slot().slot);
   assert.equal(all.hook('list-filter-unfinished'), null, 'the toggle is in the view row the shell draws');
-  assert.deepEqual(all.querySelectorAll('input').map(m => m.checked), [true, false, false, true, false]);
+  assert.deepEqual(boxes(all), [true, false, false, true, false]);
   const s = slot({ unfinished: true });
   const root = list(s.slot);
-  assert.deepEqual(root.querySelectorAll('input').map(m => m.checked), [false, false, false], 'checked tasks are hidden');
+  assert.deepEqual(boxes(root), [false, false, false], 'checked tasks are hidden');
+  assert.deepEqual(root.hooks('openspec-group').map(r => text(r.querySelector('.ap-tp-count'))), ['1/2', '0/1', '1/2'], 'a group still counts all of its tasks');
   assert.deepEqual(s.calls.unfinished, [], 'a paint never changes the choice');
   const allChecked = reading({ tasks: TASKS.map(t => ({ ...t, checked: true })) });
   const done = list(slot({ change: allChecked, unfinished: true }).slot);
@@ -184,7 +189,7 @@ test('evidence attaches only where the data layer attached it, as a separate lin
   assert.equal(text(lines[0]), 'Agents: In progress · Session …a1b2c3 · 12 minutes ago · assigned to Session …ffeedd · Waiting for the <b>schema</b>');
   assert.equal(lines[0]!.querySelectorAll('b').length, 0, 'an agent\'s text stays text');
   assert.equal(text(lines[1]), 'Agents: In progress · 30 minutes ago or earlier', 'a lower-bound time says so; a missing sender drops its part');
-  assert.equal(root.hook('openspec-task-2')!.querySelector('input')!.checked, false, 'evidence never changes a mark');
+  assert.equal(root.hook('openspec-task-2')!.dataset.done, 'false', 'evidence never changes a mark');
   const named = slot({ evidence: evidence() });
   named.slot.calls.sessionLabel = (id: string) => `Named ${id.length}`;
   assert.match(text(list(named.slot).hook('openspec-agent-line')), /· Named 19 ·/, 'a session is named by the shell');
@@ -197,42 +202,51 @@ test('evidence attaches only where the data layer attached it, as a separate lin
 
 // --- Document ------------------------------------------------------------------------------------------
 
-test('the chooser lists the documents in order, by capability, with not-written and not-read entries', () => {
-  const labels = (documents: DocumentEntry[]) => { doc(slot({ change: reading({ documents }) }).slot); return selects.at(-1).options.map((o: any) => o.label); };
-  assert.deepEqual(labels(DOCUMENTS), [
-    'Proposal', 'Design · not written yet',
-    'Spec change: note-formats · not read, larger than 256 KB', 'Spec change: workspace-export',
-    'Tasks: tasks/ui.md', 'Tasks: tasks/backend.md',
+test('the pages are the documents in order, by capability, and an unwritten or unread one says so', () => {
+  const said = (documents: DocumentEntry[]) => pages(doc(slot({ change: reading({ documents }) }).slot)).map(p => p.getAttribute('aria-label'));
+  assert.deepEqual(said(DOCUMENTS), [
+    'Proposal, written', 'Spec change: note-formats, not read', 'Spec change: workspace-export, written', 'Design, not written yet',
+    'Tasks: tasks/ui.md, 1 of 2 done', 'Tasks: tasks/backend.md, 1 of 3 done',
   ]);
-  assert.equal(labels([DOCUMENTS[3]!, { ...DOCUMENTS[4]!, reason: 'file-linked' }])[1], 'Spec change: note-formats · not read');
-  assert.deepEqual(labels([
+  const root = doc(slot().slot);
+  assert.deepEqual(pages(root).map(p => text(p.querySelector('.ap-tp-page-name'))), ['Proposal', 'note-formats', 'workspace-export', 'Design', 'tasks/ui.md 1/2', 'tasks/backend.md 1/3']);
+  assert.deepEqual(pages(root).map(p => p.title), ['Proposal', 'Spec change: note-formats', 'Spec change: workspace-export', 'Design', 'Tasks: tasks/ui.md', 'Tasks: tasks/backend.md'], 'the short name keeps the whole one at hand');
+  assert.deepEqual(said([
     { id: 'a1', path: 'adr/one.md', kind: 'artifact', capability: null, artifact: 'decision-record', state: 'listed' },
     { id: 'a2', path: 'adr/two.md', kind: 'artifact', capability: null, artifact: 'decision-record', state: 'listed' },
     { id: 'a3', path: 'checklist.md', kind: 'artifact', capability: null, artifact: 'checklist', state: 'listed' },
-  ]), ['checklist', 'decision-record · adr/one.md', 'decision-record · adr/two.md'], 'a custom schema names files by artifact');
+  ]), ['checklist, written', 'decision-record · adr/one.md, written', 'decision-record · adr/two.md, written'], 'a custom schema names files by artifact');
 });
 
-test('Document opens the first readable document once, offers the others, and goes back to Map', () => {
-  selects.length = 0;
-  const s = slot();
-  const root = doc(s.slot);
-  assert.deepEqual(s.calls.requested, ['d-proposal'], 'requested once, the default document');
-  assert.ok(root.hook('openspec-document-loading'));
-  const chooser = selects.at(-1);
-  assert.equal(chooser.value, 'd-proposal');
-  assert.equal(chooser.options.length, 6);
-  assert.equal(root.hook('openspec-doc-chooser')!.querySelector('.oc-sdk-trigger')!.getAttribute('aria-label'), 'Document: Proposal');
-  assert.equal(root.hook('openspec-doc-chooser')!.querySelector('.oc-sdk-trigger')!.getAttribute('aria-labelledby'), null);
-  chooser.onChange('d-spec-b');
+test('Document opens the tasks as sections, which reads nothing; its text and the other documents are read when they are shown', () => {
+  const s = slot(), root = doc(s.slot);
+  assert.deepEqual(s.calls.requested, [], 'the sections are part of the change as read');
+  assert.equal(pages(root).find(p => p.getAttribute('aria-current') === 'page')!.dataset.focusKey, 'd-tasks-ui', 'the first document that holds tasks');
+  const sheet = root.hook('tool-document-sheet')!;
+  assert.deepEqual(sheet.hooks('tool-document-section').map(part => [text(part.querySelector('.ap-tp-part-title')), part.open]), [['3. Export dialog', true]]);
+  assert.deepEqual(boxes(sheet), [true, false]);
+  assert.equal(sheet.querySelectorAll('input').length, 0);
+  assert.match(text(sheet), /They cannot be changed here\./, 'and it is said that the boxes are no controls');
+  pages(root).find(p => p.dataset.focusKey === 'd-spec-b')!.click();
   assert.deepEqual(s.calls.selected, ['d-spec-b']);
-  views.at(-1)!.back();
+  root.hook('tool-document-mode-text')!.querySelector('button')!.click();
+  assert.deepEqual(s.calls.modes, ['text']);
+  root.fire('keydown', { key: 'Escape' });
   assert.deepEqual(s.calls.views, ['map']);
-  const zh = doc(slot({ locale: 'zh-CN' }).slot);
-  assert.equal(zh.hook('openspec-doc-chooser')!.querySelector('.oc-sdk-trigger')!.getAttribute('aria-label'), '文档：提案');
+  const asText = slot({ mode: 'text' });
+  assert.ok(doc(asText.slot).hook('openspec-document-loading'));
+  assert.deepEqual(asText.calls.requested, ['d-tasks-ui'], 'requested once');
+  // Where not every task is known no box is shown as the whole: the document is its text.
+  const cut = slot({ change: reading({ taskCounts: { tracking: 'tracked', checked: 2, total: null, exact: false } }) }), cutRoot = doc(cut.slot);
+  assert.equal(cutRoot.hook('tool-document-sheet'), null);
+  assert.equal(cutRoot.hook('tool-document-mode'), null);
+  assert.deepEqual(cut.calls.requested, ['d-proposal']);
+
   const missing = slot({ selected: 'd-design' });
   assert.equal(text(doc(missing.slot).hook('openspec-document-state')), 'Design · not written yet');
+  assert.equal(text(doc(slot({ selected: 'd-spec-a' }).slot).hook('openspec-document-state')), 'Spec change: note-formats · not read, larger than 256 KB');
   assert.deepEqual(missing.calls.requested, [], 'a document that is not written is not asked for');
-  const failed = slot({ docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'private' } } } });
+  const failed = slot({ selected: 'd-proposal', docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'private' } } } });
   const failedRoot = doc(failed.slot);
   assert.deepEqual(failed.calls.requested, [], 'a failed read is not asked for again by a paint');
   assert.equal(text(failedRoot.hook('openspec-document-failed')?.querySelector('p')), 'This document could not be read.');
@@ -251,7 +265,7 @@ const SAMPLE = [
 const ready = (text: string, over: Record<string, unknown> = {}): Doc => ({ state: 'ready', at: 5, value: { id: 'd-proposal', path: 'proposal.md', text, shortened: false, complete: true, notRead: null, ...over } });
 
 test('a document is inert, and only http and https links can be activated, through the shell', () => {
-  const s = slot({ docs: { 'd-proposal': ready(SAMPLE) } });
+  const s = slot({ selected: 'd-proposal', docs: { 'd-proposal': ready(SAMPLE) } });
   const root = doc(s.slot);
   const body = root.hook('document-text')!;
   assert.ok(body.matches('.ap-doc-markdown'));
@@ -270,12 +284,12 @@ test('a document is inert, and only http and https links can be activated, throu
 });
 
 test('a plain document, a shortened one and one listed but not read', () => {
-  const plain = doc(slot({ docs: { 'd-proposal': ready('<b>raw</b>', { path: 'notes.txt' }) } }).slot);
+  const plain = doc(slot({ selected: 'd-proposal', docs: { 'd-proposal': ready('<b>raw</b>', { path: 'notes.txt' }) } }).slot);
   assert.equal(plain.hook('document-text')!.tagName, 'PRE');
   assert.equal(text(plain.hook('document-text')), '<b>raw</b>');
-  const cut = doc(slot({ docs: { 'd-proposal': ready('# Part', { complete: false }) } }).slot);
+  const cut = doc(slot({ selected: 'd-proposal', docs: { 'd-proposal': ready('# Part', { complete: false }) } }).slot);
   assert.equal(text(cut.hook('openspec-document-partial')), 'Only the first part of this document is shown.');
-  const notRead = doc(slot({ docs: { 'd-proposal': ready('', { notRead: { complete: false, reasons: ['file-oversized'] } }) } }).slot);
+  const notRead = doc(slot({ selected: 'd-proposal', docs: { 'd-proposal': ready('', { notRead: { complete: false, reasons: ['file-oversized'] } }) } }).slot);
   assert.equal(text(notRead.hook('openspec-document-state')), 'Proposal · not read, larger than 256 KB');
   assert.equal(notRead.hook('document-text'), null);
 });
@@ -362,7 +376,7 @@ test('outcomes are said once through the frame, and the views keep no status lin
   list(failed.slot);
   assert.equal(failed.calls.announced.length, 3, 'a new reading says its state afresh');
 
-  const document = slot({ docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'private' } } } });
+  const document = slot({ selected: 'd-proposal', docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'private' } } } });
   doc(document.slot); doc(document.slot);
   assert.deepEqual(document.calls.announced, ['This document could not be read.']);
 
@@ -400,8 +414,8 @@ test('no view in any language uses the internal words or "at least"', () => {
       list(slot({ locale }).slot), list(slot({ locale, change: reading({ taskFiles: [{ file: 'tasks/backend.md', state: 'read' }, { file: 'tasks/ui.md', state: 'not-read', reason: 'file-linked' }] }) }).slot),
       ...(['none', 'not-written', 'unknown'] as const).map(tracking => list(slot({ locale, change: reading({ taskCounts: { tracking, checked: 0, total: null, exact: false }, taskFiles: [], tasks: [] }) }).slot)),
       list(slot({ locale, evidence: evidence({ matched: [match(TASKS[1]!, { assignee: 'ses_x', since: { at: ago(40), exact: false } })] }) }).slot),
-      doc(slot({ locale }).slot), doc(slot({ locale, selected: 'd-design' }).slot), doc(slot({ locale, docs: { 'd-proposal': ready('# Why', { complete: false }) } }).slot),
-      doc(slot({ locale, docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'x' } } } }).slot),
+      doc(slot({ locale }).slot), doc(slot({ locale, selected: 'd-design' }).slot), doc(slot({ locale, selected: 'd-proposal', docs: { 'd-proposal': ready('# Why', { complete: false }) } }).slot),
+      doc(slot({ locale, selected: 'd-proposal', docs: { 'd-proposal': { state: 'failed', reason: 'refused', failure: { kind: 'unavailable', code: 'X', message: 'x' } } } }).slot),
       history(slot({ locale }).slot), history(slot({ locale, evidence: evidence({ plans: [], completeness: { complete: false, reasons: ['bound-reached'] } }) }).slot),
       history(slot({ locale, evidence: evidence({ available: false, reason: 'source-unverified' }) }).slot), history(slot({ locale, evidence: 'loading' }).slot),
       list(slot({ locale, change: 'loading' }).slot), list(slot({ locale, change: 'failed' }).slot),

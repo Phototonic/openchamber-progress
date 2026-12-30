@@ -154,7 +154,7 @@ test('recent-first reorder retains the selected board option, updates decoration
   assert.equal(listbox.getAttribute('aria-activedescendant'), option.id);
   assert.equal(name(option!), priorName);
   assert.equal(option.dataset.revision, '2');
-  assert.equal(option.querySelector('.ap-mini-bar [data-k="working"]')?.style.width, '40%', 'two of five tasks in progress');
+  assert.deepEqual(option.querySelector('.ap-mini-bar')?.children.map(n => n.dataset.k), ['done', 'working', 'working', 'pending', 'pending'], 'a block per task, two of five in progress');
   assert.equal(mounted, 1, 'refresh does not mount a competing selected option even temporarily');
   assert.deepEqual(moves, [otherOption], 'reordering only moves the other option, not the selected row');
 
@@ -185,6 +185,22 @@ test('recent-first reorder retains the selected board option, updates decoration
   reconcile(paint([advanced, other], advanced));
   assert.equal(option.querySelector('[data-testid="quiet-plan-age"]'), quiet);
   assert.equal(quiet.textContent, 'No reports for 9 days', 'a changed quiet day still updates the spoken text');
+
+  // A task that waits for the person: the row's mark, its block and its badge say so in one colour, also with nothing else in progress.
+  const look = () => [option.querySelector('.ap-plan-mark')!.dataset.status, option.querySelector('.ap-plan-mark')!.getAttribute('aria-label'), option.querySelector('.ap-mini-bar')!.children.map(n => n.dataset.k).join(' '), option.querySelector('[data-testid="plan-needs-you-count"]')?.dataset.tone];
+  const calm = ['pending', 'Active', 'done done pending pending pending pending', undefined];
+  assert.deepEqual(look(), calm);
+  const waiting = (needsYou: number, alsoBlocked: number, availability = 'ready') => {
+    internals.frame = viewContext({ env, inbox: { model: { availability, counts: { needsYou, alsoBlocked }, needsYou: [], alsoBlocked: [], complete: true }, device: null, storeId: 'store' } } as never);
+    internals.rowInbox = new Map([[p.key, { needsYou: [], alsoBlocked: [], hidden: [], counts: { needsYou, alsoBlocked } }]]);
+    reconcile(paint([advanced, other], advanced));
+  };
+  waiting(1, 1);
+  assert.deepEqual(look(), ['blocked', 'Waiting for you', 'done done blocked blocked pending pending', 'attention']);
+  waiting(0, 1);
+  assert.deepEqual(look(), ['pending', 'Active', 'done done blocked pending pending pending', undefined]);
+  waiting(1, 1, 'unavailable');
+  assert.deepEqual(look(), calm, 'nothing is said by a reading that is not there');
 
   const renamed = { ...advanced, title: 'Renamed plan' };
   const changed = reconcile(paint([renamed, other], other)).querySelectorAll('[role="option"]');

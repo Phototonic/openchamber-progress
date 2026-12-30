@@ -317,6 +317,20 @@ export function groupTasks(reading: Pick<ChangeReading, 'tasks' | 'taskFiles' | 
   };
 }
 
+/** One task group of a change: a heading of its task file with the tasks under it. */
+export interface ChangePart { /** File, heading and which of several equal headings. */ id: string; file: string; heading: string | null; tasks: TaskRow[]; done: number }
+/** The groups in the order of the files, or null unless every task is known: a group that may have more tasks has no honest count. */
+export function changeParts(reading: Pick<ChangeReading, 'tasks' | 'taskFiles' | 'taskCounts' | 'omittedLists'>): ChangePart[] | null {
+  const progress = taskProgress(reading.taskCounts);
+  if (progress.kind !== 'counted' || progress.total === 0 || progress.total !== reading.tasks.length || taskListsOmitted(reading)) return null;
+  const seen = new Map<string, number>();
+  return groupTasks(reading).groups.flatMap(group => group.sections.map((section): ChangePart => {
+    const name = JSON.stringify([group.file, section.heading]), nth = seen.get(name) ?? 0;
+    seen.set(name, nth + 1);
+    return { id: JSON.stringify([group.file, section.heading, nth]), file: group.file, heading: section.heading, tasks: section.tasks, done: section.tasks.filter(task => task.checked).length };
+  }));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Documents for the reader
 // ---------------------------------------------------------------------------------------------
@@ -328,19 +342,34 @@ export interface DocumentChoice {
   state: DocumentEntry['state']; reason?: IncompleteReason;
   /** Only a listed document can be opened; the others say why they cannot. */
   selectable: boolean;
+  /** The artifact it belongs to, where that is known. */
+  artifact: string | null;
+  /** An artifact without a file and without a path: it goes by the artifact's name. */
+  unnamed?: true;
 }
+const ARTIFACT_OF: Partial<Record<DocumentEntry['kind'], string>> = { proposal: 'proposal', design: 'design', spec: 'specs', tasks: 'tasks' };
 
-const KIND_ORDER: Record<DocumentEntry['kind'], number> = { proposal: 0, design: 1, spec: 2, tasks: 3, artifact: 4 };
+const KIND_OF: Partial<Record<string, DocumentEntry['kind']>> = { proposal: 'proposal', design: 'design', specs: 'spec', tasks: 'tasks' };
+const KIND_ORDER: Record<DocumentEntry['kind'], number> = { proposal: 0, spec: 1, design: 2, tasks: 3, artifact: 4 };
 
-export function documentChoices(documents: readonly DocumentEntry[]): DocumentChoice[] {
-  return documents
+/**
+ * The documents in their order. `artifacts`: what the schema asks for. One that is known to have no file yet and is not in the
+ * list is a choice too, as it is a card of the map; `unnamed` because no path is known for it.
+ */
+export function documentChoices(documents: readonly DocumentEntry[], artifacts: ChangeReading['artifacts'] = null): DocumentChoice[] {
+  const listed = documents
     .map((d, index) => {
       const choice: DocumentChoice = {
-        id: d.id, path: d.path, kind: d.kind, state: d.state, ...(d.reason ? { reason: d.reason } : {}), selectable: d.state === 'listed',
+        id: d.id, path: d.path, kind: d.kind, state: d.state, ...(d.reason ? { reason: d.reason } : {}), selectable: d.state === 'listed', artifact: d.artifact ?? ARTIFACT_OF[d.kind] ?? null,
         name: labelFor(d.kind === 'spec' && d.capability !== null ? d.capability : d.kind === 'artifact' && d.artifact !== null ? d.artifact : d.path),
       };
       return { choice, index };
-    })
+    });
+  const has = new Set(listed.map(({ choice }) => choice.artifact));
+  const unwritten = (artifacts ?? []).filter(a => (a.status === 'ready' || a.status === 'blocked') && !has.has(a.id)).map((a, index) => ({
+    choice: { id: `unwritten:${a.id}`, path: a.id, kind: KIND_OF[a.id] ?? 'artifact', name: labelFor(a.id), state: 'not-written', selectable: false, artifact: a.id, unnamed: true } satisfies DocumentChoice, index: listed.length + index,
+  }));
+  return [...listed, ...unwritten]
     .sort((a, b) => KIND_ORDER[a.choice.kind] - KIND_ORDER[b.choice.kind] || (a.choice.kind === 'spec' || a.choice.kind === 'artifact' ? a.choice.name.text.localeCompare(b.choice.name.text, 'en') : 0) || a.index - b.index)
     .map(x => x.choice);
 }

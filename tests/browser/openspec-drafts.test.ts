@@ -14,14 +14,15 @@ const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta
 const LANGUAGES = ['en', 'ru', 'zh-CN'] as const;
 type Language = typeof LANGUAGES[number];
 
-/** The clipboard the page writes to, and whether it refuses. */
+/** What the drafts hand to the frame to copy, and whether that is refused. */
 const clipboard = { writes: [] as string[], fail: false };
-const navigator = { clipboard: { writeText: (text: string) => { clipboard.writes.push(text); return clipboard.fail ? Promise.reject(new Error('denied')) : Promise.resolve(); } } };
-const { page, exports } = loadUi('ui/shared/openspec-drafts.ts', { globals: { navigator } });
+const { page, exports, internals } = loadUi('ui/shared/openspec-drafts.ts');
 const { document, body } = page;
 /** Presses the button inside a hook's holder. */
 const press = (box: FakeElement, id: string) => box.querySelector(`[data-testid="${id}"] button`)!.click();
-const { drafts, draftsStrings, draftText, draftNames, availability, DRAFTS_CSS } = exports;
+const { drafts, draftsStrings, draftText, draftNames, availability } = exports;
+const { projectPlansStrings } = internals;
+const { COMPOSE_DRAFT_CSS } = loadUi('ui/shared/compose-draft.ts').exports;
 const S = draftsStrings as Record<string, Record<Language, string>>;
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
@@ -34,7 +35,7 @@ const tracked = (checked: number, total: number) => ({ tracking: 'tracked', chec
 const COMMAND = { kind: 'command', reason: null, version: '2.3.0', limitedToDefaultSchema: false };
 
 type Outcome = 'added' | 'refused' | 'uncertain';
-/** Calls in which everything but `composeDraft` and `announce` throws: a draft reaches nothing else. */
+/** Calls in which everything but `composeDraft`, `copyText` and `announce` throws: a draft reaches nothing else. */
 function calls(answer: () => Promise<Outcome> = async () => 'added') {
   const composed: string[] = [], announced: string[] = [];
   const refuse = (name: string) => () => { throw new Error(`${name} must not be called by a draft`); };
@@ -43,6 +44,7 @@ function calls(answer: () => Promise<Outcome> = async () => 'added') {
     openPlan: refuse('openPlan'), back: refuse('back'), refresh: refuse('refresh'), chooseChange: refuse('chooseChange'),
     openUrl: refuse('openUrl'), sessionLabel: refuse('sessionLabel'),
     composeDraft: (text: string) => { composed.push(text); return answer(); },
+    copyText: async (text: string) => { clipboard.writes.push(text); return clipboard.fail ? 'refused' : 'copied'; },
   } };
 }
 const scope = (store: string | null = null) => ({ directory: DIRECTORY, store, label: store ?? 'sample', unavailable: null, options: null, choose: () => {} });
@@ -73,12 +75,20 @@ function stageSlot(o: { locale?: Language; store?: string | null; answer?: () =>
   return { slot, composed: c.composed, announced: c.announced };
 }
 /** Render into the document, as the frame does: the previous paint is replaced. */
-function paint(slot: unknown): FakeElement | null {
+function paint(slot: any): FakeElement | null {
   body.replaceChildren();
-  const node = drafts.renderDrafts(slot) as FakeElement | null;
-  if (node) body.append(node);
+  if (slot.where === 'stage') { const node = drafts.renderDrafts(slot) as FakeElement; body.append(node); return node; }
+  // In a change's header the buttons, what came of them, and what is to be said of them stand in three places.
+  const made = drafts.changeDrafts(slot, slot.change) as { button: FakeElement | null; result: FakeElement; lines: string[] } | null;
+  lines = made ? [...made.lines] : [];
+  if (!made) return null;
+  const node = page.el('div');
+  node.append(...made.button ? [made.button] : [], made.result);
+  body.append(node);
   return node;
 }
+/** What the last change painted says of its drafts, behind the ⓘ of its header. */
+let lines: string[] = [];
 const buttonLabels = (box: FakeElement) => box.querySelectorAll('button').map(b => b.textContent);
 
 // --- the expected sentences, written out ------------------------------------------------------------
@@ -135,7 +145,7 @@ test('rendered drafts hand exactly the template to the host, once, in the interf
     assert.deepEqual(stage.composed, [EXPECTED[l].explore, EXPECTED[l].propose]);
     const change = changeSlot({ locale: l, identity: repo('add-export') });
     const head = paint(change.slot)!;
-    assert.deepEqual(buttonLabels(head), [S.apply![l], S.archive![l]]);
+    assert.deepEqual(buttonLabels(head), [projectPlansStrings.draftPlan[l], S.archive![l]]);
     press(head, 'openspec-draft-apply'); await settle();
     press(paint(change.slot)!, 'openspec-draft-archive'); await settle();
     assert.deepEqual(change.composed, [EXPECTED[l].apply + EXPECTED[l].repo, EXPECTED[l].archive + EXPECTED[l].repo]);
@@ -197,13 +207,19 @@ test('a name with a line break or a direction-changing character, or any name ou
 
 // --- availability -----------------------------------------------------------------------------------
 
-test('availability follows the reading: blocked, all checked, unchecked, not known and archived', () => {
+const NO_TASKS: Record<Language, string> = {
+  en: 'No tasks are written yet. Archive would put the change away as it is.',
+  ru: 'Задач ещё нет. Архивирование уберёт изменение в архив как есть.',
+  'zh-CN': '尚未编写任务。归档会将此变更按现状收起。',
+};
+
+test('availability follows the reading: blocked, all checked, unchecked, no tasks yet, not known and archived', () => {
   const facts = (over: Record<string, unknown>) => ({ stage: 'in-progress', applyMissing: [], tasks: tracked(5, 12), ...over });
   for (const l of LANGUAGES) {
     const partial = availability(facts({ stage: 'planning', applyMissing: [], applyListsOmitted: true }), l);
     assert.deepEqual({ ...partial }, { apply: false, applyWhy: S.applyUnknown![l], archive: true, archiveWhy: S.archiveUnchecked![l]!.replace('{n}', '7') });
     assert.deepEqual({ ...availability(facts({ stage: 'planning', applyMissing: ['tasks'], tasks: { tracking: 'not-written', checked: 0, total: null, exact: true } }), l) },
-      { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null }, 'tasks must be written first');
+      { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: NO_TASKS[l] }, 'tasks must be written first');
     assert.deepEqual({ ...availability(facts({ stage: 'complete', tasks: tracked(8, 8) }), l) }, { apply: false, applyWhy: S.applyAllChecked![l], archive: true, archiveWhy: null });
     assert.deepEqual({ ...availability(facts({ tasks: tracked(9, 12) }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: S.archiveUnchecked![l]!.replace('{n}', '3') });
     assert.deepEqual({ ...availability(facts({ stage: 'unknown', tasks: { tracking: 'tracked', checked: 2, total: null, exact: false } }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: S.archiveUnknown![l] });
@@ -212,7 +228,9 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
     assert.deepEqual({ ...availability(facts({ stage: 'archived', tasks: tracked(6, 8) }), l) }, { apply: false, applyWhy: null, archive: false, archiveWhy: null });
     // No task file written: Apply waits for tasks even when the artifacts are not known and nothing is listed as missing.
     const notWritten = { tracking: 'not-written', checked: 0, total: null, exact: true };
-    assert.deepEqual({ ...availability(facts({ stage: 'unknown', applyMissing: [], tasks: notWritten }), l) }, { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: null });
+    assert.deepEqual({ ...availability(facts({ stage: 'unknown', applyMissing: [], tasks: notWritten }), l) }, { apply: false, applyWhy: S.applyNeedsTasks![l], archive: true, archiveWhy: NO_TASKS[l] });
+    // A task file that was read and holds no task says the same; it is neither finished nor unknown.
+    assert.deepEqual({ ...availability(facts({ stage: 'ready', tasks: tracked(0, 0) }), l) }, { apply: true, applyWhy: null, archive: true, archiveWhy: NO_TASKS[l] });
     const withSpecs = availability(facts({ stage: 'planning', applyMissing: ['specs'], tasks: notWritten }), l);
     assert.equal(withSpecs.apply, false);
     assert.ok(withSpecs.applyWhy.includes('specs') && withSpecs.applyWhy.includes('tasks'), 'tasks is named beside what the reading lists');
@@ -222,25 +240,39 @@ test('availability follows the reading: blocked, all checked, unchecked, not kno
   }
 });
 
-test('rendered availability: Apply leaves with its reason, Archive states unchecked tasks and its draft is unchanged', async () => {
-  const blocked = paint(changeSlot({ identity: wt('add-export'), over: { stage: 'planning', applyMissing: ['tasks'], taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true } } }).slot)!;
+test('rendered availability: Apply leaves with its reason, Archive states unchecked or unwritten tasks and its draft is unchanged', async () => {
+  const unwritten = changeSlot({ identity: wt('add-export'), over: { stage: 'planning', applyMissing: ['tasks'], taskCounts: { tracking: 'not-written', checked: 0, total: null, exact: true } } });
+  const blocked = paint(unwritten.slot)!;
   assert.deepEqual(buttonLabels(blocked), ['Archive']);
-  assert.equal(blocked.hook('openspec-draft-apply-why')!.textContent, 'Write tasks first; then the change can be applied.');
-  assert.equal(blocked.hook('openspec-draft-archive-why'), null);
+  assert.deepEqual(lines, ['Write tasks first; then the change can be applied.', NO_TASKS.en]);
+  assert.equal(blocked.querySelector('button')!.dataset.variant, 'outline', 'a change that is still written is not asked to be archived');
+  const noTasks = blocked.hook('openspec-draft-archive-why')!;
+  assert.equal(noTasks.textContent, NO_TASKS.en);
+  assert.ok(blocked.hook('openspec-draft-archive')!.querySelector('button')!.getAttribute('aria-describedby')!.split(' ').includes(noTasks.id), 'the button says it too');
+  press(blocked, 'openspec-draft-archive'); await settle();
+  for (const l of LANGUAGES) {
+    const empty = paint(changeSlot({ locale: l, identity: wt('add-export'), over: { stage: 'ready', taskCounts: tracked(0, 0) } }).slot)!;
+    assert.deepEqual(lines, [NO_TASKS[l]]);
+    assert.equal(empty.hook('openspec-draft-archive-why')!.textContent, NO_TASKS[l]);
+  }
 
   const unchecked = changeSlot({ identity: wt('add-export'), over: { taskCounts: tracked(9, 12) } });
   const box = paint(unchecked.slot)!;
-  assert.deepEqual(buttonLabels(box), ['Apply', 'Archive']);
+  assert.deepEqual(buttonLabels(box), ['Continue in chat', 'Archive']);
   const why = box.hook('openspec-draft-archive-why')!;
   assert.equal(why.textContent, 'Tasks still unchecked: 3.');
+  assert.deepEqual(lines, ['Tasks still unchecked: 3.'], 'and it can be seen as well');
+  assert.deepEqual(box.querySelectorAll('button').map(b => b.dataset.variant), ['default', 'outline'], 'one main button');
   assert.ok(box.hook('openspec-draft-archive')!.querySelector('button')!.getAttribute('aria-describedby')!.split(' ').includes(why.id), 'Archive\'s description is its own');
   press(box, 'openspec-draft-archive'); await settle();
   const finished = changeSlot({ identity: wt('add-export'), over: { stage: 'complete', taskCounts: tracked(12, 12) } });
   const done = paint(finished.slot)!;
   assert.deepEqual(buttonLabels(done), ['Archive']);
-  assert.equal(done.hook('openspec-draft-apply-why')!.textContent, 'Every task is checked.');
+  assert.deepEqual(lines, ['Every task is checked.']);
+  assert.equal(done.querySelector('button')!.dataset.variant, 'default', 'archiving is what is left to do');
   press(done, 'openspec-draft-archive'); await settle();
-  assert.equal(unchecked.composed[0], finished.composed[0], 'the draft is the same as for a finished change');
+  assert.deepEqual([unwritten.composed, unchecked.composed], [finished.composed, finished.composed], 'the draft is the same as for a finished change');
+  assert.equal(finished.composed.length, 1);
 
   assert.equal(paint(changeSlot({ identity: wt('add-export', '2026-11-30-add-export'), over: { stage: 'archived' } }).slot), null, 'an archived change offers neither');
   assert.equal(paint(changeSlot({ over: { stage: 'archived' } }).slot), null);
@@ -251,17 +283,17 @@ test('old budget replies with a stage past planning keep Apply available when th
   for (const stage of ['planning', 'unknown', 'in-progress']) {
     const slot = changeSlot({ budgetCut: true, over: { stage, taskCounts: tracked(1, 2) } }).slot;
     const box = paint(slot)!;
-    assert.deepEqual(buttonLabels(box), stage === 'in-progress' ? ['Apply', 'Archive'] : ['Archive']);
+    assert.deepEqual(buttonLabels(box), stage === 'in-progress' ? ['Continue in chat', 'Archive'] : ['Archive']);
   }
 });
 
 test('Explore and Propose depend on no change; a change not read yet offers nothing until its reading comes', () => {
-  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore', 'Propose']);
+  for (const store of [null, 'shared-specs']) assert.deepEqual(buttonLabels(paint(stageSlot({ store }).slot)!), ['Explore an idea', 'Propose a change']);
   assert.equal(paint(changeSlot({ state: 'loading' }).slot), null);
   assert.equal(paint(changeSlot({ state: 'failed' }).slot), null);
   // Read once, then read again: the row stays while the reading comes back.
   paint(changeSlot({ key: 'same-change' }).slot);
-  assert.deepEqual(buttonLabels(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot)!), ['Apply', 'Archive']);
+  assert.deepEqual(buttonLabels(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot)!), ['Continue in chat', 'Archive']);
   drafts.retire('close');
   assert.equal(paint(changeSlot({ key: 'same-change', state: 'loading' }).slot), null, 'retiring forgets what was read');
 });
@@ -330,11 +362,11 @@ test('refused: says so and shows the same text to copy; Copy writes that text, a
     assert.deepEqual(change.announced, [S.draftFailed![l], S.copied![l], S.copyFailed![l]]);
     assert.equal(document.activeElement, again.hook('openspec-draft-text'));
     assert.deepEqual([againArea.selectionStart, againArea.selectionEnd], [0, area.value.length], 'the whole text is selected');
-    assert.equal(change.composed.length, 1, 'copying never calls the host');
+    assert.equal(change.composed.length, 1, 'copying drafts nothing');
   }
   clipboard.fail = false;
   // The whole sentence shows: the box takes its content's height, and else a row per 28 characters (what 320 px fits).
-  assert.match(DRAFTS_CSS, /\.ap-os-draft-text\{[^}]*field-sizing:content/);
+  assert.match(COMPOSE_DRAFT_CSS, /\.ap-draft-text\{[^}]*field-sizing:content/);
   const longest = changeSlot({ locale: 'ru', identity: repo('a'.repeat(64), 'b'.repeat(64)), answer: async () => 'refused' });
   const tall = paint(longest.slot)!;
   press(tall, 'openspec-draft-apply'); await settle();
@@ -388,14 +420,20 @@ test('an answer that arrives after the reading ended, or for another change, pai
 
 // --- the host call and the layout -------------------------------------------------------------------
 
-test('the only way out is the shell\'s compose callback: no host, send, session, file, model or storage call', () => {
-  const code = read('ui/shared/openspec-drafts.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+test('the only ways out are the shell\'s compose and copy callbacks: no host, send, session, file, model or storage call', () => {
+  const source = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const code = source('ui/shared/openspec-drafts.ts'), row = source('ui/shared/compose-draft.ts');
   const imports = [...code.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]);
-  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts']);
+  assert.deepEqual(imports, ['../../shared/openspec.ts', './components.ts', './compose-draft.ts', './i18n.ts', './openspec.ts', './openspec-shell.ts', './project-plans-copy.ts']);
   assert.match(code, /^import type \{[^}]*\} from '\.\/openspec-shell\.ts'/m, 'only types from the seam');
-  assert.equal([...code.matchAll(/composeDraft\(/g)].length, 1);
-  assert.doesNotMatch(code, /\bhost\b|\.compose\(|\bfetch\(|serviceRequest|sendMessage|\.send\(|createSession|storage|localStorage|indexedDB|openUrl\(|refresh\(|chooseChange\(|openPlan\(/);
-  assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML|outerHTML/, 'text only');
+  assert.deepEqual([...row.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1]), ['./components.ts', './clipboard.ts', './i18n.ts'], 'the shared row knows neither reading');
+  assert.match(row, /^import type \{ CopyResult \} from '\.\/clipboard\.ts'/m, 'and copies through its caller');
+  assert.equal([...row.matchAll(/calls\.composeDraft\(/g)].length, 1, 'one place asks');
+  assert.equal([...row.matchAll(/\bcompose\(/g)].length, 1);
+  for (const text of [code, row]) {
+    assert.doesNotMatch(text, /\bhost\b|\.compose\(|\bfetch\(|serviceRequest|sendMessage|\.send\(|createSession|storage|localStorage|indexedDB|openUrl\(|refresh\(|chooseChange\(|openPlan\(/);
+    assert.doesNotMatch(text, /innerHTML|insertAdjacentHTML|outerHTML/, 'text only');
+  }
 });
 
 test('the stage board gets one row of exactly two buttons, with the notice and the copy text under it and nothing more', async () => {
@@ -410,11 +448,11 @@ test('the stage board gets one row of exactly two buttons, with the notice and t
   press(box, 'openspec-draft-propose'); await settle();
   assert.deepEqual(order(), ['openspec-draft-row', 'ap-sr', 'openspec-draft-result'], 'the result sits under the row');
   const result = box.hook('openspec-draft-result')!;
-  assert.deepEqual(result.children.map(c => c.dataset.testid ?? c.className), ['openspec-draft-notice', 'openspec-draft-text', 'ap-row ap-os-draft-copy']);
+  assert.deepEqual(result.children.map(c => c.dataset.testid ?? c.className), ['openspec-draft-notice', 'openspec-draft-text', 'ap-row ap-draft-copy']);
   assert.equal(box.querySelectorAll('button').length, 3, 'the two draft buttons and Copy; no other bank of controls');
-  assert.match(DRAFTS_CSS, /\.ap-os-draft-row\{gap:8px\}/);
-  assert.match(DRAFTS_CSS, /@media\(pointer:coarse\)\{html:not\(\[data-device-pointer="fine"\]\) \.ap-os-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}\}/);
-  assert.match(DRAFTS_CSS, /html\[data-device-pointer="coarse"\] \.ap-os-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /\.ap-draft-row\{gap:8px\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /@media\(pointer:coarse\)\{html:not\(\[data-device-pointer="fine"\]\) \.ap-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}\}/);
+  assert.match(COMPOSE_DRAFT_CSS, /html\[data-device-pointer="coarse"\] \.ap-drafts \.oc-sdk-btn\{min-height:44px;min-width:44px\}/);
   drafts.retire('close');
 });
 

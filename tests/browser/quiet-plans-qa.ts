@@ -8,6 +8,7 @@ import { productionFixture } from '../fixtures/production.ts';
 import { startLanguageFixture } from './interface-language-fixture.ts';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { chromiumPath, launchChromium } from './phone-cdp.ts';
+import { FULL_HISTORY } from './plan-controls.ts';
 
 const option=(name:string)=>{ const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1]; };
 const artifacts=option('--artifacts');
@@ -107,7 +108,7 @@ try{
     await c.send('Emulation.setTouchEmulationEnabled',{enabled:width===390});
     await c.send('Page.navigate',{url:`http://127.0.0.1:${shell.port}/`});
     const prefix=`${width}-${lang}`;
-    await evaluate(`(async()=>{while(!window.qa || !frame('panel'))await new Promise(r=>requestAnimationFrame(r));
+    await evaluate(`(async()=>{while(!window.qa)await new Promise(r=>requestAnimationFrame(r));
       document.querySelector('#outside').hidden=true;document.querySelectorAll('section').forEach(n=>n.style.margin='0');
       qa.context(${js(f.actor.sessionId)});qa.ready(undefined,{locale:${js(lang)},device:{formFactor:${js(width===390?'phone':'desktop')},pointer:${js(width===390?'coarse':'fine')},insets:{top:0,right:0,bottom:0,left:0},keyboard:0}});${dark?'qa.dark();':''}
       return true;})()`);
@@ -201,7 +202,7 @@ try{
     await exists(fold);
     if(await guest(`return ${by(fold)}.getAttribute('aria-expanded')==='false'`))await click(fold);
     await click(`[data-testid="plan-row-${plan}"][data-lifecycle="cancelled"]`);
-    await exists(heading);await click(history);
+    await exists(heading);await click(history);await wait(FULL_HISTORY);
     const entry=`[data-testid="revision-${rev+2}"]`;
     await wait(`${by(entry)}?.textContent.includes(${js(userHistory)})`);
     await shot(`${prefix}-cancelled-history`);

@@ -10,7 +10,7 @@ import {
   BEADS_LIMITS, isBeadsDatabaseName, isBeadsProjectId, isBeadsSkippedFileName, isBeadsStoreFileName, isMacStrayFileName,
   type BeadsLocation, type BeadsStoreId, type BeadsStoreReason,
 } from '../shared/beads.ts';
-import type { RootToken } from '../shared/openspec.ts';
+import { trimTail, type RootToken } from '../shared/openspec.ts';
 import {
   codeOf, decodeText, identityOf, isRelativeFor, isSupportedDirectory, keyedToken, localCanonical, locate, nodeDialect, openLocated, pathOf,
   readConfined, sameFile, samePath, type DialectHandle, type DialectStat, type FsDialect,
@@ -115,7 +115,7 @@ export async function canonicalFolder(d: FsDialect, folder: unknown): Promise<st
 function namedPath(d: FsDialect, from: string, text: string): string | null {
   const P = pathOf(d.flavor);
   const full = P.isAbsolute(text) ? P.normalize(text) : P.join(from, text);
-  const trimmed = full.length > 3 ? full.replace(/[\\/]+$/, '') : full;
+  const trimmed = full.length > 3 ? trimTail(full, '\\/') : full;
   return isSupportedDirectory(trimmed, d.flavor) ? trimmed : null;
 }
 
@@ -130,9 +130,9 @@ function namedPath(d: FsDialect, from: string, text: string): string | null {
 async function mainCheckout(d: FsDialect, directory: string): Promise<string | null> {
   const P = pathOf(d.flavor);
   const git = await readSmall(d, directory, ['.git'], GIT_FILE_BYTES);
-  const pointer = git.state === 'read' ? /^gitdir:[ \t]*(.+?)\s*$/m.exec(git.text) : null;
+  const pointer = git.state === 'read' ? /^gitdir:[ \t]*(\S.*)$/m.exec(git.text) : null;
   if (pointer === null) return null;
-  const record = namedPath(d, directory, pointer[1]!);
+  const record = namedPath(d, directory, pointer[1]!.trimEnd());
   if (record === null) return null;
   const name = P.basename(record), worktrees = P.dirname(record), common = P.dirname(worktrees);
   if (P.basename(worktrees) !== 'worktrees' || P.basename(common) !== '.git' || !isRelativeFor(d.flavor, name)) return null;
