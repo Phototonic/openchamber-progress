@@ -491,7 +491,7 @@ export function readSlimPlan(text: string): PlanContent {
   }), about);
 }
 /** Whatever a line says after `completed` than when, and that all of it was accepted, may be what is not finished. */
-const saysNoMore = (rest: string): boolean => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| UTC)?/g, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
+const saysNoMore = (rest: string): boolean => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| ?UTC| ?GMT|[+-]\d{2}:?\d{2})?/gi, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
 /** `.slim/deepwork/<session>.md`: which work a session is on, and whether it is finished. */
 export function readSlimRouter(text: string): { slug: string; state: ProjectWorkState } | null {
   const slug = /^[ \t]*(?:[-*][ \t]+)?`?slug`?:[ \t]*`?([^\s`]+)`?[ \t]*$/m.exec(text)?.[1], status = /^[ \t]*(?:[-*][ \t]+)?`?status`?:[ \t]*`?([a-z_-]+)([^\r\n]*)/mi.exec(text), state = status?.[1]!.toLowerCase();

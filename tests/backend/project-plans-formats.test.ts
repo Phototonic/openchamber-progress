@@ -264,8 +264,8 @@ test('OmO-Slim: units come from the table that has prerequisites, by their exact
   assert.deepEqual(plan.items[0]!.details, [{ name: 'Write scope', text: '`src/a|b.ts`' }, { name: 'Status', text: 'done' }]);
   // A status that takes something back is not done; what only proves it is.
   const said = (status: string) => readSlimPlan(`| Unit | Outcome | Prerequisites | Status |\n|--|--|--|--|\n| U1 | a | none | ${status} |\n`).items[0]!.state;
-  for (const status of ['done', 'Done.', 'Completed', '**complete**', '✅', '✅ Done', '✅ Completed', '[x]', 'x', 'yes', 'done (2026-12-20)', 'done and verified', 'merged (#12)', 'Merged in PR #12', 'done, commit `4f2a9c1`', 'done 5/5', 'completed 5 of 5', 'done (100%)']) assert.equal(said(status), 'done', status);
-  for (const status of ['completed except the export', 'completed 3 of 5 steps', 'done 3/5', 'done, tests pending', 'passed 2 of 3', '✅ partly', 'done?? not sure', 'merged, not deployed', 'complete: no', 'done (90%)', 'doneness', 'xyz']) assert.equal(said(status), 'unknown', status);
+  for (const status of ['done', 'Done.', 'Completed', '**complete**', '✅', '✅ Done', '✅ Completed', '[x]', 'x', 'yes', 'done (2026-12-20)', 'done (2026-12-20T12:30:00Z)', 'Done 2026-12-20T12:30:00.123Z', 'completed 2026-12-20 12:00 UTC', 'Merged on 2026-12-20T12:30+02:00', 'done and verified', 'merged (#12)', 'Merged in PR #12', 'done, commit `4f2a9c1`', 'done 5/5', 'completed 5 of 5', 'done (100%)']) assert.equal(said(status), 'done', status);
+  for (const status of ['completed except the export', 'completed 3 of 5 steps', 'done 3/5', 'done, tests pending', 'passed 2 of 3', '✅ partly', 'done?? not sure', 'merged, not deployed', 'complete: no', 'done (90%)', 'done 2026-12-20, export missing', 'done until 2026-12-20T12:30:00Z', 'doneness', 'xyz']) assert.equal(said(status), 'unknown', status);
   // An id is taken as a whole: U1.3 is not U1.
   const dotted = readSlimPlan('| Unit | Outcome | Prerequisites |\n|--|--|--|\n| U1 | a | none |\n| U2 | b | U1.3 |\n| U3.1 | c | U1. |\n| U4 | d | U3.1, U1 |\n');
   assert.deepEqual(waits(dotted), { U2: ['?U1.3'], 'U3.1': ['U1'], U4: ['U3.1', 'U1'] });
