@@ -1,6 +1,6 @@
 // Dark documentation captures from freshly built guests, a synthetic plan and disposable service.
 // Output names and where the guide and README use them: rail (README rail and session-selected), rail-needs-you
-// (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (map-arrows.gif).
+// (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (frames of the moving arrows on the map).
 // OpenSpec phase (the same plan on a service that advertises OpenSpec reading, the fixture corpus read through the stand-in
 // command): rail-more (rail-more-menu-project-plans), board-plans-menu (board-plans-menu-project-plans), rail-openspec-list
 // (openspec-change-list-rail), board-openspec-map (openspec-change-map-board).

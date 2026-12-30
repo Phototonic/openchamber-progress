@@ -10,7 +10,7 @@
 Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) extension that turns your agents' plans into a calm, live progress view. One glance tells you what's done, what's running, what's blocked and what needs you. When you want more, the detail is one click away.
 
 <p align="center">
-  <img src="docs/images/readme/map-arrows.gif" alt="Animated dependency map on the fullscreen board: arrows connect tasks that must finish first, blue dashes run into the task in progress, and a blocked prerequisite has a stop bar before its arrowhead" width="860">
+  <img src="docs/images/readme/replay.gif" alt="A plan playing back on its map: cards turn from waiting to in progress to done, light runs along the arrows to the tasks that open up, and the bars below fill in as time passes" width="860">
 </p>
 
 ## Why you'll like it
@@ -18,7 +18,10 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 - **At a glance, then in depth.** A map or task list sits below the plan's progress bar, followed by *Needs you* and *Sub-agents*. Expand a task for its reason, next step, prerequisites and who's on it.
 - **See who reported an update.** In a plan's **History**, open **Activity** below the revisions. Page back to earlier updates to see who reported them and which task IDs they named.
 - **See how the work connects.** Plans with recorded prerequisites open on an interactive dependency map, with pan, zoom, keyboard navigation and a clear *Ready* / *Unlocks next* view. Blue dashes run along the arrows into a task reported working, and an arrow from a blocked task ends in a stop bar.
+- **Play it back.** Press play under the map to watch the plan unfold from its first report, or drag the strip to any earlier moment. **History** opens with a timeline of when each task was worked on or blocked.
 - **Know when it's your turn.** *Needs you* is one list of everything that waits for you: decisions and reviews the main session asks you to handle, and the sub-agents and workflow runs that wait for a permission, an approval or an answer. Type your answer to a request right there: it goes into the message box of the chat that asked, and you press Send.
+- **See your whole day.** On the board, **Plans → Today** shows what finished today or yesterday, what is moving and what is stuck, across all projects.
+- **Bring your planning tools.** *Project plans* shows the plans your project keeps in Beads, GSD, Oh My OpenAgent, OmO-Slim, OpenSpec, Spec Kit and Superpowers on one screen.
 - **Watch your sub-agents.** Running sub-agents get one line each. When your coordinator prepares several handoffs, each waiting note shows which handoff its tasks belong to.
 - **Open the right session's progress.** Choose **Open Agent Progress** in a session's menu, even while another chat is visible. The panel stays on the clicked session. Choose **Show current session** to follow the visible chat again without closing the rail; see [what happens when you reopen it](docs/ui/summaries-sessions.md#native-session-entry-and-optional-host-context).
 - **Read the saved plan.** Choose **Document** beside **Map** and **List**.
@@ -53,6 +56,20 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
     <td colspan="2">Every plan across projects, worktrees and sessions, with search, filters, history and the dependency map.</td>
   </tr>
 </table>
+
+## Every plan and every day in one place
+
+<p align="center">
+  <img src="docs/images/project-plans-board.png" alt="Project plans on the board: a grid of cards from different planning tools, most with a small map and a progress bar, all with the name of their tool" width="820">
+</p>
+
+**Project plans** puts the plans of seven planning tools side by side, with a small map and a progress bar wherever the tool keeps track of tasks. Open one as a Map or a List, and read its documents where the tool has them. It is read-only.
+
+<p align="center">
+  <img src="docs/images/board-today.png" alt="Today on the board: finished tasks by plan on the left, moving and waiting work on the right" width="820">
+</p>
+
+**Today** gathers what finished, what is moving and what is stuck, from every project.
 
 ## Get started
 
