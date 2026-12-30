@@ -863,6 +863,9 @@ test('a table for as many tasks as a plan can hold is read to its end', () => {
   const table = (needs: (n: number) => string) => `\n\n| Task | Blocked By |\n|--|--|\n${each(n => `| ${n} | ${needs(n)} |`)}\n`;
   const found = waits(readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}${table(n => n > 1 ? String(n - 1) : '-')}${table(n => n > 1 ? '1' : '-')}`)) as Record<string, string[]>;
   assert.deepEqual([Object.keys(found).length, found['2'], found[String(count)]], [count - 1, ['1'], [String(count - 1)]]);
+  // Rows that say the same again keep no later row from being read. Where a limit does, the plan says that it is not complete.
+  const again = (rows: number) => readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}\n\n| Task | Blocked By |\n|--|--|\n${'| 1-50 | - |\n'.repeat(rows)}| ${count} | 7 |\n`);
+  assert.deepEqual([again(1900), again(2100)].map(plan => [waits(plan)[String(count)], plan.complete]), [[['7'], true], [undefined, false]]);
 });
 
 test('comments, name endings, ranges and values are read as before whatever stands around them', () => {

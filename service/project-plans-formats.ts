@@ -439,13 +439,14 @@ export function readOmoPlan(text: string): PlanContent {
   // The dependency table fills in for tasks whose own lines do not say.
   const byLabel = new Map<string, RawItem>();
   for (const item of items) { const label = item.label?.toLowerCase(); if (label !== undefined && !byLabel.has(label)) byLabel.set(label, item); }
-  // Rows that name far more tasks than a plan can hold say nothing new, but each range in them is written out.
-  let namings = 0;
+  // Each range in a row is written out. Past this many tasks named, which only a file made for it has, rows are left out and the plan is not complete.
+  const NAMINGS = 100 * L.itemsPerPlan;
+  let namings = 0, cut = false;
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
-      if (namings > 4 * L.itemsPerPlan) break;
+      if (namings > NAMINGS) { cut = true; break; }
       // A row may stand for several tasks: `4, 5` or `F1-F4`. Else its id is followed by a name.
       const cell = row[id] ?? '', several = OMO_NEEDS(cell), first = OMO_ROW.exec(tidy(cell))?.[1];
       let needed: Prerequisites | null = null;
@@ -460,7 +461,8 @@ export function readOmoPlan(text: string): PlanContent {
   }
   const labels = new Set(items.map(item => item.label?.toLowerCase()));
   for (const item of items) item.refs = item.refs.map(ref => { const other = otherForm(ref); return !labels.has(ref.toLowerCase()) && labels.has(other.toLowerCase()) ? other : ref; });
-  return finish(items, { title: firstTitle(lines), goal: named(lines, 'What you[’\']ll get'), openspec: openspecOf(text) });
+  const plan = finish(items, { title: firstTitle(lines), goal: named(lines, 'What you[’\']ll get'), openspec: openspecOf(text) });
+  return cut ? { ...plan, complete: false } : plan;
 }
 
 export interface OmoWork { plan: string; state: ProjectWorkState; sessions: string[]; worktree: string | null; current: boolean }
