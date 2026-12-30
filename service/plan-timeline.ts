@@ -13,16 +13,17 @@ const STATUSES: readonly Status[] = ['pending', 'working', 'blocked', 'done', 's
 const LIFECYCLES: readonly Lifecycle[] = ['active', 'finished', 'cancelled', 'failed'];
 interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; waits: Map<string, string>; links: string[]; owner: string | null }
 
+const plain = (text: string) => text.replace(/[\x00-\x1f\x7f]/g, ' ');
 const cut = (text: string, most: number = TIMELINE_LIMITS.title) => text.length > most ? `${[...text].slice(0, most - 1).join('')}…` : text;
-/** A reply above what the service may send has shorter words, never fewer facts. */
+/** A reply above what the service may send has shorter words, never fewer facts. A control character takes six bytes there and shows nothing. */
 function fit(page: TimelinePage): TimelinePage {
   for (const most of [80, 24]) {
     if (Buffer.byteLength(JSON.stringify(page)) <= LIMITS.responseBytes) break;
     for (const task of page.tasks) {
-      task.title = cut(task.title, most);
-      for (const span of task.spans) if (typeof span[4] === 'string') span[4] = cut(span[4], most);
+      task.title = cut(plain(task.title), most);
+      for (const span of task.spans) if (typeof span[4] === 'string') span[4] = cut(plain(span[4]), most);
     }
-    for (const run of page.runs?.rows ?? []) if (run.description) run.description = cut(run.description, most);
+    for (const run of page.runs?.rows ?? []) if (run.description) run.description = cut(plain(run.description), most);
   }
   return page;
 }

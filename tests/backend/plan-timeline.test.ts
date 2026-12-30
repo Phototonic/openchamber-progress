@@ -131,6 +131,11 @@ test('a reply stays below what the service may send, whatever the plan holds', (
     assert.ok(size(page) <= LIMITS.responseBytes, `${size(page)} bytes`);
     assert.equal(page.tasks.filter(t => t.spans[0]![2] === 'blocked').length, 1000);
     assert.match(at.spans[0]![4]!, /^7 等+…$/);
+    // A control character is six bytes in the reply.
+    write(6, many(6, {}).map((item, n) => ({ ...item, status: 'blocked', blocker: { ...blocker(n), reason: `${n} ${'\u0001'.repeat(500)}` } })));
+    const odd = read(f);
+    assert.ok(size(odd) <= LIMITS.responseBytes, `${size(odd)} bytes`);
+    assert.match(odd.tasks.find(t => t.id === 't6-7')!.spans[0]![4]!, /^7 +…$/);
   } finally { f.cleanup(); }
 });
 

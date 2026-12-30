@@ -1916,7 +1916,7 @@ reads the document once more from its start.
   except in a table whose rows are the phases; the ids in brackets after a wave are.
   What follows on "blocks", "required by" or "in parallel with" is about other tasks, and
   so is an id after "not". "Does not depend on" names nothing. A row of the dependency table counts for every task in its first cell
-  (`4, 5`, `F1-F4`).
+  (`4, 5`, `F1-F4`), but a row for one task alone says more than such a row, wherever the two stand.
 - **State is what the file records.** A checkbox, all checkboxes of a task's steps, a
   status column, or for GSD a summary: `done` (`halted` and `blocked` are `stopped`). `[~]` is
   `stopped`. Without any of these it is `unknown`. `open` says only "not recorded
@@ -4492,6 +4492,6 @@ Ready health advertises `planTimeline:1`. `GET /v1/plan-timeline` returns when e
 - `rewired`: `[task, revision]` for a task whose prerequisites, its own or those of a group around it, changed inside this reply. The revision is the newest listed one that differs from the next one that holds the task. A task that `from` does not hold is listed at the newest revision that does, because this reply cannot tell. Later listed revisions have the prerequisites of `from`. Tasks that are left out of `tasks` are here too.
 - `runs`, on the first reply only (`from` equal to `revision`): `{revision, partial, rows}` with at most 200 recorded runs, newest first, of the sessions this plan links and of those its main session started for this plan alone. `endedAt` is null when no end was recorded; `replaced` says that a later record of the session took its place. `partial` means that rows were left out or capture lost some. `runs` is null for an unverified source, without run records, or when the pinned revision cannot be read. `runs.revision` changes with any recorded run.
 
-A reply that would be larger than the service may send has its titles, reasons and descriptions cut shorter, never fewer entries.
+A reply that would be larger than the service may send has its titles, reasons and descriptions cut shorter, with spaces for control characters, never fewer entries.
 
 The reply carries facts only. It has no duration, no total and no statement about the time between two reports; what a page may draw from it is a [reading rule](ui/document-history.md#timeline).

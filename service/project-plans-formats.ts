@@ -142,61 +142,56 @@ const NOTHING = /^(?:<[^>]*>|none|nothing|no (?:dependencies|prerequisites|block
 const FILLER = /\b(?:tasks?|todos?|units?|components?|plans?|and|all|of)\b|[&+,;/#[\]`"'.]/gi;
 /** Numbers a range such as T010-T014 may stand for, and all the ranges of one text together. */
 const RANGE = 50, RANGES = L.itemsPerPlan;
-/** A wave or phase is an order and not a task, and so are the numbers after it; `8 tasks` is a count. After one wave, a comma begins something else. */
-const NUMBER = String.raw`[#"'\x60]*\d+(?:\.\d+)*(?!\w|\.\w)["'\x60]*`, JOIN = String.raw`(?:and|or|to|through|[-–—&+/])`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
+/** A wave or phase is an order and not a task, and so are the numbers after it. After one wave, a comma begins something else, and so does ` - ` before a list. */
+const NUMBER = String.raw`[#"'\x60]*\d+(?:\.\d+)*(?!\w|\.\w)["'\x60]*`, WORD = String.raw`\s*(?:\b(?:and|or|to|through)\b|[&+/])\s*`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
 const plural = (word: string) => word === 'batch' ? 'batches' : `${word}s`;
-/** Not the last number of a list, as in `2, 3 tasks`. */
-const COUNT = String.raw`(?<!\d\s?(?:[,&–-]|\band|\bto)\s?)(?<![\w.-])\d+\s+(?:tasks|todos|units|items|others)\b`;
+/** `8 tasks` is a count, but neither the end of a list, as in `2, 3 tasks`, nor a task that is named, as in `unit 2 tasks`. */
+const COUNT = String.raw`(?<![\w.-])\d+\s+others\b|(?<!\d["'\x60]?\s?(?:[,&+/–-]|,?\s?\b(?:and|or|to|through))\s?|\b(?:tasks?|todos?|units?|items?|components?)\s|#)(?<![\w.-])\d+\s+(?:tasks|todos|units|items)\b`;
 /** `own`: what the rows of the table are. A number after that word is the id of a row. */
 const placesOf = (own: string | null): string => {
   const words = PLACES.filter(word => word !== own);
-  return String.raw`\b(?:${words.map(plural).join('|')})\s+${NUMBER}(?:\s*(?:,\s*(?:(?:and|or|&)\s+)?|${JOIN}\s*)${NUMBER})*|\b(?:${words.join('|')})\s+${NUMBER}(?:\s*${JOIN}\s*${NUMBER})*`;
+  return String.raw`\b(?:${words.map(plural).join('|')})\s+${NUMBER}(?:(?:\s*,\s*(?:(?:and|or|&)\s+)?|${WORD}|\s*[-–—]\s*)${NUMBER})*|\b(?:${words.join('|')})\s+${NUMBER}(?:(?:${WORD}|[-–—])${NUMBER}|\s[-–—]\s${NUMBER}(?!\s*[,&–—-]|\s(?:and|or|to|through)\b))*`;
 };
+const TO = String.raw`\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*`;
+/** What was found in a text stands in it as a number between two characters that no plan uses, so that nothing below reads an id as a word. */
+const FOUND = '\uE000\\d+\uE001', QUOTED = String.raw`["'#[\]\x60]*${FOUND}["'\]\x60]*`;
+const FOUND_ALL = new RegExp(FOUND, 'g'), FOUND_RANGE = new RegExp(`${FOUND}(?:${TO}${FOUND})?`, 'g');
+/** `not T003` takes out what it names. An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold. */
+const DENIED = new RegExp(String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${QUOTED}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${QUOTED})*)`, 'gi');
 /** Where a text goes on to say what other tasks wait for. Every id after it belongs to that. */
-const forOthers = (id: string): string => String.raw`(?<=[,;]\s?)\bblocking\s+(?=${id})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${id})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`;
-interface Prerequisites { refs: string[]; text: string | null }
+const FOR_OTHERS = new RegExp(String.raw`(?<=[,;]\s?)\bblocking\s+(?=${FOUND})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${FOUND})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`, 'i');
+interface Prerequisites { refs: string[]; text: string | null; /** Ids written out, repeats too. */ written: number }
 /**
  * Reads the ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
- * the text is more than a list: its wording is kept beside whatever ids it names. The patterns are made once for all texts of a
- * plan: with the names of a whole table in them, they are long.
+ * the text is more than a list: its wording is kept beside whatever ids it names. The pattern is made once for all texts of a
+ * plan, and holds the ids only as one range: with the names of a whole table in them, they are long.
  */
 function prerequisitesBy(id: RegExp, own: string | null = null): (source: string) => Prerequisites {
-  // The whole of an id counts: U1.3 is not U1.
-  const before = String.raw`(?<![\w.-])`, after = String.raw`(?![\w-]|\.\w)`, one = `${before}(?:${id.source})${after}`, to = String.raw`\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*`;
-  const listed = `${before}(?:${id.source})(?:${to}(?:${id.source}))?${after}`, flags = id.flags.includes('i') ? 'gi' : 'g';
-  // Whatever is an id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
-  // `not T003` takes out what it names; a wave or a count leaves only its word.
-  // An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold.
-  const quoted = String.raw`["'#[\]\x60]*${listed}["'\]\x60]*`;
-  const denied = String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${quoted}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${quoted})*)`;
-  const patterns = {
-    places: new RegExp(`(?:${COUNT})()|${one}|(${denied})|(${placesOf(own)})`, 'gi'), listed: new RegExp(listed, 'gi'), others: new RegExp(`${one}|(${forOthers(id.source)})`, 'gi'),
-    range: new RegExp(`${before}(${id.source})${to}(${id.source})${after}`, flags), one: new RegExp(one, flags),
+  // The whole of an id counts: U1.3 is not U1. An id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
+  const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, 'gi'), exact = id.flags.includes('i') ? null : new RegExp(`^(?:${id.source})$`);
+  return source => {
+    const whole = tidy(source), named: string[][] = [];
+    let written = 0;
+    /** Nothing for an id in the wrong case: it names no task, but `not` takes it out as well. */
+    const keep = (ids: string[]) => { written += ids.length; return `\uE000${named.push(ids) - 1}\uE001`; };
+    const placed = whole.replace(/[\uE000\uE001]/g, ' ').replace(pattern, (all, count: string | undefined, from: string | undefined, to: string | undefined, last: string | undefined) => {
+      if (count !== undefined || from === undefined) return ' (wave) ';
+      const mine = (at: string) => !exact || exact.test(at);
+      if (to === undefined || last === undefined) return keep(mine(from) ? [from] : []);
+      const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(last), first = Number(a?.[2]), count2 = Number(b?.[2]) - first + 1;
+      if (a && b && mine(from) && mine(last) && a[1]!.toLowerCase() === b[1]!.toLowerCase() && count2 > 1 && count2 <= RANGE + 1 && written <= RANGES)
+        return keep(Array.from({ length: count2 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')));
+      // No range: two ids, unless a hyphen makes one word of them.
+      return (to.startsWith('-') ? from : keep(mine(from) ? [from] : [])) + to + (to.endsWith('-') ? last : keep(mine(last) ? [last] : []));
+    });
+    // The tasks of a wave may be named in brackets after it.
+    const all = placed.replace(DENIED, ' other ').replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(FOUND_RANGE, ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
+      .replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' ');
+    if (NOTHING.test(all.trim())) return { refs: [], text: null, written };
+    const end = FOR_OTHERS.exec(all)?.index ?? all.length, refs = new Set<string>();
+    const rest = all.slice(0, end).replace(FOUND_ALL, at => { const ids = named[Number(at.slice(1, -1))]!; for (const ref of ids) refs.add(ref); return ids.length ? ' ' : ' other '; }).replace(FILLER, ' ').trim();
+    return { refs: [...refs], text: rest === '' && refs.size && end === all.length ? null : clean(whole, T.wait), written };
   };
-  return source => prerequisites(source, patterns);
-}
-function prerequisites(source: string, patterns: Record<'places' | 'listed' | 'others' | 'range' | 'one', RegExp>): Prerequisites {
-  const whole = tidy(source);
-  const placed = whole.replace(patterns.places, (found, count?: string, not?: string, place?: string) => count !== undefined || place !== undefined ? ' (wave) ' : not !== undefined ? ' other ' : found);
-  // The tasks of a wave may be named in brackets after it.
-  const all = placed.replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner: string) => inner.trim() !== '' && inner.replace(patterns.listed, ' ').replace(':', ' ').replace(FILLER, ' ').trim() === '' ? ` wave ${inner} ` : ' wave ')
-    .replaceAll('(wave)', ' wave ').replace(/\([^()]*\)/g, ' ');
-  let end = all.length;
-  for (const found of all.matchAll(patterns.others)) if (found[1] !== undefined) { end = found.index; break; }
-  const text = all.slice(0, end);
-  if (NOTHING.test(all.trim())) return { refs: [], text: null };
-  const refs: string[] = [];
-  let written = 0;
-  const spread = text.replace(patterns.range, (all, from: string, to: string) => {
-    const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(to);
-    if (!a || !b || a[1]!.toLowerCase() !== b[1]!.toLowerCase()) return all;
-    const first = Number(a[2]), last = Number(b[2]);
-    if (last <= first || last - first > RANGE || written > RANGES) return all;
-    written += last - first + 1;
-    return Array.from({ length: last - first + 1 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')).join(', ');
-  });
-  const rest = spread.replace(patterns.one, found => { refs.push(found); return ' '; }).replace(FILLER, ' ').trim();
-  return { refs: [...new Set(refs)], text: rest === '' && refs.length && end === all.length ? null : clean(whole, T.wait) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -436,27 +431,36 @@ export function readOmoPlan(text: string): PlanContent {
   const structured = sections ? collect(true) : [], items = structured.length ? structured : collect(false);
   // These plans write `T3` for task 3, and the other way round.
   const otherForm = (id: string) => /^t/i.test(id) ? id.slice(1) : `T${id}`;
-  // The dependency table fills in for tasks whose own lines do not say.
   const byLabel = new Map<string, RawItem>();
   for (const item of items) { const label = item.label?.toLowerCase(); if (label !== undefined && !byLabel.has(label)) byLabel.set(label, item); }
-  // Each range in a row is written out. Past this many tasks named, which only a file made for it has, rows are left out and the plan is not complete.
-  const NAMINGS = 100 * L.itemsPerPlan;
-  let namings = 0, cut = false;
+  // The dependency table fills in for tasks whose own lines do not say. Each range in a row is written out. Past this many
+  // ids, which only a file made for it has, rows are left out and the plan is not complete.
+  const WRITTEN = 100 * L.itemsPerPlan;
+  let written = 0, cut = false;
+  const answers: { items: RawItem[]; alone: boolean; needs: string }[] = [];
   for (const table of tablesOf(lines)) {
     const id = table.head.findIndex(name => /^(?:todos?|tasks?|id|#)$/i.test(name)), needs = table.head.findIndex(name => /^(?:depends on|blocked by)\b/i.test(name));
     if (id < 0 || needs < 0) continue;
     for (const row of table.rows) {
-      if (namings > NAMINGS) { cut = true; break; }
+      if (written > WRITTEN) { cut = true; break; }
       // A row may stand for several tasks: `4, 5` or `F1-F4`. Else its id is followed by a name.
       const cell = row[id] ?? '', several = OMO_NEEDS(cell), first = OMO_ROW.exec(tidy(cell))?.[1];
-      let needed: Prerequisites | null = null;
-      namings += several.refs.length;
-      for (const label of several.text === null ? several.refs : first === undefined ? [] : [first]) {
-        const item = byLabel.get(label.toLowerCase()) ?? byLabel.get(otherForm(label).toLowerCase());
-        if (!item || stated.has(item) || item.refs.length || item.waitText !== null) continue;
-        needed ??= OMO_NEEDS(row[needs] ?? '');
-        item.refs = needed.refs; item.waitText = needed.text;
-      }
+      written += several.written;
+      const labels = several.text === null ? several.refs : first === undefined ? [] : [first];
+      const of = labels.flatMap(label => byLabel.get(label.toLowerCase()) ?? byLabel.get(otherForm(label).toLowerCase()) ?? []).filter(item => !stated.has(item));
+      if (of.length) answers.push({ items: of, alone: labels.length === 1, needs: row[needs] ?? '' });
+    }
+  }
+  // A row of its own says more than a row for a whole wave, wherever the two stand; and a row that names tasks more than `Wave 1`.
+  const exact = new Set<RawItem>();
+  for (const alone of [true, false]) for (const row of answers) if (row.alone === alone) {
+    let found: Prerequisites | null = null;
+    for (const item of row.items) {
+      if (item.refs.length || !alone && exact.has(item)) continue;
+      if (written > WRITTEN) { cut = true; break; }
+      if (!found) { found = OMO_NEEDS(row.needs); written += found.written; }
+      if (alone && row.needs.trim() !== '') exact.add(item);
+      if (item.waitText === null || found.refs.length) { item.refs = found.refs; item.waitText = found.text; }
     }
   }
   const labels = new Set(items.map(item => item.label?.toLowerCase()));

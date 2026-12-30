@@ -246,7 +246,7 @@ test('Oh My OpenAgent: a wave, a count and what a task blocks are no prerequisit
   const omo = (needs: string) => { const { 9: found } = waits(readOmoPlan(`## TODOs\n${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `- [ ] ${n}. t${n}\n`).join('')}- [ ] 9. x\n  ${needs}\n`)) as Record<string, string[] | undefined>; return found ?? []; };
   for (const [text, found] of [
     ['Wave 1', ['"Wave 1"']], ['all of Wave 3', ['"all of Wave 3"']], ['Waves 1-2', ['"Waves 1-2"']], ['Waves 1, 2 and 3', ['"Waves 1, 2 and 3"']], ['Phase 2', ['"Phase 2"']], ['all 8 tasks', ['"all 8 tasks"']],
-    ['Wave 1 (todos 1, 2)', ['1', '2', '"Wave 1 (todos 1, 2)"']], ['Wave 1 (1-3)', ['1', '2', '3', '"Wave 1 (1-3)"']], ['Wave 1 (Tasks: 1, 2)', ['1', '2', '"Wave 1 (Tasks: 1, 2)"']], ['2, 3 tasks', ['2', '3']], ['3 that blocks UI work, and 4', ['3', '4', '"3 that blocks UI work, and 4"']], ['1, blocks both 2 and 3', ['1', '"1, blocks both 2 and 3"']], ['Wave 1 (8 tasks)', ['"Wave 1 (8 tasks)"']], ['Wave 1 (except 3)', ['"Wave 1 (except 3)"']],
+    ['Wave 1 (todos 1, 2)', ['1', '2', '"Wave 1 (todos 1, 2)"']], ['Wave 1 (1-3)', ['1', '2', '3', '"Wave 1 (1-3)"']], ['Wave 1 (Tasks: 1, 2)', ['1', '2', '"Wave 1 (Tasks: 1, 2)"']], ['2, 3 tasks', ['2', '3']], ['1, 2, and 3 tasks', ['1', '2', '3']], ['1 or 2 tasks', ['1', '2', '"1 or 2 tasks"']], ['Task 4 items', ['4', '"Task 4 items"']], ['#1 and #2 tasks', ['1', '2']], ['1 and 3 others', ['1', '"1 and 3 others"']], ['Wave 1 — 1, 2, 3', ['1', '2', '3', '"Wave 1 — 1, 2, 3"']], ['Wave 1 – 1-3', ['1', '2', '3', '"Wave 1 – 1-3"']], ['Wave 1 - 2', ['"Wave 1 - 2"']], ['3 that blocks UI work, and 4', ['3', '4', '"3 that blocks UI work, and 4"']], ['1, blocks both 2 and 3', ['1', '"1, blocks both 2 and 3"']], ['Wave 1 (8 tasks)', ['"Wave 1 (8 tasks)"']], ['Wave 1 (except 3)', ['"Wave 1 (except 3)"']],
     ['Wave 1, 5', ['5', '"Wave 1, 5"']], ['5 and Wave 1', ['5', '"5 and Wave 1"']], ['1, 2 (Wave 1)', ['1', '2']], ['1 (failed twice), 2', ['1', '2']],
     ['2; Blocks: 5', ['2', '"2; Blocks: 5"']], ['2, blocks 5', ['2', '"2, blocks 5"']], ['2, can run in parallel with 3', ['2', '"2, can run in parallel with 3"']], ['1, not 3', ['1', '"1, not 3"']], ['1, not 3 or 4', ['1', '"1, not 3 or 4"']], ['1, not `3`', ['1', '"1, not `3`"']], ['1, not "3"', ['1', '"1, not "3""']], ['1, not #3', ['1', '"1, not #3"']], ['1, not task `3` or `4`', ['1', '"1, not task `3` or `4`"']], ['1, not `3`-`5`', ['1', '"1, not `3`-`5`"']], ['1, not [3, 4]', ['1', '"1, not [3, 4]"']], ['not `3` but `1`, 2', ['1', '2', '"not `3` but `1`, 2"']], ['Wave `1`', ['"Wave `1`"']], ['Waves `1` and `2`', ['"Waves `1` and `2`"']],
     ['not 3 but 1, 2', ['1', '2', '"not 3 but 1, 2"']], ['all except 3-4', ['"all except 3-4"']], ['Cannot start without 1, 2', ['1', '2', '"Cannot start without 1, 2"']],
@@ -264,7 +264,9 @@ test('Oh My OpenAgent: a row of the dependency table counts for every task it na
   assert.deepEqual(table('| 4, 5 | 1, 2 |\n| F1-F3 | 1-5 |\n'), { 4: ['1', '2'], 5: ['1', '2'], F1: ['1', '2', '3', '4', '5'], F2: ['1', '2', '3', '4', '5'], F3: ['1', '2', '3', '4', '5'] });
   assert.deepEqual(table('| `2` | 1 |\n| [3] | 1 |\n| #4 | 1 |\n| **5** | 1 |\n'), { 2: ['1'], 3: ['1'], 4: ['1'], 5: ['1'] });
   assert.deepEqual(table('| 2. Mail to 3 people | 1 |\n| Task 4: Export | 1 |\n| Wave 1 | 1 |\n| Tasks 5 and 6 | 1 |\n'), { 2: ['1'], 4: ['1'], 5: ['1'] }, 'a name after the id names no other task, and what a task says itself wins');
-  assert.deepEqual(table('| 2, 3 | 1 |\n| 3 | 2 |\n| 4 | - |\n'), { 2: ['1'], 3: ['1'] });
+  assert.deepEqual(table('| 2, 3 | 1 |\n| 3 | 2 |\n| 4 | - |\n| 4-5 | 1 |\n'), { 2: ['1'], 3: ['2'], 5: ['1'] }, 'a row of its own says more');
+  // A summary by wave above the matrix takes nothing from it.
+  assert.deepEqual(table('| 2, 3 | Wave 1 |\n| 4 | Wave 2 |\n| 5 | Wave 2 |\n\n| Task | Depends On |\n|--|--|\n| 3 | 1, 2 |\n| 4 | 3 |\n'), { 2: ['"Wave 1"'], 3: ['1', '2'], 4: ['3'], 5: ['"Wave 2"'] });
 });
 
 test('OmO-Slim: the ids of the table come before any word that is looked for', () => {
@@ -291,6 +293,7 @@ test('Spec Kit: a denied dependency is none, and what else a task says about oth
   for (const [text, found] of [
     ['(depends on T002; blocks T004)', ['T002', '"T002; blocks T004"']], ['(depends on T002, blocks T004)', ['T002', '"T002, blocks T004"']], ['(depends on T001 and blocks T004)', ['T001', '"T001 and blocks T004"']],
     ['(depends on: none; blocks T004)', ['"none; blocks T004"']], ['(depends on T002, can run in parallel with T004)', ['T002', '"T002, can run in parallel with T004"']], ['(depends on T001, required by T004)', ['T001', '"T001, required by T004"']],
+    ['(depends on T001, not t002 or T003)', ['T001', '"T001, not t002 or T003"']], ['(depends on T001 and t002)', ['T001', '"T001 and t002"']],
     ['(depends on blocking tasks T001-T002)', ['T001', 'T002', '"blocking tasks T001-T002"']], ['(depends on T001 and the blocking task T002)', ['T001', 'T002', '"T001 and the blocking task T002"']],
     ['(depends on Phase 2)', ['"Phase 2"']], ['(depends on T001, T002)', ['T001', 'T002']],
   ] as const) assert.deepEqual(kit(`Cache ${text}`), [found.some(at => at.startsWith('"')) ? `Cache ${text}` : 'Cache', found], text);
@@ -844,7 +847,8 @@ test('the work on a hostile text grows with its length alone', () => {
     'many denials of ids': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('not 1 or ')}`, 'one long denial': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('1 or ')}`, 'wave ranges': `## TODOs\n- [ ] 1. a\n  Blocked by: Wave ${run('1-')}`, 'backticks of many lengths': `- [ ] T001 ${Array.from({ length: 600 }, (_, n) => '`'.repeat(n + 1)).join(' ')}${run('<!-- a -->', 0.6)}`,
     'stars after blocks': `- [ ] T001 a (depends on x blocks${run('*')}y)`, 'many blocks': `- [ ] T001 a (depends on ${run('x blocks ')})`, 'colons after blocks': `- [ ] T001 a (depends on x blocks${run(' :')}y)`, 'words before depends': `- [ ] T001 a not ${run('a')} depends on T001`,
     'many denials': `- [ ] T001 a ${run('not depends on ')}`, 'spaces before depends': `- [ ] T001 a not${run(' ')}depends on T001`, 'code without end': `- [ ] T001 <!-- a --> ${run('` `` ')}<!--`, 'comments in code': `- [ ] T001 ${run('`<!--` ')}`, 'comments beside code': `- [ ] T001 ${run('`a`<!---->')}`,
-    'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'rows for ever the same tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1}. a`)}\n\n|id|blocked by|\n|-|-|\n${rows(4000, () => '|1-50, 51-100, 101-150, 151-200, 201-250, 251-300|a|')}`,
+    'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'names of many forms': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|w${n.toString(36).replace(/\d/g, at => 'qrstuvwxyz'[Number(at)]!)}1${'|x'.repeat(2)}|`)}`,
+    'rows for ever the same tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1}. a`)}\n\n|id|blocked by|\n|-|-|\n${rows(4000, () => '|1-50, 51-100, 101-150, 151-200, 201-250, 251-300|a|')}`,
     'rows for many tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(9000, () => '|1-50, 51-100, 101-150|1|')}`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
   };
