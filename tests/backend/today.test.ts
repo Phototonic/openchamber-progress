@@ -55,6 +55,27 @@ test('finished twice counts once at the last finish, and reopened, skipped or re
   } finally { f.cleanup(); }
 });
 
+test('the reports after a day are looked at only up to a limit, and the plan says so', () => {
+  const f = todayFixture(), db = f.store.db;
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(3));
+    f.change(at('05:00'), 'P', { T1: 'done' });
+    f.change(at('05:00', 13), 'P', { T2: 'done' });
+    // The last report again and again, as a plan that is worked on for months has them.
+    const repeat = (from: number, to: number) => {
+      const count = `WITH RECURSIVE n(r) AS (SELECT ${from} UNION ALL SELECT r+1 FROM n WHERE r<${to})`;
+      db.exec(`INSERT INTO revisions ${count} SELECT source,plan,n.r,json_set(snapshot,'$.revision',n.r),actor FROM revisions,n WHERE revision=3`);
+      db.exec(`INSERT INTO contributions ${count} SELECT source,plan,n.r,json_set(payload,'$.revision',n.r) FROM contributions,n WHERE revision=3`);
+      db.exec(`UPDATE plans SET revision=${to},snapshot=json_set(snapshot,'$.revision',${to})`);
+    };
+    const day = () => { const w = f.read(...DAY); return [rows(w), w.coverage.complete, w.coverage.reasons]; };
+    repeat(4, TODAY_LIMITS.later);
+    assert.deepEqual(day(), [[['P', ['T1@12T05:00'], null]], true, []]);
+    repeat(TODAY_LIMITS.later + 1, TODAY_LIMITS.later + 10);
+    assert.deepEqual(day(), [[['P', ['T1@12T05:00'], null]], false, ['revision-bound']]);
+  } finally { f.cleanup(); }
+});
+
 test('a task finished again on a later day belongs to that day alone', () => {
   const f = todayFixture(), AFTER = [at('04:00', 13), at('04:00', 14)] as const;
   try {

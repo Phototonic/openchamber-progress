@@ -304,6 +304,8 @@ test('a comment that is opened only inside inline code hides nothing', () => {
   assert.deepEqual(states('- [x] T1 Treat an unclosed `<!--` as text\n- [ ] T2 b\n'), ['T1 done Treat an unclosed `<!--` as text', 'T2 open b']);
   assert.deepEqual(states('- [x] T1 a ``<!-- ` `` b <!-- c\n- [ ] T2 b\n-->\n- [ ] T3 c\n'), ['T1 done a ``<!-- ` `` b', 'T3 open c'], 'the one after the code does');
   assert.deepEqual(states('- [x] T1 a <!-- old ` --> b <!-- ` c\n- [ ] T2 b\n-->\n- [ ] T3 c\n'), ['T1 done a b', 'T3 open c'], 'backticks in two comments begin no code');
+  assert.deepEqual(states('- [ ] T1 a \\` <!-- b \\`\n- [x] T2 b\n-->\n- [ ] T3 c\n'), ['T1 open a \\`', 'T3 open c'], 'a backtick after a backslash begins no code');
+  assert.deepEqual(states('- [ ] T1 a \\\\`<!--` b\n- [ ] T2 `<!-- \\` c\n- [ ] T3 \\``<!--` d\n'), ['T1 open a \\\\`<!--` b', 'T2 open `<!-- \\` c', 'T3 open \\``<!--` d']);
   assert.deepEqual(states('- [x] T1 a <!-- ` --> `<!--` b\n- [ ] T2 b\n'), ['T1 done a `<!--` b', 'T2 open b']);
   assert.deepEqual(states('- [x] T1 a <!-- `b` -->c ` <!-- d\n- [ ] T2 b\n'), ['T1 done a c `'], 'an unpaired backtick begins no code');
 });
@@ -847,7 +849,7 @@ test('the work on a hostile text grows with its length alone', () => {
     'many denials of ids': `## TODOs\n- [ ] 1. a\n  Blocked by: ${run('not 1 or ')}`, 'one long denial': `## TODOs\n- [ ] 1. a\n  Blocked by: not ${run('1 or ')}`, 'wave ranges': `## TODOs\n- [ ] 1. a\n  Blocked by: Wave ${run('1-')}`, 'backticks of many lengths': `- [ ] T001 ${Array.from({ length: 600 }, (_, n) => '`'.repeat(n + 1)).join(' ')}${run('<!-- a -->', 0.6)}`,
     'stars after blocks': `- [ ] T001 a (depends on x blocks${run('*')}y)`, 'many blocks': `- [ ] T001 a (depends on ${run('x blocks ')})`, 'colons after blocks': `- [ ] T001 a (depends on x blocks${run(' :')}y)`, 'words before depends': `- [ ] T001 a not ${run('a')} depends on T001`,
     'many denials': `- [ ] T001 a ${run('not depends on ')}`, 'spaces before depends': `- [ ] T001 a not${run(' ')}depends on T001`, 'code without end': `- [ ] T001 <!-- a --> ${run('` `` ')}<!--`, 'comments in code': `- [ ] T001 ${run('`<!--` ')}`, 'comments beside code': `- [ ] T001 ${run('`a`<!---->')}`,
-    'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'long names and empty cells': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|${'a'.repeat(230)} ${n.toString(36)}q|o|${n % 2 ? '-' : 'x'}|`)}`, 'names of many forms': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|w${n.toString(36).replace(/\d/g, at => 'qrstuvwxyz'[Number(at)]!)}1${'|x'.repeat(2)}|`)}`,
+    'backslashes before backticks': `- [ ] T001 ${run('\\', 0.5)}${run('\\` ', 0.4)}<!-- a -->`, 'backticks before a comment': `- [ ] T001 ${run('` ')}<!-- a -->`, 'long names and empty cells': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|${'a'.repeat(230)} ${n.toString(36)}q|o|${n % 2 ? '-' : 'x'}|`)}`, 'names of many forms': `|unit|outcome|needs|\n|-|-|-|\n${rows(1000, n => `|w${n.toString(36).replace(/\d/g, at => 'qrstuvwxyz'[Number(at)]!)}1${'|x'.repeat(2)}|`)}`,
     'rows for ever the same tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1}. a`)}\n\n|id|blocked by|\n|-|-|\n${rows(4000, () => '|1-50, 51-100, 101-150, 151-200, 201-250, 251-300|a|')}`,
     'rows for many tasks': `## TODOs\n${rows(500, n => `- [ ] ${n + 1} a`)}\n\n|id|blocked by|\n|-|-|\n${rows(9000, () => '|1-50, 51-100, 101-150|1|')}`,
     'numbers in a sentence': `|unit|needs|\n|-|-|\n${rows(9000, n => `|${n}|a|`)}\n|x|see ${rows(25_000, String).replaceAll('\n', ' ')}|`,
@@ -869,6 +871,9 @@ test('a table for as many tasks as a plan can hold is read to its end', () => {
   assert.deepEqual([Object.keys(found).length, found['2'], found[String(count)]], [count - 1, ['1'], [String(count - 1)]]);
   // Rows that say the same again keep no later row from being read. Where a limit does, the plan says that it is not complete.
   const again = (rows: number) => readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}\n\n| Task | Blocked By |\n|--|--|\n${'| 1-50 | - |\n'.repeat(rows)}| ${count} | 7 |\n`);
+  // What was read before the limit stays.
+  const early = readOmoPlan(`## TODOs\n${each(n => `- [ ] ${n}. a`)}\n\n| Task | Blocked By |\n|--|--|\n| 2 | 1 |\n${'| 1-50 | - |\n'.repeat(2100)}`);
+  assert.deepEqual([waits(early)['2'], early.complete], [['1'], false]);
   assert.deepEqual([again(1900), again(2100)].map(plan => [waits(plan)[String(count)], plan.complete]), [[['7'], true], [undefined, false]]);
 });
 

@@ -232,9 +232,13 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   }
   // Reopened after its finish and finished again after the day: the last finish is the later one, and that day has it.
   const watched = new Set(found.keys()), isDone = (items: Statuses, task: string) => items.get(task)?.status === 'done';
+  // One question for all reports after the day: of each, only whether it names a task that matters here.
+  const later = watched.size && slot.revision > last + 1 ? new Map(db.prepare("SELECT revision, json_extract(payload,'$.itemIds') AS ids FROM contributions WHERE source=? AND plan=? AND revision>? AND revision<? ORDER BY revision DESC LIMIT ?")
+    .all(source, id, last, slot.revision, L.later).map(row => [Number(row.revision), row.ids])) : new Map<number, unknown>();
   let next = statuses(head);
   for (let revision = slot.revision - 1; revision >= last && watched.size; revision--) {
-    const named = revision === last ? undefined : report.get(source, id, revision)?.ids, ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
+    if (revision > last && slot.revision - revision > L.later) { gap ??= 'revision-bound'; break; }
+    const named = revision === last ? undefined : later.get(revision), ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
     if (Array.isArray(ids) && ids.length && !ids.some(x => watched.has(String(x)))) continue;
     const at = revision === last ? edge : read(revision);
     if (at === FULL) return FULL;

@@ -62,12 +62,17 @@ interface Line { text: string; /** Marks of a heading, or 0. */ level: number; h
  */
 function commentsOf(line: string): (from: number) => number {
   // Numbers only: one line can be the whole file and hold a run in every second place.
-  const runs: number[] = [], ends: number[] = [], last = new Map<number, number>();
+  const runs: number[] = [], sizes: number[] = [], ends: number[] = [], next = new Map<number, number>();
   for (let at = line.indexOf('`'), stop = at; at >= 0; at = line.indexOf('`', stop)) {
     for (stop = at + 1; line.charCodeAt(stop) === 96;) stop++;
-    const open = last.get(stop - at);
-    if (open !== undefined) ends[open] = runs.length;
-    last.set(stop - at, runs.length); runs.push(at); ends.push(-1);
+    runs.push(at); sizes.push(stop - at);
+  }
+  for (let n = runs.length - 1; n >= 0; n--) {
+    // After a backslash the first one is text. Inside code a backslash is only itself, so any run can end it.
+    let slashes = 0;
+    while (line[runs[n]! - 1 - slashes] === '\\') slashes++;
+    ends[n] = next.get(sizes[n]! - slashes % 2) ?? -1;
+    next.set(sizes[n]!, n);
   }
   let run = 0;
   return from => {
@@ -455,12 +460,13 @@ export function readOmoPlan(text: string): PlanContent {
   }
   // A row of its own says more than a row for a whole wave, wherever the two stand; and a row that names tasks more than `Wave 1`.
   const exact = new Set<RawItem>();
+  let answered = 0;
   for (const alone of [true, false]) for (const row of answers) if (row.alone === alone) {
     let found: Prerequisites | null = null;
     for (const item of row.items) {
       if (item.refs.length || !alone && exact.has(item)) continue;
-      if (written > WRITTEN) { cut = true; break; }
-      if (!found) { found = OMO_NEEDS(row.needs); written += found.written; }
+      if (answered > WRITTEN) { cut = true; break; }
+      if (!found) { found = OMO_NEEDS(row.needs); answered += found.written; }
       if (alone && row.needs.trim() !== '') exact.add(item);
       if (item.waitText === null || found.refs.length) { item.refs = found.refs; item.waitText = found.text; }
     }
