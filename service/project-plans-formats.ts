@@ -171,6 +171,8 @@ function prerequisitesBy(id: RegExp, own: string | null = null): (source: string
   const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, 'gi'), exact = id.flags.includes('i') ? null : new RegExp(`^(?:${id.source})$`);
   return source => {
     const whole = tidy(source), named: string[][] = [];
+    // Most cells of a large table say nothing: the long pattern need not look at them.
+    if (NOTHING.test(whole)) return { refs: [], text: null, written: 0 };
     let written = 0;
     /** Nothing for an id in the wrong case: it names no task, but `not` takes it out as well. */
     const keep = (ids: string[]) => { written += ids.length; return `\uE000${named.push(ids) - 1}\uE001`; };
