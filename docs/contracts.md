@@ -1929,8 +1929,10 @@ reads the document once more from its start.
     also holds what the task gives (`Requires → output`), only what stands before the arrow in each part of a cell is a
     prerequisite. Questions such as `Requires review` are no such column. In a sentence, an id that no row has is
     `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A number that belongs
-    to another word, as in `Python 3` or `zod@3`, is no task, also when a task has that number; after a word that
-    relates, as in `blocked by 3` or `finish 3 first`, it is one. A cell that begins
+    to another word, as in `Python 3`, `zod@3` or `version 3`, is no task, also when a task has that number; after a
+    word that relates, as in `blocked by 3` or `finish 3 first`, or the name of a column, as in `Step 3` in a table with
+    a column `Step`, it is one. Where a table has both, `Requires` gives way to a plainer name such as `Depends on`, and
+    so does a table that only has `Requires` to a later one. A cell that begins
     with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
     such as `K · types` begins with its id when no other row has the same one.
   - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below
@@ -1941,7 +1943,8 @@ reads the document once more from its start.
     a known word. Tables and sections about risks, questions, decisions, options, files, findings or history are never
     tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
     acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
-    is allowed. A table that cannot be told from these is left out.
+    is allowed. A table that cannot be told from these is left out. When other tables of tasks with a status, or loose
+    boxes, stand beside what was read, `complete` is false.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
   deletes it after a clean final review.
@@ -2038,10 +2041,11 @@ reads the document once more from its start.
   runs. A work that belongs to another worktree is left out.
 - **Only a text.** `note: true` on a plan, in the list and in its reply, says that it is one file in which no task was
   found, and nothing else that would make it more:
-  - it was read to its end, and has no checkbox in any list and no two headings of stages (`Phase 1`, `Milestone B`);
+  - it was read to its end, and has no checkbox in any list and no two headings of stages or
+    tasks (`Phase 1`, `Milestone B`, `Task 2`);
   - it states no status, in English, Russian or Chinese: no section of that name, no line `Status: …` (below the first
-    section only one whose value begins with a letter, or a table row of two cells whose second is a state, such as
-    `| Status | Draft |`), and no table of components, units, tasks or ids with a status;
+    section only one whose value begins with a letter, marks and signs before it aside, or a table row of two cells whose second is a state, such as
+    `| Status | Draft |`), and no table of components, units, tasks, stages or ids with a status;
   - its tool has no record of work on it (a boulder work, a Superpowers record, a Deepwork run of that name). When such
     a record could not be read, or is a `boulder.json` that is not a JSON object, `note` is false.
 
