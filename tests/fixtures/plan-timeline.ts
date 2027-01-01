@@ -16,6 +16,14 @@ export function timelineFixture(now = Date.now()) {
     mock.timers.enable({ apis: ['Date'], now: now - minutes * MINUTE });
     try { store.apply({ plan, rev, oid: `report-${rev}`, ...request } as Parameters<typeof store.apply>[0], by, undefined, linked); rev++; } finally { mock.timers.reset(); }
   };
+  let bindings = 0;
+  /** An assignment recorded from the `subagent` call itself, without a report of the coordinator. */
+  const bind = (minutes: number, to: Actor, ...assign: string[]) => {
+    store.installDelegationControl();
+    const n = ++bindings, generation = Number(store.db.prepare('SELECT generation FROM delegation_control').get()!.generation), observedAt = new Date(now - minutes * MINUTE).toISOString();
+    mock.timers.enable({ apis: ['Date'], now: now - minutes * MINUTE });
+    try { store.apply({ op: 'link', plan, rev, oid: `binding-${n}`, child: to.sessionId, assign }, actor, undefined, to, { generation, messageId: `bound-message-${n}`, callId: `bound-call-${n}`, observedAt }); rev++; } finally { mock.timers.reset(); }
+  };
   const change = (minutes: number, ...changes: { id: string; status: string; blocker?: { reason?: string; category?: string } }[]) => report(minutes, { op: 'change', changes });
   /** A run of `session`, from `start` to `end` minutes before now; `end` null leaves it without an end. */
   let runs = 0;
@@ -27,7 +35,7 @@ export function timelineFixture(now = Date.now()) {
     store.afterRun(key, generation, session, 'returned');
     if (end !== null) store.observeExecution({ source: source.id, child: session.sessionId, id: `end-${runs}`, sequence: runs * 2 + 1, at: now - end * MINUTE, state, errorType: state === 'failed' ? 'ToolError' : null, interruptionReason: null });
   };
-  return { ...f, plan, now, report, change, run, session: child, revision: () => rev };
+  return { ...f, plan, now, report, bind, change, run, session: child, revision: () => rev };
 }
 
 /** The plan the tests and the rendered driver read: work, a blocker, a long silence, runs and an unfinished end. */

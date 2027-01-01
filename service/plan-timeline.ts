@@ -11,7 +11,7 @@ import { USER_CANCEL_ACTOR } from '../shared/user-cancel.ts';
 const userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 const STATUSES: readonly Status[] = ['pending', 'working', 'blocked', 'done', 'skipped'];
 const LIFECYCLES: readonly Lifecycle[] = ['active', 'finished', 'cancelled', 'failed'];
-interface Snapshot { time: number; report: TimelineReport; tasks: Item[]; waits: Map<string, string>; links: string[]; owner: string | null }
+interface Snapshot { time: number; /** When this revision itself bound a task to a sub-agent. */ bound: number | null; report: TimelineReport; tasks: Item[]; waits: Map<string, string>; links: string[]; owner: string | null }
 
 const plain = (text: string) => text.replace(/[\x00-\x1f\x7f]/g, ' ');
 const cut = (text: string, most: number = TIMELINE_LIMITS.title) => text.length > most ? `${[...text].slice(0, most - 1).join('')}…` : text;
@@ -43,8 +43,9 @@ function snapshot(text: string, r: TimelineRequest, revision: number, user: bool
       ids.add(i.id);
       if (i.kind === 'task') tasks.push(i); else if (i.kind !== 'group') return null;
     }
+    const own = tasks.find(i => i.assignmentBinding?.boundRevision === revision)?.assignmentBinding?.boundAt, bound = typeof own === 'string' ? Date.parse(own) : NaN;
     const links = Array.isArray(p.links) ? p.links.map((l: { sessionId?: unknown }) => l?.sessionId).filter(identifier) : [];
-    return { time, tasks, waits: waitsOf(p.items, marks), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
+    return { time, bound: Number.isFinite(bound) ? bound : null, tasks, waits: waitsOf(p.items, marks), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...(user ? { user: true as const } : {}) } };
   } catch { return null; }
 }
 
@@ -81,7 +82,7 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
     const rewired = new Map<string, number>(), waits: Snapshot['waits'] = new Map(), marks: WaitMarks = new Map();
     /** Spans of tasks that the reply leaves out so far, beyond their first: one that is sent after all brings them along. */
     let held = 0;
-    let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
+    let head: Snapshot | null = null, newer = Infinity, followed = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
     for (let revision = r.from; revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
       if (output + held > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
       const remaining = TIMELINE_LIMITS.bytes - bytes;
@@ -96,6 +97,9 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       if (!p || p.time > newer) continue;
       if (revision === r.revision) head = p;
       const joined = last === revision + 1;
+      // Like a report, an assignment dated after what followed it has no place on a time axis.
+      if (p.bound !== null && p.bound > p.time && p.bound <= followed) p.report.assignedAt = new Date(p.bound).toISOString();
+      followed = Date.parse(p.report.assignedAt ?? p.report.reportedAt);
       newer = p.time; last = revision; reports.push(p.report);
       for (const [id, now] of p.waits) {
         // One that joins the reply later was not in its newest revision: the reply before may know it by other prerequisites.

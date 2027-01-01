@@ -53,6 +53,28 @@ test('the service announces the timeline and answers one plan with its reports, 
   } finally { server.close(); server.closeAllConnections(); f.cleanup(); }
 });
 
+test('a session used again shows under each task only the run it had for that task', () => {
+  const drawn = (between: boolean, bound: boolean) => {
+    const f = timelineFixture(), worker = f.session('ses-worker');
+    const task = (id: string, status = 'pending') => ({ id, title: `Task ${id}`, kind: 'task', status });
+    const assign = (minutes: number, id: string) => bound ? f.bind(minutes, worker, id) : f.report(minutes, { op: 'link', child: worker.sessionId, assign: [...new Set(['one', id])] }, f.actor, worker);
+    try {
+      f.report(60, { op: 'start', title: 'Export', items: [task('one', 'working'), task('two')] });
+      assign(58, 'one'); f.run(worker, 59, 45, 'First');
+      if (between) f.change(44, { id: 'one', status: 'done' }, { id: 'two', status: 'working' });
+      assign(42, 'two'); f.run(worker, 43, 30, 'Second');
+      f.change(28, { id: 'one', status: 'done' }, { id: 'two', status: 'done' });
+      const page = read(f), v = timelineView(pageData(page))!;
+      return { runs: v.rows.map(r => [r.id, ...r.runs.map(b => b.run.description)]), reports: [...page.reports].reverse().map(r => [r.reportedAt, r.assignedAt].map(at => at && (f.now - Date.parse(at)) / 60_000)) };
+    } finally { f.cleanup(); }
+  };
+  // A report between the two runs, or an assignment by the coordinator's own report, always told them apart.
+  for (const [between, bound] of [[true, true], [true, false], [false, true]] as const) assert.deepEqual(drawn(between, bound).runs.find(r => r[0] === 'two'), ['two', 'Second'], `${between} ${bound}`);
+  // A binding keeps the time of the report before it, and says when it was recorded itself.
+  assert.deepEqual(drawn(false, true).reports, [[60, undefined], [60, 58], [60, 42], [28, undefined]]);
+  assert.deepEqual(drawn(false, false).reports, [[60, undefined], [58, undefined], [42, undefined], [28, undefined]]);
+});
+
 test('sorting tasks into a group that waits for nothing changes no prerequisite, and a task that was away is known again', () => {
   const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'group', title: id, dependencies, ...more });
   try {

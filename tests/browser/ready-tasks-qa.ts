@@ -233,6 +233,9 @@ try {
   check('Q4:board-counts-unchanged', same(await counts('page'), ['1', '7', '6', '1']));
   check('Q5:board-no-filter-neutral-assignee', await guest('page', `const r=d.querySelector('[data-testid="task-assignee-R"]');return r.dataset.assignment==='other'&&!d.querySelector('${rd}').textContent.includes('selected session')`));
   await shot('page', 'board-dark');
+  // A missing assignee and a link are two facts on lines of their own. Measured as drawn: the text of the page reads the same either way.
+  const facts = await guest('page', `const e=d.querySelector('[data-testid="task-assignee-W"]'),r=d.createRange();r.selectNodeContents(e.firstChild);return {words:[e.firstChild.textContent,e.lastChild.textContent],bottom:r.getBoundingClientRect().bottom,top:e.lastChild.getBoundingClientRect().top}`);
+  check('Q5:board-link-on-its-own-line', same(facts.words, ['Not recorded', 'Linked to Review session · Idle (no recorded assignment)']) && facts.top >= facts.bottom - 0.5, facts);
   // Wide layout: each task-list chip keeps name and state on one line.
   await shot('page', 'task-chips-wide', '[data-testid="item-W"]');
   const wideChips = await taskChips('page');

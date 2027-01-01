@@ -82,6 +82,15 @@ test('a run stands under the task its session was assigned to, else apart', () =
   assert.equal(v.rows.find(r => r.id === 'a')!.runs[1].to, START + 40 * MIN, 'a run without an end stops at its last record');
 });
 
+test('an assignment without a report of its own counts from when it was recorded', () => {
+  const d = data([0, 0, 0, 40], { a: [[2, 4, 'working', 'S'], [1, 1, 'working', null]], b: [[3, 4, 'pending', 'S'], [1, 2, 'pending', null]] }, { runs: [run('first', 'S', 1, 15), run('second', 'S', 17, 30)] });
+  const of = (x: TimelineData) => timelineView(x)!.rows.map(r => [r.id, ...r.runs.map(b => b.run.id)]);
+  assert.deepEqual(of(d)[1], ['b', 'first', 'second'], 'an older service does not say when');
+  const timed = { ...d, reports: d.reports.map(r => r.revision === 2 ? { ...r, assignedAt: iso(2) } : r.revision === 3 ? { ...r, assignedAt: iso(18) } : r) };
+  assert.deepEqual(of(timed), [['a', 'first', 'second'], ['b', 'second']]);
+  assert.deepEqual([timelineView(timed)!.reports, timelineView(timed)!.totals, timelineView(timed)!.rows[0].stretches], [timelineView(d)!.reports, timelineView(d)!.totals, timelineView(d)!.rows[0].stretches], 'the reports and the stretches keep their times');
+});
+
 test('long silences are folded on the axis unless a run is recorded in them', () => {
   const d = data([0, 60, 60 + 3000, 3120], { a: [[1, 4, 'working', null]] });
   const v = timelineView(d)!;
@@ -123,6 +132,7 @@ test('a reply is refused whole when it is not the one asked for or is out of ord
   for (const bad of [
     { storeId: 'other' }, { plan: 'other' }, { cleanupRev: 1 }, { revision: 4 }, { from: 2 }, { sourceBinding: { sourceId: 'source', verified: false } }, { planTimeline: 2 },
     { oldest: 2 }, { next: 3 }, { next: 1 }, { reports: [...page.reports].reverse() }, { reports: [{ ...page.reports[0], reportedAt: 'soon' }] },
+    { reports: [{ ...page.reports[0], assignedAt: 'soon' }] }, { reports: [{ ...page.reports[0], assignedAt: null }] }, { reports: [{ ...page.reports[0], assignedAt: iso(8) }] },
     { tasks: [page.tasks[0], page.tasks[0]] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'paused', null]] }] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 2, 'done', null], [2, 3, 'done', null]] }] },
     { runs: { revision: 1, partial: false, rows: [{ ...run('r', null, 0, 1), state: 'sleeping' }] } },
     { rewired: undefined }, { rewired: [['a', 3]] }, { rewired: [['a', 0]] }, { rewired: [['', 1]] }, { rewired: [['a', 1, 2]] },
