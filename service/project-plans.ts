@@ -293,7 +293,7 @@ function summaryOf(id: ProjectPlanId, found: Found, changedAt: number | null): P
   const { content, beside } = found;
   return {
     id, title: content.title ?? cleanLabel(nameOf(id.path).replace(/\.md$/i, ''), T.title).text, counts: content.counts, work: beside.work ?? null, current: beside.current ?? false,
-    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut, note: found.note === true,
+    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut, note: found.note === true, ...(content.unread ? { unread: true as const } : {}),
   };
 }
 const documentsOf = (found: Found) => [...new Set(found.documents)].filter(path => isRelativePath(path)).slice(0, L.documentsPerPlan).map(path => ({ id: documentId(path), path }));

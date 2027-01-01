@@ -166,6 +166,9 @@ test('a draft is one fixed sentence that carries the plan’s path and a task’
   }
   assert.equal(drafts.planDraft(planOf('Share an album'), 'en').text, 'Read the plan at `specs/002-share`, then continue with its unfinished tasks.');
   assert.equal(drafts.planDraft(planOf('Albums'), 'en'), null, 'nothing is left to do');
+  // A limit or a gap elsewhere takes nothing from a plan whose tasks are all done; work beside them does.
+  assert.equal(drafts.planDraft({ ...planOf('Albums'), complete: false }, 'en'), null);
+  assert.ok(drafts.planDraft({ ...planOf('Albums'), complete: false, unread: true }, 'en').text);
   assert.equal(drafts.itemDraft(planOf('Share an album'), planOf('Share an album').items[0], 'en'), null);
   assert.ok(drafts.planDraft(planOf('Sync'), 'en').text, 'a plan whose progress is not tracked can be continued');
 });

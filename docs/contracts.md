@@ -1931,8 +1931,9 @@ reads the document once more from its start.
     `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A number that belongs
     to another word, as in `Python 3`, `zod@3` or `version 3`, is no task, also when a task has that number; after a
     word that relates, as in `blocked by 3` or `finish 3 first`, or the name of a column, as in `Step 3` in a table with
-    a column `Step`, it is one. Where a table has both, `Requires` gives way to a plainer name such as `Depends on`, and
-    so does a table that only has `Requires` to a later one. A cell that begins
+    a column `Step`, it is one. Where a table has both, `Requires` gives way to a plainer name such as `Depends on`. A table
+    that only has `Requires` may be about what the parts run on: it is taken after every other form, unless one of its
+    cells names a row. A cell that begins
     with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
     such as `K · types` begins with its id when no other row has the same one.
   - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below
@@ -1944,7 +1945,8 @@ reads the document once more from its start.
     tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
     acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
     is allowed. A table that cannot be told from these is left out. When other tables of tasks with a status, or loose
-    boxes, stand beside what was read, `complete` is false.
+    boxes, stand beside what was read, `complete` is false and the plan has `unread: true`: that all its tasks are done
+    does not say that the plan is. The field is left out otherwise.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
   deletes it after a clean final review.
