@@ -239,7 +239,7 @@ test('Oh My OpenAgent: recorded works, in the newest and the older form', () => 
     { plan: '/p/.omo/plans/b.md', state: 'other', sessions: ['ses_abc'], worktree: null, current: true },
   ]);
   assert.deepEqual(readOmoWorks('{"active_plan":".omo/plans/a.md","session_ids":["ses_a"]}'), [{ plan: '.omo/plans/a.md', state: 'active', sessions: ['ses_a'], worktree: null, current: true }]);
-  assert.deepEqual([readOmoWorks('[1]'), readOmoWorks('{'), readOmoWorks('{}')], [[], [], []]);
+  assert.deepEqual([readOmoWorks('[1]'), readOmoWorks('{'), readOmoWorks('{}')], [null, null, []]);
 });
 
 test('Oh My OpenAgent: a wave, a count and what a task blocks are no prerequisites', () => {

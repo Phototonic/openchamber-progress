@@ -163,13 +163,16 @@ class Around {
     if ([...found.values()].some(ledger => ledger.cut)) this.r.gap('bound-reached', home);
     return found;
   }));
-  omoWorks = (): Promise<(OmoWork & { file: string })[]> => this.once('omo', () => this.aside(async () => {
-    const works = [...readOmoWorks(await this.r.text('.sisyphus/boulder.json') ?? ''), ...readOmoWorks(await this.r.text('.omo/boulder.json') ?? '')];
-    return works.flatMap(work => {
+  /** What both records say. `whole` is false when one that is there makes no sense: it may name any plan. */
+  omoWorks = (): Promise<{ works: (OmoWork & { file: string })[]; whole: boolean }> => this.once('omo', () => this.aside(async () => {
+    const read = [];
+    for (const file of ['.sisyphus/boulder.json', '.omo/boulder.json']) { const text = await this.r.text(file); read.push(text === null ? [] : readOmoWorks(text)); }
+    const works = read.flatMap(found => found ?? []).flatMap(work => {
       // Work done in another worktree says nothing about this one's copy of the plan.
       const file = work.worktree !== null && !this.r.isBase(work.worktree) ? null : this.r.below(work.plan);
       return file === null ? [] : [{ ...work, file }];
     });
+    return { works, whole: !read.includes(null) };
   }));
   /** The heads of OmO-Slim's runs, and the names of their folders, one of which may have no head. `whole` is false when a head that is there may be missing. */
   slimRouters = () => this.once('slim', () => this.aside(async () => {
@@ -215,7 +218,7 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
       const runs = content.counts.total === 0 ? await around.slimRouters() : null;
       return { content, note: runs !== null && isNote(content, runs.names.has(slug) || runs.heads.some(head => head.slug === slug)), beside: {}, documents: [path] };
     }
-    const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
+    const record = await around.omoWorks(), works = record.works.filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
     if (full) {
       const root = path.slice(0, path.indexOf('/')), slug = nameOf(path).replace(/\.md$/i, '');
       if ((await r.folder(`${root}/drafts`))?.some(entry => isMarkdown(entry) && entry.name === `${slug}.md`)) notes.push(`${root}/drafts/${slug}.md`);
@@ -223,7 +226,7 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     }
     const content = readOmoPlan(text);
     return {
-      content, note: isNote(content, last !== undefined), documents: [path, ...notes],
+      content, note: record.whole && isNote(content, last !== undefined), documents: [path, ...notes],
       beside: last ? { work: last.state, current: last.current && last.state !== 'completed' && last.state !== 'abandoned', sessions: [...new Set(works.flatMap(work => work.sessions))].slice(-L.sessionsPerPlan) } : {},
     };
   }
