@@ -2042,7 +2042,7 @@ reads the document once more from its start.
     section only one whose value begins with a letter, or a table row of two cells whose second is a state, such as
     `| Status | Draft |`), and no table of components, units, tasks or ids with a status;
   - its tool has no record of work on it (a boulder work, a Superpowers record, a Deepwork run of that name). When such
-    a record could not be read, `note` is false.
+    a record could not be read, or is a `boulder.json` that is not a JSON object, `note` is false.
 
   The rule is the same for Superpowers, Oh My OpenAgent and OmO-Slim. Plans that are folders never have it. A reply
   without the field, as an older service sends it, is read as false; no health flag announces it.

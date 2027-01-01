@@ -480,10 +480,10 @@ export function readOmoPlan(text: string): PlanContent {
 }
 
 export interface OmoWork { plan: string; state: ProjectWorkState; sessions: string[]; worktree: string | null; current: boolean }
-/** `boulder.json`: the works it records, the newest form and the older one alike. Paths are as written. */
-export function readOmoWorks(text: string): OmoWork[] {
+/** `boulder.json`: the works it records, the newest form and the older one alike. Paths are as written. Null when it is no such record, as when half of it is written. */
+export function readOmoWorks(text: string): OmoWork[] | null {
   const file = objectOf(text);
-  if (!file) return [];
+  if (!file) return null;
   const works = record(file.works), entries = works ? Object.entries(works) : [['', file] as [string, unknown]];
   const found: OmoWork[] = [];
   for (const [id, value] of entries.slice(0, 500)) {
