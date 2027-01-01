@@ -291,6 +291,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
         painting = true;
         try {
           const { detail: { items, relations }, plan: { revision } } = snapshot.picture.detail, preview = vc.reading?.preview, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
+          interaction.showing(input.moment ?? null);
           interaction.reconcile({
             identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, seen: arrangement.seen, guidance,
             assumed: guidance && preview && preview.revision === revision && preview.token === relations?.token ? preview.selected : [],
@@ -354,7 +355,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       });
       return { snapshot, selected: state.selected };
     },
-    showMoment: moment => shown && view.showMoment(moment),
+    showMoment: moment => {
+      if (!shown || !view.showMoment(moment)) return false;
+      interaction.showing(moment);
+      return true;
+    },
     say: text => { if (shown) view.command({ type: 'announce', text }); },
     camera,
     afterPaint(root, vc, plan, listFocus) {
