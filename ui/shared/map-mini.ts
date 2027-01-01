@@ -3,7 +3,7 @@ import { BASE_WIDTH, MapArrangement, type CardSize } from './dependency-map-arra
 import { arrowPaths, PAD as WORLD_PAD } from './dependency-map-drawing.ts';
 import { arrowsAmong, DependencyMapLayout } from './dependency-map-layout.ts';
 
-export interface MiniTask { id: string; dependencies: readonly string[]; mark: 'done' | 'working' | 'blocked' | 'open'; part?: number }
+export interface MiniTask { id: string; dependencies: readonly string[]; mark: 'done' | 'working' | 'blocked' | 'open'; part?: number; /** Dependencies of a kind of their own, as a conditional one. */ own?: readonly string[] }
 
 const SVG = 'http://www.w3.org/2000/svg';
 const CARD: CardSize = { width: 30, height: 14, step: { across: 18, down: 12 }, side: { across: 8, down: 9 }, lane: 5, max: 1.5 }, PAD = 10;
@@ -17,11 +17,11 @@ export function mapMini(tasks: readonly MiniTask[], size: { width: number; heigh
     return n;
   };
   const svg = node('svg', { class: 'ap-map-mini', viewBox: `0 0 ${size.width} ${size.height}`, width: '100%', height: '100%', 'aria-hidden': 'true', focusable: 'false' });
-  const ids = new Set(tasks.map(t => t.id));
+  const ids = new Set(tasks.map(t => t.id)), own = new Map(tasks.map(t => [t.id, t.own]));
   let layout;
   try {
     const items = tasks.map(t => ({ id: t.id, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: t.dependencies.filter(d => ids.has(d)) }));
-    const base = new DependencyMapLayout().compute(items, { width: CARD.width, height: CARD.height, columnGap: 18, rowGap: 9 }, BASE_WIDTH, input => [...input]);
+    const base = new DependencyMapLayout().compute(items, { width: CARD.width, height: CARD.height, columnGap: 18, rowGap: 9 }, BASE_WIDTH, input => [...input], (from, to) => !!own.get(to)?.includes(from));
     layout = new MapArrangement().arrange(base, { room: { width: size.width - 2 * PAD, height: size.height - 2 * PAD }, full: 0, narrow: 0, whole: { full: 0, compact: 0 }, cards: { full: CARD, compact: CARD } });
   } catch { return svg; }
   if (!layout.order.length) return svg;

@@ -142,6 +142,39 @@ test('an earlier moment changes the cards in place and gives everything back', a
   await settled();
 });
 
+/** The arrows on the map, each with its tone and, in a preview, its part. */
+const arrowsOn = (region: FakeElement) => [...region.querySelectorAll('.ap-map-edge')].map(n => [n.getAttribute('data-from')! + n.getAttribute('data-to')!, n.dataset.tone, n.dataset.preview].filter(Boolean).join(' ')).sort();
+
+test('a task that waits behind a finished one still shows what for: also for a skipped one, and at an earlier moment', async t => {
+  const of = (a: ItemView['status'], b: ItemView['status'], c: ItemView['status'] = 'pending') => planMap(t, [item('a', 'A', a), item('b', 'B', b, ['a']), item('c', 'C', c, ['a', 'b'])]);
+  for (const [a, b, all] of [['pending', 'pending', false], ['done', 'done', false], ['done', 'skipped', false], ['skipped', 'pending', false], ['working', 'done', true], ['skipped', 'done', true]] as const) {
+    assert.equal(arrowsOn(of(a, b).get('map-region')).some(arrow => arrow.startsWith('ac')), all, `${a}, then ${b}`); await settled();
+  }
+  const m = of('done', 'done', 'working'), region = m.get('map-region'), before = drawn(region), at = (a: ItemView['status'], changed?: MapMoment['changed']): MapMoment => ({ statusOf: id => ({ a, b: 'done', c: 'pending' } as const)[id as 'a'], label: 'Earlier', rewired: () => false, ...(changed ? { changed } : {}) });
+  m.view.showMoment(at('working'));
+  assert.deepEqual(arrowsOn(region), ['ab open', 'ac open', 'bc quiet']);
+  m.view.showMoment(at('done', { ids: ['a'], done: ['a'] }));
+  assert.equal(region.querySelectorAll('.ap-map-light').length, 1, 'the light runs to what it opens');
+  m.view.showMoment({ ...at('working'), rewired: id => id === 'c' });
+  assert.deepEqual(arrowsOn(region), ['ab open', 'bc quiet'], 'not proven for that moment');
+  m.view.showMoment(at('working')); m.view.showMoment(null);
+  assert.deepEqual(drawn(region), before, 'now again, exactly');
+  await settled();
+});
+
+test('a completion preview keeps the arrows that explain it', async t => {
+  const preview = (items: ItemView[], ...chosen: string[]) => { const reading = { preview: { revision: 3, token: undefined, selected: chosen }, set() {}, current: () => reading }; return arrowsOn(planMap(t, items, { reading } as unknown as Partial<DependencyMapViewInput>).get('map-region')); };
+  assert.deepEqual(preview([item('a', 'A', 'working'), item('b', 'B', 'done', ['a']), item('c', 'C', 'pending', ['a', 'b'])], 'a').filter(arrow => arrow.startsWith('ac')), ['ac open assumed'], 'what frees a task'); await settled();
+  assert.deepEqual(preview([item('a', 'A', 'pending'), item('b', 'B', 'pending', ['a']), item('d', 'D', 'pending'), item('c', 'C', 'pending', ['a', 'b', 'd'])], 'd'), ['ab open remaining', 'bc open remaining', 'dc open assumed'], 'every task still needed'); await settled();
+  assert.deepEqual(preview([item('a', 'A', 'pending'), item('b', 'B', 'pending', ['a']), item('c', 'C', 'pending', ['a', 'b'])], 'b').filter(arrow => arrow.startsWith('ac')), ['ac open remaining'], 'behind one that is assumed'); await settled();
+});
+
+test('the limit for what moves counts every arrow of the plan that is drawn', async t => {
+  const of = (b: ItemView['status']) => planMap(t, [item('a', 'A', 'working'), item('b', 'B', b, ['a']), ...Array.from({ length: 151 }, (_, n) => item(`c${n}`, 'C', 'pending', ['a', 'b']))], { motion: true }).get('map-region');
+  assert.deepEqual([of('done'), of('pending')].map(region => [region.querySelectorAll('.ap-map-edge').length, region.dataset.motionFallback === 'arrows']), [[303, true], [152, false]]);
+  await settled();
+});
+
 test('an earlier moment says ready or waiting only where the prerequisites were those of now', async t => {
   const m = planMap(t, ITEMS), region = m.get('map-region'), statuses: Record<string, ItemView['status']> = { a: 'done', b: 'pending', c: 'pending', d: 'pending', e: 'pending' };
   const arrow = (from: string, to: string) => region.querySelector(`[data-from="${from}"][data-to="${to}"]`)!.hasAttribute('data-absent');
@@ -339,6 +372,9 @@ test('the small picture draws every task and arrow, says nothing, and survives a
   assert.equal(svg.querySelectorAll('rect').length, 4, 'three cards and the finished half of one');
   const circle = mapMini([{ id: 'a', dependencies: ['b'], mark: 'open' }, { id: 'b', dependencies: ['a'], mark: 'open' }], { width: 200, height: 80 });
   assert.equal(circle.querySelectorAll('rect').length, 0);
+  // As on the large map: what other arrows say has none, unless it is of a kind of its own.
+  const arrows = (own: Record<string, string[]>) => mapMini([{ id: 'a', dependencies: [], mark: 'open' }, { id: 'b', dependencies: ['a'], mark: 'open', own: own.b }, { id: 'c', dependencies: ['a', 'b'], mark: 'open', own: own.c }].map(({ own: kinds, ...task }) => ({ ...task, mark: 'open' as const, ...(kinds ? { own: kinds } : {}) })), { width: 200, height: 80 }).querySelectorAll('path').length;
+  assert.deepEqual([arrows({}), arrows({ c: ['a'] }), arrows({ b: ['a'] })], [2, 3, 3]);
 });
 
 test('a newer report being read is said on the canvas and moves nothing; a failed read keeps its place above', async t => {

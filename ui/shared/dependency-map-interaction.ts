@@ -1,6 +1,6 @@
 // Frame-owned reading/interaction state. No DOM, timers, storage or animation.
 import { laneOf } from './dependency-map-arrange.ts';
-import { arrowsAmong, anchorSelection, neighbour, relations, type MapLayout, type Transform } from './dependency-map-layout.ts';
+import { arrowsAmong, isSettled, anchorSelection, neighbour, relations, type MapLayout, type Transform } from './dependency-map-layout.ts';
 import { statusMatch, type ItemView, type StatusFilter } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
@@ -420,8 +420,8 @@ export class DependencyMapInteraction {
   }
   /** The arrows that are drawn now. */
   private arrows(layout: MapLayout): MapLayout['edges'] {
-    const settled = new Set(this.input?.items.filter(i => i.status === 'done' || i.status === 'skipped').map(i => i.id));
-    return arrowsAmong(layout, new Set(this.visible), id => settled.has(id));
+    const status = new Map(this.input?.items.map(i => [i.id, i.status]));
+    return arrowsAmong(layout, new Set(this.visible), id => isSettled(status.get(id)), id => status.get(id) === 'done');
   }
   hiddenRelations(id: string, direction: 'upstream' | 'downstream'): readonly string[] {
     const visible = new Set(this.visible); return this.input ? relations(this.input.layout, id, direction).filter(n => !visible.has(n)) : [];

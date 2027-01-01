@@ -100,6 +100,7 @@ test('the counts, the small map and what comes next follow the states bd gave', 
   assert.equal(mini.length, 13);
   assert.deepEqual(mini.filter(task => task.mark === 'working').map(task => id(task.id)), ['app-13', 'app-25']);
   assert.ok(mini.every(task => task.dependencies.every(from => mini.some(other => other.id === from))), 'no arrow from an issue that is not drawn');
+  assert.deepEqual(mini.filter(task => task.own).map(task => [id(task.id), task.own!.map(id)]).sort(), [['app-19', ['app-14']], ['app-22', ['app-20']]], 'arrows of a kind of their own are told apart');
   assert.equal(miniOfEpic(treeOf(manyRows(500), 'big-0')), null, 'too many to draw small');
   assert.equal(miniOfEpic(treeOf([row('o-1', 'Alone', { issue_type: 'epic' })], 'o-1')), null);
 });

@@ -213,8 +213,8 @@ export function miniOfEpic(tree: BeadsTree): MiniTask[] | null {
   if (tree.byId.size === 1 || !nodes.length || nodes.length > MINI_MAX) return null;
   const drawn = new Set(nodes.map(node => node.id)), marks = { done: 'done', working: 'working', blocked: 'blocked' } as const;
   return nodes.map(node => {
-    const mark = markOfNode(node);
-    return { id: node.key, dependencies: tree.arrows.filter(arrow => arrow.to === node.id && drawn.has(arrow.from)).map(arrow => tree.byId.get(arrow.from)!.key), mark: Object.hasOwn(marks, mark) ? marks[mark as keyof typeof marks] : 'open' };
+    const mark = markOfNode(node), into = tree.arrows.filter(arrow => arrow.to === node.id && drawn.has(arrow.from)), keys = (arrows: typeof into) => arrows.map(arrow => tree.byId.get(arrow.from)!.key), own = keys(into.filter(arrow => arrow.role !== 'blocks'));
+    return { id: node.key, dependencies: keys(into), ...(own.length ? { own } : {}), mark: Object.hasOwn(marks, mark) ? marks[mark as keyof typeof marks] : 'open' };
   });
 }
 /** What stands under the map: something that can be picked up, something only a person can do and something under way; then more of what is ready. */

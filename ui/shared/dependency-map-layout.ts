@@ -28,10 +28,10 @@ export interface MapLayout {
 
 /**
  * The links that say nothing new: from A to C, where A also leads to C through other tasks. `order` has each task after its
- * prerequisites. While A is unfinished, such a way counts only through unfinished tasks: behind a finished one, C would
- * look as if it waited for nothing. `own` links mean something else than "comes first", so they stay and lead nowhere.
+ * prerequisites. Until A is met, such a way counts only through tasks that are not settled: behind a finished one, C would
+ * look as if it waited for nothing. A skipped task is settled, but not met where the plan still waits for it. `own` links mean something else than "comes first", so they stay and lead nowhere.
  */
-export function impliedLinks(links: MapLayout['links'], order: readonly string[], settled: (id: string) => boolean = () => false, own: ReadonlySet<MapLayout['links'][number]> = new Set()): ReadonlySet<MapLayout['links'][number]> {
+export function impliedLinks(links: MapLayout['links'], order: readonly string[], settled: (id: string) => boolean = () => false, own: ReadonlySet<MapLayout['links'][number]> = new Set(), met = settled): ReadonlySet<MapLayout['links'][number]> {
   const into = new Map<string, MapLayout['links'][number][]>(), implied = new Set<MapLayout['links'][number]>();
   for (const link of links) if (!own.has(link)) { const list = into.get(link[1]); if (list) list.push(link); else into.set(link[1], [link]); }
   if (![...into.values()].some(list => list.length > 1)) return implied;
@@ -47,25 +47,27 @@ export function impliedLinks(links: MapLayout['links'], order: readonly string[]
       const before = any.get(from), waiting = settled(from) ? undefined : open.get(from);
       for (let n = 0; n < words; n++) { if (before) all[n]! |= before[n]!; if (waiting) unfinished[n]! |= waiting[n]!; }
     }
-    for (const link of list) if (has(settled(link[0]) ? all : unfinished, at.get(link[0])!)) implied.add(link);
+    for (const link of list) if (has(met(link[0]) ? all : unfinished, at.get(link[0])!)) implied.add(link);
     for (const [from] of list) { const n = at.get(from)!; all[n >> 5]! |= 1 << (n & 31); unfinished[n >> 5]! |= 1 << (n & 31); }
     any.set(id, all); open.set(id, unfinished);
   }
   return implied;
 }
 
+/** Nothing is done on it any more. Only `done` frees what waits for it in a reported plan. */
+export const isSettled = (status: string | undefined): boolean => status === 'done' || status === 'skipped';
 const shownArrows = new WeakMap<MapLayout, { key: string; arrows: MapLayout['edges'] }>();
 /**
  * The arrows to draw between these cards, as the tasks stand now. They are `edges` and, in the lanes the layout keeps for them, the
  * links that are implied no more: a filter hides the tasks that led there, or one of those was finished first. No card moves for it.
  */
-export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | null, settled: (id: string) => boolean): MapLayout['edges'] {
+export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | null, settled: (id: string) => boolean, met = settled): MapLayout['edges'] {
   const shown = visible ? layout.order.filter(id => visible.has(id)) : layout.order;
   if (shown.length === layout.order.length && layout.links.length === layout.edges.length) return layout.edges;
-  const key = JSON.stringify(shown.map(id => [id, settled(id)])), kept = shownArrows.get(layout);
+  const key = JSON.stringify(shown.map(id => [id, settled(id), met(id)])), kept = shownArrows.get(layout);
   if (kept?.key === key) return kept.arrows;
   const among = new Set(shown), links = layout.links.filter(([from, to]) => among.has(from) && among.has(to));
-  const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, layout.own), arrows = links.filter(link => !implied.has(link));
+  const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, layout.own, met), arrows = links.filter(link => !implied.has(link));
   shownArrows.set(layout, { key, arrows });
   return arrows;
 }

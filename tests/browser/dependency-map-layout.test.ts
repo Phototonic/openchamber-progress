@@ -103,12 +103,12 @@ test('arrows with a meaning of their own stay, and say nothing for others', () =
 test('what is left out is exactly what the other arrows say, in any plan', () => {
   let seed = 11; const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (let round = 0; round < 400; round++) {
-    const size = 3 + rnd(40), order = Array.from({ length: size }, (_, n) => `T${n}`), done = new Set(order.filter(() => rnd(3) === 0)), share = 2 + rnd(6);
-    const links = order.flatMap((to, n) => order.slice(0, n).filter(() => rnd(share) === 0).map(from => [from, to] as const)), implied = impliedLinks(links, order, id => done.has(id));
+    const size = 3 + rnd(40), order = Array.from({ length: size }, (_, n) => `T${n}`), done = new Set(order.filter(() => rnd(3) === 0)), skipped = new Set([...done].filter(() => rnd(3) === 0)), share = 2 + rnd(6);
+    const links = order.flatMap((to, n) => order.slice(0, n).filter(() => rnd(share) === 0).map(from => [from, to] as const)), implied = impliedLinks(links, order, id => done.has(id), undefined, id => done.has(id) && !skipped.has(id));
     const next = new Map(order.map(id => [id, links.filter(link => link[0] === id).map(link => link[1])]));
     for (const link of links) {
       const [from, to] = link, seen = new Set<string>(), queue = next.get(from)!.filter(id => id !== to);
-      for (const id of queue) if (!seen.has(id) && id !== to && (done.has(from) || !done.has(id))) { seen.add(id); queue.push(...next.get(id)!); }
+      for (const id of queue) if (!seen.has(id) && id !== to && ((done.has(from) && !skipped.has(from)) || !done.has(id))) { seen.add(id); queue.push(...next.get(id)!); }
       assert.equal(implied.has(link), [...seen].some(id => next.get(id)!.includes(to)), `${round}: ${from} → ${to}`);
     }
   }

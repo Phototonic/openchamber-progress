@@ -8,6 +8,7 @@ import { button, el, testid } from './components.ts';
 import { underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
 import { COPY, EN, mapCount, mapNumber, SHORT_TEXT } from './dependency-map-copy.ts';
 import { MAP_MOTION_LIMITS, arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, KEY_ORDER, mapKey, mark, PAD, SVG, whoBadge, type ArrowCue } from './dependency-map-drawing.ts';
+import { arrowsAmong, isSettled } from './dependency-map-layout.ts';
 import { planInspector } from './dependency-map-inspector.ts';
 import { readPlanMap, type DependencyMapViewInput, type MapMoment } from './dependency-map-reading.ts';
 import { recovers } from './focus-handoff.ts';
@@ -111,7 +112,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     const read = readPlanMap(v, p, layout);
     const {
       plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance, groupPath, groupGone, visible, whoOf, shownState, shownFacts,
-      edges, shownEdges, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
+      edges, shownEdges, arrowsOf, hiddenTasks, hiddenEdges, inCount, outCount, hiddenRelCount, relations, reading, assumed,
       outcomes, newlyReady, remaining, previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents,
       hasExternal, incompleteLabel, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,
       selected, upstreamSet, downstreamSet, related, highlight,
@@ -244,6 +245,8 @@ export function createPlanPaint(canvas: MapCanvas) {
       viewport.addEventListener('scroll', () => { scroll = { key: scrollKey, left: viewport.scrollLeft, top: viewport.scrollTop }; }, { passive: true });
     }
 
+    const sel = selected?.id;
+    const chainOf = (from: string, to: string) => !highlight || !sel ? null : (to === sel || upstreamSet?.has(to)) && upstreamSet?.has(from) ? 'upstream' as const : (from === sel || downstreamSet?.has(from)) && downstreamSet?.has(to) ? 'downstream' as const : null;
     if (layout) {
       const m = layout.metrics;
       const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
@@ -260,8 +263,6 @@ export function createPlanPaint(canvas: MapCanvas) {
       const drawnEdges = v.outline ? [] : shownEdges;
       const arrowPath = arrowPaths(layout, drawnEdges);
       const onPath: SVGPathElement[] = [];
-      const sel = selected?.id;
-      const chainOf = (from: string, to: string) => !highlight || !sel ? null : (to === sel || upstreamSet?.has(to)) && upstreamSet?.has(from) ? 'upstream' as const : (from === sel || downstreamSet?.has(from)) && downstreamSet?.has(to) ? 'downstream' as const : null;
       const flows = cues ? arrowFlowCount(shownEdges, id => byId.get(id)?.status, id => visible.has(id), highlight && sel ? (a, z) => !!chainOf(a, z) : null) : 0;
       for (const [from, to] of drawnEdges) {
         const d = arrowPath(from, to);
@@ -271,7 +272,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         const path = document.createElementNS(SVG, 'path');
         path.setAttribute('class', 'ap-map-edge');
         path.dataset.tone = tone;
-        if (outcomes && (newlyReady.has(to) || outcomes.waiting.has(to))) {
+        if (outcomes && (newlyReady.has(to) || outcomes.waiting.has(to) || remaining.has(to))) {
           if (assumed?.has(from)) path.dataset.preview = 'assumed';
           else if (remaining.has(from) && prereq !== 'done') path.dataset.preview = 'remaining';
         }
@@ -302,7 +303,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       // Motion needs this paint's affirmative permission and an interactive viewport (zoom bound).
       // The turning rings count like the arrows; off a selected chain they stand still.
       const working = [...visible].filter(id => byId.get(id)?.status === 'working' && (!highlight || id === selected?.id || related(id))).length;
-      motion = v.motion === true && cues && b ? { arrows: layout.edges.length, flows: Math.max(flows, working) } : null;
+      motion = v.motion === true && cues && b ? { arrows: arrowsOf(null).length, flows: Math.max(flows, working) } : null;
       setMotion(motion);
 
       for (const id of v.outline ? [] : layout.order) {
@@ -474,7 +475,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         if (!changed || changed.ids.length > MAP_MOTION_LIMITS.flows) return;
         const ids = new Set(changed.ids), done = new Set(changed.done);
         for (const { node, item } of cards) if (ids.has(item.id)) node.dataset.changed = node.dataset.changed === '1' ? '2' : '1';
-        const opened = arrows.filter(({ node }) => done.has(node.dataset.from!) && !moment?.rewired(node.dataset.to!) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
+        const opened = [...arrows, ...early].filter(({ node }) => done.has(node.dataset.from!) && !moment?.rewired(node.dataset.to!) && !['done', 'skipped', undefined].includes(moment?.statusOf(node.dataset.to!)));
         if (opened.length <= MAP_MOTION_LIMITS.flows) for (const { node } of opened) {
           const light = document.createElementNS(SVG, 'path');
           light.setAttribute('class', 'ap-map-light'); light.setAttribute('d', node.getAttribute('d')!); light.setAttribute('pathLength', '100');
@@ -482,7 +483,27 @@ export function createPlanPaint(canvas: MapCanvas) {
           node.parentNode!.append(light);
         }
       };
+      /** The arrows that only an earlier moment needs: then a task in between was finished first. */
+      let early: typeof arrows = [], drawnEarly = '';
+      const drawEarly = (moment: MapMoment | null) => {
+        // What is finished with this moment still has its arrow, for the light that runs along it.
+        const then = (id: string) => moment!.statusOf(id), just = new Set(moment?.changed?.done), now = new Set(shownEdges);
+        const due = !moment || !layout || v.outline ? [] : arrowsAmong(layout, visible, id => isSettled(then(id)), id => then(id) === 'done' && !just.has(id)).filter(link => !now.has(link) && then(link[0]) && then(link[1]) && !moment.rewired(link[1]));
+        const key = JSON.stringify(due);
+        if (key === drawnEarly) return;
+        drawnEarly = key;
+        for (const { node } of early) node.remove();
+        const path = due.length ? arrowPaths(layout!, [...shownEdges, ...due]) : null, layer = world!.querySelector('.ap-map-edges')!;
+        early = due.map(([from, to]) => {
+          const node = document.createElementNS(SVG, 'path'), way = chainOf(from, to);
+          node.setAttribute('class', 'ap-map-edge'); node.setAttribute('data-from', from); node.setAttribute('data-to', to); node.setAttribute('d', path!(from, to));
+          if (way) node.dataset.path = way;
+          layer.append(node);
+          return { node, tone: 'open', arrow: undefined, skipped: false, marker: '' };
+        });
+      };
       patch = (moment, moving) => {
+        drawEarly(moment);
         region.toggleAttribute('data-moment', !!moment);
         region.setAttribute('aria-label', moment ? `${regionLabel(tasks.flatMap(i => moment.statusOf(i.id) ?? []))}. ${moment.label}` : labelNow);
         if (moment) canvas.revokeMotion(); else if (moving) setMotion(motion);
@@ -504,7 +525,7 @@ export function createPlanPaint(canvas: MapCanvas) {
           foot.append(...(state.kind === 'blocked' || !badge ? [says, badge] : [badge, says]).filter(part => part !== null));
           node.replaceChildren(mark(state.kind), parts[1]!, foot);
         }
-        for (const { node, tone, arrow, skipped, marker } of arrows) {
+        for (const { node, tone, arrow, skipped, marker } of [...arrows, ...early]) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
           // An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites.
           node.toggleAttribute('data-absent', !!moment && !(from && to && !moment.rewired(node.dataset.to!)));
