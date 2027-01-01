@@ -88,6 +88,8 @@ test('an assignment without a report of its own counts from its call', () => {
   assert.deepEqual(of(d)[1], ['b', 'first', 'second'], 'an older service does not say when');
   const timed = { ...d, reports: d.reports.map(r => r.revision === 2 ? { ...r, assignedAt: iso(2) } : r.revision === 3 ? { ...r, assignedAt: iso(18) } : r) };
   assert.deepEqual(of(timed), [['a', 'first', 'second'], ['b', 'second']]);
+  const late = { ...timed, reports: timed.reports.map(r => r.revision === 3 ? { ...r, assignedAt: iso(41) } : r) };
+  assert.deepEqual(of(late)[1], ['b', 'first', 'second'], 'a call dated after the report that followed is not used');
   assert.deepEqual([timelineView(timed)!.reports, timelineView(timed)!.totals, timelineView(timed)!.rows[0].stretches], [timelineView(d)!.reports, timelineView(d)!.totals, timelineView(d)!.rows[0].stretches], 'the reports and the stretches keep their times');
 });
 

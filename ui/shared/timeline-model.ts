@@ -175,8 +175,15 @@ export function timelineView(d: TimelineData): TimelineView | null {
   const reports = [...d.reports].reverse(), last = reports.length - 1;
   if (last < 0) return null;
   const at = reports.map(r => Date.parse(r.reportedAt)), index = new Map(reports.map((r, i) => [r.revision, i]));
-  /** Since when what report i says about assignments holds: an automatic one since its own call, not since the report before it. */
-  const since = reports.map((r, i) => r.assignedAt ? Date.parse(r.assignedAt) : at[i]);
+  /**
+   * Since when what report i says about assignments holds: an automatic one since its own call, not since the report before it. A call
+   * dated after the report that followed has no place on a time axis. Calls side by side may return in any order.
+   */
+  const since = [...at];
+  for (let i = last, followed = Infinity; i >= 0; i--) {
+    const called = reports[i].assignedAt ? Date.parse(reports[i].assignedAt!) : null;
+    if (called === null) followed = at[i]; else if (called <= followed) since[i] = called;
+  }
   /** What lies between report i and the next: null when the reports follow each other. */
   const between = (i: number): Silence['why'] | null => reports[i].lifecycle !== 'active' ? 'closed'
     : reports[i + 1].revision !== reports[i].revision + 1 ? 'gap' : at[i + 1] - at[i] > SILENCE_MS ? 'silence' : null;

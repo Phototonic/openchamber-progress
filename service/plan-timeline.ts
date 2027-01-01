@@ -82,7 +82,7 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
     const rewired = new Map<string, number>(), waits: Snapshot['waits'] = new Map(), marks: WaitMarks = new Map();
     /** Spans of tasks that the reply leaves out so far, beyond their first: one that is sent after all brings them along. */
     let held = 0;
-    let head: Snapshot | null = null, newer = Infinity, followed = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
+    let head: Snapshot | null = null, newer = Infinity, last = 0, oldest = r.from, bytes = 0, output = 0;
     for (let revision = r.from; revision >= r.after && r.from - revision < TIMELINE_LIMITS.snapshots; revision--) {
       if (output + held > TIMELINE_LIMITS.outputBytes && r.from - oldest > 0) break;
       const remaining = TIMELINE_LIMITS.bytes - bytes;
@@ -97,9 +97,8 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       if (!p || p.time > newer) continue;
       if (revision === r.revision) head = p;
       const joined = last === revision + 1;
-      // Like a report, a call dated after the report that followed has no place on a time axis. Calls side by side may return in any order.
-      if (p.called === null) followed = p.time;
-      else if (p.called > p.time && p.called <= followed) p.report.assignedAt = new Date(p.called).toISOString();
+      // Whether it fits before the report that followed is for the reader to say, who has all pages.
+      if (p.called !== null && p.called > p.time) p.report.assignedAt = new Date(p.called).toISOString();
       newer = p.time; last = revision; reports.push(p.report);
       for (const [id, now] of p.waits) {
         // One that joins the reply later was not in its newest revision: the reply before may know it by other prerequisites.

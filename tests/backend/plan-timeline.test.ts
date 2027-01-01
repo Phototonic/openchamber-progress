@@ -96,6 +96,19 @@ test('calls side by side that return out of order keep their own times', () => {
   } finally { f.cleanup(); }
 });
 
+test('a clock set back gives a run the same tasks wherever a page ends', () => {
+  const f = timelineFixture(), worker = f.session('ses-worker'), ids = ['one', 'two', 'three'];
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: ids.map(id => ({ id, title: id, kind: 'task', status: 'working' })) });
+    f.run(worker, 55, 45, 'Before');
+    for (const id of ids) f.bind(20, 19, worker, id);
+    f.report(30, { op: 'change', changes: [{ id: 'one', status: 'done' }] });
+    const runs = (d: TimelineData) => Object.fromEntries(timelineView(d)!.rows.map(r => [r.id, r.runs.map(b => b.run.description)])), whole = runs(pageData(read(f)));
+    assert.deepEqual(whole, { one: ['Before'], two: ['Before'], three: ['Before'] }, 'calls after the next report are not used');
+    for (const at of [2, 3, 4]) assert.deepEqual(runs(joinTimeline(pageData(read(f, { after: at })), pageData(read(f, { from: at })))!), whole, `page ends at ${at}`);
+  } finally { f.cleanup(); }
+});
+
 test('sorting tasks into a group that waits for nothing changes no prerequisite, and a task that was away is known again', () => {
   const f = timelineFixture(), task = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'task', title: id, dependencies, ...more }), group = (id: string, dependencies: string[] = [], more: object = {}) => ({ id, kind: 'group', title: id, dependencies, ...more });
   try {
