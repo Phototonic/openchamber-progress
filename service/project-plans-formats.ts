@@ -739,7 +739,9 @@ export function readSlimPlan(text: string): PlanContent {
   const required = naming.find(at => slimRows(at).some(row => row.refs.length)) ?? (boxes.items.length || tables.length ? undefined : naming.find(says));
   const read = required ? [required] : boxes.items.length ? [] : tables, plan = finish(read.length ? read.flatMap(slimRows) : boxes.items, about);
   // A box or a table of tasks beside the tasks may be more of them: what it stands for is not known, so not all was read.
-  const unread = plan.counts.total > 0 && (boxes.loose || (read.length > 0 && boxes.items.length > 0) || listed.some(at => !read.includes(at)));
+  // One that says what the known tasks require is none.
+  const told = new Set((read.length ? read.flatMap(slimRows) : boxes.items).flatMap(at => [at.title, at.label ?? '']).map(name => name.toLowerCase()));
+  const unread = plan.counts.total > 0 && (boxes.loose || (read.length > 0 && boxes.items.length > 0) || listed.some(at => !read.includes(at)) || naming.some(at => !read.includes(at) && says(at) && slimRows(at).some(row => !told.has(row.title.toLowerCase()) && !told.has((row.label ?? '').toLowerCase()))));
   return unread ? { ...plan, complete: false, unread } : plan;
 }
 /** The tasks of one table. */
@@ -760,8 +762,8 @@ function slimRows(table: Table): RawItem[] {
     const numbered = split && (/\d/.test(split[1]!) || split[2] === ''), label = code !== undefined && codes.get(code) === 1 ? code : numbered ? split[1]! : first;
     return { row, label, rest: label === first ? '' : first.slice(label.length).replace(/^(?:\s*[·/:.–—-]{1,2}(?=\s))?\s+/, '') };
   });
-  // In a table with a column `Slice (what)`, `Slice 2` is a row.
-  const called = new Set(table.head.flatMap((name, n) => n !== needs && n !== status ? (name.toLowerCase().match(/\p{L}+(?:-\p{L}+)*/gu) ?? []).flatMap(word => [word, plural(word)]) : []));
+  // In a table with a column `Slice (what)`, `Slice 2` is a row. A column after the names, such as `Python version`, tells something else of them.
+  const called = new Set(table.head.flatMap((name, n) => n !== needs && n !== status && n <= Math.max(titled, 1) ? (name.toLowerCase().replace(/\([^)]*\)/g, '').match(/\p{L}+(?:-\p{L}+)*/gu) ?? []).slice(-1).flatMap(word => [word, plural(word)]) : []));
   const needed = slimNeeds(rows.map(at => at.label), own, called), bare = rows.every(({ label, rest }) => rest === '' && /^(?:\S*\d\S*|[A-Z])$/.test(label));
   return rows.map(({ row, label, rest }, at) => {
     const state = status < 0 ? 'unknown' : slimState(row[status] ?? ''), cell = titled < 0 ? '' : row[titled] ?? '';
