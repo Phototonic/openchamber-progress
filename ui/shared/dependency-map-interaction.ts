@@ -93,6 +93,8 @@ export interface MapInteractionInput {
   identity: string;
   layout: MapLayout;
   items: readonly ItemView[];
+  /** Tasks a completion preview takes as done: Fit includes the arrows that are drawn for it. */
+  assumed?: readonly string[];
   /** Current active-picture working and ready tasks, in stored order. Empty for historical pictures. */
   working: readonly string[];
   /** Shared main-session blocker predicate; never category-only or host activity inference. */
@@ -420,8 +422,8 @@ export class DependencyMapInteraction {
   }
   /** The arrows that are drawn now. */
   private arrows(layout: MapLayout): MapLayout['edges'] {
-    const status = new Map(this.input?.items.map(i => [i.id, i.status]));
-    return arrowsAmong(layout, new Set(this.visible), id => isSettled(status.get(id)), id => status.get(id) === 'done');
+    const status = new Map(this.input?.items.map(i => [i.id, i.status])), assumed = new Set(this.input?.assumed);
+    return arrowsAmong(layout, new Set(this.visible), id => assumed.has(id) || isSettled(status.get(id)), id => status.get(id) === 'done');
   }
   hiddenRelations(id: string, direction: 'upstream' | 'downstream'): readonly string[] {
     const visible = new Set(this.visible); return this.input ? relations(this.input.layout, id, direction).filter(n => !visible.has(n)) : [];

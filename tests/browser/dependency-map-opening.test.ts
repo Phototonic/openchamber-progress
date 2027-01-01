@@ -288,6 +288,9 @@ test('a whole plan is shown with the arrows that run outside its cards', () => {
   f.c.reconcile({ ...f.input, viewport: { ...room, height: low } });
   const after = f.c.value.transform;
   assert.ok(low < room.height - 2 && lowest * after.zoom + after.y <= low && top * after.zoom + after.y >= 0, `${low}: ${JSON.stringify(after)}`);
+  // The arrows from A past the others are drawn in a completion preview that takes those as done, and only then make room for themselves.
+  const pending = items.map(i => ({ ...i, status: 'pending' as const })), zoom = (assumed: string[]) => { f.c.reconcile({ ...f.input, items: pending, viewport: { ...room, height: 118 }, assumed }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(zoom(['B', 'C']) < zoom([]), 'Fit includes them');
   // One that leads to a hidden card is not drawn.
   assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, layout.edges.filter(([from]) => from === 'C')), fitProjection(layout, ['C', 'D'], room, 16, 1));
 });
