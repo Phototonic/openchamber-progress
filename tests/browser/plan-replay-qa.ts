@@ -99,6 +99,12 @@ try {
   assert.deepEqual(await outside(), [], 'also with the wider borders of forced colours');
   await media();
   await key('Escape');
+  // The narrowest strip beside details, in the language with the longest words: the moment and the way back break no word.
+  await open('panel', 796, 900, { locale: 'ru' }); await ready();
+  await guest(`at('map-card-queue').click();return true`); await wind(560);
+  await wait(`!!at('map-inspector')&&!at('replay-now').hidden`); await shot('rewound-beside-details-ru');
+  const torn = await guest<string[]>(`const out=[];for(const id of ['replay-title','replay-now']){const walk=d.createTreeWalker(at(id),4);while(walk.nextNode())for(const m of walk.currentNode.data.matchAll(/\\S+/g)){const r=d.createRange();r.setStart(walk.currentNode,m.index);r.setEnd(walk.currentNode,m.index+m[0].length);if(new Set([...r.getClientRects()].map(b=>Math.round(b.top))).size>1)out.push(m[0])}}return out`);
+  assert.deepEqual(torn, [], `words of the strip at ${await guest(`return Math.round(at('plan-strip').getBoundingClientRect().width)`)} px`); await fits();
 
   // The handle: the last report at or before it, everywhere.
   await open('panel', 1040, 1240); await ready(); await wind(560);
