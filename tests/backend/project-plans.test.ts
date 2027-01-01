@@ -345,6 +345,8 @@ test('every form of UTF-8 is kept as it is beside a stray byte, and only what is
   assert.equal(decodePlanText(Uint8Array.from([0xef, 0xbb, 0xbf, ...long, 0x93, 0x94])), `${'x'.repeat(200)}“”`);
   for (const [at, text] of [[[0xc0, 0xaf], 'À¯'], [[0xe0, 0x80, 0xaf], 'à€¯'], [[0xed, 0xa0, 0x80], 'í\u00a0€'], [[0xf4, 0x90, 0x80, 0x80], 'ô\ufffd€€'], [[0xf5, 0x41], 'õA'], [[0xe8, 0xa8], 'è¨'], [[0xe9, 0x41], 'éA'], [[0x81, 0x80], '\ufffd€']] as const) assert.equal(after(...at), text, at.join(' '));
   for (const size of [1, 2, 3]) assert.equal(decodePlanText(Uint8Array.from([...long, ...[0xf0, 0x9f, 0xa7].slice(0, size)]), true), 'x'.repeat(200), 'the cut went through the last one');
+  const controls = Array<number>(200).fill(1);
+  assert.deepEqual([decodePlanText(bytes(...controls, 0x96)), decodePlanText(Uint8Array.from([...long, 1, 2, 0x96]))], [null, `${'x'.repeat(200)}\u0001\u0002–`], 'one stray byte among control characters is no text');
   assert.deepEqual([decodePlanText(bytes()), decodePlanText(bytes(0xe9)), decodePlanText(bytes(0xff, 0xfe)), decodePlanText(bytes(0x61, 0))], ['', 'é', null, null]);
 });
 

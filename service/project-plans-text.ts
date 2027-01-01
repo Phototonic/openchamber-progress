@@ -4,7 +4,7 @@
 
 /** What the bytes 0x80 to 0x9f are in Windows-1252; five of them are nothing. Above them it is the same as Unicode. */
 const WINDOWS_1252 = '€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd\ufffd‘’“”•–—˜™š›œ\ufffdžŸ';
-/** A file with more stray bytes than one for so many of its own is in another encoding, or no text. One alone is always read. */
+/** A file with more stray bytes than one for so many of its own is in another encoding, or no text. One alone is always read, unless control characters stand beside it. */
 const STRAY_SHARE = 8;
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -36,6 +36,6 @@ export function decodePlanText(bytes: Uint8Array, cut = false): string | null {
     stray++;
     from = ++at;
   }
-  if (stray > 1 && (stray + control) * STRAY_SHARE > bytes.length) return null;
+  if (stray > 0 && stray + control > 1 && (stray + control) * STRAY_SHARE > bytes.length) return null;
   return (parts.join('') + decoder.decode(bytes.subarray(from, at))).replace(/^\ufeff/, '');
 }

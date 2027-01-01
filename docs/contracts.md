@@ -2039,7 +2039,8 @@ reads the document once more from its start.
   found, and nothing else that would make it more:
   - it was read to its end, and has no checkbox in any list and no two headings of stages (`Phase 1`, `Milestone B`);
   - it states no status, in English, Russian or Chinese: no section of that name, no line `Status: …` (below the first
-    section only one whose value begins with a letter), and no table of components, units, tasks or ids with a status;
+    section only one whose value begins with a letter, or a table row of two cells whose second is a state, such as
+    `| Status | Draft |`), and no table of components, units, tasks or ids with a status;
   - its tool has no record of work on it (a boulder work, a Superpowers record, a Deepwork run of that name). When such
     a record could not be read, `note` is false.
 
@@ -2047,7 +2048,8 @@ reads the document once more from its start.
   without the field, as an older service sends it, is read as false; no health flag announces it.
 - **Stray bytes.** A plan file is text when it has no NUL and is UTF-8 but for a few bytes. Each of those is read as the
   character it is in Windows-1252, so one dash or quote of an older editor does not refuse a whole plan. A file where
-  more than one byte in eight is stray or a control character is `file-not-text`; a single one is always read. Sizes
+  more than one byte in eight is stray or a control character is `file-not-text`; a single stray byte is read
+  unless it stands among control characters. Sizes
   are those of the file; the mark in a `cursor` is of the text as shown. OpenSpec and Beads files stay strict.
 - **What a read does.** It opens regular text files of at most 256 KiB through the
   same confined reader as OpenSpec changes: no link or hard link is followed, no

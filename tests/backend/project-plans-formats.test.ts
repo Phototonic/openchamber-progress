@@ -431,6 +431,8 @@ Share them.
   for (const text of ['Python 3, Postgres 2', 'React 2 or 3', '`zod@3`', 'node >= 2', 'HTTP/2', 'step 2 of the release', 'version 2 of the API', 'the 3 exporters', 'approval by 2 people', '3 reviewers', 'Phases 1 and 2']) assert.deepEqual(named(text), [`"${text}"`], text);
   for (const [text, found] of [['React 3 and Task 1', ['1']], ['after 1', ['1']], ['Tasks 1, 2 and #3', ['1', '2', '3']], ['not started until 2', ['2']], ['1 for the table, 3 for Node 2', ['1', '3']]] as const) assert.deepEqual(named(text).filter(at => !at.startsWith('"')), [...found], text);
   assert.deepEqual(waits(readSlimPlan('| # | Outcome | Requires |\n|--|--|--|\n| 1 | a | none |\n| 2 | b | Node 1 |\n| 3 | c | the types of 1 |\n')), { 2: ['"Node 1"'], 3: ['1', '"the types of 1"'] });
+  // A name of the plan with a number of its own is no such word, with or without a reason after it.
+  for (const text of ['Schema 1', 'Schema 1 for types', 'the types of schema 1, Node 2']) assert.deepEqual((waits(readSlimPlan(`| Task | Needs |\n|--|--|\n| Schema 1 | none |\n| 2 | - |\n| 3 | ${text} |\n`)) as Record<string, string[]>)[3]?.filter(at => !at.startsWith('"')), ['Schema 1'], text);
   // Where a table names prerequisites, it says which tasks there are.
   assert.deepEqual(brief(readSlimPlan('| Unit | Needs |\n|--|--|\n| U1 | - |\n\n- [x] **1. a**\n')), ['U1 unknown U1']);
 });
@@ -465,8 +467,8 @@ test('OmO-Slim: a table of tasks with a status needs no prerequisites, and no ot
 });
 
 test('a text without tasks is no more than that only while it has no box and states nothing of how far it is', () => {
-  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '# A\n## State\nA store.\n', '# A\n- [1] a source\n- [x](a.md)\n', '# A\n## Phase 1: only\n', '# A\n\n| ID | Decision | Status |\n|--|--|--|\n| 1 | a | kept |\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
-  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c', '# A\n## B\n1. [ ] c', '# A\n- [-] c', '# A\n## Overview\n**Status:** In progress', '**State:** open', '# A\n**Статус:** черновик', '# A\n状态：草稿', '# A\n## Phase 1: a\n## Phase 2: b', '# A\n\n| Component | Status |\n|--|--|\n| API | half |\n']) assert.equal(isPlainText(text), false, text);
+  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '# A\n## State\nA store.\n', '# A\n- [1] a source\n- [x](a.md)\n', '# A\n## Phase 1: only\n', '# A\n\n| ID | Decision | Status |\n|--|--|--|\n| 1 | a | kept |\n', '# A\n## Fields\n| Field | Meaning |\n|--|--|\n| Status | the answer |\n', '# A\n## B\n| Status | Draft | Ready |\n|--|--|--|\n| seen by | us | all |\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
+  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c', '# A\n## B\n1. [ ] c', '# A\n- [-] c', '# A\n## Overview\n**Status:** In progress', '# A\n## Overview\n| Status | Draft |\n|--|--|\n', '# A\n## Overview\n| Owner | us |\n|--|--|\n| **Status** | **Active** |\n', '**State:** open', '# A\n**Статус:** черновик', '# A\n状态：草稿', '# A\n## Phase 1: a\n## Phase 2: b', '# A\n\n| Component | Status |\n|--|--|\n| API | half |\n']) assert.equal(isPlainText(text), false, text);
 });
 
 /** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */
@@ -486,6 +488,8 @@ test('Deepwork: a page of prose names its passes and the next step; which of two
   const one = deepwork('status: active\nPass 2: Structure\nPass goal: every flow keeps real data\nNext step: look at the import\n  and at the export\n');
   assert.deepEqual([one.pass, one.items], [{ name: 'Pass 2: Structure', goal: 'every flow keeps real data', next: 'look at the import and at the export' }, []]);
   assert.deepEqual(deepwork('Just some notes.\n').pass, { name: null, goal: null, next: null });
+  const passes = deepwork('Pass 1: Store albums and\ntheir links\nPass 2: Share albums\n');
+  assert.deepEqual([passes.items, passes.details[0]], [['Pass 1 | Store albums and their links', 'Pass 2 | Share albums'], [{ name: 'Pass', text: 'Pass 1: Store albums and their links' }]], 'a title takes the line that it goes on in');
 });
 
 test('Deepwork: the pass that is stated comes first, then the one the status names', () => {

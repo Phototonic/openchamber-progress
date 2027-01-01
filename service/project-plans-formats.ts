@@ -576,13 +576,15 @@ function slimNeeds(ids: readonly string[], own: string | null = null): (text: st
   const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
   const escaped = labels.filter(at => !FORM.test(at)).map(literal);
   const starts = new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? [])), forms = [...starts].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
+  const named = labels.filter(at => !FORM.test(at) && /\p{L}.*\d/su.test(at)).map(literal), numbered = new RegExp(`((?<![\\p{L}\\p{N}_])(?:${named.join('|') || '(?!)'})(?![\\p{L}\\p{N}_]))`, 'giu');
   const needed = prerequisitesBy(new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i'), own);
   return text => {
     const { refs: all, text: waitText } = needed(text);
     if (waitText === null) return { refs: all, waitText };
     // `None for the draft; U2 for acceptance`: nothing is needed before it, and what the ids are for is in the wording.
     if (/^(?:none|nothing)\b/i.test(waitText)) return { refs: [], waitText };
-    const refs = starts.has('') ? needed(withoutNumbers(tidy(text))).refs : all;
+    // A name of this plan that has a number of its own, such as `Schema 1`, stays whole.
+    const refs = starts.has('') ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part)).join('')).refs : all;
     // In a sentence, a bare number that is no id of the table is only a number, `a` and `or` are not the tasks A and OR, and `v3` is not an id beside V4.
     return { refs: refs.filter(ref => /^[a-z]{1,2}$/i.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || (!/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? ''))), waitText };
   };
@@ -661,7 +663,9 @@ function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; loose: boole
 
 const statusNamed = (words: string): string => String.raw`(?:(?:current|overall|project|plan|implementation|delivery)\s+)?(?:${words})`, STATUS_WORDS = 'status|статус|状态|狀態', STATUS_NAME = statusNamed(`${STATUS_WORDS}|state|состояние`);
 /** What a line must be for a file to say of itself how far it is: `**Status:** draft`, `status: draft` or the row of a table. */
-const STATES_STATUS = new RegExp(String.raw`^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*[:：][*_]{0,3}\s*(\S)|\|\s*[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*\|\s*[^\s|])`, 'i');
+const STATES_STATUS = new RegExp(String.raw`^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*[:：][*_]{0,3}\s*(\S)|\|\s*[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*\|\s*([^\s|][^|]*)(\|\s*[^\s|])?)`, 'i');
+/** What a plan says of itself in such a row. `| Status | Meaning |` is the head of a table about them. */
+const STATED = /^(?:draft|proposed|proposal|agreed|approved|accepted|rejected|final|paused|on hold|deferred|postponed|superseded|obsolete|abandoned|cancell?ed|withdrawn|(?:in|under) (?:review|discussion)|черновик|в работе|готово|завершено|草稿|进行中|已完成|完成)(?![\p{L}\p{N}])/iu;
 const STATUS_SECTION = new RegExp(String.raw`^${statusNamed(STATUS_WORDS)}(?: ?[:：–—-].*)?$`, 'i');
 /** A box in any list, a numbered one too, also where this reader takes it for nothing else. */
 const ANY_BOX = /^\s*(?:>\s*)?(?:[-*+]|\d{1,9}[.)])\s+\[[ xX~-]\](?:\s|$)/;
@@ -669,7 +673,8 @@ const STAGE = /^(?:phase|stage|wave|milestone)\s+(?:\d|[A-Z]\b)/i;
 /**
  * Whether a text that no task was found in is no more than one: it has no checkbox, no section about its status and not several stages.
  * It states no status either, in a line of its own or for the rows of a table whose tasks could not be told. In its first lines every
- * form of a status counts; below, where `Status: 404` and `| Status | Meaning |` may be what it is about, only a line that says it in words.
+ * form of a status counts; below, where `Status: 404` and `| Status | Meaning |` may be what it is about, only a line that says it in words
+ * and a row of two cells whose second is a state.
  */
 export function isPlainText(text: string): boolean {
   const lines = linesOf(text);
@@ -681,7 +686,10 @@ export function isPlainText(text: string): boolean {
       continue;
     }
     const states = STATES_STATUS.exec(line.text);
-    if (ANY_BOX.test(line.text) || (states && (!begun || /\p{L}/u.test(states[1] ?? '')))) return false;
+    if (ANY_BOX.test(line.text)) return false;
+    if (!states) continue;
+    const cell = tidy(states[2] ?? '');
+    if (!begun || /\p{L}/u.test(states[1] ?? '') || (cell !== '' && states[3] === undefined && (STATED.test(cell) || slimState(cell) !== 'unknown'))) return false;
   }
   return !tablesOf(lines).some(({ head, rows, group }) => rows.length > 0 && SLIM_FIRST.test(head[0] ?? '') && head.some((name, n) => n > 0 && isStatus(name)) && ![...head, group ?? ''].some(name => SLIM_OTHER_TABLE.test(name)));
 }
@@ -963,6 +971,8 @@ function slimFacts(lines: readonly Line[]) {
     const wrapped = held.at(-1), told = wrapped && /^(?:next|goal|pass goal|current|pass)$/.test(wrapped.kind) ? wrapped.said : null;
     if (told && told.last === row - 1 && !line.level && !list && !words.startsWith('|') && !isLane && !pass && /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length <= wrapped!.indent && slimWraps(lines[row - 1]!.text, line.text) && !slimLabel(words, false)) {
       more(told, words, false); told.last = row;
+      // The list of passes is titled by this line.
+      if (told.line.length < SLIM_LINE) told.line += ` ${words}`;
       continue;
     }
     // A sentence that begins with a pass speaks of it, and does not name it.
