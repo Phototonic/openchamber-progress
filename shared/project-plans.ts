@@ -157,7 +157,7 @@ export interface ProjectPlanSummary {
   complete: boolean;
   /** Only a text: one file, read to its end, in which no task was found, that states no status and that its tool has no record of work on. False from a service that does not send it. */
   note: boolean;
-  /** Other tasks or boxes stand beside what was read, so that everything that was read is done does not say that the plan is. Left out when there are none. */
+  /** Other open tasks or boxes stand beside what was read, so that everything that was read is done does not say that the plan is. Left out when there are none. */
   unread?: true;
 }
 export const PROJECT_PLAN_GAPS = ['file-unreadable', 'file-oversized', 'file-not-text', 'file-linked', 'path-refused', 'bound-reached', 'budget-reached', 'request-timed-out'] as const;

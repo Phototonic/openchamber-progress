@@ -1944,9 +1944,10 @@ reads the document once more from its start.
     a known word. Tables and sections about risks, questions, decisions, options, files, findings or history are never
     tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
     acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
-    is allowed. A table that cannot be told from these is left out. When other tables of tasks with a status, or loose
-    boxes, stand beside what was read, `complete` is false and the plan has `unread: true`: that all its tasks are done
-    does not say that the plan is. The field is left out otherwise.
+    is allowed. A table that cannot be told from these is left out. When an unticked box, or an unfinished
+    task of another table or list, stands beside what was read, `complete` is false and the plan has `unread: true`:
+    that all its tasks are done does not say that the plan is. Beside a table that names prerequisites this holds only
+    once all tasks of that table are done. The field is left out otherwise.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
   deletes it after a clean final review.

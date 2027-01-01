@@ -495,6 +495,18 @@ test('OmO-Slim: what a table or a sentence adds never hides the tasks that were 
   for (const rows of [['| 1 | none | done |', '| 2 | 1 | done |'], ['| 1 | none | done |', '| 2 | none | done |']]) assert.deepEqual(tasks(table('| Task | Requires | Status |', ...rows)).slice(2), [2, true]);
   assert.deepEqual(tasks(`${table('| Task | Requires | Status |', '| 1 | none | done |', '| 2 | 1 | done |')}\n- [ ] **3. More**\n`).slice(2), [2, false]);
   assert.deepEqual([tasks(`${runs}## Tasks\n- [x] **1. Store**\n- [ ] **2. Queue**\n`), tasks(runs)], [[['Store', 'Queue'], {}, 1, true], [[], {}, 0, true]]);
+  // A count that only begins like the title of a row is a count, and a long cell full of them is read at once.
+  assert.deepEqual(waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Review | 1 |', '| 3 | Ship | approved by 2 reviewers |', '| 4 | Tell | 2 Review |'))), { 2: ['1'], 3: ['"approved by 2 reviewers"'], 4: ['2', '"2 Review"'] });
+  const started = performance.now(); readSlimPlan(table('| # | Title | Depends on |', `| 1 | Users${' and more'.repeat(50)} | - |`, `| 2 | Ship | ${'1 Users '.repeat(30_000)} |`)); assert.ok(performance.now() - started < 1500);
+  // A line break in a cell parts two references.
+  for (const cell of ['1,<br>2', '1<br>2', '1 (types)<br>2 (routes)', '1<br/>2', 'React 2<br>1, 2']) assert.deepEqual((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Routes | - |', `| 3 | UI | ${cell} |`))) as Record<string, string[]>)[3]!.filter(at => !at.startsWith('"')), ['1', '2'], cell);
+  // `Phase 1` is row 1 where each row is a phase with a name.
+  for (const head of ['Work', 'Work items', 'Deliverables', 'Outcomes', 'Result']) assert.deepEqual(Object.entries(waits(readSlimPlan(table(`| # | Phase | ${head} | Depends on |`, '| 1 | Foundation | Create the store | none |', '| 2 | Auth | Login | Phase 1 |', '| 3 | UI | Pages | Phases 1-2 |')))).map(([at, list]) => [at, (list as string[]).filter(text => !text.startsWith('"'))]), [['2', ['1']], ['3', ['1', '2']]], head);
+  // After the word for a task, or with its title, a number names it, whatever is counted in other places.
+  const calendar = (cell: string) => ((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Weeks view | - |', `| 3 | Ship | ${cell} |`))) as Record<string, string[]>)[3] ?? []).filter(at => !at.startsWith('"'));
+  for (const cell of ['Task 2 review', 'after Task 2 approval', 'Task 2 review must pass', '#2 review', '2 Weeks view', 'Verify 2 first', 'Integrate 2', 'Review 2 first', 'Aufgabe 2', 'Schritt 2', 'Tarea 2', 'Étape 2']) assert.deepEqual(calendar(cell), ['2'], cell);
+  for (const cell of ['Store 1, 2 Weeks view', 'Task 1, Task 2 review', 'Tasks 1–2 review']) assert.deepEqual(calendar(cell), ['1', '2'], cell);
+  for (const cell of ['within 2 weeks', '2 weeks', 'Python 2', 'Task 1, 2 reviewers', 'approval by 2 reviewers']) assert.deepEqual(calendar(cell), cell.startsWith('Task 1') ? ['1'] : [], cell);
   // A column after the names tells something else of the rows, and is no name of them.
   assert.deepEqual(waits(readSlimPlan(table('| # | Title | Python version | Depends on |', '| 1 | Store | 3.12 | - |', '| 2 | Pages | 3.13 | Python 1 |', '| 3 | Links | 3.13 | Title 1 |'))), { 2: ['"Python 1"'], 3: ['1', '"Title 1"'] });
   // A result or a size is no name of a part that has one. Without another name, what is said is taken.
@@ -506,6 +518,17 @@ test('OmO-Slim: a plan with work that was not read is not complete', () => {
   const done = '| Task | Status |\n|--|--|\n| Schema | Done |\n| Storage | Done |\n', whole = (text: string) => { const plan = readSlimPlan(text); assert.equal(plan.unread ?? false, !plan.complete); return [plan.counts.done, plan.counts.total, plan.complete]; };
   assert.deepEqual(whole(`# A\n## Done so far\n${done}`), [2, 2, true]);
   for (const rest of ['- [ ] Add the queue', '1. [ ] Queue', '| Task | Owner | Status |\n|--|--|--|\n| Queue | us | Not started |', '| Task | Status |\n|--|--|\n| Queue | under way |', '| Task | Requires |\n|--|--|\n| Queue | none |']) assert.deepEqual(whole(`# A\n## Done so far\n${done}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+  // So is one whose table names prerequisites, once its own tasks are done and something else is open.
+  const linked = (state: string) => `| # | Task | Depends on | Status |\n|--|--|--|--|\n| 1 | Schema | - | Done |\n| 2 | Storage | 1 | ${state} |\n`;
+  for (const rest of ['- [ ] Add the queue', '1. [ ] Queue', '- [ ] **1. Queue**', '| ID | Task | Status |\n|--|--|--|\n| 1 | Queue | Not started |', '| Task | Status |\n|--|--|\n| Queue | under way |']) {
+    assert.deepEqual(whole(`# A\n${linked('Done')}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+    assert.deepEqual(whole(`# A\n${linked('In progress')}\n## Remaining\n${rest}\n`), [1, 2, true], rest);
+  }
+  for (const rest of ['- [x] Checked by us', '- [x] **3. Read**', '- [ ] **2. Storage**', '| Task | Status |\n|--|--|\n| Queue | Done |\n| Storage | open |']) assert.deepEqual(whole(`# A\n${linked('Done')}\n## Also\n${rest}\n`), [2, 2, true], rest);
+  // What is finished as well leaves nothing open.
+  for (const rest of ['- [x] Tests pass', '1. [x] Tests pass', '| Task | Owner | Status |\n|--|--|--|\n| Queue | us | Done |']) assert.deepEqual(whole(`# A\n## Done so far\n${done}\n## Acceptance\n${rest}\n`), [2, 2, true], rest);
+  assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [x] Tests pass\n\n| ID | Task | Status |\n|--|--|--|\n| 1 | Store | Done |\n'), [2, 2, true]);
+  assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [ ] Tests pass\n'), [2, 2, false]);
   // A table of something else, or of what the known tasks run on, takes nothing away.
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Task | Requires |\n|--|--|\n| Schema | Node 22 |\n| Storage | none |\n`), [2, 2, true]);
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Risks\n| ID | Risk | Status |\n|--|--|--|\n| 1 | a | open |\n`), [2, 2, true]);
