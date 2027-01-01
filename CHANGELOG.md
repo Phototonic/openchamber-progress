@@ -15,7 +15,7 @@ OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Pro
 ### Changed
 
 - Draw map cards at 236 × 104 px with titles of up to three lines, and at 150 × 82 px on narrow canvases. A plan that does not fit opens on its current work at a readable size instead of being shrunk, and Fit shows the whole plan (#495).
-- Leave out a map arrow that other arrows already say: when B needs A and C needs both, the map draws A → B → C. The direct arrow is drawn when B was finished or skipped first, or a filter hides it. Details, counts and accessible names keep every prerequisite (#500).
+- Leave out a map arrow that other arrows already say: when B needs A and C needs both, the map draws A → B → C. The direct arrow is drawn when B was finished or skipped first, or a filter hides it. Details, counts and accessible names keep every prerequisite (#500, #501).
 - Give a selected task's details 64% of the row they share with the timeline (#495).
 - Read three more forms of OmO-Slim plans: other names of the prerequisites column, numbered checkboxes with a `Dependencies:` line, and a task table with one status column (#492).
 - Put plan files without tasks behind one closed fold, **Notes without tasks**, through the additive field `note` of the plan reply (#492).
