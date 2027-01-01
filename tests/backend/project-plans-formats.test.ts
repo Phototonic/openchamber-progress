@@ -426,6 +426,11 @@ Share them.
   for (const box of ['- [ ] Buy milk', '- [ ] **Ship it**', '- [ ] 1. Ship it', '- [ ] **3 retries on failure**', '- [ ] **1.**', '**1. Ship it**']) assert.equal(readSlimPlan(`# A\n${box}\n`).items.length, 0, box);
   const beside = readSlimPlan('- [x] **1. a**\n\n## Checks\n- [ ] Run the suite\n');
   assert.deepEqual([brief(beside), beside.complete], [['1 done a'], false]);
+  // A number that belongs to another word is no task, whatever the numbers of the tasks are. The wording stays.
+  const named = (text: string) => (waits(readSlimPlan(`- [ ] **1. a**\n- [ ] **2. b**\n- [ ] **3. c**\n- [ ] **4. d**\n  - **Dependencies:** ${text}\n`)) as Record<string, string[]>)[4] ?? [];
+  for (const text of ['Python 3, Postgres 2', 'React 2 or 3', '`zod@3`', 'node >= 2', 'HTTP/2', 'step 2 of the release', 'version 2 of the API', 'the 3 exporters', 'approval by 2 people', '3 reviewers', 'Phases 1 and 2']) assert.deepEqual(named(text), [`"${text}"`], text);
+  for (const [text, found] of [['React 3 and Task 1', ['1']], ['after 1', ['1']], ['Tasks 1, 2 and #3', ['1', '2', '3']], ['not started until 2', ['2']], ['1 for the table, 3 for Node 2', ['1', '3']]] as const) assert.deepEqual(named(text).filter(at => !at.startsWith('"')), [...found], text);
+  assert.deepEqual(waits(readSlimPlan('| # | Outcome | Requires |\n|--|--|--|\n| 1 | a | none |\n| 2 | b | Node 1 |\n| 3 | c | the types of 1 |\n')), { 2: ['"Node 1"'], 3: ['1', '"the types of 1"'] });
   // Where a table names prerequisites, it says which tasks there are.
   assert.deepEqual(brief(readSlimPlan('| Unit | Needs |\n|--|--|\n| U1 | - |\n\n- [x] **1. a**\n')), ['U1 unknown U1']);
 });
@@ -450,16 +455,18 @@ test('OmO-Slim: a table of tasks with a status needs no prerequisites, and no ot
   for (const [head, row] of [
     ['ID | Risk | Status', 'R1 | Leak | open'], ['ID | Description | Status', 'R1 | Leak | open'], ['ID | Decision | Outcome | Status', 'D1 | Keep | x | done'], ['ID | Title | Severity | Status', 'F1 | Leak | high | open'], ['ID | Option | Status', 'O1 | Keep | open'],
     ['Component | Status', 'API | up'], ['Component | Status | Evidence', 'API | done | a.txt'], ['Component | File | Outcome | Status', 'API | a.ts | x | done'], ['File | Outcome | Status', 'a.ts | x | done'], ['Evidence | Result | Status', 'a.txt | ok | passed'], ['Check | Outcome | Status', 'types | ok | passed'],
+    ['ID | Check | Result | Status', 'C1 | types | ok | passed'], ['ID | Test | Outcome | Status', '1 | login | ok | passed'], ['ID | Requirement | Title | Status', 'R1 | x | y | open'], ['Component | Version | Result | Status', 'API | 2 | ok | done'],
     ['# | Status | Gap', '1 | open | x'], ['Task | Status', 'Write | 95 %'], ['Task | Outcome', 'Write | text'], ['Task | Outcome | Status | Done', 'Write | text | open | no'], ['Status | Task', 'open | Write'],
   ] as const) assert.equal(table(head, row), 0, head);
-  for (const heading of ['## Risks', '## Open questions', '## Decisions', '## Files', '## History']) assert.equal(table('ID | Outcome | Status', '1 | x | open', heading), 0, heading);
+  for (const heading of ['## Risks', '## Open questions', '## Decisions', '## Files', '## History', '## Evidence', '## Verification', '## Test cases', '## Acceptance criteria', '## Requirements', '## References', '## Blockers']) assert.equal(table('ID | Outcome | Status', '1 | x | open', heading), 0, heading);
+  for (const heading of ['## Tasks and acceptance criteria', '## Implementation and tests']) assert.equal(table('ID | Outcome | Status', '1 | x | open', heading), 1, heading);
   // A table with other columns is something else, and is not added to the first.
   assert.equal(readSlimPlan('| Task | Status |\n|--|--|\n| a | open |\n\n| ID | Outcome | Status |\n|--|--|--|\n| 1 | b | open |\n').items.length, 1);
 });
 
 test('a text without tasks is no more than that only while it has no box and states nothing of how far it is', () => {
-  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
-  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c'] ) assert.equal(isPlainText(text), false, text);
+  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '# A\n## State\nA store.\n', '# A\n- [1] a source\n- [x](a.md)\n', '# A\n## Phase 1: only\n', '# A\n\n| ID | Decision | Status |\n|--|--|--|\n| 1 | a | kept |\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
+  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c', '# A\n## B\n1. [ ] c', '# A\n- [-] c', '# A\n## Overview\n**Status:** In progress', '**State:** open', '# A\n**Статус:** черновик', '# A\n状态：草稿', '# A\n## Phase 1: a\n## Phase 2: b', '# A\n\n| Component | Status |\n|--|--|\n| API | half |\n']) assert.equal(isPlainText(text), false, text);
 });
 
 /** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */

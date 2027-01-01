@@ -562,6 +562,10 @@ function beforeArrow(cell: string): string {
   const named = kept.filter(part => !NOTHING.test(part));
   return (named.length ? named : kept).join('; ');
 }
+/** Words after which a number may be an id, or a place that is looked for later. `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. */
+const BEFORE_NUMBER = new Set(['task', 'tasks', 'todo', 'todos', 'unit', 'units', 'item', 'items', 'component', 'components', 'lane', 'lanes', 'row', 'rows', 'id', 'ids', 'and', 'or', 'to', 'through', 'both', 'on', 'after', 'until', 'once', 'when', 'from', 'of', 'with', 'for', 'plus', 'also', 'then', 'needs', 'requires', 'not', 'except', 'only', ...PLACES.flatMap(word => [word, plural(word)])]);
+const withoutNumbers = (text: string): string => text.replace(/(?<![\p{L}\p{N}_.'’-])(\p{L}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string) => between === ' ' && BEFORE_NUMBER.has(word.toLowerCase()) ? whole : `${word}${between}_`)
+  .replace(/(?<![\w.-])\d+ (?=(?:people|persons|reviewers?|approvers?|approvals?|reviews?)\b)/gi, '_ ');
 /** Reads the prerequisites that tasks with these ids name. */
 function slimNeeds(ids: readonly string[], own: string | null = null): (text: string) => Pick<RawItem, 'refs' | 'waitText'> {
   // The names become alternatives of one pattern, so there are only as many as the plan has items. A pattern has a greatest
@@ -574,10 +578,11 @@ function slimNeeds(ids: readonly string[], own: string | null = null): (text: st
   const starts = new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? [])), forms = [...starts].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const needed = prerequisitesBy(new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i'), own);
   return text => {
-    const { refs, text: waitText } = needed(text);
-    if (waitText === null) return { refs, waitText };
+    const { refs: all, text: waitText } = needed(text);
+    if (waitText === null) return { refs: all, waitText };
     // `None for the draft; U2 for acceptance`: nothing is needed before it, and what the ids are for is in the wording.
     if (/^(?:none|nothing)\b/i.test(waitText)) return { refs: [], waitText };
+    const refs = starts.has('') ? needed(withoutNumbers(tidy(text))).refs : all;
     // In a sentence, a bare number that is no id of the table is only a number, `a` and `or` are not the tasks A and OR, and `v3` is not an id beside V4.
     return { refs: refs.filter(ref => /^[a-z]{1,2}$/i.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || (!/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? ''))), waitText };
   };
@@ -587,12 +592,17 @@ function slimNeeds(ids: readonly string[], own: string | null = null): (text: st
 const SLIM_OUTCOME = /^(?:(?:[\w-]+ ){0,3}outcomes?|(?:independently [\w-]+ )?results?|titles?|tasks?|deliverables?|work(?: items?)?)$/i;
 /** Columns and headings of other tables that also have an id and a status. */
 const SLIM_OTHER_TABLE = /\b(?:risks?|decisions?|options?|alternatives?|questions?|assumptions?|findings?|issues?|defects?|bugs?|severity|likelihood|impact|mitigations?|rationale|files?|paths?|history|changelog)\b/i;
+/** The column after the first says what the rows are: in these tables they are checks or demands, whatever their result is called. */
+const SLIM_CHECKED = /^(?:checks?|tests?|test cases?|scenarios?|commands?|gaps?|metrics?|versions?|requirements?|(?:acceptance )?criteri(?:on|a))$/i;
+/** Sections whose tables list proof, demands or references, unless they also say that they list work. */
+const SLIM_OTHER_SECTION = /\b(?:evidence|proof|checks?|checklist|verification|validation|tests?|testing|qa|acceptance|criteria|requirements?|references?|blockers?|gaps?|adrs?|health)\b/i, SLIM_WORK_SECTION = /\b(?:tasks?|work|units?|components?|implementation|plan|lanes?)\b/i;
+const isStatus = (name: string): boolean => /^(?:status|state|done)$/i.test(name);
 /** Every table that lists tasks with a status, but names no prerequisites. Of several, those with the columns of the first. */
 function statusTables(tables: readonly Table[]): Table[] {
-  const isStatus = (name: string) => /^(?:status|state|done)$/i.test(name);
   const found = tables.filter(({ head, rows, group }) => {
     const [first = ''] = head, status = head.findIndex(isStatus);
     if (!rows.length || !/^(?:ids?|units?|components?|tasks?|work units?)\b/i.test(first) || status < 1 || head.filter(isStatus).length > 1 || [...head, group ?? ''].some(name => SLIM_OTHER_TABLE.test(name))) return false;
+    if (SLIM_CHECKED.test(head[1]!) || (group !== null && SLIM_OTHER_SECTION.test(group) && !SLIM_WORK_SECTION.test(group))) return false;
     // A list of tasks may do without an outcome: then every row must say in known words how far it is.
     return head.some((name, n) => n > 0 && SLIM_OUTCOME.test(name)) || (/^(?:tasks?|units?|work units?)$/i.test(first) && rows.every(row => slimState(row[status] ?? '') !== 'unknown'));
   }), columns = (table: Table) => table.head.join('\n').toLowerCase();
@@ -649,21 +659,31 @@ function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; loose: boole
   return { items: found.map(at => at.item), loose };
 }
 
+const statusNamed = (words: string): string => String.raw`(?:(?:current|overall|project|plan|implementation|delivery)\s+)?(?:${words})`, STATUS_WORDS = 'status|статус|状态|狀態', STATUS_NAME = statusNamed(`${STATUS_WORDS}|state|состояние`);
 /** What a line must be for a file to say of itself how far it is: `**Status:** draft`, `status: draft` or the row of a table. */
-const STATES_STATUS = /^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}(?:(?:current|overall|project|plan|implementation|delivery)\s+)?status[*_]{0,3}\s*:[*_]{0,3}\s*\S|\|\s*[*_]{0,3}status[*_]{0,3}\s*\|\s*[^\s|])/i;
+const STATES_STATUS = new RegExp(String.raw`^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*[:：][*_]{0,3}\s*(\S)|\|\s*[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*\|\s*[^\s|])`, 'i');
+const STATUS_SECTION = new RegExp(String.raw`^${statusNamed(STATUS_WORDS)}(?: ?[:：–—-].*)?$`, 'i');
+/** A box in any list, a numbered one too, also where this reader takes it for nothing else. */
+const ANY_BOX = /^\s*(?:>\s*)?(?:[-*+]|\d{1,9}[.)])\s+\[[ xX~-]\](?:\s|$)/;
+const STAGE = /^(?:phase|stage|wave|milestone)\s+(?:\d|[A-Z]\b)/i;
 /**
- * Whether a text that no task was found in is no more than one: it has no checkbox, no section about its status, and states none before
- * its first section.
+ * Whether a text that no task was found in is no more than one: it has no checkbox, no section about its status and not several stages.
+ * It states no status either, in a line of its own or for the rows of a table whose tasks could not be told. In its first lines every
+ * form of a status counts; below, where `Status: 404` and `| Status | Meaning |` may be what it is about, only a line that says it in words.
  */
 export function isPlainText(text: string): boolean {
-  let begun = false;
-  for (const line of linesOf(text)) {
+  const lines = linesOf(text);
+  let begun = false, stages = 0;
+  for (const line of lines) {
     if (line.level) {
-      if (/^(?:(?:current|overall|project|plan|implementation|delivery) )?status(?: ?[:–—-].*)?$/i.test(line.heading)) return false;
+      if (STATUS_SECTION.test(line.heading) || (STAGE.test(line.heading) && ++stages > 1)) return false;
       begun ||= line.level > 1;
-    } else if (checkbox(line.text) || (!begun && STATES_STATUS.test(line.text))) return false;
+      continue;
+    }
+    const states = STATES_STATUS.exec(line.text);
+    if (ANY_BOX.test(line.text) || (states && (!begun || /\p{L}/u.test(states[1] ?? '')))) return false;
   }
-  return true;
+  return !tablesOf(lines).some(({ head, rows, group }) => rows.length > 0 && SLIM_FIRST.test(head[0] ?? '') && head.some((name, n) => n > 0 && isStatus(name)) && ![...head, group ?? ''].some(name => SLIM_OTHER_TABLE.test(name)));
 }
 
 export function readSlimPlan(text: string): PlanContent {

@@ -1928,7 +1928,8 @@ reads the document once more from its start.
     or "requires", also with more around it (`Concrete requires`, `Needs first`, `Requires (reason)`). Of a column that
     also holds what the task gives (`Requires → output`), only what stands before the arrow in each part of a cell is a
     prerequisite. Questions such as `Requires review` are no such column. In a sentence, an id that no row has is
-    `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A cell that begins
+    `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A number that belongs
+    to another word, as in `Python 3` or `zod@3`, is no task, also when a task has that number. A cell that begins
     with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
     such as `K · types` begins with its id when no other row has the same one.
   - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below
@@ -1936,8 +1937,10 @@ reads the document once more from its start.
     them without belonging to one, `complete` is false.
   - **A table of tasks with exactly one status column**, without arrows. The first column must be a unit, task,
     component or id, and either a column says what comes of a row, or the first is a unit or task and every status is
-    a known word. Tables and sections about risks, questions, decisions, options, files, evidence, findings, checks or
-    history are never tasks. A table that cannot be told from these is left out.
+    a known word. Tables and sections about risks, questions, decisions, options, files, findings or history are never
+    tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
+    acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
+    is allowed. A table that cannot be told from these is left out.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
   deletes it after a clean final review.
@@ -2033,11 +2036,15 @@ reads the document once more from its start.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
 - **Only a text.** `note: true` on a plan, in the list and in its reply, says that it is one file in which no task was
-  found, and nothing else that would make it more: it was read to its end, has no checkbox, states no status before its
-  first section and has no section for it, and its tool has no record of work on it (a boulder work, a Superpowers
-  record, a Deepwork run of that name). When such a record could not be read, `note` is false. The rule is the same for
-  Superpowers, Oh My OpenAgent and OmO-Slim. Plans that are folders never have it. A reply without the field, as an
-  older service sends it, is read as false; no health flag announces it.
+  found, and nothing else that would make it more:
+  - it was read to its end, and has no checkbox in any list and no two headings of stages (`Phase 1`, `Milestone B`);
+  - it states no status, in English, Russian or Chinese: no section of that name, no line `Status: …` (below the first
+    section only one whose value begins with a letter), and no table of components, units, tasks or ids with a status;
+  - its tool has no record of work on it (a boulder work, a Superpowers record, a Deepwork run of that name). When such
+    a record could not be read, `note` is false.
+
+  The rule is the same for Superpowers, Oh My OpenAgent and OmO-Slim. Plans that are folders never have it. A reply
+  without the field, as an older service sends it, is read as false; no health flag announces it.
 - **Stray bytes.** A plan file is text when it has no NUL and is UTF-8 but for a few bytes. Each of those is read as the
   character it is in Windows-1252, so one dash or quote of an older editor does not refuse a whole plan. A file where
   more than one byte in eight is stray or a control character is `file-not-text`; a single one is always read. Sizes
