@@ -175,7 +175,7 @@ export function timelineView(d: TimelineData): TimelineView | null {
   const reports = [...d.reports].reverse(), last = reports.length - 1;
   if (last < 0) return null;
   const at = reports.map(r => Date.parse(r.reportedAt)), index = new Map(reports.map((r, i) => [r.revision, i]));
-  /** When what report i says about assignments was recorded: an automatic one is dated by itself, not by the report before it. */
+  /** Since when what report i says about assignments holds: an automatic one since its own call, not since the report before it. */
   const since = reports.map((r, i) => r.assignedAt ? Date.parse(r.assignedAt) : at[i]);
   /** What lies between report i and the next: null when the reports follow each other. */
   const between = (i: number): Silence['why'] | null => reports[i].lifecycle !== 'active' ? 'closed'

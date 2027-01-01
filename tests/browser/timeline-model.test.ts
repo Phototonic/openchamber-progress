@@ -82,7 +82,7 @@ test('a run stands under the task its session was assigned to, else apart', () =
   assert.equal(v.rows.find(r => r.id === 'a')!.runs[1].to, START + 40 * MIN, 'a run without an end stops at its last record');
 });
 
-test('an assignment without a report of its own counts from when it was recorded', () => {
+test('an assignment without a report of its own counts from its call', () => {
   const d = data([0, 0, 0, 40], { a: [[2, 4, 'working', 'S'], [1, 1, 'working', null]], b: [[3, 4, 'pending', 'S'], [1, 2, 'pending', null]] }, { runs: [run('first', 'S', 1, 15), run('second', 'S', 17, 30)] });
   const of = (x: TimelineData) => timelineView(x)!.rows.map(r => [r.id, ...r.runs.map(b => b.run.id)]);
   assert.deepEqual(of(d)[1], ['b', 'first', 'second'], 'an older service does not say when');

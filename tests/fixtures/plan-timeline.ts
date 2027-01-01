@@ -17,11 +17,11 @@ export function timelineFixture(now = Date.now()) {
     try { store.apply({ plan, rev, oid: `report-${rev}`, ...request } as Parameters<typeof store.apply>[0], by, undefined, linked); rev++; } finally { mock.timers.reset(); }
   };
   let bindings = 0;
-  /** An assignment recorded from the `subagent` call itself, without a report of the coordinator. */
-  const bind = (minutes: number, to: Actor, ...assign: string[]) => {
+  /** The automatic assignment of a `subagent` call: recorded when the call returns, without a report of the coordinator. */
+  const bind = (called: number, returned: number, to: Actor, ...assign: string[]) => {
     store.installDelegationControl();
-    const n = ++bindings, generation = Number(store.db.prepare('SELECT generation FROM delegation_control').get()!.generation), observedAt = new Date(now - minutes * MINUTE).toISOString();
-    mock.timers.enable({ apis: ['Date'], now: now - minutes * MINUTE });
+    const n = ++bindings, generation = Number(store.db.prepare('SELECT generation FROM delegation_control').get()!.generation), observedAt = new Date(now - called * MINUTE).toISOString();
+    mock.timers.enable({ apis: ['Date'], now: now - returned * MINUTE });
     try { store.apply({ op: 'link', plan, rev, oid: `binding-${n}`, child: to.sessionId, assign }, actor, undefined, to, { generation, messageId: `bound-message-${n}`, callId: `bound-call-${n}`, observedAt }); rev++; } finally { mock.timers.reset(); }
   };
   const change = (minutes: number, ...changes: { id: string; status: string; blocker?: { reason?: string; category?: string } }[]) => report(minutes, { op: 'change', changes });

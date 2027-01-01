@@ -22,8 +22,9 @@ export interface TimelineRequest {
 export interface TimelineReport {
   revision: number; reportedAt: string; lifecycle: Lifecycle; user?: true;
   /**
-   * When this revision recorded an automatic assignment of a sub-agent. That is no report of the coordinator, so `reportedAt` is
-   * still the time of the report before it. Only there, and only where it is later.
+   * When the sub-agent was called, where this revision is its automatic assignment. That is recorded only once the call returns,
+   * which can be after the run, and is no report of the coordinator: `reportedAt` is still the time of the report before it. Only
+   * where the call is later than that.
    */
   assignedAt?: string;
 }

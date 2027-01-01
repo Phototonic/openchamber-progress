@@ -54,25 +54,46 @@ test('the service announces the timeline and answers one plan with its reports, 
 });
 
 test('a session used again shows under each task only the run it had for that task', () => {
-  const drawn = (between: boolean, bound: boolean) => {
+  const drawn = (between: boolean, how: 'background' | 'foreground' | 'link') => {
     const f = timelineFixture(), worker = f.session('ses-worker');
     const task = (id: string, status = 'pending') => ({ id, title: `Task ${id}`, kind: 'task', status });
-    const assign = (minutes: number, id: string) => bound ? f.bind(minutes, worker, id) : f.report(minutes, { op: 'link', child: worker.sessionId, assign: [...new Set(['one', id])] }, f.actor, worker);
+    // A call in the background returns at once and one in the foreground after its run. Only then is the assignment recorded.
+    const call = (start: number, end: number, id: string, name: string) => {
+      const assign = () => how === 'link' ? f.report(start - 1, { op: 'link', child: worker.sessionId, assign: [...new Set(['one', id])] }, f.actor, worker) : f.bind(start, how === 'foreground' ? end - 0.5 : start - 0.5, worker, id);
+      if (how === 'foreground') { f.run(worker, start, end, name); assign(); } else { assign(); f.run(worker, start, end, name); }
+    };
     try {
       f.report(60, { op: 'start', title: 'Export', items: [task('one', 'working'), task('two')] });
-      assign(58, 'one'); f.run(worker, 59, 45, 'First');
+      call(59, 45, 'one', 'First');
       if (between) f.change(44, { id: 'one', status: 'done' }, { id: 'two', status: 'working' });
-      assign(42, 'two'); f.run(worker, 43, 30, 'Second');
+      call(43, 30, 'two', 'Second');
       f.change(28, { id: 'one', status: 'done' }, { id: 'two', status: 'done' });
       const page = read(f), v = timelineView(pageData(page))!;
-      return { runs: v.rows.map(r => [r.id, ...r.runs.map(b => b.run.description)]), reports: [...page.reports].reverse().map(r => [r.reportedAt, r.assignedAt].map(at => at && (f.now - Date.parse(at)) / 60_000)) };
+      return { runs: Object.fromEntries(v.rows.map(r => [r.id, r.runs.map(b => b.run.description)])), loose: v.loose.length, reports: [...page.reports].reverse().map(r => [r.reportedAt, r.assignedAt].map(at => at && (f.now - Date.parse(at)) / 60_000)) };
     } finally { f.cleanup(); }
   };
-  // A report between the two runs, or an assignment by the coordinator's own report, always told them apart.
-  for (const [between, bound] of [[true, true], [true, false], [false, true]] as const) assert.deepEqual(drawn(between, bound).runs.find(r => r[0] === 'two'), ['two', 'Second'], `${between} ${bound}`);
-  // A binding keeps the time of the report before it, and says when it was recorded itself.
-  assert.deepEqual(drawn(false, true).reports, [[60, undefined], [60, 58], [60, 42], [28, undefined]]);
-  assert.deepEqual(drawn(false, false).reports, [[60, undefined], [58, undefined], [42, undefined], [28, undefined]]);
+  for (const how of ['background', 'foreground', 'link'] as const) {
+    assert.deepEqual(drawn(true, how).runs, { one: ['First'], two: ['Second'] }, how);
+    // Without a report between them the session was still assigned to the first task too. No run is left without its task.
+    const { runs, loose } = drawn(false, how);
+    assert.deepEqual([runs, loose], [{ one: ['First', 'Second'], two: ['Second'] }, 0], how);
+  }
+  // An automatic assignment keeps the time of the report before it, and says when its call was made.
+  for (const how of ['background', 'foreground'] as const) assert.deepEqual(drawn(false, how).reports, [[60, undefined], [60, 59], [60, 43], [28, undefined]], how);
+  assert.deepEqual(drawn(false, 'link').reports, [[60, undefined], [58, undefined], [42, undefined], [28, undefined]]);
+});
+
+test('calls side by side that return out of order keep their own times', () => {
+  const f = timelineFixture(), early = f.session('ses-early'), late = f.session('ses-late');
+  try {
+    f.report(60, { op: 'start', title: 'Export', items: ['one', 'two', 'three'].map(id => ({ id, title: id, kind: 'task', status: 'working' })) });
+    f.run(late, 58, 50, 'Before'); f.bind(58, 49, late, 'one');
+    f.run(early, 40, 20, 'Long'); f.run(late, 39, 30, 'Short');
+    f.bind(39, 29, late, 'two'); f.bind(40, 19, early, 'three');
+    const page = read(f), v = timelineView(pageData(page))!;
+    assert.deepEqual(page.reports.map(r => r.assignedAt && (f.now - Date.parse(r.assignedAt)) / 60_000), [40, 39, 58, undefined]);
+    assert.deepEqual(Object.fromEntries(v.rows.map(r => [r.id, r.runs.map(b => b.run.description)])), { one: ['Before', 'Short'], two: ['Short'], three: ['Long'] });
+  } finally { f.cleanup(); }
 });
 
 test('sorting tasks into a group that waits for nothing changes no prerequisite, and a task that was away is known again', () => {
