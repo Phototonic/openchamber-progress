@@ -2,6 +2,7 @@
 import { graphItems } from '../../shared/plan-graph.ts';
 import type { PlanGraphItem } from '../../shared/progress.ts';
 import { deriveDependencies } from './dependency-derivation.ts';
+import type { MapMoment } from './dependency-map-reading.ts';
 
 export interface CardMetrics { width: number; height: number; columnGap: number; rowGap: number }
 /** `column` is the task's step and `row` its place in it, whichever way the map runs; `x` and `y` are where the card is. */
@@ -71,6 +72,16 @@ export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | nu
   const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, unsure.length ? new Set([...layout.own ?? [], ...unsure]) : layout.own, met), arrows = links.filter(link => !implied.has(link));
   shownArrows.set(layout, { key, arrows });
   return arrows;
+}
+
+type ArrowMoment = Pick<MapMoment, 'statusOf' | 'rewired' | 'changed'>;
+/** An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites. */
+export const unprovenThen = (moment: ArrowMoment, from: string, to: string): boolean => !moment.statusOf(from) || !moment.statusOf(to) || moment.rewired(to);
+/** The arrows of an earlier moment that it proves, and those that what is finished with it had until then, for the light that runs along them. */
+export function arrowsThen(layout: MapLayout, visible: ReadonlySet<string> | null, moment: ArrowMoment): MapLayout['edges'] {
+  const then = (id: string) => moment.statusOf(id), just = new Set(moment.changed?.done);
+  const among = (still?: ReadonlySet<string>) => arrowsAmong(layout, visible, id => isSettled(then(id)) && !still?.has(id), id => then(id) === 'done' && !still?.has(id), ([from, to]) => unprovenThen(moment, from, to));
+  return [...new Set([...among(), ...(just.size ? among(just).filter(([from]) => just.has(from)) : [])])].filter(link => !unprovenThen(moment, ...link));
 }
 
 export class DependencyMapLayout {

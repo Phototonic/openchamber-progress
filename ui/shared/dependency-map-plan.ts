@@ -8,7 +8,7 @@ import { button, el, testid } from './components.ts';
 import { underCanvas, type MapCanvas } from './dependency-map-canvas.ts';
 import { COPY, EN, mapCount, mapNumber, SHORT_TEXT } from './dependency-map-copy.ts';
 import { MAP_MOTION_LIMITS, arrowCue, arrowCuesEligible, arrowFlowCount, arrowLayer, arrowPaths, KEY_ORDER, mapKey, mark, PAD, SVG, whoBadge, type ArrowCue } from './dependency-map-drawing.ts';
-import { arrowsAmong, isSettled } from './dependency-map-layout.ts';
+import { arrowsThen, unprovenThen } from './dependency-map-layout.ts';
 import { planInspector } from './dependency-map-inspector.ts';
 import { readPlanMap, type DependencyMapViewInput, type MapMoment } from './dependency-map-reading.ts';
 import { recovers } from './focus-handoff.ts';
@@ -483,15 +483,10 @@ export function createPlanPaint(canvas: MapCanvas) {
           node.parentNode!.append(light);
         }
       };
-      /** An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites. */
-      const unproven = (moment: MapMoment, from: string, to: string) => !moment.statusOf(from) || !moment.statusOf(to) || moment.rewired(to);
       /** The arrows that only an earlier moment needs: then a task in between was finished first, or had other prerequisites. */
       let early: typeof arrows = [], drawnEarly = '';
       const drawEarly = (moment: MapMoment | null) => {
-        const then = (id: string) => moment!.statusOf(id), just = new Set(moment?.changed?.done), now = new Set(shownEdges);
-        const among = (still?: ReadonlySet<string>) => arrowsAmong(layout!, visible, id => isSettled(then(id)) && !still?.has(id), id => then(id) === 'done' && !still?.has(id), ([from, to]) => unproven(moment!, from, to));
-        // The arrows of the moment, and those that what is finished with it had until then, for the light that runs along them.
-        const due = !moment || !layout || v.outline ? [] : [...new Set([...among(), ...(just.size ? among(just).filter(([from]) => just.has(from)) : [])])].filter(link => !now.has(link) && !unproven(moment, ...link));
+        const now = new Set(shownEdges), due = !moment || !layout || v.outline ? [] : arrowsThen(layout, visible, moment).filter(link => !now.has(link));
         const key = JSON.stringify(due);
         if (key === drawnEarly) return;
         drawnEarly = key;
@@ -530,7 +525,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         }
         for (const { node, tone, arrow, skipped, marker } of [...arrows, ...early]) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
-          node.toggleAttribute('data-absent', !!moment && unproven(moment, node.dataset.from!, node.dataset.to!));
+          node.toggleAttribute('data-absent', !!moment && unprovenThen(moment, node.dataset.from!, node.dataset.to!));
           node.dataset.tone = moment ? from === 'done' ? 'quiet' : 'open' : tone;
           if (cue) node.dataset.arrow = cue; else delete node.dataset.arrow;
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;

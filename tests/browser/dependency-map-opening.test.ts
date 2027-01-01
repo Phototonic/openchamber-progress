@@ -291,6 +291,12 @@ test('a whole plan is shown with the arrows that run outside its cards', () => {
   // The arrows from A past the others are drawn in a completion preview that takes those as done, and only then make room for themselves.
   const pending = items.map(i => ({ ...i, status: 'pending' as const })), zoom = (assumed: string[]) => { f.c.reconcile({ ...f.input, items: pending, viewport: { ...room, height: 118 }, assumed }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
   assert.ok(zoom(['B', 'C']) < zoom([]), 'Fit includes them');
+  const fits = new Map([['B', 'C'], []].map(assumed => [assumed.join(), zoom(assumed)])), before = (assumed: string[]) => fits.get(assumed.join());
+  // The same for the arrows of an earlier moment of the replay, in which B and C were finished before A.
+  f.c.showing({ statusOf: id => id === 'B' || id === 'C' ? 'done' : 'pending', rewired: () => false, label: 'Earlier' });
+  assert.equal(zoom([]), before(['B', 'C']));
+  f.c.showing(null);
+  assert.equal(zoom([]), before([]));
   // A skipped A is still waited for in a plan, and frees the others on a map that says so: then no arrow passes them.
   const skipped = items.map(i => i.id === 'A' ? { ...i, status: 'skipped' as const } : i), fit = (settled?: string[]) => { f.c.reconcile({ ...f.input, items: skipped, viewport: { ...room, height: 118 }, ...(settled ? { settled } : {}) }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
   assert.ok(fit() < fit(['A', 'B', 'C']));
