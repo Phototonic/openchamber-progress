@@ -1929,7 +1929,8 @@ reads the document once more from its start.
     also holds what the task gives (`Requires → output`), only what stands before the arrow in each part of a cell is a
     prerequisite. Questions such as `Requires review` are no such column. In a sentence, an id that no row has is
     `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A number that belongs
-    to another word, as in `Python 3` or `zod@3`, is no task, also when a task has that number. A cell that begins
+    to another word, as in `Python 3` or `zod@3`, is no task, also when a task has that number; after a word that
+    relates, as in `blocked by 3` or `finish 3 first`, it is one. A cell that begins
     with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
     such as `K · types` begins with its id when no other row has the same one.
   - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below

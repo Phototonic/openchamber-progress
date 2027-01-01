@@ -431,6 +431,10 @@ Share them.
   for (const text of ['Python 3, Postgres 2', 'React 2 or 3', '`zod@3`', 'node >= 2', 'HTTP/2', 'step 2 of the release', 'version 2 of the API', 'the 3 exporters', 'approval by 2 people', '3 reviewers', 'Phases 1 and 2']) assert.deepEqual(named(text), [`"${text}"`], text);
   for (const [text, found] of [['React 3 and Task 1', ['1']], ['after 1', ['1']], ['Tasks 1, 2 and #3', ['1', '2', '3']], ['not started until 2', ['2']], ['1 for the table, 3 for Node 2', ['1', '3']]] as const) assert.deepEqual(named(text).filter(at => !at.startsWith('"')), [...found], text);
   assert.deepEqual(waits(readSlimPlan('| # | Outcome | Requires |\n|--|--|--|\n| 1 | a | none |\n| 2 | b | Node 1 |\n| 3 | c | the types of 1 |\n')), { 2: ['"Node 1"'], 3: ['1', '"the types of 1"'] });
+  // Words that say what the number is for, and not whose it is, leave it a task.
+  for (const text of ['blocked by 1, 2', 'Blocked by tasks 1 and 2', 'gated by 1 and 2', 'Behind 1 and 2', 'Finish 1 and 2 first', 'Following 1, then 2', 'pending 1, 2', 'awaiting 1 and 2', 'once 1 and 2 are merged', 'if 1 and 2 land', 'completed 1, 2', 'either 1 or 2', 'builds upon 1 and 2', 'No. 1, no. 2', 'prerequisites 1, 2', 'output of 1, results from 2', 'после 1 и 2', 'зависит от 1, 2', '依赖 1、2', '等待 1, 2 and Python 3'])
+    assert.deepEqual(named(text).filter(at => !at.startsWith('"')), ['1', '2'], text);
+  for (const text of ['approved by 2 people', 'by version 2', 'blocked by Node 2', 'using React 2', 'within 2 days', 'after Python 2 to 3']) assert.deepEqual(named(text), [`"${text}"`], text);
   // A name of the plan with a number of its own is no such word, with or without a reason after it.
   for (const text of ['Schema 1', 'Schema 1 for types', 'the types of schema 1, Node 2']) assert.deepEqual((waits(readSlimPlan(`| Task | Needs |\n|--|--|\n| Schema 1 | none |\n| 2 | - |\n| 3 | ${text} |\n`)) as Record<string, string[]>)[3]?.filter(at => !at.startsWith('"')), ['Schema 1'], text);
   // Where a table names prerequisites, it says which tasks there are.

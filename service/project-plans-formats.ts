@@ -562,9 +562,18 @@ function beforeArrow(cell: string): string {
   const named = kept.filter(part => !NOTHING.test(part));
   return (named.length ? named : kept).join('; ');
 }
-/** Words after which a number may be an id, or a place that is looked for later. `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. */
-const BEFORE_NUMBER = new Set(['task', 'tasks', 'todo', 'todos', 'unit', 'units', 'item', 'items', 'component', 'components', 'lane', 'lanes', 'row', 'rows', 'id', 'ids', 'and', 'or', 'to', 'through', 'both', 'on', 'after', 'until', 'once', 'when', 'from', 'of', 'with', 'for', 'plus', 'also', 'then', 'needs', 'requires', 'not', 'except', 'only', ...PLACES.flatMap(word => [word, plural(word)])]);
-const withoutNumbers = (text: string): string => text.replace(/(?<![\p{L}\p{N}_.'’-])(\p{L}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string) => between === ' ' && BEFORE_NUMBER.has(word.toLowerCase()) ? whole : `${word}${between}_`)
+/**
+ * Words after which a number may be an id, or a place that is looked for later: what a task is called, words that join or relate, and
+ * what one does with a task. `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are.
+ */
+const BEFORE_NUMBER = new RegExp(`^(?:${[
+  'tasks?|todos?|units?|items?|components?|lanes?|slices?|stor(?:y|ies)|rows?|ids?|no|nr|numbers?', ...PLACES.flatMap(word => [word, plural(word)]),
+  'and|or|to|through|both|either|between|on|upon|after|before|until|once|when|while|since|if|from|of|with|without|within|for|by|via|in|into|at|against|behind|alongside|during|because|as|than|that|plus|also|then|so|but|not|except|only|is|are|was|were|be|see',
+  '(?:un)?block(?:s|ed|ers?|ing)?|gat(?:es?|ed|ing)|depend(?:s|ed|ing|ent|enc(?:y|ies))?|deps?|pre-?req(?:uisite)?s?|requir(?:es?|ed|ing|ements?)|need(?:s|ed|ing)?|(?:a)?wait(?:s|ed|ing)?|pending|follow(?:s|ed|ing)?|us(?:es?|ed|ing)|extend(?:s|ed|ing)?|reus(?:es?|ed|ing)|consum(?:es?|ed|ing)',
+  'start(?:s|ed|ing)?|finish(?:es|ed|ing)?|complet(?:es?|ed|ing|ion)|merg(?:es?|ed|ing)|land(?:s|ed|ing)?|ship(?:s|ped|ping)?|clos(?:es?|ed|ing)|accept(?:s|ed|ing)?|approv(?:es?|ed|ing)|deliver(?:s|ed|ing)?|implement(?:s|ed|ing)?|do|done|ready|green|parallel|results?|outputs?',
+].join('|')})$`, 'i');
+/** Only a word in Latin letters names such a thing: in other scripts each one may relate. */
+const withoutNumbers = (text: string): string => text.replace(/(?<![\p{L}\p{N}_.'’-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string) => between === ' ' && BEFORE_NUMBER.test(word.replace(/\.$/, '')) ? whole : `${word}${between}_`)
   .replace(/(?<![\w.-])\d+ (?=(?:people|persons|reviewers?|approvers?|approvals?|reviews?)\b)/gi, '_ ');
 /** Reads the prerequisites that tasks with these ids name. */
 function slimNeeds(ids: readonly string[], own: string | null = null): (text: string) => Pick<RawItem, 'refs' | 'waitText'> {
