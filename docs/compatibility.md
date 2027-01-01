@@ -458,8 +458,9 @@ which release wrote them, and those of any other release are read all the same.
   (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
   for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`. A summary still finishes
   only the plan it is named after. The report `02-05-VERIFICATION.md` stays a document, as it does not name phase 2.
-- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. The
-  skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
+- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. They
+  follow no template either: tables and numbered checkboxes are read in the forms of the contract, and other files are
+  shown as documents. The skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
   be read in the document itself.
 
 **The next check**, for one tool at a time:

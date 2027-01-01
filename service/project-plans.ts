@@ -10,12 +10,13 @@ import {
   type ProjectPlanListReply, type ProjectPlanListRequest, type ProjectPlanReading, type ProjectPlanReply, type ProjectPlanRequest, type ProjectPlanSummary, type ProjectPlanTool,
 } from '../shared/project-plans.ts';
 import { canonicalFolder } from './beads-store.ts';
-import { decodeText, isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
+import { isRelativeFor, listFolder, locate, nodeDialect, pathOf, readConfined, samePath, type FsDialect } from './openspec-root.ts';
 import {
-  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isSlimFinished, readGsdCurrent, readGsdPhase, readGsdRoadmap,
+  gsdFiles, gsdPhase, gsdRoadmapPhase, gsdSummaries, isGsdCurrent, isPlainText, isSlimFinished, readGsdCurrent, readGsdPhase, readGsdRoadmap,
   readGsdVerification, readOmoPlan, readOmoWorks, readSlimPlan, readSlimProgress, readSlimRouter, readSpecKitCurrent, readSpecKitTasks, readSuperpowersLedger,
   readSuperpowersPlan, type GsdPhase, type OmoWork, type PlanContent, type SuperpowersLedger,
 } from './project-plans-formats.ts';
+import { decodePlanText } from './project-plans-text.ts';
 import { beginsAsPlan, findSuperpowersPlans, isPlanOf } from './superpowers-places.ts';
 
 export interface ProjectPlansOptions { dialect?: FsDialect; requestDeadlineMs?: number }
@@ -71,8 +72,10 @@ class Reading {
     if (got.state === 'missing') return null;
     if (got.state === 'refused') return this.refused(got.reason, file);
     this.bytes += got.bytes.length;
-    return decodeText(got.bytes) ?? this.refused('file-not-text', file);
+    return decodePlanText(got.bytes) ?? this.refused('file-not-text', file);
   }
+  /** One of these, or something below it, could not be read: what it may say is not known. */
+  missed(paths: readonly string[]): boolean { return this.gaps.length >= L.gaps || this.gaps.some(({ file }) => file === null || paths.some(path => file === path || file.startsWith(`${path}/`))); }
   /** The entries of a folder, or null when there is none. */
   async folder(path: string): Promise<FolderEntry[] | null> {
     const found = await locate(this.d, this.base, path.split('/'), 'directory');
@@ -168,7 +171,7 @@ class Around {
       return file === null ? [] : [{ ...work, file }];
     });
   }));
-  /** The heads of OmO-Slim's runs. `whole` is false when one that is there may be missing from them. */
+  /** The heads of OmO-Slim's runs, and the names of their folders, one of which may have no head. `whole` is false when a head that is there may be missing. */
   slimRouters = () => this.once('slim', () => this.aside(async () => {
     const home = '.slim/deepwork', heads = [], entries = await this.r.folder(home);
     let whole = entries !== null && this.r.gaps.length < L.gaps && !this.r.gaps.some(gap => gap.file === home);
@@ -178,15 +181,17 @@ class Around {
       const head = readSlimRouter(text), session = entry.name.replace(/\.md$/i, '');
       if (head) heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
     }
-    return { heads, whole };
+    return { heads, whole, names: new Set((entries ?? []).flatMap(entry => entry.kind === 'file' ? [] : [entry.name])) };
   }));
   gsdRoadmap = (): Promise<Map<string, GsdPhase> | null> => this.once('roadmap', () => this.aside(async () => { const text = await this.r.text('.planning/ROADMAP.md'); return text === null ? null : readGsdRoadmap(text); }));
   gsdCurrent = (): Promise<string | null> => this.once('state', () => this.aside(async () => { const text = await this.r.text('.planning/STATE.md'); return text === null ? null : readGsdCurrent(text); }));
 }
 
 type Beside = Partial<Pick<ProjectPlanSummary, 'work' | 'current' | 'sessions' | 'verification'>>;
-interface Found { content: PlanContent; beside: Beside; documents: string[]; /** Files belonging to the plan were left out. */ cut?: boolean }
+interface Found { content: PlanContent; beside: Beside; documents: string[]; /** Files belonging to the plan were left out. */ cut?: boolean; /** It is only a text (`ProjectPlanSummary.note`). */ note?: boolean }
 
+/** Where a tool keeps what it knows of work on a plan that is one file. */
+const RECORDS: Partial<Record<ProjectPlanTool, readonly string[]>> = { superpowers: ['.superpowers/sdd'], omo: ['.omo/boulder.json', '.sisyphus/boulder.json'], slim: ['.slim/deepwork'] };
 /** Read one plan. Null when it is not there, or is not this tool's. `full` also looks for its other documents. */
 async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: PlanPlace, full: boolean): Promise<Found | null> {
   const { path } = id;
@@ -196,20 +201,29 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     const before = r.gaps.length, text = await r.text(path);
     // In a folder other tools use too, a file that cannot be read may be anyone's: the list has the gap, not a plan.
     if (text === null) return r.gaps.length > before && (full || !place.shared) ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    /** One rule for every tool: a file that was read to its end, has no task, says nothing of its state and is in no record of its tool. */
+    const isNote = (content: PlanContent, recorded: boolean): boolean => content.counts.total === 0 && content.complete && !recorded && isPlainText(text) && !r.missed(RECORDS[place.tool] ?? []);
     if (place.tool === 'superpowers') {
       if (place.shared && !isPlanOf(place, text)) return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
-      return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
+      const ledger = (await around.superpowersLedgers()).get(path), content = readSuperpowersPlan(text, ledger);
+      return { content, note: isNote(content, ledger !== undefined), beside: {}, documents: design?.startsWith('docs/') && design !== path ? [path, design] : [path] };
     }
-    if (place.tool === 'slim') return { content: readSlimPlan(text), beside: {}, documents: [path] };
+    if (place.tool === 'slim') {
+      const content = readSlimPlan(text), slug = nameOf(path).replace(/\.md$/i, '');
+      // A run of that name works on this plan. Its records are read only where that matters.
+      const runs = content.counts.total === 0 ? await around.slimRouters() : null;
+      return { content, note: runs !== null && isNote(content, runs.names.has(slug) || runs.heads.some(head => head.slug === slug)), beside: {}, documents: [path] };
+    }
     const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
     if (full) {
       const root = path.slice(0, path.indexOf('/')), slug = nameOf(path).replace(/\.md$/i, '');
       if ((await r.folder(`${root}/drafts`))?.some(entry => isMarkdown(entry) && entry.name === `${slug}.md`)) notes.push(`${root}/drafts/${slug}.md`);
       for (const entry of (await r.folder(`${root}/notepads/${slug}`) ?? []).filter(isMarkdown)) notes.push(`${root}/notepads/${slug}/${entry.name}`);
     }
+    const content = readOmoPlan(text);
     return {
-      content: readOmoPlan(text), documents: [path, ...notes],
+      content, note: isNote(content, last !== undefined), documents: [path, ...notes],
       beside: last ? { work: last.state, current: last.current && last.state !== 'completed' && last.state !== 'abandoned', sessions: [...new Set(works.flatMap(work => work.sessions))].slice(-L.sessionsPerPlan) } : {},
     };
   }
@@ -276,7 +290,7 @@ function summaryOf(id: ProjectPlanId, found: Found, changedAt: number | null): P
   const { content, beside } = found;
   return {
     id, title: content.title ?? cleanLabel(nameOf(id.path).replace(/\.md$/i, ''), T.title).text, counts: content.counts, work: beside.work ?? null, current: beside.current ?? false,
-    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut,
+    sessions: beside.sessions ?? [], verification: beside.verification ?? null, changedAt, complete: content.complete && !found.cut, note: found.note === true,
   };
 }
 const documentsOf = (found: Found) => [...new Set(found.documents)].filter(path => isRelativePath(path)).slice(0, L.documentsPerPlan).map(path => ({ id: documentId(path), path }));

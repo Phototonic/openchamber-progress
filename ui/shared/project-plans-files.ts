@@ -301,12 +301,12 @@ export class FilePlansReading implements ToolReading {
 
   private row(plan: ProjectPlanSummary, locale: InterfaceLanguage, at = this.list.at): PlanRow {
     const key = projectPlanKey(plan.id), card = this.drawn.get(key), now = card?.summary ?? plan;
-    const title = cleanName(plan.title), { total, done, stopped, unknown } = now.counts, counted = total > 0 && !isUntracked(now), asks = plan.verification === 'person' ? PLAN_RANK.person : plan.verification === 'gaps' ? PLAN_RANK.problems : null;
+    const note = plan.note && now.note, title = cleanName(plan.title), { total, done, stopped, unknown } = now.counts, counted = total > 0 && !isUntracked(now), asks = plan.verification === 'person' ? PLAN_RANK.person : plan.verification === 'gaps' ? PLAN_RANK.problems : null;
     return {
       key, title, word: planWord(now, locale), shown: wordShown(now) && now.verification !== 'person', count: counted ? { done, total } : null, fresh: this.wordsOf(this.hooks.seen.fresh(this.seenId(plan.id), seenReading(now, card?.at ?? at)), locale), parts: { stopped, unknown }, person: now.verification === 'person',
-      ...(counted || isUntracked(now) ? {} : { noCount: psay('noTasksShort', locale) }),
+      ...(counted || isUntracked(now) || note ? {} : { noCount: psay('noTasksShort', locale) }),
       rank: asks ?? (plan.counts.total === 0 ? PLAN_RANK.noTasks : plan.counts.done > 0 || plan.current || plan.work === 'active' ? PLAN_RANK.started : PLAN_RANK.untouched),
-      mine: plan.current && plan.sessions.some(id => id === this.hooks.context().session),
+      note, mine: plan.current && plan.sessions.some(id => id === this.hooks.context().session),
       draws: plan.counts.total > 0, ...(card ? { drawing: card.drawing } : {}),
     };
   }

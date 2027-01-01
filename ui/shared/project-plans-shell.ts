@@ -93,6 +93,8 @@ export class ToolPlans {
   private readonly stores = new Map<string, readonly string[]>();
   /** The fold of finished plans is open. */
   private folded = false;
+  /** The fold of plans that are only a text is open. */
+  private unfolded = false;
   /** The frame's folder when the list was opened. */
   private from: string | null = null;
   /** Project plans was just opened: the only unfinished plan, or the only one recorded for this session, is shown at once. Any move of the reader's ends it. */
@@ -101,7 +103,7 @@ export class ToolPlans {
    * Where the reader was when they went over to the agents' plans: the folder, the plan if one was open, and whether the finished
    * plans were unfolded, which some tools list only then. The switch leads back there. Only the place is kept, in this frame; everything is read again.
    */
-  private left: { account: string | null; session: string | null; directory: string; plan: { tool: PlanningTool; key: string } | null; folded: boolean } | null = null;
+  private left: { account: string | null; session: string | null; directory: string; plan: { tool: PlanningTool; key: string } | null; folded: boolean; unfolded: boolean } | null = null;
   /** Whose reading this is: the account and, on the rail, the session it was opened in. */
   private at: { account: string | null; session: string | null } = { account: null, session: null };
   /** The plan that was left, until its list has been read again. */
@@ -194,7 +196,7 @@ export class ToolPlans {
     // A board opened before the host had listed any folder starts as soon as it has.
     if (why === 'workspace' && this.scope.directory === null) this.scope.begin(this.startingFolder(this.from));
     if (why === 'account' || why === 'session') { this.close(); return why; }
-    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving &&= waited; if (!this.arriving) this.returning = null; if (why === 'worktree') { this.store = null; this.folded = false; } }
+    if (why) { this.lifetime++; this.focus = null; this.asked = false; this.arriving &&= waited; if (!this.arriving) this.returning = null; if (why === 'worktree') { this.store = null; this.folded = this.unfolded = false; } }
     for (const reader of this.readers) reader.observe();
     this.ensure();
     this.settleRefresh();
@@ -240,7 +242,8 @@ export class ToolPlans {
     if (back) { this.returning = null; return; }
     // Where a tool failed, or something may be missing, there may be others: the list says so.
     if (notes.length || unread.length || shown.some(section => section.state === 'failed' || section.openEnded || section.notes.length || section.unread.length)) return;
-    const left = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over), found = left.length === 1 ? left : left.filter(({ row }) => row.mine);
+    // A text beside a plan is not another one to choose from.
+    const all = orderedCards(shown).filter(({ row }) => row.rank !== PLAN_RANK.over), plans = all.filter(({ row }) => !row.note), left = plans.length ? plans : all, found = left.length === 1 ? left : left.filter(({ row }) => row.mine);
     if (found.length === 1) this.reach(found[0]!.tool, found[0]!.row.key);
   }
   /** Opens a plan that the reader did not press just now: focus follows only from what this replaces. */
@@ -273,6 +276,7 @@ export class ToolPlans {
       this.open = true;
       this.returning = kept?.plan ?? null;
       this.folded = kept?.folded ?? false;
+      this.unfolded = kept?.unfolded ?? false;
       this.arriving = !kept || kept.plan !== null;
       this.ensure();
       this.changed();
@@ -296,7 +300,7 @@ export class ToolPlans {
     const { opened } = this, { directory } = this.scope;
     const over = opened !== null && this.sections(this.hooks.language()).shown.some(({ tool, fold }) => tool === opened.tool && fold?.rows.some(row => row.key === opened.key));
     this.left = this.store !== null || directory === null || this.scope.problem !== null ? null
-      : { account: this.at.account, session: this.at.session, directory, plan: opened ? { tool: opened.tool, key: opened.key } : this.returning, folded: this.folded || over };
+      : { account: this.at.account, session: this.at.session, directory, plan: opened ? { tool: opened.tool, key: opened.key } : this.returning, folded: this.folded || over, unfolded: this.unfolded };
     this.batch(() => {
       this.open = false;
       this.reset();
@@ -307,7 +311,7 @@ export class ToolPlans {
   }
   private reset(): void {
     this.lifetime++;
-    this.store = null; this.focus = null; this.asked = false; this.arriving = false; this.returning = null; this.folded = false;
+    this.store = null; this.focus = null; this.asked = false; this.arriving = false; this.returning = null; this.folded = this.unfolded = false;
     this.painted = { cards: [], whole: false };
     for (const reader of this.readers) reader.close();
   }
@@ -324,6 +328,8 @@ export class ToolPlans {
     this.batch(() => {
       if (!reader.openRow(tool, key)) return;
       for (const other of this.readers) if (other !== reader) other.leave();
+      // Its card is there when the reader comes back from it, however it was opened.
+      if (reader.sections(this.hooks.language()).some(section => section.tool === tool && section.rows.some(row => row.key === key && row.note))) this.unfolded = true;
       // From the cards over the whole board, focus goes with the chosen card into the column beside its plan.
       this.focus = this.placement !== 'board' ? [TITLE] : whole ? [cardOf(tool, key)] : null;
       this.showHead = whole;
@@ -359,7 +365,7 @@ export class ToolPlans {
     this.openspec!.openPlanChange(plan, change, still, () => {
       const stays = this.open && this.store === null && this.scope.directory !== null && directoryKey(this.scope.directory) === directoryKey(change.directory);
       for (const reader of this.readers) if (reader !== this.openspec) { if (stays) reader.leave(); else reader.close(); }
-      if (!stays) { this.lifetime++; this.store = null; this.folded = false; this.scope.begin(change.directory); this.open = true; const { account, session } = this.hooks.context(); this.at = { account, session }; }
+      if (!stays) { this.lifetime++; this.store = null; this.folded = this.unfolded = false; this.scope.begin(change.directory); this.open = true; const { account, session } = this.hooks.context(); this.at = { account, session }; }
       this.focus = null; this.asked = false; this.arriving = false; this.returning = null;
       opened?.();
     });
@@ -460,7 +466,7 @@ export class ToolPlans {
     if (!this.open) return null;
     this.watch();
     for (const reader of this.readers) reader.beforePaint?.();
-    const { placement, opened } = this, { shown, pending, notes, unread } = this.sections(locale), cards = orderedCards(shown);
+    const { placement, opened } = this, { shown, pending, notes, unread } = this.sections(locale), all = orderedCards(shown), cards = all.filter(({ row }) => !row.note), texts = all.filter(({ row }) => row.note);
     this.painted = { cards, whole: !pending && !shown.some(section => section.state === 'reading') };
     const part = (kind: string, ...children: HTMLElement[]) => {
       const box = document.createElement('div');
@@ -475,7 +481,7 @@ export class ToolPlans {
     const list = () => {
       const { directory, problem } = this.scope, options = this.scopeChoices();
       return part('listing', toolPlanList({
-        placement, beside: placement === 'board' && opened !== null, sections: shown, cards, pending, notes, unread, busy: this.busy(), asked: this.asked, foldOpen: this.folded, drawn: CARD_DRAWINGS, open: opened && { tool: opened.tool, key: opened.key },
+        placement, beside: placement === 'board' && opened !== null, sections: shown, cards, texts, pending, notes, unread, busy: this.busy(), asked: this.asked, foldOpen: this.folded, textsOpen: this.unfolded, drawn: CARD_DRAWINGS, open: opened && { tool: opened.tool, key: opened.key },
         scope: {
           problem, options, value: directory === null ? null : JSON.stringify(this.store === null ? ['directory', directory] : ['store', directory, this.store]),
           label: this.store ?? this.scope.label, kind: this.store !== null ? 'repository' : this.scope.worktree ? 'worktree' : 'project',
@@ -483,6 +489,7 @@ export class ToolPlans {
       }, {
         refresh: () => this.refreshList(), scope: id => this.chooseScope(id), pick: (tool, key) => this.pick(tool, key),
         fold: open => { this.folded = open; this.arriving = false; this.returning = null; if (open) for (const tool of this.listed()) this.readerOf(tool)?.openFold?.(); },
+        foldTexts: open => { this.unfolded = open; this.arriving = false; this.returning = null; },
       }, locale, { lead, corner }));
     };
     const detail = opened ? (() => {

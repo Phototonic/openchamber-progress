@@ -1903,12 +1903,12 @@ reads the document once more from its start.
 | Spec Kit | folders in `specs`, only next to `.specify` | tasks of `tasks.md` | `.specify/feature.json` names the current one |
 | Superpowers | `docs/superpowers/plans/*.md`; in the older `docs/plans` only files that name a `superpowers:` skill; [other places](#superpowers-plans-in-other-places) | `Task N` headings with their checkbox steps | the design named by `**Spec:**`, below `docs`; the records of its runs, `.superpowers/sdd/<name>/progress.md` |
 | Oh My OpenAgent | `.omo/plans/*.md`, older `.sisyphus/plans/*.md` | the checkboxes its own checklist counts | `boulder.json`: state and OpenCode sessions of a work |
-| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column; for Deepwork the lanes of `progress.md`, or its passes when it names no lane | the head files of `.slim/deepwork` |
+| OmO-Slim | `.slim/plans/*.md`, folders in `.slim/deepwork` | rows of the first table that has a prerequisites column, else numbered checkboxes, else the rows of a table of tasks with a status; for Deepwork the lanes of `progress.md`, or its passes when it names no lane | the head files of `.slim/deepwork` |
 | GSD | phase folders in `.planning/phases` | `*-PLAN.md` files with their tasks as steps | `ROADMAP.md`, `STATE.md`, the verification report |
 
 - **Prerequisites are only what the text names by id.** Spec Kit: "depends on".
   Oh My OpenAgent: "Blocked by" of a task, else its row in the dependency table.
-  OmO-Slim: the prerequisites column. GSD: `depends_on`. Superpowers names none. The
+  OmO-Slim: the prerequisites column, or the line for it below a numbered checkbox. GSD: `depends_on`. Superpowers names none. The
   order of tasks, phases, waves, `[P]` and shared files never make one. An id that is
   missing or given twice is `unresolved`. Wording that is more than ids comes along
   as `waitText`, beside the ids it names. The ids of the plan come first, whatever they
@@ -1923,6 +1923,24 @@ reads the document once more from its start.
   as done", never that work began. A status column of OmO-Slim that adds more to `done` than when, by what change
   or that all of it was accepted (`completed except the export`) is `unknown`, and its words are in the details. Any other GSD summary says that a plan was carried out;
   whether the result holds is `verification`.
+- **OmO-Slim plans** follow no template, so their tasks are read in three forms, and only the first that a file has.
+  - **A table with a prerequisites column**, which is called after "depends on", "prerequisites", "blocked by", "needs"
+    or "requires", also with more around it (`Concrete requires`, `Needs first`, `Requires (reason)`). Of a column that
+    also holds what the task gives (`Requires → output`), only what stands before the arrow in each part of a cell is a
+    prerequisite. Questions such as `Requires review` are no such column. In a sentence, an id that no row has is
+    `unresolved` only when it is written like the ids of the table; `30 days` and `a` are words. A number that belongs
+    to another word, as in `Python 3` or `zod@3`, is no task, also when a task has that number. A cell that begins
+    with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
+    such as `K · types` begins with its id when no other row has the same one.
+  - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below
+    one are its steps, and a line `Dependencies: 1, 3` below it names prerequisites. When other boxes stand beside
+    them without belonging to one, `complete` is false.
+  - **A table of tasks with exactly one status column**, without arrows. The first column must be a unit, task,
+    component or id, and either a column says what comes of a row, or the first is a unit or task and every status is
+    a known word. Tables and sections about risks, questions, decisions, options, files, findings or history are never
+    tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
+    acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
+    is allowed. A table that cannot be told from these is left out.
 - **Superpowers.** It never asks its agents to tick the boxes of a plan. It keeps a record of
   a run in `.superpowers/sdd/<name>/progress.md`, whose first line names the plan, and
   deletes it after a clean final review.
@@ -1985,6 +2003,11 @@ reads the document once more from its start.
     decisions, references, known issues and blockers, alone or together, and labels such as risks, open questions, notes,
     history or the next pass. The points below a next step name no lane or pass. What stands below a pass, or below the
     label of the current one, is said of that pass. A list right below a line that names a pass or a lane is its own too.
+  - **A line that is broken.** A next step, goal or pass goes on in a line that is not deeper only when nothing else is
+    likely: no blank line stands between them, the first ends no sentence, and the second begins with a small letter or a
+    bracket and is no heading, point, table, label, lane or pass. There must be a sign of the break too: a word such as
+    "and" or "the", a comma or an open bracket where it is, or a first line of 50 characters or more. Otherwise each
+    line is a statement of its own.
   - **A field that is repeated** after several passes, lanes or headings, without standing below them, is their
     own. One that stands there once is the plan's.
   - **Lanes** are read in the first form the file has, or, where the current pass is not known and all of them stand
@@ -2012,6 +2035,22 @@ reads the document once more from its start.
     could not be read may name the folder, so then `work` stays null.
 - `work` and `sessions` are the tool's own record and never claim that a session
   runs. A work that belongs to another worktree is left out.
+- **Only a text.** `note: true` on a plan, in the list and in its reply, says that it is one file in which no task was
+  found, and nothing else that would make it more:
+  - it was read to its end, and has no checkbox in any list and no two headings of stages (`Phase 1`, `Milestone B`);
+  - it states no status, in English, Russian or Chinese: no section of that name, no line `Status: …` (below the first
+    section only one whose value begins with a letter, or a table row of two cells whose second is a state, such as
+    `| Status | Draft |`), and no table of components, units, tasks or ids with a status;
+  - its tool has no record of work on it (a boulder work, a Superpowers record, a Deepwork run of that name). When such
+    a record could not be read, `note` is false.
+
+  The rule is the same for Superpowers, Oh My OpenAgent and OmO-Slim. Plans that are folders never have it. A reply
+  without the field, as an older service sends it, is read as false; no health flag announces it.
+- **Stray bytes.** A plan file is text when it has no NUL and is UTF-8 but for a few bytes. Each of those is read as the
+  character it is in Windows-1252, so one dash or quote of an older editor does not refuse a whole plan. A file where
+  more than one byte in eight is stray or a control character is `file-not-text`; a single stray byte is read
+  unless it stands among control characters. Sizes
+  are those of the file; the mark in a `cursor` is of the text as shown. OpenSpec and Beads files stay strict.
 - **What a read does.** It opens regular text files of at most 256 KiB through the
   same confined reader as OpenSpec changes: no link or hard link is followed, no
   process is started, nothing is written or kept, and no absolute path is in a
