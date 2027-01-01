@@ -786,14 +786,15 @@ is lost.
    sqlite3 recovered.sqlite ".read recovered.sql"
    sqlite3 recovered.sqlite "DELETE FROM revisions WHERE (source,plan) NOT IN (SELECT source,id FROM plans)"
    sqlite3 recovered.sqlite "DELETE FROM contributions WHERE (source,plan,revision) NOT IN (SELECT source,plan,revision FROM revisions)"
+   sqlite3 recovered.sqlite "DELETE FROM receipts WHERE (source,plan) NOT IN (SELECT source,id FROM plans)"
    ```
 
    In PowerShell on Windows the first line is
    `Copy-Item -Recurse openchamber-progress openchamber-progress-damaged`; the others
-   are the same. The two `DELETE` lines remove history whose plan could not be saved.
-   Without them an agent cannot report such a plan again under its old ID, and
-   **Compact** in Setup refuses. `--ignore-freelist` keeps plans that you deleted from
-   coming back.
+   are the same. The three `DELETE` lines remove what is left of plans that could not be
+   saved. Without them an agent's new report of such a plan under its old ID is refused,
+   or accepted without being recorded, and **Compact** in Setup refuses.
+   `--ignore-freelist` keeps plans that you deleted from coming back.
 5. **Check the result.** The first command must answer `ok`, the second says how many
    plans were saved:
 
@@ -826,8 +827,11 @@ is lost.
    ```
 
 7. **Start OpenChamber** and look at your plans and at **Setup**. Recording is on or
-   off as it was before. Delete `openchamber-progress-damaged` once you no longer need
-   it: it contains your plans, like the original.
+   off as it was before. If a message is still there instead of your plans, the damage
+   took one of the few records that Agent Progress cannot work without, and a good answer
+   in step 5 does not show that: [start again](#start-again-with-empty-progress-data).
+   Otherwise, delete `openchamber-progress-damaged` once you no longer need it: it
+   contains your plans, like the original.
 
 These steps were tried on Linux with SQLite 3.50 and 3.53, on data damaged on purpose;
 they have not been tried on macOS or Windows.
