@@ -29,7 +29,7 @@ OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Pro
 - Put "Not recorded" and "Linked to …" in the task details on lines of their own, and keep the Open button of a run at least 44 px wide by touch (#493).
 - Read a Deepwork next step, goal or pass on where its line was broken (#492).
 - Include arrows that run outside the cards when the map is fitted, and start cards without arrows past them (#495).
-- Read prerequisites, titles and states of OmO-Slim plans at least as well as 2.0.0 did, and never call a plan finished when it has boxes or tables of tasks that were not read (#499).
+- Read prerequisites, titles and states of OmO-Slim plans at least as well as 2.0.0 did, and never call a plan finished while open or blocked work that was not read stands beside its tasks (#499).
 - Keep a plan out of **Notes without tasks** when its tool's work record is broken or half written (#498).
 - Keep the title clear of the status line on a selected or related card of a zoomed-out map (#495).
 
