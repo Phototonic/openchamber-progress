@@ -83,14 +83,22 @@ await checkReadingSurfaces(fx => {
   // Turned on its side, the same chain is one row, with background above and below it.
   await size(844, 390);
   await wait(`new Set([...d.querySelectorAll('.ap-map-card')].map(e=>Math.round(e.getBoundingClientRect().top))).size===1`);
+  // A canvas this wide has full cards, which are read at their own size; Fit shows all four, smaller.
+  const zoom = `new w.DOMMatrix(w.getComputedStyle(${world}).transform).a`;
+  await click(hook('map-focus-current'));
+  await wait(`${zoom} >= .9`);
+  const near = await geometry();
+  await capture('row-opening');
+  assert.ok(near.text >= 11 && near.visible >= 2, JSON.stringify(near));
   await click(hook('map-fit-all'));
+  await wait(`${zoom} < .9`);
   const row = await geometry();
   await capture('row');
   assert.deepEqual([row.rows, row.columns, row.edges, row.visible], [1, 4, 3, 4], JSON.stringify(row));
-  assert.ok(row.aligned && row.text >= (frame === 'panel' ? 11 : 9), JSON.stringify(row));
+  assert.ok(row.aligned && row.text < near.text, JSON.stringify(row));
   assert.ok(row.above >= 40 && row.below >= 40, JSON.stringify(row));
   await pans(.88, 1 - row.below / (2 * row.height));
-  console.log(frame, { opening, row });
+  console.log(frame, { opening, near, row });
 
   if (frame === 'panel') {
     await size(390, 844);

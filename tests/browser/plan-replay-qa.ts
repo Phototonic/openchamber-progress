@@ -86,6 +86,12 @@ try {
   await guest(`at('progress-block-queue').click();return true`);
   await wait(`at('strip-lane-queue')?.getAttribute('aria-pressed')==='true'||!at('plan-strip')`);
   await shot('selected-rail-dark');
+  // The details have the larger part of the row, and the lanes keep the names of their tasks beside them, from a strip 320 px wide.
+  const beside = () => guest<{ part: number; strip: number; names: boolean }>(`const box=id=>at(id).getBoundingClientRect(),names=[...d.querySelectorAll('.ap-strip-name')];return {part:box('map-inspector').width/box('map-under').width,strip:Math.round(box('plan-strip').width),names:names.length>0&&names.every(n=>n.getClientRects().length>0&&n.getBoundingClientRect().width>60)}`);
+  const split = await beside(); assert.ok(split.part > .62 && split.part < .65 && split.names, JSON.stringify(split));
+  // Seen from afar the borders of a chosen chain are wider; they take no room from the text of a card.
+  await click('map-fit-all'); for (let n = 0; n < 4; n++) await click('map-zoom-out');
+  assert.deepEqual(await guest(`return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const t=n.querySelector('.ap-map-card-title'),s=n.querySelector('.ap-map-card-status');return t.offsetTop+t.offsetHeight>s.offsetTop+1||s.offsetTop+s.offsetHeight>n.clientHeight+1}).map(n=>n.dataset.task)`), [], 'the text of every card is inside it');
   await key('Escape');
 
   // The handle: the last report at or before it, everywhere.
@@ -198,7 +204,7 @@ try {
   // Beside a chat with a mouse: most lanes are in view, and a chosen task's details take the strip's place there, without a scroll.
   await open('panel', 592, 852); await ready(); await pause(200);
   assert.ok(await guest<number>(`const l=d.querySelector('.ap-strip-lanes');return Math.round(l.clientHeight/l.firstElementChild.offsetHeight)`) >= 5, 'five lanes');
-  assert.deepEqual(await guest(`const v=at('map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom}).map(n=>n.dataset.task)`), [], 'and the plan opens whole');
+  assert.deepEqual(await guest(`const v=at('map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const r=n.getBoundingClientRect();return r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom}).map(n=>n.dataset.task).filter(id=>['queue','conflict'].includes(id))`), [], 'and what is in progress or blocked is whole');
   await shot('map-592');
   // The lanes a moment brought into view stay there when the frame paints anew, whatever is left beside whole lanes.
   const first = () => guest<string[]>(`const l=d.querySelector('.ap-strip-lanes'),b=l.getBoundingClientRect();return [...l.querySelectorAll('[data-testid^="strip-lane-"]')].filter(n=>{const r=n.getBoundingClientRect();return r.top>=b.top-1&&r.bottom<=b.bottom+1}).map(n=>n.dataset.testid)`);

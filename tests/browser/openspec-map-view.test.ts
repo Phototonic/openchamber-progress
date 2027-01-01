@@ -250,9 +250,9 @@ test('a prerequisite that is not an artifact of the reading makes the artifacts 
 
 // --- plan maps keep their own presentation, and Work Status keeps no map code -------------------------------------
 
-test('every card title keeps two lines, and the plan paint never takes the attributes of a change card', () => {
-  assert.doesNotMatch(MAP_CSS, /line-clamp:\s*[3-9]/u);
-  assert.match(MAP_CSS, /\.ap-map-card-title\{[^}]*-webkit-line-clamp:2/u, 'two lines');
+test('every card title keeps three lines, and the plan paint never takes the attributes of a change card', () => {
+  assert.doesNotMatch(MAP_CSS, /line-clamp:\s*[124-9]/u);
+  assert.match(MAP_CSS, /\.ap-map-card-title\{[^}]*-webkit-line-clamp:3/u, 'three lines');
   const plan = read('ui/shared/dependency-map-plan.ts');
   assert.ok(plan.length > 1000);
   assert.doesNotMatch(plan, /\bcard:\s|data-card|data-after/u, 'the plan paint sets neither attribute');

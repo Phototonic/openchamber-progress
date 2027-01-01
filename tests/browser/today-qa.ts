@@ -143,8 +143,9 @@ await w.run(async () => {
     await wait(`!${w.by(view)}&&${w.by(hook('surface-header'))}?.textContent.includes(${js(linked)})&&d.querySelector('[data-testid="map-inspector"]')?.dataset.selected==='T${n}'&&d.activeElement===${card(n)}`);
     await w.settle();
     assert.ok(await w.guest(`const c=${card(n)}.getBoundingClientRect(),v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect();return c.top>=Math.max(0,v.top)&&c.bottom<=Math.min(w.innerHeight,v.bottom)&&c.left>=v.left&&c.right<=v.right`), 'the card is in view');
-    const off = await w.guest<number>(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),r=[...d.querySelectorAll('.ap-map-card')].map(n=>n.getBoundingClientRect());return Math.abs(Math.min(...r.map(n=>n.left))-v.left-(v.right-Math.max(...r.map(n=>n.right))))`);
-    assert.ok(off < 4, `the whole plan is framed as it always opens: ${off} px aside`);
+    // As it always opens: the whole plan in the middle, or a part of it to read with no empty canvas past the plan.
+    const [before, after] = await w.guest<[number, number]>(`const v=d.querySelector('[data-testid="map-viewport"]').getBoundingClientRect(),r=[...d.querySelectorAll('.ap-map-card')].map(n=>n.getBoundingClientRect());return [Math.min(...r.map(n=>n.left))-v.left,v.right-Math.max(...r.map(n=>n.right))]`);
+    assert.ok(Math.abs(before - after) < 4 || Math.min(before, after) < 0 && Math.max(before, after) <= 34, `the plan is framed as it always opens: ${before} px before it, ${after} px after it`);
     assert.equal(await w.guest(`return d.querySelector('[data-testid="plan-view-map"] button').getAttribute('aria-pressed')`), 'true');
   };
   await openToday(); await onMap(2); await w.shot('today-task-on-map');
