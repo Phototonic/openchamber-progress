@@ -171,7 +171,7 @@ class Around {
       return file === null ? [] : [{ ...work, file }];
     });
   }));
-  /** The heads of OmO-Slim's runs. `whole` is false when one that is there may be missing from them. */
+  /** The heads of OmO-Slim's runs, and the names of their folders, one of which may have no head. `whole` is false when a head that is there may be missing. */
   slimRouters = () => this.once('slim', () => this.aside(async () => {
     const home = '.slim/deepwork', heads = [], entries = await this.r.folder(home);
     let whole = entries !== null && this.r.gaps.length < L.gaps && !this.r.gaps.some(gap => gap.file === home);
@@ -181,7 +181,7 @@ class Around {
       const head = readSlimRouter(text), session = entry.name.replace(/\.md$/i, '');
       if (head) heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
     }
-    return { heads, whole };
+    return { heads, whole, names: new Set((entries ?? []).flatMap(entry => entry.kind === 'file' ? [] : [entry.name])) };
   }));
   gsdRoadmap = (): Promise<Map<string, GsdPhase> | null> => this.once('roadmap', () => this.aside(async () => { const text = await this.r.text('.planning/ROADMAP.md'); return text === null ? null : readGsdRoadmap(text); }));
   gsdCurrent = (): Promise<string | null> => this.once('state', () => this.aside(async () => { const text = await this.r.text('.planning/STATE.md'); return text === null ? null : readGsdCurrent(text); }));
@@ -212,7 +212,8 @@ async function readPlan(r: Reading, around: Around, id: ProjectPlanId, place: Pl
     if (place.tool === 'slim') {
       const content = readSlimPlan(text), slug = nameOf(path).replace(/\.md$/i, '');
       // A run of that name works on this plan. Its records are read only where that matters.
-      return { content, note: content.counts.total === 0 && isNote(content, (await around.slimRouters()).heads.some(head => head.slug === slug)), beside: {}, documents: [path] };
+      const runs = content.counts.total === 0 ? await around.slimRouters() : null;
+      return { content, note: runs !== null && isNote(content, runs.names.has(slug) || runs.heads.some(head => head.slug === slug)), beside: {}, documents: [path] };
     }
     const works = (await around.omoWorks()).filter(work => work.file === path), last = works.find(work => work.current) ?? works[works.length - 1], notes: string[] = [];
     if (full) {

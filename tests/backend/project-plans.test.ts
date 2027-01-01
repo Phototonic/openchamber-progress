@@ -356,7 +356,7 @@ test('a file without tasks is only a text when it was read whole, says nothing o
   // A record of work on it, and one that cannot be read and may be about it.
   for (const [name, record, value] of [
     ['.omo/plans/a.md', '.omo/boulder.json', JSON.stringify({ active_plan: '.omo/plans/a.md', started_at: 'x', session_ids: [] })], ['.omo/plans/a.md', '.omo/boulder.json', '\0'],
-    ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', 'status: active\nslug: a\n'], ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', '\0'],
+    ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', 'status: active\nslug: a\n'], ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', '\0'], ['.slim/plans/a.md', '.slim/deepwork/a/progress.md', 'Status: active\n'],
     ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '# SDD ledger — plan: docs/superpowers/plans/a.md\n'], ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '\0'],
   ] as const) assert.equal((await notes({ [name]: name.startsWith('docs') ? head + prose : prose, [record]: value }))[name], false, `${record} ${JSON.stringify(value)}`);
   // What is a folder has its own stages: a feature, a phase or a run without tasks is not only a text.
