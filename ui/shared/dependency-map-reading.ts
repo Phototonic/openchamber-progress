@@ -8,7 +8,7 @@ import { attributionCopy, type MapAttributionCopy, type MapTaskAttribution } fro
 import type { MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY, INCOMPLETE_PREREQUISITES, MARK_TEXT, mapNumber, PREVIEW_COPY, SHORT_TEXT, type Mark } from './dependency-map-copy.ts';
 import { markOf } from './dependency-map-drawing.ts';
-import type { MapLayout } from './dependency-map-layout.ts';
+import { arrowsAmong, isSettled, type MapLayout } from './dependency-map-layout.ts';
 import type { MapPicture, MapSnapshot } from './dependency-map.ts';
 import { elapsedText } from './format.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -146,10 +146,8 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
   };
   const match = statusMatch(v.status);
   const visible = new Set(tasks.filter(i => (!match || match(i)) && inGroup(i.id)).map(i => i.id));
-  const edges = layout?.edges ?? [];
-  const shownEdges = edges.filter(([a, b]) => visible.has(a) && visible.has(b));
   const hiddenTasks = (layout?.order.length ?? tasks.length) - [...visible].filter(id => layout?.positions.has(id) ?? true).length;
-  const hiddenEdges = edges.length - shownEdges.length;
+  const edges = layout?.links ?? [], hiddenEdges = (layout?.edges ?? []).filter(([a, b]) => !visible.has(a) || !visible.has(b)).length;
   // Direct counts per task, and relationships of a shown task whose other end the filters hide.
   const inCount = new Map<string, number>(), outCount = new Map<string, number>(), hiddenRelCount = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
@@ -162,6 +160,9 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
   const assumed = previewAvailable && saved?.revision === plan.revision && saved.token === relations.token
     ? new Set(saved.selected) : null;
   const outcomes = assumed && facts ? completionOutcomes(facts, assumed) : null;
+  // `edges` are the recorded pairs; an arrow is drawn only for those that no other arrows say. An assumed task keeps its own: they show what it frees.
+  const arrowsOf = (among: ReadonlySet<string> | null) => layout ? arrowsAmong(layout, among, id => assumed?.has(id) || isSettled(byId.get(id)?.status), id => byId.get(id)?.status === 'done') : [];
+  const shownEdges = arrowsOf(visible);
   const newlyReady = new Set(outcomes?.ready);
   const remaining = new Set<string>();
   for (const wait of outcomes?.waiting.values() ?? []) {
@@ -237,7 +238,7 @@ export function readPlanMap(v: DependencyMapViewInput, p: MapPicture, layout: Ma
   const highlight = !assumed && !!selected && visible.has(selected.id);
   return {
     v, layout, language, c, marks, plan, byId, tasks, groups, needsYou, stateWord, facts, childProgress, guidance,
-    ancestors, groupPath, groupGone, inGroup, match, visible, edges, shownEdges, hiddenTasks, hiddenEdges, inCount,
+    ancestors, groupPath, groupGone, inGroup, match, visible, edges, shownEdges, arrowsOf, hiddenTasks, hiddenEdges, inCount,
     outCount, hiddenRelCount, relations, reading, previewAvailable, assumed, outcomes, newlyReady, remaining,
     previewCopy, exitPreview, setAssumed, externalPrereqs, externalDependents, hasExternal, unknownLabel,
     incompleteLabel, externalKey, anyRecorded, groupOwned, unlocking, externalUnlocking, titleOf, attributionOf,

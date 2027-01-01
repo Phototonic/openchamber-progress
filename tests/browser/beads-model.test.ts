@@ -100,7 +100,13 @@ test('the counts, the small map and what comes next follow the states bd gave', 
   assert.equal(mini.length, 13);
   assert.deepEqual(mini.filter(task => task.mark === 'working').map(task => id(task.id)), ['app-13', 'app-25']);
   assert.ok(mini.every(task => task.dependencies.every(from => mini.some(other => other.id === from))), 'no arrow from an issue that is not drawn');
+  assert.deepEqual(mini.filter(task => task.own).map(task => [id(task.id), task.own!.map(id)]).sort(), [['app-19', ['app-14']], ['app-22', ['app-20']]], 'arrows of a kind of their own are told apart');
   assert.equal(miniOfEpic(treeOf(manyRows(500), 'big-0')), null, 'too many to draw small');
+  // What waits for an issue: nothing for a closed or pinned one, but still for one with a status of its own that means done.
+  const { result } = beadsWorld([row('o-1', 'Epic', { issue_type: 'epic' }), ...['open', 'closed', 'pinned', 'archived'].map((status, n) => row(`o-${n + 2}`, 'Issue', { parent: 'o-1', status }))], { custom: { archived: 'done' } }).graph('o-1');
+  assert.ok(result.state === 'read');
+  const states = beadsTree(result.graph);
+  assert.deepEqual(miniOfEpic(states)!.map(task => [states.byKey.get(task.id)!.id, task.frees]).sort(), [['o-2', false], ['o-3', true], ['o-4', true], ['o-5', false]]);
   assert.equal(miniOfEpic(treeOf([row('o-1', 'Alone', { issue_type: 'epic' })], 'o-1')), null);
 });
 

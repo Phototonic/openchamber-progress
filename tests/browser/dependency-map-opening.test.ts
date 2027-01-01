@@ -274,9 +274,10 @@ test('the opening view leaves no card at an edge: it moves a little, or is drawn
 });
 
 test('a whole plan is shown with the arrows that run outside its cards', () => {
-  const items = [task('A'), task('B', 'pending', ['A']), task('C', 'pending', ['B', 'A']), task('D', 'pending', ['C', 'B', 'A'])];
+  // B and C were finished before A, so the arrows from A past them stay.
+  const items = [task('A'), task('B', 'done', ['A']), task('C', 'done', ['B', 'A']), task('D', 'pending', ['C', 'B', 'A'])];
   const layout = new MapArrangement().arrange(new DependencyMapLayout().compute(graphItems(items), CARD_METRICS, BASE_WIDTH), { room: { width: 1300, height: 104 }, full: .95, narrow: 560 });
-  const lowest = Math.max(...layout.edges.flatMap(([from, to]) => laneOf(layout, from, to)));
+  const lowest = Math.max(...layout.links.flatMap(([from, to]) => laneOf(layout, from, to)));
   assert.ok(lowest > layout.height, 'an arrow passes under the last card');
   const f = open(items, 1332, 200, { layout }), room = f.input.viewport;
   f.c.dispatch({ type: 'fit' });
@@ -287,8 +288,15 @@ test('a whole plan is shown with the arrows that run outside its cards', () => {
   f.c.reconcile({ ...f.input, viewport: { ...room, height: low } });
   const after = f.c.value.transform;
   assert.ok(low < room.height - 2 && lowest * after.zoom + after.y <= low && top * after.zoom + after.y >= 0, `${low}: ${JSON.stringify(after)}`);
+  // The arrows from A past the others are drawn in a completion preview that takes those as done, and only then make room for themselves.
+  const pending = items.map(i => ({ ...i, status: 'pending' as const })), zoom = (assumed: string[]) => { f.c.reconcile({ ...f.input, items: pending, viewport: { ...room, height: 118 }, assumed }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(zoom(['B', 'C']) < zoom([]), 'Fit includes them');
+  // A skipped A is still waited for in a plan, and frees the others on a map that says so: then no arrow passes them.
+  const skipped = items.map(i => i.id === 'A' ? { ...i, status: 'skipped' as const } : i), fit = (settled?: string[]) => { f.c.reconcile({ ...f.input, items: skipped, viewport: { ...room, height: 118 }, ...(settled ? { settled } : {}) }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(fit() < fit(['A', 'B', 'C']));
+  assert.equal(fit(['A', 'B', 'C']), zoom([]));
   // One that leads to a hidden card is not drawn.
-  assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, true), fitProjection(layout, ['C', 'D'], room, 16, 1));
+  assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, layout.edges.filter(([from]) => from === 'C')), fitProjection(layout, ['C', 'D'], room, 16, 1));
 });
 
 test('a map with supplied states that cannot open whole opens on whole cards', () => {

@@ -193,7 +193,9 @@ export class MapArrangement {
     const keeps = !!old && !fresh && old.choice.direction === choice.direction && old.choice.compact === choice.compact && old.choice.side === choice.side && old.choice.beside === choice.beside;
     const placed = !linked.size ? { across: new Map<string, number>(), lanes: new Map<string, number[]>() }
       : keeps ? extend(base, linked, old, choice, size) : spread(base, ranked ?? rank(base, new Set(loose)), choice, size);
-    const layout = finish(base, placed, loose, choice, size);
+    // An implied link gets its lane too: a filter or a status may bring its arrow back, and no card moves for that.
+    const lanes = base.links.length === base.edges.length ? placed.lanes : routed({ ...base, edges: base.links }, placed.across, new Map(placed.lanes), choice.direction === 'down' ? size.width : size.height, choice.side);
+    const layout = finish(base, { across: placed.across, lanes }, loose, choice, size);
     this.kept = { base, layout, choice, room: fresh || reshaped ? o.room : old!.room, across: placed.across, loose };
     return layout;
   }

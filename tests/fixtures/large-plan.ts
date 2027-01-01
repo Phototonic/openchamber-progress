@@ -4,6 +4,8 @@ import type { searchFixture } from './plan-task-search.ts';
 export const LARGE_PLAN_ID = 'P-large-dependencies';
 export const LARGE_PLAN_TITLE = 'Synthetic dependency plan';
 export const LARGE_PLAN_SEED = 0x4c504631;
+/** Of its 2,000 prerequisites, those the map draws: the others are implied by other arrows. */
+export const LARGE_PLAN_ARROWS = 1949;
 export const LARGE_PLAN_VERSION = 'large-plan-v1';
 export type LargePlanStepId = 'S0' | 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' | 'S7' | 'S8';
 export type LargePlanItem = ItemInput & { status: Status };
