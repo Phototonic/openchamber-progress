@@ -177,11 +177,16 @@ export function zoomAt(t: Readonly<Transform>, factor: number, point: MapPoint):
   return { x: point.x - (point.x - t.x) * ratio, y: point.y - (point.y - t.y) * ratio, zoom };
 }
 
+/** Where arrows between these cards run outside them: across the way of the plan. */
+function outerLanes(layout: MapLayout, ids: readonly string[]): number[] {
+  const shown = new Set(ids);
+  return layout.edges.flatMap(([from, to]) => shown.has(from) && shown.has(to) ? laneOf(layout, from, to) : []);
+}
 /** These cards as large as they fit. `arrows`: with the lanes that arrows between them take outside the cards, for a view of the whole plan. */
 export function fitProjection(layout: MapLayout, ids: readonly string[], viewport: MapViewport, inset = 16, max: number = MAP_ZOOM.max, arrows = false): Transform {
   const slots = ids.flatMap(id => { const p = layout.positions.get(id); return p ? [p] : []; });
   if (!slots.length) return { x: inset, y: inset, zoom: 1 };
-  const shown = new Set(ids), lanes = arrows ? layout.edges.flatMap(([from, to]) => shown.has(from) && shown.has(to) ? laneOf(layout, from, to) : []) : [];
+  const lanes = arrows ? outerLanes(layout, ids) : [];
   const beyond = (at: 'x' | 'y') => lanes.length && (layout.direction === 'down') === (at === 'x') ? [lanes.reduce((a, b) => Math.min(a, b)), lanes.reduce((a, b) => Math.max(a, b))] : [Infinity, -Infinity];
   const [farLeft, farRight] = beyond('x'), [farTop, farBottom] = beyond('y');
   const left = Math.min(farLeft!, ...slots.map(p => p.x)), top = Math.min(farTop!, ...slots.map(p => p.y));
@@ -587,10 +592,11 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
   }
-  /** The whole plan in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
+  /** The whole plan, with its arrows, in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
   private lifted(height: number): Transform | null {
     const { layout } = this.input!, t = this.state.transform, tops = this.visible.map(id => t.y + layout.positions.get(id)!.y * t.zoom);
-    const top = Math.min(...tops), bottom = Math.max(...tops) + layout.metrics.height * t.zoom, up = Math.max(0, bottom + LIFT_INSET - height);
+    const lanes = layout.direction === 'down' ? [] : outerLanes(layout, this.visible).map(y => t.y + y * t.zoom);
+    const top = [...tops, ...lanes].reduce((a, b) => Math.min(a, b), Infinity), bottom = [...tops.map(y => y + layout.metrics.height * t.zoom), ...lanes].reduce((a, b) => Math.max(a, b), -Infinity), up = Math.max(0, bottom + LIFT_INSET - height);
     return tops.length && top - up >= LIFT_INSET ? { ...t, y: t.y - up } : null;
   }
   private viewport(transform: Transform) {

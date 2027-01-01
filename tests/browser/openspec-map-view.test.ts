@@ -1,6 +1,6 @@
 // Map for an OpenSpec change: the cards of its documents and task groups, arrows, words and the line of what comes next from the
 // pinned command replies (proposal only, custom schema with long names, a skipped artifact), the unknown states, and that every card's text fits its card at
-// rail and phone widths in English, Russian and Simplified Chinese. Plan maps keep their own tools and two-line titles.
+// rail and phone widths in English, Russian and Simplified Chinese. Plan maps keep their own tools and three-line titles.
 // The rendered part needs CHROMIUM_PATH (a headless Chromium); without it that part is skipped, the rest always runs.
 // Synthetic names only.
 import assert from 'node:assert/strict';
@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import { ChangeCardIds, changeMap, changeMapCards, mapViewStrings, unknownText, unlockLine, waitingWord } from '../../ui/shared/openspec-map-view.ts';
 import { changeParts, projectArtifacts } from '../../ui/shared/openspec.ts';
 import { artifactName } from '../../ui/shared/openspec-pages.ts';
+import { FULL_CARD } from '../../ui/shared/dependency-map-arrange.ts';
 import { MAP_CSS } from '../../ui/shared/dependency-map-style.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
@@ -315,7 +316,7 @@ globalThis.qa = {
   async plan(title) {
     const root = document.getElementById('root');
     root.style.width = '600px';
-    const layout = new DependencyMapLayout().compute([{ id: 't1', kind: 'task', status: 'pending', parentId: null, dependencies: [] }], { width: 220, height: 100, columnGap: 70, rowGap: 25 }, 600);
+    const layout = new DependencyMapLayout().compute([{ id: 't1', kind: 'task', status: 'pending', parentId: null, dependencies: [] }], ${JSON.stringify({ width: FULL_CARD.width, height: FULL_CARD.height, columnGap: FULL_CARD.step.across, rowGap: FULL_CARD.side.across })}, 600);
     const items = [{ id: 't1', title, kind: 'task', status: 'pending', dependencies: [] }];
     const host = document.createElement('div'); root.replaceChildren(host);
     createDependencyMapView().render(host, {
@@ -405,7 +406,7 @@ test('rendered: every card fits its text at rail 900, 390 and 320 and phone 375 
         assert.ok(card.overflow <= 1, `${at}: content ends ${card.overflow}px past the card's content box`);
         // A compact card may shorten its one line: the name and the details have all of it.
         assert.ok(card.wordFits || got.compact, `${at}: status words fit`);
-        assert.ok(card.titleLines <= 2, `${at}: ${card.titleLines} title lines`);
+        assert.ok(card.titleLines <= 3, `${at}: ${card.titleLines} title lines`);
       }
       for (const [n, a] of got.cards.entries()) for (const b of got.cards.slice(n + 1)) {
         const apart = a.box[0]! + a.box[2]! <= b.box[0]! || b.box[0]! + b.box[2]! <= a.box[0]! || a.box[1]! + a.box[3]! <= b.box[1]! || b.box[1]! + b.box[3]! <= a.box[1]!;
@@ -416,10 +417,10 @@ test('rendered: every card fits its text at rail 900, 390 and 320 and phone 375 
 
     assert.ok(compact > 0 && compact < frames.length * LANGUAGES.length * Object.keys(scenarios).length, 'both sizes of card were seen');
 
-    // A plan card keeps two title lines, whatever its title.
+    // A plan card keeps three title lines, whatever its title.
     const plan = await evaluate<Result['cards']>(`qa.plan(${JSON.stringify('A plan task whose title is long enough to need many lines on any card of this width at all')})`);
     assert.equal(plan[0]!.card, null);
-    assert.equal(plan[0]!.titleLines, 2, 'plan card title clamp');
+    assert.equal(plan[0]!.titleLines, 3, 'plan card title clamp');
 
     // Focus survives a selection's repaint: a click, Enter on the focused card, and an arrow move.
     await viewport(390, false);

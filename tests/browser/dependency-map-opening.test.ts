@@ -282,6 +282,11 @@ test('a whole plan is shown with the arrows that run outside its cards', () => {
   f.c.dispatch({ type: 'fit' });
   const t = f.c.value.transform, top = Math.min(...[...layout.positions.values()].map(slot => slot.y));
   assert.ok(lowest * t.zoom + t.y <= room.height - 16 + .5 && top * t.zoom + t.y >= 16 - .5, JSON.stringify(t));
+  // A lower canvas in which the cards alone would still fit cuts none of them off either.
+  const bottom = Math.max(...[...layout.positions.values()].map(slot => slot.y)) + layout.metrics.height, low = Math.ceil(bottom * t.zoom + t.y) + 13;
+  f.c.reconcile({ ...f.input, viewport: { ...room, height: low } });
+  const after = f.c.value.transform;
+  assert.ok(low < room.height - 2 && lowest * after.zoom + after.y <= low && top * after.zoom + after.y >= 0, `${low}: ${JSON.stringify(after)}`);
   // One that leads to a hidden card is not drawn.
   assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, true), fitProjection(layout, ['C', 'D'], room, 16, 1));
 });
