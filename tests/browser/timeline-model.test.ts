@@ -90,6 +90,8 @@ test('an assignment without a report of its own counts from its call', () => {
   assert.deepEqual(of(timed), [['a', 'first', 'second'], ['b', 'second']]);
   const late = { ...timed, reports: timed.reports.map(r => r.revision === 3 ? { ...r, assignedAt: iso(41) } : r) };
   assert.deepEqual(of(late)[1], ['b', 'first', 'second'], 'a call dated after the report that followed is not used');
+  const back = { ...timed, reports: timed.reports.map(r => r.revision === 2 ? { ...r, assignedAt: iso(18) } : r.revision === 3 ? { ...r, assignedAt: iso(-5) } : r) };
+  assert.deepEqual(of(back)[0], ['a', 'second'], 'an assignment dated before its report is still none, and ends no earlier one');
   assert.deepEqual([timelineView(timed)!.reports, timelineView(timed)!.totals, timelineView(timed)!.rows[0].stretches], [timelineView(d)!.reports, timelineView(d)!.totals, timelineView(d)!.rows[0].stretches], 'the reports and the stretches keep their times');
 });
 
@@ -134,7 +136,7 @@ test('a reply is refused whole when it is not the one asked for or is out of ord
   for (const bad of [
     { storeId: 'other' }, { plan: 'other' }, { cleanupRev: 1 }, { revision: 4 }, { from: 2 }, { sourceBinding: { sourceId: 'source', verified: false } }, { planTimeline: 2 },
     { oldest: 2 }, { next: 3 }, { next: 1 }, { reports: [...page.reports].reverse() }, { reports: [{ ...page.reports[0], reportedAt: 'soon' }] },
-    { reports: [{ ...page.reports[0], assignedAt: 'soon' }] }, { reports: [{ ...page.reports[0], assignedAt: null }] }, { reports: [{ ...page.reports[0], assignedAt: iso(8) }] },
+    { reports: [{ ...page.reports[0], assignedAt: 'soon' }] }, { reports: [{ ...page.reports[0], assignedAt: null }] },
     { tasks: [page.tasks[0], page.tasks[0]] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 3, 'paused', null]] }] }, { tasks: [{ id: 'a', title: 'A', spans: [[1, 2, 'done', null], [2, 3, 'done', null]] }] },
     { runs: { revision: 1, partial: false, rows: [{ ...run('r', null, 0, 1), state: 'sleeping' }] } },
     { rewired: undefined }, { rewired: [['a', 3]] }, { rewired: [['a', 0]] }, { rewired: [['', 1]] }, { rewired: [['a', 1, 2]] },

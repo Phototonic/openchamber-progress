@@ -23,8 +23,8 @@ export interface TimelineReport {
   revision: number; reportedAt: string; lifecycle: Lifecycle; user?: true;
   /**
    * When the sub-agent was called, where this revision is its automatic assignment. That is recorded only once the call returns,
-   * which can be after the run, and is no report of the coordinator: `reportedAt` is still the time of the report before it. Only
-   * where the call is later than that.
+   * which can be after the run, and is no report of the coordinator: `reportedAt` is still the time of the report before it. A
+   * clock that was set back can date the call before that or after the report that followed: then it has no place on a time axis.
    */
   assignedAt?: string;
 }

@@ -34,7 +34,7 @@ export function parseTimelinePage(body: string, r: TimelineRequest): TimelinePag
   for (const report of v.reports) {
     check(isRec(report) && int(report.revision, oldest) && report.revision < before && typeof report.reportedAt === 'string' && LIFECYCLES.includes(report.lifecycle) && (report.user === undefined || report.user === true));
     const at = Date.parse(report.reportedAt);
-    check(Number.isFinite(at) && at <= time && (report.assignedAt === undefined || typeof report.assignedAt === 'string' && Date.parse(report.assignedAt) > at));
+    check(Number.isFinite(at) && at <= time && (report.assignedAt === undefined || typeof report.assignedAt === 'string' && Number.isFinite(Date.parse(report.assignedAt))));
     before = report.revision; time = at;
   }
   const ids = new Set<unknown>();
@@ -177,12 +177,12 @@ export function timelineView(d: TimelineData): TimelineView | null {
   const at = reports.map(r => Date.parse(r.reportedAt)), index = new Map(reports.map((r, i) => [r.revision, i]));
   /**
    * Since when what report i says about assignments holds: an automatic one since its own call, not since the report before it. A call
-   * dated after the report that followed has no place on a time axis. Calls side by side may return in any order.
+   * dated before the one or after the report that followed has no place on a time axis. Calls side by side may return in any order.
    */
   const since = [...at];
   for (let i = last, followed = Infinity; i >= 0; i--) {
     const called = reports[i].assignedAt ? Date.parse(reports[i].assignedAt!) : null;
-    if (called === null) followed = at[i]; else if (called <= followed) since[i] = called;
+    if (called === null) followed = at[i]; else if (called > at[i] && called <= followed) since[i] = called;
   }
   /** What lies between report i and the next: null when the reports follow each other. */
   const between = (i: number): Silence['why'] | null => reports[i].lifecycle !== 'active' ? 'closed'

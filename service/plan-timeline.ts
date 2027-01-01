@@ -97,8 +97,8 @@ export function planTimeline(store: Store, r: TimelineRequest): TimelinePage {
       if (!p || p.time > newer) continue;
       if (revision === r.revision) head = p;
       const joined = last === revision + 1;
-      // Whether it fits before the report that followed is for the reader to say, who has all pages.
-      if (p.called !== null && p.called > p.time) p.report.assignedAt = new Date(p.called).toISOString();
+      // Whether the time can be used is for the reader to say, who has the reports of all pages.
+      if (p.called !== null) p.report.assignedAt = new Date(p.called).toISOString();
       newer = p.time; last = revision; reports.push(p.report);
       for (const [id, now] of p.waits) {
         // One that joins the reply later was not in its newest revision: the reply before may know it by other prerequisites.
