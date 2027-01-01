@@ -151,7 +151,7 @@ const RANGE = 50, RANGES = L.itemsPerPlan;
 const NUMBER = String.raw`[#"'\x60]*\d+(?:\.\d+)*(?!\w|\.\w)["'\x60]*`, WORD = String.raw`\s*(?:\b(?:and|or|to|through)\b|[&+/])\s*`, PLACES = ['wave', 'phase', 'group', 'stage', 'round', 'batch'];
 const plural = (word: string) => word === 'batch' ? 'batches' : `${word}s`;
 /** `8 tasks` is a count, but neither the end of a list, as in `2, 3 tasks`, nor a task that is named, as in `unit 2 tasks`. */
-const COUNT = String.raw`(?<![\w.-])\d+\s+others\b|(?<!\d["'\x60]?\s?(?:[,&+/–-]|,?\s?\b(?:and|or|to|through))\s?|\b(?:tasks?|todos?|units?|items?|components?)\s|#)(?<![\w.-])\d+\s+(?:tasks|todos|units|items)\b`;
+const COUNT = String.raw`(?<![\w.-])\d+\s+others\b|(?<!\d["'\x60]?\s?(?:[,&+/–-]|,?\s?\b(?:and|or|to|through))\s?|\b(?:tasks?|todos?|units?|items?|components?)\s|#)(?<![\w.-])\d+\s+(?:tasks|todos|units|items|minutes|hours|days|weeks|months)\b`;
 /** `own`: what the rows of the table are. A number after that word is the id of a row. */
 const placesOf = (own: string | null): string => {
   const words = PLACES.filter(word => word !== own);
@@ -161,10 +161,10 @@ const TO = String.raw`\s*(?:-|–|—|\.\.|\bto\b|\bthrough\b)\s*`;
 /** What was found in a text stands in it as a number between two characters that no plan uses, so that nothing below reads an id as a word. */
 const FOUND = '\uE000\\d+\uE001', QUOTED = String.raw`["'#[\]\x60]*${FOUND}["'\]\x60]*`;
 const FOUND_ALL = new RegExp(FOUND, 'g'), FOUND_RANGE = new RegExp(`${FOUND}(?:${TO}${FOUND})?`, 'g');
-/** `not T003` takes out what it names. An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold. */
-const DENIED = new RegExp(String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${QUOTED}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${QUOTED})*)`, 'gi');
+/** `not T003` and `no code dependency on T003` take out what they name. An id may stand in code, quotes or brackets, and `not [3, 4]` takes out all that the brackets hold. */
+const DENIED = new RegExp(String.raw`\b(?:not|no longer|except|instead of|rather than|independent of|no (?:[a-z-]{1,20} ){0,2}dependenc(?:e|y|ies))\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${QUOTED}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${QUOTED})*)`, 'gi');
 /** Where a text goes on to say what other tasks wait for. Every id after it belongs to that. */
-const FOR_OTHERS = new RegExp(String.raw`(?<=[,;]\s?)\bblocking\s+(?=${FOUND})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${FOUND})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`, 'i');
+const FOR_OTHERS = new RegExp(String.raw`(?<=[,;]\s?)\bblocking\s+(?=${FOUND})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${FOUND})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\b(?:alongside|beside|while)\b`, 'i');
 interface Prerequisites { refs: string[]; text: string | null; /** Ids written out, repeats too. */ written: number }
 /**
  * Reads the ids in a prerequisite text. `id` finds one id. A reason in brackets is left out. When something other than ids is left,
@@ -173,7 +173,7 @@ interface Prerequisites { refs: string[]; text: string | null; /** Ids written o
  */
 function prerequisitesBy(id: RegExp, own: string | null = null): (source: string) => Prerequisites {
   // The whole of an id counts: U1.3 is not U1. An id of the plan stays one, also when it reads like a place (`Phase 1`) or a word that is looked for (`block-storage`).
-  const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, 'gi'), exact = id.flags.includes('i') ? null : new RegExp(`^(?:${id.source})$`);
+  const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.§-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, 'gi'), exact = id.flags.includes('i') ? null : new RegExp(`^(?:${id.source})$`);
   return source => {
     const whole = tidy(source), named: string[][] = [];
     // Most cells of a large table say nothing: the long pattern need not look at them.
@@ -188,6 +188,8 @@ function prerequisitesBy(id: RegExp, own: string | null = null): (source: string
       const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(last), first = Number(a?.[2]), count2 = Number(b?.[2]) - first + 1;
       if (a && b && mine(from) && mine(last) && a[1]!.toLowerCase() === b[1]!.toLowerCase() && count2 > 1 && count2 <= RANGE + 1 && written <= RANGES)
         return keep(Array.from({ length: count2 }, (_, n) => a[1] + String(first + n).padStart(a[2]!.length, '0')));
+      // `A–F`, where the ids are single letters.
+      if (/^[A-Z]$/.test(from) && /^[A-Z]$/.test(last) && from < last && mine(from) && mine(last)) return keep(Array.from({ length: last.charCodeAt(0) - from.charCodeAt(0) + 1 }, (_, n) => String.fromCharCode(from.charCodeAt(0) + n)));
       // No range: two ids, unless a hyphen makes one word of them.
       return (to.startsWith('-') ? from : keep(mine(from) ? [from] : [])) + to + (to.endsWith('-') ? last : keep(mine(last) ? [last] : []));
     });
@@ -535,50 +537,178 @@ function tablesOf(lines: readonly Line[]): Table[] {
 /** A text as a pattern that matches only itself. */
 const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i, SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+/** `Requires`, alone or with more after a mark (`Requires (output)`, `Requires → output`). `Requires review` asks something else, and `Requires / unblocks` may name what comes after. */
+const SLIM_REQUIRES = /^(?:(?:concrete|hard)\s+)?requires?(?:\s+(?:first|tasks?|units?|ids?))?\s*(?:$|[(→⇒:]|[-=]>|[/;,&+·](?!.*\b(?:(?:un)?blocks?|unlocks|enables|releases|precedes)\b))/i;
+const namesNeeds = (name: string): boolean => SLIM_NEEDS.test(name) || SLIM_REQUIRES.test(name);
 const SLIM_DONE = /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)(?![\p{L}\p{N}])/u;
 /** What a finished row may add without taking anything back: the same said twice, a pull request, a commit, or all of a count. */
 const SLIM_PROOF = /\b(?:pr|pull request)s? ?#?\d+\b(?! ?(?:\/|of) ?\d)|\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
-export function readSlimPlan(text: string): PlanContent {
-  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) };
-  const table = tablesOf(lines).find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
-  if (!table) return finish([], about);
-  const needs = table.head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
-  const titled = table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && /^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i.test(name));
-  // A table without another name column may number its phases: then `Phase 1` is its row 1.
-  const own = titled < 0 ? PLACES.find(word => table.head.some(name => new RegExp(`^${word}s?$`, 'i').test(name))) ?? null : null;
-  const rows = table.rows.flatMap(row => {
-    const first = tidy((row[0] ?? '').replaceAll('`', '')), split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first);
-    // The first column may be a name of several words: then the whole of it is the id.
-    const numbered = split && (/\d/.test(split[1]!) || split[2] === '');
-    return first === '' ? [] : [{ row, label: numbered ? split[1]! : first, rest: numbered ? split[2]! : '' }];
-  });
+function slimState(cell: string): ProjectItemState {
+  const word = tidy(cell).toLowerCase();
+  return word === '' ? 'unknown'
+    : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, '').replace(SLIM_PROOF, '')) ? 'done' : 'unknown' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
+    : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
+}
+const SLIM_ARROW = /→|⇒|[-=]>/;
+/** In a column such as `Requires → output` each statement leads from what is needed to what comes of it, which may be another task's. Only the first is a prerequisite. */
+function beforeArrow(cell: string): string {
+  if (!SLIM_ARROW.test(cell)) return cell;
+  const kept: string[] = [];
+  let told = false;
+  for (const part of cell.split(';')) {
+    const at = part.search(SLIM_ARROW);
+    if (at >= 0) { kept.push(part.slice(0, at).trim()); told = true; } else if (!told) kept.push(part.trim());
+  }
+  const named = kept.filter(part => !NOTHING.test(part));
+  return (named.length ? named : kept).join('; ');
+}
+/** Reads the prerequisites that tasks with these ids name. */
+function slimNeeds(ids: readonly string[], own: string | null = null): (text: string) => Pick<RawItem, 'refs' | 'waitText'> {
   // The names become alternatives of one pattern, so there are only as many as the plan has items. A pattern has a greatest
   // length too: what is longer than a title is a text, which no other row names.
-  const labels = [...new Set(rows.slice(0, L.itemsPerPlan).map(at => at.label))].filter(at => at.length <= T.title).sort((a, b) => b.length - a.length), known = new Set(rows.map(at => at.label.toLowerCase()));
+  const labels = [...new Set(ids.slice(0, L.itemsPerPlan))].filter(at => at.length <= T.title).sort((a, b) => b.length - a.length), written = new Set(ids), known = new Set(ids.map(at => at.toLowerCase()));
   // Ids of one form (U1, U1.2, 3, …) are one pattern, however many there are. It also finds the ids of that form
   // that the table does not have, so that a wrong one is said and not lost.
   const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
   const escaped = labels.filter(at => !FORM.test(at)).map(literal);
-  const forms = [...new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
-  const id = new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i');
-  const needed = prerequisitesBy(id, own);
-  return finish(rows.map(({ row, label, rest }, at) => {
-    const word = status < 0 ? '' : tidy(row[status] ?? '').toLowerCase(), state = word === '' ? 'unknown'
-      : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, '').replace(SLIM_PROOF, '')) ? 'done' : 'unknown' : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? 'stopped'
-      : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? 'open' : 'unknown';
-    const item = raw(label, rest || (titled < 0 ? '' : row[titled] ?? '') || label, state, state === 'unknown' ? 'none' : 'status');
+  const starts = new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? [])), forms = [...starts].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
+  const needed = prerequisitesBy(new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i'), own);
+  return text => {
+    const { refs, text: waitText } = needed(text);
+    if (waitText === null) return { refs, waitText };
+    // `None for the draft; U2 for acceptance`: nothing is needed before it, and what the ids are for is in the wording.
+    if (/^(?:none|nothing)\b/i.test(waitText)) return { refs: [], waitText };
+    // In a sentence, a bare number that is no id of the table is only a number, `a` and `or` are not the tasks A and OR, and `v3` is not an id beside V4.
+    return { refs: refs.filter(ref => /^[a-z]{1,2}$/i.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || (!/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? ''))), waitText };
+  };
+}
+
+/** What a table without prerequisites must have beside its ids and its status to be one of tasks. */
+const SLIM_OUTCOME = /^(?:(?:[\w-]+ ){0,3}outcomes?|(?:independently [\w-]+ )?results?|titles?|tasks?|deliverables?|work(?: items?)?)$/i;
+/** Columns and headings of other tables that also have an id and a status. */
+const SLIM_OTHER_TABLE = /\b(?:risks?|decisions?|options?|alternatives?|questions?|assumptions?|findings?|issues?|defects?|bugs?|severity|likelihood|impact|mitigations?|rationale|files?|paths?|history|changelog)\b/i;
+/** Every table that lists tasks with a status, but names no prerequisites. Of several, those with the columns of the first. */
+function statusTables(tables: readonly Table[]): Table[] {
+  const isStatus = (name: string) => /^(?:status|state|done)$/i.test(name);
+  const found = tables.filter(({ head, rows, group }) => {
+    const [first = ''] = head, status = head.findIndex(isStatus);
+    if (!rows.length || !/^(?:ids?|units?|components?|tasks?|work units?)\b/i.test(first) || status < 1 || head.filter(isStatus).length > 1 || [...head, group ?? ''].some(name => SLIM_OTHER_TABLE.test(name))) return false;
+    // A list of tasks may do without an outcome: then every row must say in known words how far it is.
+    return head.some((name, n) => n > 0 && SLIM_OUTCOME.test(name)) || (/^(?:tasks?|units?|work units?)$/i.test(first) && rows.every(row => slimState(row[status] ?? '') !== 'unknown'));
+  }), columns = (table: Table) => table.head.join('\n').toLowerCase();
+  return found.filter(table => columns(table) === columns(found[0]!));
+}
+
+/** `**1. Title**`, `**Task 1: Title**` or `**1.** Title`: a box whose bold text begins with a number of its own. */
+const SLIM_BOX = /^\*\*(?:task\s+(\d{1,6}(?:\.\d{1,6}){0,8}[a-z]?)\b|(\d{1,6}(?:\.\d{1,6}){0,8}[a-z]?)(?=[.:)]|\s[–—-]\s))(.*)$/i;
+/** A field of a task: any name in bold, and the names of prerequisites without it. */
+const SLIM_TASK_FIELD = /^(?:[-*+]\s+)?(?:\*\*([^*:]{1,80})(?::\*\*|\*\*\s*:)|(dependencies|depends on|prerequisites|requires|blocked by)\s*:)\s*(.*)$/i;
+/**
+ * Tasks that are boxes with a number, under headings of any name. Deeper boxes are their steps and deeper fields their details. `loose`:
+ * there are boxes beside them that are neither.
+ */
+function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; loose: boolean } {
+  interface Field { name: string; text: string; needs: boolean; indent: number }
+  const found: { item: RawItem; indent: number; fields: Field[] }[] = [];
+  let task: (typeof found)[number] | null = null, field: Field | null = null, group: string | null = null, loose = false, gap = false, title = false;
+  for (const line of lines) {
+    if (line.level) { group = line.level > 1 ? line.heading : null; task = null; continue; }
+    if (line.text.trim() === '') { gap = true; title = false; continue; }
+    const box = checkbox(line.text), indent = /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length, apart = gap, list = /^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line.text);
+    gap = false;
+    if (box && task && box.indent > task.indent) { task.item.steps.push(step(box)); field = null; title = false; continue; }
+    if (box) {
+      const at = SLIM_BOX.exec(box.text), name = at?.[3]!.replace(/^(?:\*\*|[\s.:)–—-])+/, '');
+      field = null; task = null; title = false;
+      if (!at || !name) { loose = true; continue; }
+      const item = raw(at[1] ?? at[2]!, name, box.mark, 'checkbox');
+      item.group = group;
+      found.push(task = { item, indent: box.indent, fields: [] });
+      // Its name ends with the bold text, which may go on over the next lines.
+      title = box.text.split('**').length % 2 === 0;
+      continue;
+    }
+    if (!task) continue;
+    if (title && !list && task.item.title.length < T.title) { task.item.title += ` ${line.text.trim()}`; title = !line.text.includes('**'); continue; }
+    title = false;
+    if (indent <= task.indent && (apart || list)) { task = null; field = null; continue; }
+    const body = line.text.trim(), named = SLIM_TASK_FIELD.exec(body);
+    if (named && !(field && indent > field.indent)) {
+      const name = (named[1] ?? named[2]!).trim();
+      task.fields.push(field = { name, text: named[3]!, needs: namesNeeds(name), indent });
+    // A field goes on with deeper lines, with a list right below its name, and where its line cannot end.
+    } else if (field && (indent > field.indent || field.text === '' || (!list && !apart && /(?:[,&+]|\band)$/.test(field.text)))) { if (field.text.length < SLIM_LINE) field.text += `${field.text !== '' && list ? ';' : ''} ${body.replace(/^[-*+]\s+/, '')}`; }
+    else field = null;
+  }
+  const needed = slimNeeds(found.map(at => at.item.label!));
+  for (const { item, fields } of found) {
+    const needs = fields.find(at => at.needs);
+    if (needs) Object.assign(item, needed(needs.text));
+    item.details = fields.filter(at => at !== needs && tidy(at.text) !== '').map(at => ({ name: clean(at.name, T.detailName), text: clean(at.text, T.detail) }));
+  }
+  return { items: found.map(at => at.item), loose };
+}
+
+/** What a line must be for a file to say of itself how far it is: `**Status:** draft`, `status: draft` or the row of a table. */
+const STATES_STATUS = /^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}(?:(?:current|overall|project|plan|implementation|delivery)\s+)?status[*_]{0,3}\s*:[*_]{0,3}\s*\S|\|\s*[*_]{0,3}status[*_]{0,3}\s*\|\s*[^\s|])/i;
+/**
+ * Whether a text that no task was found in is no more than one: it has no checkbox, no section about its status, and states none before
+ * its first section.
+ */
+export function isPlainText(text: string): boolean {
+  let begun = false;
+  for (const line of linesOf(text)) {
+    if (line.level) {
+      if (/^(?:(?:current|overall|project|plan|implementation|delivery) )?status(?: ?[:–—-].*)?$/i.test(line.heading)) return false;
+      begun ||= line.level > 1;
+    } else if (checkbox(line.text) || (!begun && STATES_STATUS.test(line.text))) return false;
+  }
+  return true;
+}
+
+export function readSlimPlan(text: string): PlanContent {
+  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, 'Goal'), openspec: openspecOf(text) }, all = tablesOf(lines);
+  const table = all.find(at => SLIM_FIRST.test(at.head[0] ?? '') && at.head.some((name, n) => n > 0 && namesNeeds(name)));
+  if (table) return finish(slimRows(table), about);
+  const boxes = readSlimBoxes(lines);
+  // A box beside the tasks may be one more of them: what it stands for is not known, so not all was read.
+  if (boxes.items.length) { const plan = finish(boxes.items, about); return boxes.loose ? { ...plan, complete: false } : plan; }
+  return finish(statusTables(all).flatMap(slimRows), about);
+}
+/** The tasks of one table. */
+function slimRows(table: Table): RawItem[] {
+  const needs = table.head.findIndex((name, n) => n > 0 && namesNeeds(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
+  const column = (pattern: RegExp) => table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && pattern.test(name)), known = column(/^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i);
+  const titled = known < 0 ? column(SLIM_OUTCOME) : known, arrow = needs > 0 && SLIM_ARROW.test(table.head[needs]!);
+  // A table without another name column may number its phases: then `Phase 1` is its row 1.
+  const own = titled < 0 ? PLACES.find(word => table.head.some(name => new RegExp(`^${word}s?$`, 'i').test(name))) ?? null : null;
+  const firsts = table.rows.flatMap(row => { const first = tidy((row[0] ?? '').replaceAll('`', '')); return first === '' ? [] : [{ row, first }]; });
+  // `K · types`, `A / tables` and `U-sound · 2.1` begin with a short id in capitals, where each row has another one.
+  const codes = new Map<string, number>(), codeOf = (first: string) => /^([A-Z]{1,2}(?:\+|-[A-Za-z0-9]{1,12})?) [·/:–—-]{1,2} (?=\S)/.exec(first)?.[1];
+  for (const { first } of firsts) { const code = codeOf(first); if (code) codes.set(code, (codes.get(code) ?? 0) + 1); }
+  const rows = firsts.map(({ row, first }) => {
+    const split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first), code = codeOf(first);
+    // The first column may be a name of several words: then the whole of it is the id.
+    const numbered = split && (/\d/.test(split[1]!) || split[2] === ''), label = code !== undefined && codes.get(code) === 1 ? code : numbered ? split[1]! : first;
+    return { row, label, rest: label === first ? '' : first.slice(label.length).replace(/^(?:\s*[·/:.–—-]{1,2}(?=\s))?\s+/, '') };
+  });
+  const needed = slimNeeds(rows.map(at => at.label), own);
+  return rows.map(({ row, label, rest }, at) => {
+    const state = status < 0 ? 'unknown' : slimState(row[status] ?? ''), cell = titled < 0 ? '' : row[titled] ?? '', name = cell !== '' && !/\p{L}/u.test(rest) ? cell : rest || label;
+    const item = raw(label, name, state, state === 'unknown' ? 'none' : 'status');
     // A row past the limit is only counted.
     if (at >= L.itemsPerPlan) return item;
-    const named = needed(row[needs] ?? '');
-    // In a sentence, a bare number that is no id of the table is only a number.
-    item.refs = named.text === null ? named.refs : named.refs.filter(ref => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
-    item.waitText = named.text; item.group = table.group;
+    const wanted = needs < 0 ? '' : row[needs] ?? '';
+    if (wanted !== '') Object.assign(item, needed(arrow ? beforeArrow(wanted) : wanted));
+    item.group = table.group;
+    // `A · 1.1`: the numbers after the id are no name.
+    if (rest !== '' && name !== rest) item.details.push({ name: clean(table.head[0]!, T.detailName), text: clean(row[0]!, T.detail) });
     // The cells a row has, not the columns of its table; one detail more than the limit shows that some are left out.
     for (let n = 1; n < Math.min(row.length, table.head.length) && item.details.length <= L.detailsPerItem; n++) {
-      if (n !== needs && !(n === titled && !rest) && tidy(row[n]!) !== '') item.details.push({ name: clean(table.head[n]!, T.detailName), text: clean(row[n]!, T.detail) });
+      if ((n !== needs || (arrow && SLIM_ARROW.test(row[n]!))) && !(n === titled && name === cell) && tidy(row[n]!) !== '') item.details.push({ name: clean(table.head[n]!, T.detailName), text: clean(row[n]!, T.detail) });
     }
     return item;
-  }), about);
+  });
 }
 /** Whatever a line says after `completed` than when, and that all of it was accepted, may be what is not finished. */
 const saysNoMore = (rest: string): boolean => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| ?UTC| ?GMT|[+-]\d{2}:?\d{2})?/gi, '').replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ''));
@@ -684,10 +814,26 @@ function slimName(line: string): string {
 const namesLane = (line: string): boolean => !SLIM_NO_NAME.test(slimName(line));
 
 /** One statement of the file: its own line, and that with the deeper lines below it. */
-interface Said { line: string; text: string; /** Of the current pass: its number, where that stands beside the label. */ number?: number | null }
+interface Said { line: string; text: string; /** Of the current pass: its number, where that stands beside the label. */ number?: number | null; /** The place of the last line that it took, where the next one may go on with it. */ last?: number }
 const saying = (line: string): Said => ({ line, text: line });
 /** A line that goes on follows as it is; a point of its own is set apart. */
 const more = (said: Said, words: string, point: boolean): void => { if (said.text.length < SLIM_LINE) said.text += `${point || /^[\p{L}\p{N} ]{1,40}: /u.test(words) ? '; ' : ' '}${words}`; };
+
+/** A line that cannot be read alone, or that was broken where it was full: a word that joins or leads on stands at the break, or the line is long. */
+const SLIM_JOIN = String.raw`(?:a|an|the|and|or|but|nor|so|then|with|without|to|for|from|of|in|on|at|by|as|into|onto|over|under|via|per|before|after|until|unless|while|when|where|which|that|whether|because|if|than|using|once)`;
+const SLIM_LEADS_ON = new RegExp(String.raw`(?:[,&+/–—-]|\([^()]*|\b${SLIM_JOIN})$`, 'i'), SLIM_GOES_ON = new RegExp(String.raw`^(?:[([]|${SLIM_JOIN}\b)`);
+/** The width from which a line is taken for a full one. */
+const SLIM_WIDTH = 50;
+/**
+ * Whether a line that is not indented goes on with the sentence above it. Only where nothing else is likely: that line ends no
+ * sentence, and this one begins in small letters or with a bracket and is no statement of its own, such as `owner: me` or `lane A is done`.
+ */
+function slimWraps(above: string, line: string): boolean {
+  const text = line.trim(), before = above.trim();
+  return !/[.:!?…。！？][)\]"'’”*_`]*$/.test(before) && /^[\p{Ll}([]/u.test(text) && !/^\[[ xX~]\]/.test(text) && !/^(?:lane|pass)\b/.test(text)
+    && !/^[\p{L}\p{N} _'’/-]{1,40}:(?: |$)/u.test(text) && !/^(?:[\p{L}\p{N}'’]+ ){1,2}[-–—]{1,2} /u.test(text)
+    && (before.length >= SLIM_WIDTH || SLIM_LEADS_ON.test(before) || SLIM_GOES_ON.test(text));
+}
 
 type SlimKind = 'status' | 'current' | 'goal' | 'pass goal' | 'next';
 interface SlimLabel { kind: SlimKind | 'lanes' | 'notes'; name: string; value: string; /** The pass that the label itself names. */ of: number | null; /** A condition in brackets: the value is not said without it. */ mute: boolean; /** Not one of the tool's own words for notes. */ other: boolean; /** `Current pass (2 of 3)`: its number. */ number?: number | null }
@@ -784,7 +930,7 @@ function slimFacts(lines: readonly Line[]) {
     at.open = whole.endsWith(';'); at.blanks = blanks;
   };
 
-  for (const line of lines) {
+  for (const [row, line] of lines.entries()) {
     const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
     if (/^[-*_=]{3,}$/.test(words) || /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/.test(line.text)) {
       blanks++;
@@ -794,6 +940,11 @@ function slimFacts(lines: readonly Line[]) {
     }
     if (words === '') { blanks++; continue; }
     const list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text), pass = SLIM_PASS.exec(words), number = pass && Number(pass[1]), isLane = SLIM_LANE.test(words);
+    const wrapped = held.at(-1), told = wrapped && /^(?:next|goal|pass goal|current|pass)$/.test(wrapped.kind) ? wrapped.said : null;
+    if (told && told.last === row - 1 && !line.level && !list && !words.startsWith('|') && !isLane && !pass && /^[ \t]*/.exec(line.text)![0].replaceAll('\t', '    ').length <= wrapped!.indent && slimWraps(lines[row - 1]!.text, line.text) && !slimLabel(words, false)) {
+      more(told, words, false); told.last = row;
+      continue;
+    }
     // A sentence that begins with a pass speaks of it, and does not name it.
     const after = pass && words.slice(pass[0].length), next = after && /^ (\p{L}+)/u.exec(after)?.[1], namesPass = pass !== null && (!next || next === 'of' || /^\p{Lu}/u.test(next) || SLIM_STATES.has(next.toLowerCase()));
     // A line that is bold as a whole and has no value is a heading below all others, unless a label waits for it.
@@ -823,7 +974,7 @@ function slimFacts(lines: readonly Line[]) {
         taken = true;
       } else if (top.kind === 'pass') {
         if (!goesOn || label || isLane) break;
-        more(top.said!, words, false); taken = true;
+        more(top.said!, words, false); top.said!.last = row; taken = true;
       } else if (top.kind === 'lanes') {
         if (label && !(label.other && (list || label.value !== ''))) {
           // It may stand between two lanes that have text of their own below them.
@@ -880,17 +1031,17 @@ function slimFacts(lines: readonly Line[]) {
         if (label) { if ((top.kind === 'next' && !list) || (!top.level && !deeper)) { drop(); continue; } break; }
         if (level) { if (top.kind === 'current' && pass) { put(words); hold('pass', at, { under: number }); taken = true; } else if (top.kind === 'next') taken = true; break; }
         if (words.startsWith('|') || (!list && words.endsWith(':'))) break;
-        top.said = put(words); top.flush = top.kind === 'next' && list;
+        top.said = put(words); if (top.said) top.said.last = row; top.flush = top.kind === 'next' && list;
         taken = true;
       } else if (top.kind === 'next') {
         // What its points name is what is to be done, no pass or lane of now.
         if (!top.level && !deeper && !list) { drop(); continue; }
         if (label && !(list && deeper && !top.level)) { if (!list) { drop(); continue; } break; }
-        if (list || level) hold('other', at); else if (goesOn) more(top.said!, words, false);
+        if (list || level) hold('other', at); else if (goesOn) { more(top.said!, words, false); top.said!.last = row; }
         taken = true;
       } else {
         if (!goesOn || label || pass || isLane) break;
-        more(top.said!, words, false); taken = true;
+        more(top.said!, words, false); top.said!.last = row; taken = true;
       }
     }
     if (taken) continue;
@@ -916,7 +1067,7 @@ function slimFacts(lines: readonly Line[]) {
       const { kind } = label, ticked = kind === 'next' && list && /^\s*\S+[ \t]+\[[xX]\]/.test(line.text), its = kind !== 'current' && (near?.own === 'all' || (near?.own === 'points' && list)), mine = label.of ?? (its ? near!.under : under), beside = label.of === null && kind !== 'status' && kind !== 'current' && !its ? near : null;
       const put = (value: string): Said | null => {
         if (label.mute || ticked) return null;
-        const said: Said = { ...saying(value), number: label.number ?? null }, group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
+        const said: Said = { ...saying(value), number: label.number ?? null, last: row }, group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
         if (!place) places.set(group, { first: beside, led: beside === null, several: false, apart: beside === null }); else if (beside === null) place.apart = true; else if (place.first === null) place.first = beside; else if (place.first !== beside) place.several = true;
         if (fields.size >= SLIM_KEPT && !fields.has(key)) dropped = true; else if (!fields.has(key)) fields.set(key, { kind, under: mine, near: beside, said });
         return said;
@@ -928,7 +1079,7 @@ function slimFacts(lines: readonly Line[]) {
     }
     if (number !== null) {
       if (level || (at.indent < 2 && namesPass)) {
-        const said = saying(words), known = passes.get(number);
+        const said: Said = { ...saying(words), last: row }, known = passes.get(number);
         if (!known || (known.line.length === SLIM_PASS.exec(known.line)![0].length && after !== '')) passes.set(number, said);
         hold('pass', at, { under: number, said: level ? null : said });
         if (!level) { near = { under: number, own: list ? undefined : 'points', gap: blanks }; nearPass = number; }

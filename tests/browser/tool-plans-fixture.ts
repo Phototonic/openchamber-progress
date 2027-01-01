@@ -27,7 +27,7 @@ export function filePlanOf(tool: ProjectPlanTool, path: string, title: string, i
   const { documents = [path], ...rest } = over;
   const of = (state: ProjectPlanItem['state']) => items.filter(at => at.state === state).length;
   return {
-    id: { tool, path }, title, counts: { total: items.length, done: of('done'), stopped: of('stopped'), unknown: of('unknown') }, work: null, current: false, sessions: [], verification: null, changedAt: AT, complete: true,
+    id: { tool, path }, title, counts: { total: items.length, done: of('done'), stopped: of('stopped'), unknown: of('unknown') }, work: null, current: false, sessions: [], verification: null, changedAt: AT, complete: true, note: false,
     goal: null, pass: null, dependsOn: null, openspec: null, groups: [], items, documents: documents.map((name, at) => ({ id: `d${(at + 1).toString(16)}`, path: name })), gaps: [], ...rest,
   };
 }

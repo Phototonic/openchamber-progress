@@ -8,6 +8,7 @@ import path from 'node:path';
 import { nodeDialect } from '../../service/openspec-root.ts';
 import { createPlanningToolsCheck } from '../../service/planning-tools.ts';
 import { createProjectPlans } from '../../service/project-plans.ts';
+import { decodePlanText } from '../../service/project-plans-text.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { jsonBytes } from '../../shared/openspec.ts';
 import { FILE_PLAN_TOOLS } from '../../shared/planning-tools.ts';
@@ -290,7 +291,7 @@ test('Superpowers plans in the other usual places are listed for a request that 
 test('a file in one of those places that does not begin as a plan of Superpowers is as good as not there', { skip: skipWindows }, async () => {
   const mine = '# Mine\nWritten with superpowers:writing-plans\n- [ ] private\n', others = Object.fromEntries(Object.keys(ELSEWHERE).map(name => [name, mine]));
   const dir = folder({ ...others, 'plans/big.md': `# Mine\n${'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)}`, 'plans/binary.md': `a\0${headed('Binary')}`, 'docs/notes.md': headed('Notes'), 'README.md': headed('Readme'), 'plans/old/plan.md': headed('Old'), 'PACKAGE.md': headed('Package'), 'package.json': '{}' });
-  writeFileSync(path.join(dir, 'plans/latin.md'), Buffer.concat([Buffer.from([0xe9]), Buffer.from(headed('Latin'))]));
+  writeFileSync(path.join(dir, 'plans/latin.md'), Buffer.concat([Buffer.alloc(200, 0xe9), Buffer.from(headed('Latin'))]));
   const dialect = watchedDialect(), reader = createProjectPlans({ dialect });
   assert.deepEqual(await list(dir, reader, { elsewhere: true }), { tools: [], plans: [], hidden: 0, gaps: [] });
   assert.deepEqual(dialect.opened.map(file => path.relative(dir, file)).toSorted(), [...Object.keys(others), 'plans/big.md', 'plans/binary.md', 'plans/latin.md'].toSorted(), 'nothing is opened that does not have a name of a plan');
@@ -307,6 +308,65 @@ test('one that is a plan and cannot be read whole is a gap in the list, and open
   const dir = folder({ 'plans/big.md': headed('Big') + 'x'.repeat(PROJECT_PLAN_LIMITS.documentBytes), 'plans/good.md': headed('Good') }), reply = await list(dir, plans, { elsewhere: true });
   assert.deepEqual([reply.plans.map(plan => plan.id.path), reply.gaps], [['plans/good.md'], [{ reason: 'file-oversized', file: 'plans/big.md' }]]);
   assert.equal((await read(dir, { tool: 'superpowers', path: 'plans/big.md' }))!.complete, false);
+});
+
+test('a byte of an older encoding is read as its sign, and a file that is no text is still refused', { skip: skipWindows }, async () => {
+  const utf = (text: string) => Buffer.from(text), dash = Buffer.from([0x96]), quote = Buffer.from([0x92]), rows = '| Unit | Needs |\n|--|--|\n| U1 | - |\n| U2 | U1 |\n';
+  const dir = folder({ '.slim/plans/nul.md': 'a\0b', '.slim/plans/good.md': `# Good – it’s\n${rows}` }), put = (name: string, ...parts: Uint8Array[]) => writeFileSync(path.join(dir, '.slim/plans', name), Buffer.concat(parts));
+  put('stray.md', utf('# Good '), dash, utf(' it'), quote, utf(`s\n${rows}計🧭`));
+  put('nul-and-stray.md', utf('# A '), dash, Buffer.from([0]), utf(rows));
+  put('cyrillic.md', Buffer.from([0xcf, 0xeb, 0xe0, 0xed, 0x20, 0xf0, 0xe0, 0xe1, 0xee, 0xf2, 0xfb]));
+  put('packed.md', createHash('sha512').update('a').digest().map(byte => byte || 1));
+  put('full.md', dash, utf('x'.repeat(PROJECT_PLAN_LIMITS.documentBytes - 1)));
+  put('over.md', dash, utf('x'.repeat(PROJECT_PLAN_LIMITS.documentBytes)));
+  const reply = await list(dir);
+  assert.deepEqual(reply.gaps.map(gap => `${gap.reason} ${gap.file}`).toSorted(), ['file-not-text .slim/plans/cyrillic.md', 'file-not-text .slim/plans/nul-and-stray.md', 'file-not-text .slim/plans/nul.md', 'file-not-text .slim/plans/packed.md', 'file-oversized .slim/plans/over.md']);
+  const [stray, good] = [await read(dir, { tool: 'slim', path: '.slim/plans/stray.md' }), await read(dir, { tool: 'slim', path: '.slim/plans/good.md' })];
+  assert.deepEqual([stray!.title, stray!.complete, stray!.items], [good!.title, true, good!.items]);
+  const page = await document(dir, stray!.id, stray!.documents[0]!.id);
+  assert.equal(page.page!.text, `# Good – it’s\n${rows}計🧭`);
+  // The mark of a page is of the text that is shown, so a long one is still read to its end.
+  put('long.md', utf('a'), dash, utf('b'.repeat(200_000)), dash, utf('c'));
+  const id: ProjectPlanId = { tool: 'slim', path: '.slim/plans/long.md' }, wanted = (await read(dir, id))!.documents[0]!.id;
+  let whole = '', cursor: string | null = null;
+  do { const { page } = await document(dir, id, wanted, cursor); whole += page!.text; cursor = page!.next; } while (cursor !== null);
+  assert.equal(whole, `a–${'b'.repeat(200_000)}–c`);
+  // In the shared places a plan is known by its beginning, also with such a byte in it.
+  const shared = folder({});
+  mkdirSync(path.join(shared, 'plans'));
+  writeFileSync(path.join(shared, 'plans/a.md'), Buffer.concat([utf(headed('Shared')), dash]));
+  assert.deepEqual((await list(shared, plans, { elsewhere: true })).plans.map(plan => plan.title), ['Shared']);
+});
+
+test('every form of UTF-8 is kept as it is beside a stray byte, and only what is none of them is read as another sign', () => {
+  const bytes = (...at: number[]) => Uint8Array.from(at), long = new TextEncoder().encode('x'.repeat(200)), after = (...at: number[]) => decodePlanText(Uint8Array.from([...long, ...at]))?.slice(200);
+  assert.equal(after(0x96, ...new TextEncoder().encode('é計🧭\ufeff\ufffd')), '–é計🧭\ufeff\ufffd');
+  assert.equal(decodePlanText(bytes(0xef, 0xbb, 0xbf, 0x61)), 'a');
+  assert.equal(decodePlanText(Uint8Array.from([0xef, 0xbb, 0xbf, ...long, 0x93, 0x94])), `${'x'.repeat(200)}“”`);
+  for (const [at, text] of [[[0xc0, 0xaf], 'À¯'], [[0xe0, 0x80, 0xaf], 'à€¯'], [[0xed, 0xa0, 0x80], 'í\u00a0€'], [[0xf4, 0x90, 0x80, 0x80], 'ô\ufffd€€'], [[0xf5, 0x41], 'õA'], [[0xe8, 0xa8], 'è¨'], [[0xe9, 0x41], 'éA'], [[0x81, 0x80], '\ufffd€']] as const) assert.equal(after(...at), text, at.join(' '));
+  for (const size of [1, 2, 3]) assert.equal(decodePlanText(Uint8Array.from([...long, ...[0xf0, 0x9f, 0xa7].slice(0, size)]), true), 'x'.repeat(200), 'the cut went through the last one');
+  assert.deepEqual([decodePlanText(bytes()), decodePlanText(bytes(0xe9)), decodePlanText(bytes(0xff, 0xfe)), decodePlanText(bytes(0x61, 0))], ['', 'é', null, null]);
+});
+
+test('a file without tasks is only a text when it was read whole, says nothing of its state and its tool has no record of it', { skip: skipWindows }, async () => {
+  const notes = async (files: Record<string, string>) => Object.fromEntries((await list(folder(files))).plans.map(plan => [plan.id.path, plan.note]));
+  const prose = '# Brief\n\nProse.\n', head = 'For agents: superpowers:executing-plans\n';
+  assert.deepEqual(await notes({ '.slim/plans/a.md': prose, '.slim/plans/b.md': '# B\n**Status:** approved\n', '.slim/plans/c.md': '# C\n- [ ] a\n', '.slim/plans/d.md': '| Unit | Needs |\n|--|--|\n| U1 | - |\n', '.slim/plans/e.md': 'a\0', '.omo/plans/f.md': prose, 'docs/superpowers/plans/g.md': head + prose }),
+    { '.slim/plans/a.md': true, '.slim/plans/b.md': false, '.slim/plans/c.md': false, '.slim/plans/d.md': false, '.slim/plans/e.md': false, '.omo/plans/f.md': true, 'docs/superpowers/plans/g.md': true });
+  // A record of work on it, and one that cannot be read and may be about it.
+  for (const [name, record, value] of [
+    ['.omo/plans/a.md', '.omo/boulder.json', JSON.stringify({ active_plan: '.omo/plans/a.md', started_at: 'x', session_ids: [] })], ['.omo/plans/a.md', '.omo/boulder.json', '\0'],
+    ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', 'status: active\nslug: a\n'], ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', '\0'],
+    ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '# SDD ledger — plan: docs/superpowers/plans/a.md\n'], ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '\0'],
+  ] as const) assert.equal((await notes({ [name]: name.startsWith('docs') ? head + prose : prose, [record]: value }))[name], false, `${record} ${JSON.stringify(value)}`);
+  // What is a folder has its own stages: a feature, a phase or a run without tasks is not only a text.
+  assert.deepEqual(await notes({ '.specify/x': '', 'specs/001-a/spec.md': prose, '.planning/phases/01-a/01-CONTEXT.md': prose, '.slim/deepwork/a/progress.md': prose }), { 'specs/001-a': false, '.slim/deepwork/a': false, '.planning/phases/01-a': false });
+  const dir = folder({ '.slim/plans/a.md': prose }), plan = await read(dir, { tool: 'slim', path: '.slim/plans/a.md' });
+  assert.equal(plan!.note, true);
+  // An older service does not say it.
+  const { note: _note, ...older } = plan!;
+  assert.equal(parseProjectPlanReply({ plan: older }, { directory: dir, id: plan!.id })!.plan!.note, false);
+  assert.equal(parseProjectPlanReply({ plan: { ...older, note: 'yes' } }, { directory: dir, id: plan!.id }), null);
 });
 
 test('links in those places are not followed and leave no gap, whatever they are', { skip: skipWindows }, async () => {

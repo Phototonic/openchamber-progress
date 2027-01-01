@@ -70,9 +70,9 @@ const sectionOf = (slot: unknown): any => boardView.changesSection(slot);
 function render(slot: any, o: { open?: string | null; fold?: boolean } = {}): FakeElement {
   const section = sectionOf(slot);
   return toolPlanList({
-    placement: 'rail', scope: { problem: null, label: 'sample', kind: 'worktree', value: null, options: null }, sections: [section], cards: orderedCards([section]), pending: false, busy: section.busy, asked: false, notes: [], unread: [],
-    open: o.open ? { tool: 'openspec', key: o.open } : null, foldOpen: o.fold ?? false, drawn: 6,
-  }, { back() {}, refresh() {}, scope() {}, pick() {}, fold() {} }, slot.locale);
+    placement: 'rail', scope: { problem: null, label: 'sample', kind: 'worktree', value: null, options: null }, sections: [section], cards: orderedCards([section]), texts: [], pending: false, busy: section.busy, asked: false, notes: [], unread: [],
+    open: o.open ? { tool: 'openspec', key: o.open } : null, foldOpen: o.fold ?? false, textsOpen: false, drawn: 6,
+  }, { back() {}, refresh() {}, scope() {}, pick() {}, fold() {}, foldTexts() {} }, slot.locale);
 }
 const rows = (board: FakeElement) => board.hooks('tool-plans-row');
 const titles = (board: FakeElement) => rows(board).map(r => r.querySelector('.ap-tp-card-title')!.textContent);

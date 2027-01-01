@@ -4,6 +4,7 @@
 //   draft    Draft prompt of a plan kept in files: what the host is given, its answers and focus.
 //   setting  Planning tools in Settings: when the entry is offered, what each choice does, and that it is kept.
 //   fit      280 px to a wide page, touch, three languages, plain wording, forced colours, reduced motion.
+//   notes    the fold of files without tasks: its number, the keyboard, a note and the way back, 280 px to a wide page, three languages.
 //   pictures the list and a plan of each tool at each width, light and dark.
 //   seen     what was done since a plan was last read on this device: card, header, map, List, folds, and nothing moves for it.
 //   service  the five file-based tools read from a synthetic folder by the real service, over loopback.
@@ -39,7 +40,7 @@ import { chromiumPath } from './phone-cdp.ts';
 import { deepworkPlans, filePlanOf, filePlansWorld, independentPlan, item, openspecWorld, SAMPLE_TEXTS, samplePlans, sampleWorld } from './tool-plans-fixture.ts';
 import { hook, PROJECT, startToolPlansPage, TREE, type Case, type Locale, type ToolPlansPage } from './tool-plans-page.ts';
 
-const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'pictures', 'seen', 'service'] as const;
+const PARTS = ['flow', 'draft', 'setting', 'fit', 'opening', 'details', 'notes', 'pictures', 'seen', 'service'] as const;
 const option = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 const artifacts = option('--artifacts') ?? '';
 if (!artifacts) throw Error('Pass --artifacts <dir>');
@@ -809,6 +810,41 @@ function untouched() {
   return [plan('help', 'Help pages', null), plan('import', 'Import notes', 'Task 1: complete (commits a..b, review clean)\nTask 2: complete (commits b..c, 1 parked)\n')] as const;
 }
 
+/** Plans of two tools beside files in which no task was found. */
+const notesWorld = () => filePlansWorld([...samplePlans().filter(plan => plan.id.tool === 'slim' || plan.id.tool === 'omo'),
+  ...['Export formats compared', 'Hand-over for the sync work', 'How albums are stored', 'Limits of the importer', 'Questions for the next review', 'Words used in the app'].map((title, n) => filePlanOf(n === 1 ? 'omo' : 'slim', `${n === 1 ? '.omo' : '.slim'}/plans/note-${n}.md`, title, [], { note: true }))],
+{ texts: { '.slim/plans/note-0.md': '# Export formats compared\n\nTwo formats were tried with the same album.\n\n- The first keeps the order.\n- The second is smaller.\n' } });
+async function notes() {
+  const fold = hook('tool-plans-texts'), toggle = hook('tool-plans-texts-toggle'), open = `d.querySelector(${js(fold)}).open`;
+  for (const at of [RAIL, { ...RAIL, dark: true }, { placement: 'rail', width: 280, locale: 'ru' }, { placement: 'rail', width: 280, locale: 'zh-CN', dark: true }, BOARD, { ...BOARD, dark: true }, { ...NARROW, locale: 'ru', dark: true }, { ...NARROW, width: 320, locale: 'zh-CN' }] as Case[]) {
+    const { locale = 'en' } = at, name = `${at.placement}-${at.width}-${locale}-${at.dark ? 'dark' : 'light'}`;
+    say(`notes ${name}`);
+    everything(); state.world = null; state.openspec = null; state.files = notesWorld(); state.health = { projectPlans: 1 } as typeof state.health;
+    await page.fresh(at); await page.openEntry(); await page.exists(toggle);
+    const card = `${fold} ${hook('tool-plans-row')}`, check = async (what: string) => { await sleep(120); assert.deepEqual(await fits(), [], `${page.phase}: ${what} fits`); if (at.coarse) assert.deepEqual(await small(), [], `${page.phase}: ${what} can be pressed by a finger`); };
+    assert.equal(await page.guest(`return d.querySelector(${js(toggle)}).textContent`), `${psay('notes', locale)} · 6`, page.phase);
+    assert.deepEqual(await page.guest(`return [${open},[...d.querySelectorAll(${js(card)})].filter(n=>n.checkVisibility()).length]`), [false, 0], `${page.phase}: closed at first`);
+    await page.guest(`d.querySelector(${js(toggle)}).scrollIntoView({block:'center'});return 1`);
+    await check('the closed fold'); await page.shot(`notes-closed-${name}`);
+    const reads = await page.reads();
+    await page.guest(`d.querySelector(${js(toggle)}).focus();return 1`); await page.press('Enter'); await page.wait(open, `${page.phase}: the key opens it`); await page.settled();
+    assert.equal((await page.focused()).id, 'tool-plans-texts-toggle', `${page.phase}: focus stays on the fold`);
+    assert.deepEqual([await page.guest(`return d.querySelectorAll(${js(card)}).length`), await page.reads()], [6, reads], `${page.phase}: nothing is read for it`);
+    await check('the open fold'); await page.shot(`notes-open-${name}`);
+    await page.click(hook('tool-plans-refresh')); await page.settled();
+    assert.equal(await page.guest(`return ${open}`), true, `${page.phase}: a Refresh leaves it open`);
+    await page.guest(`d.querySelector(${js(toggle)}).focus();return 1`); await page.press('Tab');
+    const first = await page.guest<string>(`return d.activeElement.closest(${js(fold)})?d.activeElement.getAttribute('aria-label'):''`);
+    assert.ok(first.length > 0, `${page.phase}: the next stop is its first card`);
+    await page.guest(`[...d.querySelectorAll(${js(card)})].find(n=>n.textContent.includes('Export formats')).focus();return 1`); await page.press('Enter');
+    await page.wait(`(d.querySelector('[data-testid="document-text"],[data-testid="tool-document-body"]')?.textContent??'').includes('The second is smaller')`, `${page.phase}: a note opens as its document`);
+    await check('the open note'); await page.shot(`notes-document-${name}`);
+    await page.click(hook('tool-plans-all'), `!d.querySelector('[data-testid="tool-plan"]')&&!!d.querySelector(${js(card)})`); await page.settled();
+    assert.ok(await page.guest(`return ${open}&&d.activeElement.matches(${js(card)})&&d.activeElement.textContent.includes('Export formats')`), `${page.phase}: the way back leads to its card`);
+    done('number, keyboard, a note and the way back');
+  }
+}
+
 async function pictures() {
   for (const dark of [false, true]) for (const at of [{ placement: 'rail', width: 320, height: 1000 }, { placement: 'board', width: 1360, height: 1060 }, { placement: 'board', width: 860, height: 1060 }, { placement: 'board-narrow', width: 390, height: 844 }] as Case[]) {
     const name = `${at.placement}-${at.width}-${dark ? 'dark' : 'light'}`;
@@ -995,7 +1031,7 @@ async function service() {
   } finally { state.tools = null; server.close(); store.close(); rmSync(scratch, { recursive: true, force: true }); }
 }
 
-const RUN = { flow, draft, setting, fit, opening, details, pictures, seen, service };
+const RUN = { flow, draft, setting, fit, opening, details, notes, pictures, seen, service };
 try {
   for (const part of PARTS) if (only === undefined || only === part) await RUN[part]();
   assert.deepEqual(page.errors, [], 'no browser errors');

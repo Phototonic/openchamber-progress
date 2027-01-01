@@ -31,6 +31,7 @@ export const projectPlansStrings = {
   none: t('No project plans in this folder.', 'В этой папке нет планов проекта.', '此文件夹中没有项目计划。'),
   noneOf: t('No {tool} plans in this folder.', 'В этой папке нет планов {tool}.', '此文件夹中没有 {tool} 计划。'),
   noOpen: t('No unfinished plans.', 'Незавершённых планов нет.', '没有未完成的计划。'),
+  notes: t('Notes without tasks', 'Заметки без задач', '没有任务的笔记'),
   finished: t('Finished', 'Завершённые', '已完成'),
   counted: t('{d} of {t} done', 'выполнено {d} из {t}', '已完成 {d}/{t}'),
   hidden: t('Plans not listed here: {n}.', 'Не показано планов: {n}.', '未列出的计划：{n} 个。'),
