@@ -10,8 +10,12 @@ export interface MapLayout {
   readonly key: string;
   readonly order: readonly string[];
   readonly positions: ReadonlyMap<string, Slot>;
-  /** Recorded task pairs only, prerequisite → dependent, visually deduplicated. */
+  /** Every recorded pair of tasks, prerequisite → dependent. */
+  readonly links: readonly (readonly [string, string])[];
+  /** Those that place the cards: without what others already say (`impliedLinks`). `arrowsAmong` has the arrows to draw. */
   readonly edges: readonly (readonly [string, string])[];
+  /** Links with an arrow of their own kind: they are never implied, and imply none. */
+  readonly own?: ReadonlySet<readonly [string, string]>;
   readonly width: number;
   readonly height: number;
   readonly metrics: Readonly<CardMetrics>;
@@ -22,11 +26,58 @@ export interface MapLayout {
   readonly lanes?: ReadonlyMap<string, readonly number[]>;
 }
 
+/**
+ * The links that say nothing new: from A to C, where A also leads to C through other tasks. `order` has each task after its
+ * prerequisites. Until A is met, such a way counts only through tasks that are not settled: behind a finished one, C would
+ * look as if it waited for nothing. A skipped task is settled, but not met where the plan still waits for it. `own` links mean something else than "comes first", so they stay and lead nowhere.
+ */
+export function impliedLinks(links: MapLayout['links'], order: readonly string[], settled: (id: string) => boolean = () => false, own: ReadonlySet<MapLayout['links'][number]> = new Set(), met = settled): ReadonlySet<MapLayout['links'][number]> {
+  const into = new Map<string, MapLayout['links'][number][]>(), implied = new Set<MapLayout['links'][number]>();
+  for (const link of links) if (!own.has(link)) { const list = into.get(link[1]); if (list) list.push(link); else into.set(link[1], [link]); }
+  if (![...into.values()].some(list => list.length > 1)) return implied;
+  // What leads to each task as one bit for each task before it: by any way, and by unfinished tasks only.
+  const at = new Map(order.map((id, n) => [id, n])), words = Math.ceil(order.length / 32), any = new Map<string, Int32Array>(), open = new Map<string, Int32Array>();
+  const has = (set: Int32Array | undefined, n: number) => !!set && (set[n >> 5]! & (1 << (n & 31))) !== 0;
+  for (const id of order) {
+    const list = into.get(id);
+    if (!list) continue;
+    const all = new Int32Array(words), unfinished = new Int32Array(words);
+    // The ways through its prerequisites first: a link that they already have is implied.
+    for (const [from] of list) {
+      const before = any.get(from), waiting = settled(from) ? undefined : open.get(from);
+      for (let n = 0; n < words; n++) { if (before) all[n]! |= before[n]!; if (waiting) unfinished[n]! |= waiting[n]!; }
+    }
+    for (const link of list) if (has(met(link[0]) ? all : unfinished, at.get(link[0])!)) implied.add(link);
+    for (const [from] of list) { const n = at.get(from)!; all[n >> 5]! |= 1 << (n & 31); unfinished[n >> 5]! |= 1 << (n & 31); }
+    any.set(id, all); open.set(id, unfinished);
+  }
+  return implied;
+}
+
+/** Nothing is done on it any more. Only `done` frees what waits for it in a reported plan. */
+export const isSettled = (status: string | undefined): boolean => status === 'done' || status === 'skipped';
+const shownArrows = new WeakMap<MapLayout, { key: string; arrows: MapLayout['edges'] }>();
+/**
+ * The arrows to draw between these cards, as the tasks stand now. They are `edges` and, in the lanes the layout keeps for them, the
+ * links that are implied no more: a filter hides the tasks that led there, or one of those was finished first. No card moves for it.
+ * `unproven`: links that were not recorded at the moment that is shown. They say nothing for others.
+ */
+export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | null, settled: (id: string) => boolean, met = settled, unproven?: (link: MapLayout['links'][number]) => boolean): MapLayout['edges'] {
+  const shown = visible ? layout.order.filter(id => visible.has(id)) : layout.order;
+  if (shown.length === layout.order.length && layout.links.length === layout.edges.length) return layout.edges;
+  const unsure = unproven ? layout.links.filter(unproven) : [], key = JSON.stringify([shown.map(id => [id, settled(id), met(id)]), unsure]), kept = shownArrows.get(layout);
+  if (kept?.key === key) return kept.arrows;
+  const among = new Set(shown), links = layout.links.filter(([from, to]) => among.has(from) && among.has(to));
+  const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, unsure.length ? new Set([...layout.own ?? [], ...unsure]) : layout.own, met), arrows = links.filter(link => !implied.has(link));
+  shownArrows.set(layout, { key, arrows });
+  return arrows;
+}
+
 export class DependencyMapLayout {
   private cached: MapLayout | null = null;
   clear() { this.cached = null; }
   /** `validate` checks the items before layout; a plan's graph keeps the plan limits, and a change's map passes its own. */
-  compute(input: readonly PlanGraphItem[], metrics: CardMetrics, viewportWidth: number, validate: (input: readonly PlanGraphItem[]) => PlanGraphItem[] = graphItems): MapLayout {
+  compute(input: readonly PlanGraphItem[], metrics: CardMetrics, viewportWidth: number, validate: (input: readonly PlanGraphItem[]) => PlanGraphItem[] = graphItems, own?: (from: string, to: string) => boolean): MapLayout {
     // Validate even when a geometry key would hit: invalid status/topology never uses a good cache.
     const items = validate(input);
     if (![metrics.width, metrics.height, viewportWidth].every(n => Number.isFinite(n) && n > 0)
@@ -34,10 +85,12 @@ export class DependencyMapLayout {
     const facts = deriveDependencies(items);
     if (facts.state !== 'valid') throw Error('Invalid map topology');
     const tasks = items.filter(i => i.kind === 'task');
-    const edges = tasks.flatMap(i => [...new Set(i.dependencies)].sort().map(id => [id, i.id] as const));
+    const links = tasks.flatMap(i => [...new Set(i.dependencies)].sort().map(id => [id, i.id] as const));
+    const marked = new Set(own ? links.filter(link => own(...link)) : []), depth = (id: string) => facts.tasks.get(id)!.depth!;
+    const implied = impliedLinks(links, tasks.map(i => i.id).sort((a, b) => depth(a) - depth(b)), undefined, marked), edges = links.filter(link => !implied.has(link));
     const packing = Math.max(1, Math.floor((viewportWidth + metrics.columnGap) / (metrics.width + metrics.columnGap)));
     // Group labels, parents, titles, statuses and structuralRevision are not geometry inputs.
-    const key = JSON.stringify([tasks.map(i => [i.id, i.kind]), edges, metrics.width, metrics.height, metrics.columnGap, metrics.rowGap, edges.length ? null : packing]);
+    const key = JSON.stringify([tasks.map(i => [i.id, i.kind]), links, links.flatMap((link, n) => marked.has(link) ? [n] : []), metrics.width, metrics.height, metrics.columnGap, metrics.rowGap, edges.length ? null : packing]);
     if (this.cached?.key === key) return this.cached;
     const old = this.cached;
     const index = new Map(tasks.map((i, n) => [i.id, n]));
@@ -83,7 +136,7 @@ export class DependencyMapLayout {
       }
     }
     const positions = new Map(tasks.map(i => [i.id, Object.freeze({ column: columns.get(i.id)!, row: rows.get(i.id)!, x: columns.get(i.id)! * (metrics.width + metrics.columnGap), y: rows.get(i.id)! * (metrics.height + metrics.rowGap) })]));
-    this.cached = Object.freeze({ key, order: Object.freeze(tasks.map(i => i.id)), positions, edges: Object.freeze(edges), metrics: Object.freeze({ ...metrics }),
+    this.cached = Object.freeze({ key, order: Object.freeze(tasks.map(i => i.id)), positions, links: Object.freeze(links), edges: Object.freeze(edges), own: marked, metrics: Object.freeze({ ...metrics }),
       width: Math.max(0, ...[...positions.values()].map(p => p.x + metrics.width)), height: Math.max(0, ...[...positions.values()].map(p => p.y + metrics.height)) });
     return this.cached;
   }
@@ -119,6 +172,6 @@ export function neighbour(layout: MapLayout, id: string, visible: ReadonlySet<st
   return best;
 }
 export function relations(layout: MapLayout, id: string, direction: 'upstream' | 'downstream'): readonly string[] {
-  const ids = new Set(layout.edges.filter(([a, b]) => direction === 'upstream' ? b === id : a === id).map(([a, b]) => direction === 'upstream' ? a : b));
+  const ids = new Set(layout.links.filter(([a, b]) => direction === 'upstream' ? b === id : a === id).map(([a, b]) => direction === 'upstream' ? a : b));
   return layout.order.filter(n => ids.has(n));
 }

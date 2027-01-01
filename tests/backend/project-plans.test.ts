@@ -368,6 +368,11 @@ test('a file without tasks is only a text when it was read whole, says nothing o
   assert.deepEqual(await notes({ '.specify/x': '', 'specs/001-a/spec.md': prose, '.planning/phases/01-a/01-CONTEXT.md': prose, '.slim/deepwork/a/progress.md': prose }), { 'specs/001-a': false, '.slim/deepwork/a': false, '.planning/phases/01-a': false });
   const dir = folder({ '.slim/plans/a.md': prose }), plan = await read(dir, { tool: 'slim', path: '.slim/plans/a.md' });
   assert.equal(plan!.note, true);
+  // Boxes that no task holds are said in the list and in the reply; without them the field is not there.
+  const both = folder({ '.slim/plans/a.md': '# A\n- [x] **1. a**\n\n- [ ] b\n', '.slim/plans/b.md': '# B\n- [x] **1. a**\n' });
+  assert.deepEqual((await list(both)).plans.map(at => [at.id.path, at.unread, at.complete] as const).toSorted((a, b) => a[0] < b[0] ? -1 : 1), [['.slim/plans/a.md', true, false], ['.slim/plans/b.md', undefined, true]]);
+  const beside = await read(both, { tool: 'slim', path: '.slim/plans/a.md' });
+  assert.deepEqual(parseProjectPlanReply({ plan: beside }, { directory: both, id: beside!.id })!.plan, beside);
   // An older service does not say it.
   const { note: _note, ...older } = plan!;
   assert.equal(parseProjectPlanReply({ plan: older }, { directory: dir, id: plan!.id })!.plan!.note, false);

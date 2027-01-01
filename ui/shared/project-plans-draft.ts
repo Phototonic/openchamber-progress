@@ -16,12 +16,12 @@ export const draftItemId = (id: string): boolean => /^[A-Za-z0-9](?:[A-Za-z0-9._
 /** `text` is what the host is given; `why` says that no draft may be built. Null when there is nothing to do, also because the tool closed the plan. */
 export type PlanDraft = { text: string } | { why: string } | null;
 
-export function planDraft(plan: Pick<ProjectPlanReading, 'id' | 'counts' | 'work' | 'verification'>, locale: InterfaceLanguage): PlanDraft {
-  if (isFinished(plan) || plan.counts.total > 0 && plan.counts.done === plan.counts.total) return null;
+export function planDraft(plan: Pick<ProjectPlanReading, 'id' | 'counts' | 'unread' | 'work' | 'verification'>, locale: InterfaceLanguage): PlanDraft {
+  if (isFinished(plan) || !plan.unread && plan.counts.total > 0 && plan.counts.done === plan.counts.total) return null;
   return draftPath(plan.id.path) ? { text: psay('draftPlanText', locale, { path: plan.id.path }) } : { why: psay('noDraftPath', locale) };
 }
 /** For one task that is not done. An id that names two tasks names none. A lane or a pass is no task to be given to a chat. */
-export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items' | 'pass' | 'counts' | 'work' | 'verification'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
+export function itemDraft(plan: Pick<ProjectPlanReading, 'id' | 'items' | 'pass' | 'counts' | 'unread' | 'work' | 'verification'>, item: ProjectPlanItem, locale: InterfaceLanguage): PlanDraft {
   if (item.state === 'done' || plan.pass !== null || isFinished(plan)) return null;
   if (!draftPath(plan.id.path)) return { why: psay('noDraftPath', locale) };
   const { label } = item;

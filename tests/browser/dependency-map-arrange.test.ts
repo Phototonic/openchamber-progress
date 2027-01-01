@@ -83,7 +83,8 @@ test('a wide canvas has full cards, whatever part of the plan they show', () => 
 test('cards without an arrow start below the lanes of the arrows that run outside the plan', () => {
   const arranged = new MapArrangement().arrange(base([task('A'), task('B', ['A']), task('C', ['B', 'A']), task('D', ['C', 'B', 'A']), task('L1'), task('L2')]), WIDE);
   assert.equal(arranged.direction, 'across');
-  const lanes = arranged.edges.flatMap(([from, to]) => laneOf(arranged, from, to)), linked = ['A', 'B', 'C', 'D'].map(id => arranged.positions.get(id)!.y + arranged.metrics.height);
+  // The arrows from A past B and C are drawn once one of those is finished first. Their lanes are kept free.
+  const lanes = arranged.links.flatMap(([from, to]) => laneOf(arranged, from, to)), linked = ['A', 'B', 'C', 'D'].map(id => arranged.positions.get(id)!.y + arranged.metrics.height);
   assert.ok(Math.max(...lanes) > Math.max(...linked), 'an arrow passes under the cards');
   for (const id of ['L1', 'L2']) assert.ok(arranged.positions.get(id)!.y > Math.max(...lanes) + 20, `${id} is clear of it`);
   sound(arranged, 'lanes outside');

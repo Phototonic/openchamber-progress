@@ -2,7 +2,7 @@
 // for it. This module holds the words; the map itself is drawn by the renderer the rail and the board register here, so
 // Work Status carries no map code.
 import type { BeadsArrow, BeadsNode, BeadsTree } from './beads.ts';
-import { groupOf, markOfNode, needsPerson, nextNodes, nodeName } from './beads.ts';
+import { freesOthers, groupOf, markOfNode, needsPerson, nextNodes, nodeName } from './beads.ts';
 import { bsay, cardWord, GROUP_KEY, issueCount, pathText, releasesText, stateSentence, stateWord } from './beads-copy.ts';
 import { issueDetails } from './beads-details.ts';
 import { issueDrafts } from './beads-draft.ts';
@@ -31,7 +31,7 @@ function card(node: BeadsNode, tree: BeadsTree, requires: string[], locale: Inte
   return {
     id: node.key, kind: node.missing ? 'missing' : 'issue', title: nodeName(node), mark: markOfNode(node), word: cardWord(node, tree, locale), keyWord: keyWord(node, locale),
     name: sentences([nodeName(node), stateSentence(node, tree, locale), outsideText(node, locale) ?? '', releases ?? '', path ? bsay('inParent', locale, { name: path }) : ''], locale),
-    requires, settled, skipped: false, outside: node.outside,
+    requires, settled, skipped: false, outside: node.outside, ...(!settled && freesOthers(node) ? { frees: true } : {}),
   };
 }
 
