@@ -156,7 +156,7 @@ One polite `map-announcer` per map-capable frame lives outside the replaced root
 
 - At 200% and 400% zoom the header, tools, inspector and list wrap without page-level horizontal scrolling. Only the canvas scrolls in two directions. No task or arrow is dropped at any width.
 - Six tools share one row on 320–430 px phones; if six touch targets do not fit, a second row is used. The rail's view switch stacks when two touch targets cannot fit.
-- Forced colours keep distinct shapes, a `Highlight` selection and chain with thicker borders, bars and dashes. Reduced motion stops the loops and the fades.
+- Forced colours keep distinct shapes, a `Highlight` selection and chain with thicker borders, bars and dashes. The thicker border of a card takes its room from the padding, not from the text. Reduced motion stops the loops and the fades.
 - Map styles are one `<style data-map-style>` in the document head, so repaints do not duplicate them.
 
 ![A plan of one chain on the phone: its four cards run down the middle of the map and are all in view](../images/phone-single-row-map.png)

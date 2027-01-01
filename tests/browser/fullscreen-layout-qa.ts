@@ -72,7 +72,7 @@ await checkReadingSurfaces(fx => setRows(fx, 1), async ({ frame, fx, run, wait, 
       await settle();
       const box = await bounds(viewport), task = await bounds(card);
       margins.push([task.top - box.top, box.bottom - task.bottom]);
-      assert.ok(task.height <= 1.4 * await guest(node(card) + '.offsetHeight') + 1, 'opening and Fit enlarge the cards to 140% at most');
+      assert.ok(task.height <= 1.25 * await guest(node(card) + '.offsetHeight') + 1, 'opening and Fit enlarge the cards to 125% at most');
     }
   }
   console.log({edgesByTab, margins});

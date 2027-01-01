@@ -210,6 +210,7 @@ export const MAP_CSS = `
 .ap-map-card[data-related]{border-color:var(--oc-primary)}
 /* Around the card, not in it: a wider border would push the title into the last line on a map that is zoomed out. */
 .ap-map-viewport[data-interactive] .ap-map-card[data-related]{box-shadow:0 0 0 calc(1.5 * (var(--ap-map-px) - 1px)) var(--oc-primary)}
+.ap-map-viewport[data-interactive] .ap-map-card[data-related]:hover{box-shadow:0 0 0 calc(1.5 * (var(--ap-map-px) - 1px)) var(--oc-primary),0 0 0 calc(1.5 * (var(--ap-map-px) - 1px) + 3px) color-mix(in srgb,var(--oc-fg) 12%,transparent)}
 .ap-map-card-rel{position:absolute;z-index:1;transform:translateX(-100%);padding:0 6px;border:1px solid currentColor;border-radius:4px;background:var(--oc-bg);font-size:10px;font-weight:600;letter-spacing:.02em;line-height:14px;white-space:nowrap;pointer-events:none;color:var(--oc-primary-text,var(--oc-primary))}
 .ap-map-preview-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;flex-wrap:wrap}
 .ap-map-preview-results{padding:4px 8px;overflow-wrap:anywhere}
@@ -364,11 +365,13 @@ button.ap-map-rel-item:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var
 .ap-map-ticks>.ap-map-ticks-bar{border:1px solid CanvasText;background:linear-gradient(to right,CanvasText calc(var(--ap-part) * 100%),Canvas 0)}
 .ap-map-fresh{forced-color-adjust:none;background:CanvasText}
 .ap-map-mark-part{stroke:CanvasText;stroke-width:3.4}
-.ap-map-card[data-mark][aria-current="true"]{border:3px solid Highlight;background:Canvas;box-shadow:none}
-.ap-map-viewport[data-interactive] .ap-map-card[data-mark][aria-current="true"]{border-width:calc(3 * var(--ap-map-px))}
+/* There are no shadows here, so the chain is told by wider borders. Those take their room from the card's padding, never from its text. */
+.ap-map-card[data-mark][aria-current="true"]{--ap-map-wide:min(calc(3 * var(--ap-map-px,1px)),8px);border:var(--ap-map-wide) solid Highlight;background:Canvas;box-shadow:none}
+.ap-map-card[data-mark]:is([aria-current="true"],[data-related]){padding:calc(13.5px - var(--ap-map-wide)) calc(16.5px - var(--ap-map-wide)) calc(11.5px - var(--ap-map-wide))}
+.ap-map[data-compact] .ap-map-card[data-mark]:is([aria-current="true"],[data-related]){padding:calc(9.5px - var(--ap-map-wide)) calc(11.5px - var(--ap-map-wide)) calc(8.5px - var(--ap-map-wide))}
 .ap-map-card:focus-visible,.ap-map-rel-item:focus-visible,.ap-map-select:focus-visible,.ap-map-tool:focus-visible,.ap-map-viewport[data-interactive]:focus-visible{outline:2px solid CanvasText;outline-offset:2px}
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline:calc(3 * var(--ap-map-px)) solid CanvasText;outline-offset:calc(2 * var(--ap-map-px))}
-.ap-map-viewport .ap-map-card[data-mark][data-related]{border-color:Highlight;border-width:calc(2.5 * var(--ap-map-px,1px))}
+.ap-map-viewport .ap-map-card[data-mark][data-related]{--ap-map-wide:min(calc(2.5 * var(--ap-map-px,1px)),8px);border-color:Highlight;border-width:var(--ap-map-wide)}
 .ap-map-card-rel{color:CanvasText;border-color:CanvasText}
 .ap-map-inspector{border:2px solid CanvasText;background:Canvas}
 .ap-map-close{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}

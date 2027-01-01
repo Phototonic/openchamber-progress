@@ -90,8 +90,14 @@ try {
   const beside = () => guest<{ part: number; strip: number; names: boolean }>(`const box=id=>at(id).getBoundingClientRect(),names=[...d.querySelectorAll('.ap-strip-name')];return {part:box('map-inspector').width/box('map-under').width,strip:Math.round(box('plan-strip').width),names:names.length>0&&names.every(n=>n.getClientRects().length>0&&n.getBoundingClientRect().width>60)}`);
   const split = await beside(); assert.ok(split.part > .62 && split.part < .65 && split.names, JSON.stringify(split));
   // Seen from afar the borders of a chosen chain are wider; they take no room from the text of a card.
-  await click('map-fit-all'); for (let n = 0; n < 4; n++) await click('map-zoom-out');
-  assert.deepEqual(await guest(`return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const t=n.querySelector('.ap-map-card-title'),s=n.querySelector('.ap-map-card-status');return t.offsetTop+t.offsetHeight>s.offsetTop+1||s.offsetTop+s.offsetHeight>n.clientHeight+1}).map(n=>n.dataset.task)`), [], 'the text of every card is inside it');
+  await click('map-fit-all'); for (let n = 0; n < 8; n++) await click('map-zoom-out');
+  await wait(`parseFloat(d.querySelector('.ap-map-world').style.getPropertyValue('--ap-map-zoom'))<.3`);
+  // With titles that take all three lines.
+  const outside = () => guest<string[]>(`for(const n of d.querySelectorAll('.ap-map-card-title'))n.textContent='Save every note before it leaves the device '.repeat(4);return [...d.querySelectorAll('.ap-map-card')].filter(n=>{const t=n.querySelector('.ap-map-card-title'),s=n.querySelector('.ap-map-card-status');return t.offsetTop+t.offsetHeight>s.offsetTop+1||s.offsetTop+s.offsetHeight>n.clientHeight+1}).map(n=>n.dataset.task)`);
+  assert.deepEqual(await outside(), [], 'the text of every card is inside it');
+  await media({ name: 'forced-colors', value: 'active' }); await pause(200); await shot('afar-rail-forced');
+  assert.deepEqual(await outside(), [], 'also with the wider borders of forced colours');
+  await media();
   await key('Escape');
 
   // The handle: the last report at or before it, everywhere.
