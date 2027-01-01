@@ -601,11 +601,11 @@ const withoutCounts = (text: string, titles: ReadonlyMap<string, string>): strin
 };
 /**
  * `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. That is a name in Latin letters with a
- * capital, or one of the small words above, and no tag such as `<br>`. What ends with the title of that row names it. In `Node 22 and 1`, where no row is 22, 1 is a row. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
+ * capital, or one of the small words above, and no tag such as `<br>`. What ends with the title of that row names it. In `Node 22 and 1`, where 22 is past the last row (`greatest`), 1 is a row; `Python 2 or 3` are versions. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
  */
-const withoutNumbers = (text: string, own: ReadonlySet<string>, titles: ReadonlyMap<string, string>): string => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’<-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)(\d+(?:\.\d+)*)((?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*)/gu, (whole, word: string, between: string, number: string, more: string, at: number, all: string) => {
+const withoutNumbers = (text: string, own: ReadonlySet<string>, titles: ReadonlyMap<string, string>, greatest: number): string => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’<-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)(\d+(?:\.\d+)*)((?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*)/gu, (whole, word: string, between: string, number: string, more: string, at: number, all: string) => {
   const name = word.replace(/\.$/, ''), end = at + word.length, title = titles.get(number), titled = !!title && all.slice(Math.max(0, end - title.length), end).toLowerCase() === title && !/[\p{L}\p{N}_]/u.test(all[end - title.length - 1] ?? '');
-  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || titled || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_${/^ (?:and |or |\/ )/.test(more) && !number.includes('.') && !titles.has(number) && /^\s*(?:$|[,;.)]|(?:and|or)\b)/i.test(all.slice(at + whole.length, at + whole.length + 8)) ? more : ''}`;
+  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || titled || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_${/^ (?:and|\/) /.test(more) && !number.includes('.') && Number(number) > greatest && /^\s*(?:$|[,;.)]|(?:and|or)\b)/i.test(all.slice(at + whole.length, at + whole.length + 8)) ? more : ''}`;
 });
 /** Words of one or two letters that a sentence has: only in the case of the table are they an id. */
 const SHORT_WORD = /^(?:[a-z]|am|an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|ok|on|or|so|to|up|us|vs|we)$/i;
@@ -623,13 +623,14 @@ function slimNeeds(ids: readonly string[], own: string | null = null, called: Re
   const starts = new Set(labels.flatMap(at => FORM.exec(at)?.[1] ?? [])), forms = [...starts].sort((a, b) => b.length - a.length).map(at => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
   const named = labels.filter(at => !FORM.test(at) && /\p{L}.*\d/su.test(at)).map(literal), numbered = new RegExp(`((?<![\\p{L}\\p{N}_])(?:${named.join('|') || '(?!)'})(?![\\p{L}\\p{N}_]))`, 'giu');
   const needed = prerequisitesBy(new RegExp([...escaped, ...forms].join('|') || '(?!)', 'i'), own);
+  const greatest = ids.reduce((most, id) => /^\d+$/.test(id) ? Math.max(most, Number(id)) : most, 0);
   return text => {
     const { refs: all, text: waitText } = needed(text);
     if (waitText === null) return { refs: all, waitText };
     // `None for the draft; U2 for acceptance`: nothing is needed before it, and what the ids are for is in the wording.
     if (/^(?:none|nothing)\b/i.test(waitText)) return { refs: [], waitText };
     // A name of this plan that has a number of its own, such as `Schema 1`, stays whole.
-    const refs = starts.has('') ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part, called, titles)).join('')).refs : all;
+    const refs = starts.has('') ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part, called, titles, greatest)).join('')).refs : all;
     // In a sentence, a bare number that is no id of the table is only a number, `a` and `or` are not the tasks A and OR, and `v3` is not an id beside V4.
     return { refs: refs.filter(ref => SHORT_WORD.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || (!/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? ''))), waitText };
   };
