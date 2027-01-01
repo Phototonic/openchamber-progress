@@ -22594,7 +22594,7 @@ function readOmoPlan(text) {
 function readOmoWorks(text) {
   const file = objectOf(text);
   if (!file)
-    return [];
+    return null;
   const works = record5(file.works), entries = works ? Object.entries(works) : [["", file]];
   const found = [];
   for (const [id, value] of entries.slice(0, 500)) {
@@ -24123,11 +24123,16 @@ class Around {
     return found;
   }));
   omoWorks = () => this.once("omo", () => this.aside(async () => {
-    const works = [...readOmoWorks(await this.r.text(".sisyphus/boulder.json") ?? ""), ...readOmoWorks(await this.r.text(".omo/boulder.json") ?? "")];
-    return works.flatMap((work) => {
+    const read = [];
+    for (const file of [".sisyphus/boulder.json", ".omo/boulder.json"]) {
+      const text = await this.r.text(file);
+      read.push(text === null ? [] : readOmoWorks(text));
+    }
+    const works = read.flatMap((found) => found ?? []).flatMap((work) => {
       const file = work.worktree !== null && !this.r.isBase(work.worktree) ? null : this.r.below(work.plan);
       return file === null ? [] : [{ ...work, file }];
     });
+    return { works, whole: !read.includes(null) };
   }));
   slimRouters = () => this.once("slim", () => this.aside(async () => {
     const home = ".slim/deepwork", heads = [], entries = await this.r.folder(home);
@@ -24177,7 +24182,7 @@ async function readPlan(r, around, id, place, full) {
       const runs = content.counts.total === 0 ? await around.slimRouters() : null;
       return { content, note: runs !== null && isNote(content, runs.names.has(slug) || runs.heads.some((head) => head.slug === slug)), beside: {}, documents: [path] };
     }
-    const works = (await around.omoWorks()).filter((work) => work.file === path), last = works.find((work) => work.current) ?? works[works.length - 1], notes = [];
+    const record = await around.omoWorks(), works = record.works.filter((work) => work.file === path), last = works.find((work) => work.current) ?? works[works.length - 1], notes = [];
     if (full) {
       const root = path.slice(0, path.indexOf("/")), slug = nameOf(path).replace(/\.md$/i, "");
       if ((await r.folder(`${root}/drafts`))?.some((entry) => isMarkdown(entry) && entry.name === `${slug}.md`))
@@ -24188,7 +24193,7 @@ async function readPlan(r, around, id, place, full) {
     const content = readOmoPlan(text);
     return {
       content,
-      note: isNote(content, last !== undefined),
+      note: record.whole && isNote(content, last !== undefined),
       documents: [path, ...notes],
       beside: last ? { work: last.state, current: last.current && last.state !== "completed" && last.state !== "abandoned", sessions: [...new Set(works.flatMap((work) => work.sessions))].slice(-PROJECT_PLAN_LIMITS.sessionsPerPlan) } : {}
     };

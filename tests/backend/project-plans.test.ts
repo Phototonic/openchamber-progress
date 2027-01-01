@@ -358,9 +358,12 @@ test('a file without tasks is only a text when it was read whole, says nothing o
   // A record of work on it, and one that cannot be read and may be about it.
   for (const [name, record, value] of [
     ['.omo/plans/a.md', '.omo/boulder.json', JSON.stringify({ active_plan: '.omo/plans/a.md', started_at: 'x', session_ids: [] })], ['.omo/plans/a.md', '.omo/boulder.json', '\0'],
+    // Half of it is written, or it is no record at all.
+    ['.omo/plans/a.md', '.omo/boulder.json', '{"active_plan":".omo/pla'], ['.omo/plans/a.md', '.sisyphus/boulder.json', ''], ['.omo/plans/a.md', '.omo/boulder.json', '[1]'],
     ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', 'status: active\nslug: a\n'], ['.slim/plans/a.md', '.slim/deepwork/ses_1.md', '\0'], ['.slim/plans/a.md', '.slim/deepwork/a/progress.md', 'Status: active\n'],
     ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '# SDD ledger — plan: docs/superpowers/plans/a.md\n'], ['docs/superpowers/plans/a.md', '.superpowers/sdd/a/progress.md', '\0'],
   ] as const) assert.equal((await notes({ [name]: name.startsWith('docs') ? head + prose : prose, [record]: value }))[name], false, `${record} ${JSON.stringify(value)}`);
+  assert.equal((await notes({ '.omo/plans/a.md': prose, '.omo/boulder.json': '{}' }))['.omo/plans/a.md'], true, 'a record that names no plan');
   // What is a folder has its own stages: a feature, a phase or a run without tasks is not only a text.
   assert.deepEqual(await notes({ '.specify/x': '', 'specs/001-a/spec.md': prose, '.planning/phases/01-a/01-CONTEXT.md': prose, '.slim/deepwork/a/progress.md': prose }), { 'specs/001-a': false, '.slim/deepwork/a': false, '.planning/phases/01-a': false });
   const dir = folder({ '.slim/plans/a.md': prose }), plan = await read(dir, { tool: 'slim', path: '.slim/plans/a.md' });
