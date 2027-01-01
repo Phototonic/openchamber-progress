@@ -5,6 +5,7 @@ import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 export const BOARD_FILTERS_TRIGGER = '[data-testid="board-filters-trigger"]';
 export const BOARD_FILTERS = '[data-testid="board-filters"]';
 export const BOARD_FILTERS_CLOSE = '[data-testid="board-filters-close"] button';
+const BOARD_LOADING = '[data-testid="state-loading"]';
 
 export function boardInput(q: {
   guest: <T = any>(surface: string, code: string) => Promise<T>;
@@ -17,7 +18,9 @@ export function boardInput(q: {
   const click = (selector: string) => q.click(frame, selector);
   const visible = (selector: string) => `(()=>{const n=d.querySelector(${javascriptLiteral(selector)});return !!n&&!n.closest('[hidden]')&&n.getClientRects().length>0})()`;
   async function openFilters() {
-    await wait(visible(BOARD_FILTERS_TRIGGER), 'Filters trigger after any scoped-list loading paint');
+    // While a list loads, the bar has no search field and Filters stands in its place, so a press
+    // aimed then can land on the field once the list is there.
+    await wait(`${visible(BOARD_FILTERS_TRIGGER)}&&!${visible(BOARD_LOADING)}`, 'Filters trigger after any scoped-list loading paint');
     if (!await guest<boolean>(`return ${visible(BOARD_FILTERS)}`)) {
       await click(BOARD_FILTERS_TRIGGER);
       await wait(visible(BOARD_FILTERS), 'Filters open through its trigger');

@@ -41,11 +41,14 @@ export function select(drivers: readonly BrowserDriver[], only: string | undefin
   return drivers.filter(driver => names.includes(driver.id));
 }
 
+/** Chromium on Linux draws the drivers' pages in the fonts this file prefers; elsewhere nothing reads it. */
+const FONTS = join(root, 'tests/browser/fonts.conf');
+
 export function command(driver: BrowserDriver, chromium: string, artifacts: string) {
   const fill = (value: string) => value.replaceAll('{artifacts}', artifacts);
   return {
     args: ['--experimental-strip-types', `tests/browser/${driver.file}`, '--chromium', chromium, '--artifacts', artifacts, ...(driver.args ?? []).map(fill)],
-    env: { CHROMIUM_PATH: chromium, CHROMIUM: chromium, ...Object.fromEntries(Object.entries(driver.env ?? {}).map(([key, value]) => [key, fill(value)])) },
+    env: { CHROMIUM_PATH: chromium, CHROMIUM: chromium, FONTCONFIG_FILE: FONTS, ...Object.fromEntries(Object.entries(driver.env ?? {}).map(([key, value]) => [key, fill(value)])) },
   };
 }
 

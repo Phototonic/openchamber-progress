@@ -9,6 +9,14 @@ test('only the final Markdown suffix selects formatted document reading', () => 
   for (const path of [undefined, '/fixture/.md/plan', '/fixture/plan.md.txt', '/fixture/plan']) assert.equal(isMarkdownDocument(path), false);
 });
 
+test('a link reference used many times stays a link to the end of a long document', () => {
+  const uses = 3_000;
+  const text = `[guide]: https://document.invalid/${'x'.repeat(100)}\n\n${'[the guide][guide] '.repeat(uses)}\n`;
+  const inline = parseDocumentMarkdown(text)!.flatMap(token => token.children ?? []);
+  assert.equal(inline.filter(token => token.type === 'link_open').length, uses);
+  assert.ok(!inline.some(token => token.type === 'text' && token.content.includes('[')));
+});
+
 test('block and inline tokens share a fresh budget for each document', () => {
   const headings = '# Task\n\n'.repeat(9_000);
   const inline = '**Ready** '.repeat(6_000);

@@ -12,8 +12,8 @@ distributions. It inventories code actually bundled, not every development depen
 | @opencode/plugin | 2.5.1 | Companion |
 | @opencode/schema | 2.5.1 | Companion |
 | effect | 4.1.0 | Companion |
-| markdown-it | 15.0.3 | Sidebar and board document preview |
-| entities, linkify-it, mdurl, punycode.js, uc.micro | 8.1.0, 6.1.0, 2.1.0, 2.3.1, 3.0.0 | Markdown parser dependencies |
+| markdown-it | 15.1.0 | Sidebar and board document preview |
+| entities, linkify-it, mdurl, punycode.js, uc.micro | 8.1.0, 6.1.2, 2.1.0, 2.3.1, 3.0.0 | Markdown parser dependencies |
 
 The extension includes the service, guests, companion and setup. The companion
 installer includes the companion and setup; setup itself has no bundled vendor code.

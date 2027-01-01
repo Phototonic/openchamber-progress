@@ -317,7 +317,8 @@ try {
   await wait('panel', `d.querySelector('[data-testid="observed-more"] [data-session="OLD1"]')`, 'history page loaded on request');
   check('history rows only on explicit request', (await runRequests('A')) > historyBefore && await evaluate(`qa.requests.some(q=>q.query?.view==='history')`) === true);
   const old = { meta: (await text('panel', `${group} [data-session="OLD1"] .ap-sub-card-meta`))!.replace(/\s+/g, ' ').trim(), ran: (await text('panel', `${group} [data-session="OLD1"] [data-fact="ran"]`))!.replace(/\s+/g, ' ') };
-  check('historical session: outcome unknown with its honest two-day-old time', /updated 2 days ago$/.test(old.meta) && /^RunOutcome unknown · from session history · last updated \S+ \d{1,2}, \d{1,2}:\d{2}(?: [AP]M)?$/.test(old.ran) && await guest('panel', `return d.querySelector('${group} [data-session="OLD1"]').dataset.chip==='unknown'`) === true, old);
+  // On the first two days of January two days ago was last year, and the year is shown.
+  check('historical session: outcome unknown with its honest two-day-old time', /updated 2 days ago$/.test(old.meta) && /^RunOutcome unknown · from session history · last updated \S+ \d{1,2}(?:, \d{4})?, \d{1,2}:\d{2}(?: [AP]M)?$/.test(old.ran) && await guest('panel', `return d.querySelector('${group} [data-session="OLD1"]').dataset.chip==='unknown'`) === true, old);
   check('historical row labelled as session history', (await text('panel', `[data-testid="observed-more"] [data-session="OLD1"] .ap-obs`))!.length > 0 && await guest('panel', `return d.querySelector('[data-testid="observed-more"] [data-session="OLD1"] .ap-obs').title.includes('session history')`) === true);
   await shot('panel', 'historical-unknown', 4000, true);
   // Old activity stays old after A → B → A and host reloads (no receipt time anywhere).
