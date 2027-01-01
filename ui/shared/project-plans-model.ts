@@ -9,10 +9,10 @@ import { MINI_MAX, type MiniTask } from './project-plans-visuals.ts';
 
 export type FilePlanView = 'map' | 'list' | 'document';
 
-/** Everything is done, or the tool itself ended the plan. One whose verification asks for more is not over. */
-export function isFinished(plan: Pick<ProjectPlanSummary, 'counts' | 'work' | 'verification'>): boolean {
+/** Everything is done and no other work stands beside it, or the tool itself ended the plan. One whose verification asks for more is not over. */
+export function isFinished(plan: Pick<ProjectPlanSummary, 'counts' | 'unread' | 'work' | 'verification'>): boolean {
   if (plan.verification === 'gaps' || plan.verification === 'person') return false;
-  return plan.work === 'completed' || plan.work === 'abandoned' || (plan.counts.total > 0 && plan.counts.done === plan.counts.total);
+  return plan.work === 'completed' || plan.work === 'abandoned' || (!plan.unread && plan.counts.total > 0 && plan.counts.done === plan.counts.total);
 }
 /** No task of it has a state in its files. */
 export const isUntracked = (plan: Pick<ProjectPlanSummary, 'counts'>): boolean => plan.counts.total > 0 && plan.counts.unknown === plan.counts.total;

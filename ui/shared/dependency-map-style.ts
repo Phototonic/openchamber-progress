@@ -65,13 +65,10 @@ export const MAP_CSS = `
   .ap-map-under{--ap-map-row:${MAP_UNDER};height:var(--ap-map-row)}
   .ap-map[data-pointer="coarse"] .ap-map-under{--ap-map-row:226px}
   .ap-map-under[data-quiet]:not([data-details]){height:auto}
-  .ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip){grid-template-columns:minmax(0,1fr) minmax(260px,340px)}
+  .ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip){grid-template-columns:minmax(0,36%) minmax(0,1fr)}
   .ap-map-under>:is(.ap-map-strip,.ap-map-inspector){box-sizing:border-box;height:var(--ap-map-row);max-height:none;overflow:auto}
   .ap-map-under[data-quiet]>.ap-map-strip{height:auto;overflow:visible}
 }
-/* A request with its answer box is worth more room than the strip: both stand side by side, in view without scrolling. */
-@container ap-map (min-width:${MAP_WIDE}px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) minmax(0,58%)}}
-@container ap-map (min-width:960px){.ap-map-under[data-details]:not([data-quiet]):has(>.ap-map-strip):has(.ap-map-ask){grid-template-columns:minmax(0,1fr) 560px}}
 .ap-map-inspector:focus{outline:none}
 .ap-map-inspector:focus-visible{outline:2px solid var(--oc-focus);outline-offset:-2px}
 /* Text that goes on below the edge of a card's details fades there; at its end the fade lies on the empty edge. An answer box below its request stands on that edge itself; one beside the request has the fade behind it. */
@@ -181,14 +178,14 @@ export const MAP_CSS = `
 .ap-map-arrowhead{fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .ap-map-marker-open .ap-map-arrowhead{stroke:color-mix(in srgb,var(--oc-fg) 48%,var(--oc-bg))}
 .ap-map-marker-quiet .ap-map-arrowhead{stroke:color-mix(in srgb,var(--oc-success) 60%,var(--oc-bg))}
-/* A card: its state's mark and the title, then one line at the bottom. The state tints the card and its border. */
-.ap-map-card{--ap-map-tone:var(--oc-border);position:absolute;box-sizing:border-box;display:grid;grid-template-columns:22px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:4px 9px;margin:0;padding:10px 12px 8px;border:1.5px solid var(--ap-map-tone);border-radius:12px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden;transition:background-color .3s,border-color .3s,opacity .2s}
+/* A card: the title over its whole width, on up to three lines, then one line at the bottom with the state's mark before it. The state tints the card and its border. */
+.ap-map-card{--ap-map-tone:var(--oc-border);position:absolute;box-sizing:border-box;display:grid;grid-template-columns:20px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:6px 9px;margin:0;padding:12px 15px 10px;border:1.5px solid var(--ap-map-tone);border-radius:12px;background:var(--oc-bg);color:var(--oc-fg);font:inherit;text-align:start;cursor:pointer;overflow:hidden;transition:background-color .3s,border-color .3s,opacity .2s}
 .ap-map-card:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--oc-fg) 12%,transparent)}
 .ap-map-card:focus{outline:none}
 .ap-map-card:focus-visible{outline:2px solid var(--oc-focus);outline-offset:2px}
-.ap-map-card>.ap-map-mark{width:22px;height:22px}
-.ap-map-card-title{align-self:start;box-sizing:border-box;margin-top:-1px;max-height:calc(2lh + 2px);font-size:13.5px;font-weight:620;line-height:17.5px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;padding-top:2px}
-.ap-map-card>.ap-map-card-status{grid-column:1/-1}
+.ap-map-card>.ap-map-mark{grid-area:2/1;align-self:center;width:20px;height:20px}
+.ap-map-card-title{grid-area:1/1/2/-1;align-self:start;box-sizing:border-box;margin-top:-1px;max-height:calc(3lh + 2px);font-size:13.5px;font-weight:620;line-height:17.5px;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;padding-top:2px}
+.ap-map-card>.ap-map-card-status{grid-area:2/2;font-size:12.5px}
 .ap-map-card[data-mark="working"]{--ap-map-tone:var(--oc-info);background:color-mix(in srgb,var(--oc-info) 14%,var(--oc-bg))}
 .ap-map-card[data-mark="blocked"]{--ap-map-tone:var(--oc-warning);background:color-mix(in srgb,var(--oc-warning) 14%,var(--oc-bg))}
 .ap-map-card[data-mark="done"]{--ap-map-tone:color-mix(in srgb,var(--oc-success) 48%,var(--oc-bg));background:color-mix(in srgb,var(--oc-success) 11%,var(--oc-bg))}
@@ -197,14 +194,11 @@ export const MAP_CSS = `
 .ap-map-card:is([data-mark="waiting"],[data-mark="waiting-skipped"],[data-mark="skipped"],[data-outside]){border-style:dashed}
 .ap-map-card[data-outside]{background:color-mix(in srgb,var(--oc-fg) 3%,var(--oc-bg))}
 .ap-map-card[aria-current="true"]{box-shadow:0 0 0 3px var(--oc-primary)}
-/* A card with a supplied state is lower than a plan's: it has no time, child or badge, and more of them stand in one view. */
-.ap-map[data-kind]:not([data-compact]) .ap-map-card{gap:3px 9px;padding:8px 12px 5px}
-.ap-map[data-kind][data-compact] .ap-map-card>.ap-map-card-status{letter-spacing:-.02em;margin-inline:-1px -4px}
-/* Compact cards: the same parts, the mark beside the last line. */
-.ap-map[data-compact] .ap-map-card{grid-template-columns:15px minmax(0,1fr);gap:2px 5px;padding:6px 7px 5px;border-radius:9px}
-.ap-map[data-compact] .ap-map-card>.ap-map-mark{grid-area:2/1;align-self:center;width:15px;height:15px}
-.ap-map[data-compact] .ap-map-card-title{grid-area:1/1/2/-1;font-size:11.5px;line-height:14px;margin-top:-2px}
-.ap-map[data-compact] .ap-map-card>.ap-map-card-status{grid-area:2/2;gap:4px;font-size:10.5px;line-height:17px;min-height:17px}
+/* Compact cards: the same parts, smaller. */
+.ap-map[data-compact] .ap-map-card{grid-template-columns:16px minmax(0,1fr);gap:3px 6px;padding:8px 10px 7px;border-radius:10px}
+.ap-map[data-compact] .ap-map-card>.ap-map-mark{width:15px;height:15px}
+.ap-map[data-compact] .ap-map-card-title{font-size:12.5px;line-height:15.5px;margin-top:-2px}
+.ap-map[data-compact] .ap-map-card>.ap-map-card-status{gap:5px;font-size:11.5px;line-height:17px;min-height:17px}
 /* Zoom-safe rings: inside the transformed world, one screen pixel is 1px / zoom (capped). */
 .ap-map-viewport[data-interactive] .ap-map-world{--ap-map-px:max(1px,min(calc(1px / var(--ap-map-zoom,1)),14px))}
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline-width:calc(2 * var(--ap-map-px));outline-offset:calc(2 * var(--ap-map-px))}
@@ -214,7 +208,9 @@ export const MAP_CSS = `
 .ap-map[data-highlight] .ap-map-card:not([aria-current="true"]):not([data-related]){opacity:.34}
 .ap-map[data-highlight] .ap-map-edge:not([data-path]){opacity:.28}
 .ap-map-card[data-related]{border-color:var(--oc-primary)}
-.ap-map-viewport[data-interactive] .ap-map-card[data-related]{border-width:calc(1.5 * var(--ap-map-px))}
+/* Around the card, not in it: a wider border would push the title into the last line on a map that is zoomed out. */
+.ap-map-viewport[data-interactive] .ap-map-card[data-related]{box-shadow:0 0 0 calc(1.5 * (var(--ap-map-px) - 1px)) var(--oc-primary)}
+.ap-map-viewport[data-interactive] .ap-map-card[data-related]:hover{box-shadow:0 0 0 calc(1.5 * (var(--ap-map-px) - 1px)) var(--oc-primary),0 0 0 calc(1.5 * (var(--ap-map-px) - 1px) + 3px) color-mix(in srgb,var(--oc-fg) 12%,transparent)}
 .ap-map-card-rel{position:absolute;z-index:1;transform:translateX(-100%);padding:0 6px;border:1px solid currentColor;border-radius:4px;background:var(--oc-bg);font-size:10px;font-weight:600;letter-spacing:.02em;line-height:14px;white-space:nowrap;pointer-events:none;color:var(--oc-primary-text,var(--oc-primary))}
 .ap-map-preview-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;flex-wrap:wrap}
 .ap-map-preview-results{padding:4px 8px;overflow-wrap:anywhere}
@@ -345,7 +341,7 @@ export const MAP_CSS = `
 @container ap-map (max-width:319px){.ap-map-rel{flex-wrap:wrap}}
 .ap-map-rel-list{display:flex;flex-wrap:wrap;gap:5px;min-width:0;margin:0;padding:0;list-style:none}
 .ap-map-rel-list>li{display:flex;min-width:0;max-width:100%}
-.ap-map-rel-item{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:22rem;margin:0;padding:3px 10px 3px 5px;border:1px solid var(--oc-border);border-radius:999px;background:none;color:var(--oc-fg);font:inherit;font-size:12px;line-height:18px;text-align:start}
+.ap-map-rel-item{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:34rem;margin:0;padding:3px 10px 3px 5px;border:1px solid var(--oc-border);border-radius:999px;background:none;color:var(--oc-fg);font:inherit;font-size:12px;line-height:18px;text-align:start}
 .ap-map-rel-item[data-hidden]{border-style:dashed}
 button.ap-map-rel-item{cursor:pointer}
 button.ap-map-rel-item:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var(--oc-bg));background:var(--oc-hover)}
@@ -369,11 +365,13 @@ button.ap-map-rel-item:hover{border-color:color-mix(in srgb,var(--oc-fg) 38%,var
 .ap-map-ticks>.ap-map-ticks-bar{border:1px solid CanvasText;background:linear-gradient(to right,CanvasText calc(var(--ap-part) * 100%),Canvas 0)}
 .ap-map-fresh{forced-color-adjust:none;background:CanvasText}
 .ap-map-mark-part{stroke:CanvasText;stroke-width:3.4}
-.ap-map-card[data-mark][aria-current="true"]{border:3px solid Highlight;background:Canvas;box-shadow:none}
-.ap-map-viewport[data-interactive] .ap-map-card[data-mark][aria-current="true"]{border-width:calc(3 * var(--ap-map-px))}
+/* There are no shadows here, so the chain is told by wider borders. Those take their room from the card's padding, never from its text. */
+.ap-map-card[data-mark][aria-current="true"]{--ap-map-wide:min(calc(3 * var(--ap-map-px,1px)),8px);border:var(--ap-map-wide) solid Highlight;background:Canvas;box-shadow:none}
+.ap-map-card[data-mark]:is([aria-current="true"],[data-related]){padding:calc(13.5px - var(--ap-map-wide)) calc(16.5px - var(--ap-map-wide)) calc(11.5px - var(--ap-map-wide))}
+.ap-map[data-compact] .ap-map-card[data-mark]:is([aria-current="true"],[data-related]){padding:calc(9.5px - var(--ap-map-wide)) calc(11.5px - var(--ap-map-wide)) calc(8.5px - var(--ap-map-wide))}
 .ap-map-card:focus-visible,.ap-map-rel-item:focus-visible,.ap-map-select:focus-visible,.ap-map-tool:focus-visible,.ap-map-viewport[data-interactive]:focus-visible{outline:2px solid CanvasText;outline-offset:2px}
 .ap-map-viewport[data-interactive] .ap-map-card:focus-visible{outline:calc(3 * var(--ap-map-px)) solid CanvasText;outline-offset:calc(2 * var(--ap-map-px))}
-.ap-map-viewport .ap-map-card[data-mark][data-related]{border-color:Highlight;border-width:calc(2.5 * var(--ap-map-px,1px))}
+.ap-map-viewport .ap-map-card[data-mark][data-related]{--ap-map-wide:min(calc(2.5 * var(--ap-map-px,1px)),8px);border-color:Highlight;border-width:var(--ap-map-wide)}
 .ap-map-card-rel{color:CanvasText;border-color:CanvasText}
 .ap-map-inspector{border:2px solid CanvasText;background:Canvas}
 .ap-map-close{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}

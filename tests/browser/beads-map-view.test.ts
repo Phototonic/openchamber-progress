@@ -22,6 +22,11 @@ const mapOf = (rows: Row[], root: string, locale = 'en', selected: string | null
   return { tree, chosen, model: beadsMap({ key: 'epic', name: 'Offline mode', selected, tree }, 'board', locale, (id: string | null) => { chosen.push(id); }) };
 };
 
+test('what needs a closed or pinned issue waits for it no more, and only the closed one is done', () => {
+  const { model } = mapOf([row('o-1', 'Epic', { issue_type: 'epic' }), ...['open', 'closed', 'pinned'].map(status => row(`o-${status}`, status, { parent: 'o-1', status }))], 'o-1');
+  assert.deepEqual(model.cards.map((card: any) => [card.title, card.settled, !!card.frees]).sort(), [['closed', true, false], ['open', false, false], ['pinned', false, true]]);
+});
+
 test('a card says the state the issue came with, in the words of List', () => {
   const { model } = mapOf(releaseRows(), 'app-10');
   const by = (title: string) => model.cards.find((card: any) => card.title === title);

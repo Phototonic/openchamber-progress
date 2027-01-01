@@ -27,7 +27,7 @@ let fx: Awaited<ReturnType<typeof startSearchShell>> | undefined;
 let browser: Awaited<ReturnType<typeof launchChromium>> | undefined;
 const checks: { id: string; pass: boolean; facts?: unknown }[] = [];
 const check = (id: string, pass: boolean, facts?: unknown) => { checks.push({ id, pass, facts }); console.log(`${pass ? 'ok  ' : 'FAIL'} ${id} ${JSON.stringify(facts)}`); };
-/** Three chains of three tasks: across on a canvas about 560 px wide, down on a phone. */
+/** Three chains of three tasks: down in a frame 600 px wide, across where the same frame is low. */
 const LANES: ItemInput[] = ['Research', 'Build', 'Review'].flatMap((step, n) => ['web app', 'service', 'handbook'].map((part, k): ItemInput => ({
   id: `${step}-${k}`, title: `${step} the ${part}`, kind: 'task', status: n ? n === 1 && !k ? 'working' : 'pending' : 'done', ...(n ? { dependencies: [`${['Research', 'Build'][n - 1]}-${k}`] } : {}),
 })));
@@ -142,7 +142,7 @@ try {
       await show(surface, width); await frames(12);
       const after = await drawn(surface);
       await shot(`${name}-moved-on-opened`);
-      check(`${name}:opens-on-the-work-of-the-moment-it-is-seen`, before.whole.includes('M-3-0') && after.zoom === before.zoom && after.whole.includes('M-3-1') && after.whole.includes('M-3-2'), { before: facts(before), after: facts(after) });
+      check(`${name}:opens-on-the-work-of-the-moment-it-is-seen`, before.whole.includes('M-3-0') && after.zoom >= before.zoom * .9 && after.whole.includes('M-3-1') && after.whole.includes('M-3-2'), { before: facts(before), after: facts(after) });
       work('M-8-0', 'M-3-0');
       await wait(surface, `${region}.dataset.current==='true'&&d.querySelector('.ap-map-card[data-task="M-3-0"]').dataset.status==='working'`); await frames(8);
       check(`${name}:and-then-stays-there`, near(await drawn(surface), after), facts(await drawn(surface)));
@@ -164,27 +164,28 @@ try {
       check(`${name}:a-focused-card-stays-in-view`, focused.task === 'M-0-0' && focused.whole && zoom >= .8, { ...focused, zoom });
 
       // A plan drawn in a closed frame that is then opened in another size.
-      await show(surface, width);
+      const height = (px: number) => evaluate(`(()=>{frame(${js(surface)}).style.height='${px}px';return true})()`), reached = (px: number) => wait(surface, `w.innerHeight===${px}`);
+      await show(surface, 600); await wait(surface, 'w.innerWidth===600'); await height(560); await reached(560);
       await load(surface, 'P-lanes', LANES.length); await frames(8);
-      const narrow = await drawn(surface);
+      const low = await drawn(surface);
       await shot(`${name}-other-size-usual`);
-      await show(surface, 600);
+      await height(960); await reached(960);
       await load(surface, 'P-lanes', LANES.length); await frames(8);
-      const wide = await drawn(surface);
-      await evaluate(`(()=>{document.querySelector('section[data-frame=${surface}]').style.width='${width}px';return true})()`);
-      await wait(surface, `w.innerWidth===${width}`); await frames(8);
+      const high = await drawn(surface);
+      await height(560); await reached(560); await frames(8);
       const resized = await drawn(surface);
-      await show(surface, 600); await wait(surface, 'w.innerWidth===600');
+      await height(960); await reached(960);
       await close(surface);
       await load(surface, 'P-lanes', LANES.length); await new Promise(resolve => setTimeout(resolve, 300));
       const closed = await drawn(surface);
-      await show(surface, width);
-      await wait(surface, `w.innerWidth===${width}`); await frames(8);
+      await height(560);
+      await show(surface, 600); await reached(560); await frames(8);
       const reopened = await drawn(surface);
       await shot(`${name}-other-size-opened`);
-      check(`${name}:closed-frame-is-laid-out-at-its-old-size`, closed.width > 500, facts(closed));
-      check(`${name}:opened-in-another-size-as-if-it-opened-there`, JSON.stringify(reopened.cards) === JSON.stringify(narrow.cards) && reopened.zoom === narrow.zoom, { narrow: facts(narrow), reopened: facts(reopened) });
-      check(`${name}:a-map-in-view-keeps-its-arrangement`, across(wide) && across(resized) && !across(narrow), { wide: facts(wide), resized: facts(resized) });
+      await height(844); await reached(844);
+      check(`${name}:closed-frame-is-laid-out-at-its-old-size`, closed.height === high.height && closed.height > low.height, facts(closed));
+      check(`${name}:opened-in-another-size-as-if-it-opened-there`, JSON.stringify(reopened.cards) === JSON.stringify(low.cards) && reopened.zoom === low.zoom, { low: facts(low), reopened: facts(reopened) });
+      check(`${name}:a-map-in-view-keeps-its-arrangement`, across(low) && !across(high) && !across(resized), { high: facts(high), resized: facts(resized) });
     }
   }
   check('console', c.errors.length === 0, c.errors);

@@ -244,6 +244,10 @@ node --experimental-strip-types scripts/browser-drivers.ts --shard 1/4 --artifac
 The runner takes one driver at a time (`--jobs` allows more), prints a line for each,
 and gives each its own artifact folder with screenshots, results and `driver.log`. It
 stops a driver that passes its time limit or, on Linux, 6 GB of memory.
+The drivers measure text, so on Linux the runner has Chromium use Noto Sans and Noto Sans
+CJK (`tests/browser/fonts.conf`). Install both as CI does (`fonts-noto-core` and
+`fonts-noto-cjk` on Debian and Ubuntu); to start a driver file by itself with the same
+fonts, set `FONTCONFIG_FILE` to the full path of that file.
 List a new `-qa.ts` file in `tests/browser/driver-manifest.ts`, as a driver, a helper
 or one that needs a real host; `driver-manifest.test.ts` fails until you do.
 

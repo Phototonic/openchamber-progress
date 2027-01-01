@@ -4,7 +4,7 @@ import { graphItems } from '../../shared/plan-graph.ts';
 import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
 import { DependencyMapInteraction, fitProjection, openingFrame, wholeCardsFrame, type MapInteractionCommand, type MapInteractionInput } from '../../ui/shared/dependency-map-interaction.ts';
-import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
+import { BASE_WIDTH, laneOf, MapArrangement } from '../../ui/shared/dependency-map-arrange.ts';
 import { mapFrameInset, mapFraming, mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import type { ItemView } from '../../ui/shared/model.ts';
 import { arrowMid } from '../fixtures/dependency-map-arrows.ts';
@@ -53,7 +53,7 @@ test('a plan that fits is enlarged to use a mouse canvas, up to a limit, and kee
   const rail = { width: 1006, height: 809 };
   const five = framed([task('A', 'done'), task('B', 'done'), task('C', 'working', ['A', 'B']), task('D', 'pending', ['C']), task('E', 'pending', ['D'])], rail);
   assert.equal(five.layout.direction, 'down', 'a tall canvas shows it larger from top to bottom');
-  assert.ok(five.zoom > 1.2 && five.zoom <= 1.4, `it uses the canvas (${five.zoom})`);
+  assert.ok(five.zoom > 1.2 && five.zoom <= 1.25, `it uses the canvas (${five.zoom})`);
   assert.ok(Math.min(five.left, five.right, five.top, five.bottom) >= 32 - .5, 'inside the margin');
   assert.ok(Math.abs(five.top - five.bottom) < 1 && Math.abs(five.left - five.right) < 1, 'and in the middle');
   five.f.c.dispatch({ type: 'pan', x: 60, y: 10 }); five.f.c.dispatch({ type: 'fit' });
@@ -262,7 +262,7 @@ test('the opening view leaves no card at an edge: it moves a little, or is drawn
   // Three columns that miss the canvas by a few pixels: at 100% the first card would stand at the left edge and the third at the right one.
   const wide = layoutOf([[0, 0], [132, 0], [264, 0], [396, 0], [528, 0]]), room = { width: 372, height: 280 };
   const t = openingFrame(wide, wide.order, ['2'], room, 1, .8);
-  assert.ok(t.zoom >= .85 && t.zoom < 1, `${t.zoom}`);
+  assert.ok(t.zoom >= .9 && t.zoom < 1, `${t.zoom}`);
   for (const box of edges(wide, t)) for (const gap of [box.left, room.width - box.right]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(box));
   assert.equal(openingFrame(wide, wide.order, ['2'], room, 1).zoom, 1, 'never under the smallest zoom it is given');
   // Rows a small move sets free: the target stays whole and the zoom as it was.
@@ -271,6 +271,38 @@ test('the opening view leaves no card at an edge: it moves a little, or is drawn
   assert.equal(moved.zoom, 1);
   assert.ok(rows[2]!.top >= 16 && rows[2]!.bottom <= view.height - 16);
   for (const box of rows) for (const gap of [box.top, view.height - box.bottom]) assert.ok(gap <= -16 || gap >= 12, JSON.stringify(rows));
+});
+
+test('a whole plan is shown with the arrows that run outside its cards', () => {
+  // B and C were finished before A, so the arrows from A past them stay.
+  const items = [task('A'), task('B', 'done', ['A']), task('C', 'done', ['B', 'A']), task('D', 'pending', ['C', 'B', 'A'])];
+  const layout = new MapArrangement().arrange(new DependencyMapLayout().compute(graphItems(items), CARD_METRICS, BASE_WIDTH), { room: { width: 1300, height: 104 }, full: .95, narrow: 560 });
+  const lowest = Math.max(...layout.links.flatMap(([from, to]) => laneOf(layout, from, to)));
+  assert.ok(lowest > layout.height, 'an arrow passes under the last card');
+  const f = open(items, 1332, 200, { layout }), room = f.input.viewport;
+  f.c.dispatch({ type: 'fit' });
+  const t = f.c.value.transform, top = Math.min(...[...layout.positions.values()].map(slot => slot.y));
+  assert.ok(lowest * t.zoom + t.y <= room.height - 16 + .5 && top * t.zoom + t.y >= 16 - .5, JSON.stringify(t));
+  // A lower canvas in which the cards alone would still fit cuts none of them off either.
+  const bottom = Math.max(...[...layout.positions.values()].map(slot => slot.y)) + layout.metrics.height, low = Math.ceil(bottom * t.zoom + t.y) + 13;
+  f.c.reconcile({ ...f.input, viewport: { ...room, height: low } });
+  const after = f.c.value.transform;
+  assert.ok(low < room.height - 2 && lowest * after.zoom + after.y <= low && top * after.zoom + after.y >= 0, `${low}: ${JSON.stringify(after)}`);
+  // The arrows from A past the others are drawn in a completion preview that takes those as done, and only then make room for themselves.
+  const pending = items.map(i => ({ ...i, status: 'pending' as const })), zoom = (assumed: string[]) => { f.c.reconcile({ ...f.input, items: pending, viewport: { ...room, height: 118 }, assumed }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(zoom(['B', 'C']) < zoom([]), 'Fit includes them');
+  const fits = new Map([['B', 'C'], []].map(assumed => [assumed.join(), zoom(assumed)])), before = (assumed: string[]) => fits.get(assumed.join());
+  // The same for the arrows of an earlier moment of the replay, in which B and C were finished before A.
+  f.c.showing({ statusOf: id => id === 'B' || id === 'C' ? 'done' : 'pending', rewired: () => false, label: 'Earlier' });
+  assert.equal(zoom([]), before(['B', 'C']));
+  f.c.showing(null);
+  assert.equal(zoom([]), before([]));
+  // A skipped A is still waited for in a plan, and frees the others on a map that says so: then no arrow passes them.
+  const skipped = items.map(i => i.id === 'A' ? { ...i, status: 'skipped' as const } : i), fit = (settled?: string[]) => { f.c.reconcile({ ...f.input, items: skipped, viewport: { ...room, height: 118 }, ...(settled ? { settled } : {}) }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(fit() < fit(['A', 'B', 'C']));
+  assert.equal(fit(['A', 'B', 'C']), zoom([]));
+  // One that leads to a hidden card is not drawn.
+  assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, layout.edges.filter(([from]) => from === 'C')), fitProjection(layout, ['C', 'D'], room, 16, 1));
 });
 
 test('a map with supplied states that cannot open whole opens on whole cards', () => {
@@ -289,7 +321,7 @@ test('a map with supplied states that cannot open whole opens on whole cards', (
   // Columns out of step with each other cannot all end between two cards: as few as can be are cut.
   const uneven = layoutOf(6, 10, 31), room = { width: 900, height: 420 }, least = wholeCardsFrame(uneven, uneven.order, ['27'], room, 1, .7);
   assert.ok(crossing(uneven, least, room) <= crossing(uneven, openingFrame(uneven, uneven.order, ['27'], room, .85, .7), room));
-  assert.deepEqual(mapFraming(uneven, 900, false, true).overview, .7);
+  assert.equal(mapFraming(uneven, 900, false, true).overview, .8, 'whole from the same size as a reported plan');
   assert.equal(mapFraming(uneven, 900, false).wholeCards, undefined, 'a reported plan opens as it did');
 });
 

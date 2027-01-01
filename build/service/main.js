@@ -4166,11 +4166,15 @@ var LIFECYCLE_BYTES = 8 * 1024 * 1024;
 var HEAD_CHARACTERS = 2048;
 var TAIL_BYTES = 2048;
 var TEXT2 = String.raw`"(?:[^"\\]|\\.)*"`;
-var HEAD = new RegExp(String.raw`^\{"id":(${TEXT2}),"sourceId":(${TEXT2}),"title":${TEXT2},"sessionId":${TEXT2},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+var HEAD = new RegExp(String.raw`^\{"id":(${TEXT2}),"sourceId":(${TEXT2}),"title":${TEXT2},"sessionId":${TEXT2},"revision":(\d+),"structuralRevision":(\d+),"lifecycle":"(active|finished|cancelled|failed)",`);
 var LAST_FIELD = ',"document":{"';
-function headLifecycle(head, source, id, revision) {
+function readHead(head, source, id, revision) {
   const m = HEAD.exec(head);
-  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? { structure: Number(m[4]), lifecycle: m[5] } : null;
+}
+function recordedStructure(db, source, id) {
+  const first = db.prepare(`SELECT substr(snapshot,1,${HEAD_CHARACTERS}) AS head FROM revisions WHERE source=? AND plan=? AND revision=?`);
+  return (revision) => readHead(String(first.get(source, id, revision)?.head ?? ""), source, id, revision)?.structure ?? null;
 }
 function endsWhole(tail) {
   const at = tail.indexOf(LAST_FIELD);
@@ -4204,7 +4208,7 @@ function openPlanScan(db, source, cleanupInstalled) {
       return plan(true);
     if (typeof r.head !== "string" || typeof r.tail !== "string")
       return plan(false);
-    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    const lifecycle = readHead(r.head, source, r.id, r.revision)?.lifecycle;
     if (lifecycle === "active")
       return plan(false);
     if (lifecycle && endsWhole(r.tail))
@@ -12804,6 +12808,13 @@ function finishedIn(db, source, slot, order, head, start, end, work) {
     }
     return low;
   };
+  const structure = recordedStructure(db, source, id);
+  const quiet = (revision, named) => {
+    if (named !== "[]")
+      return false;
+    const own = structure(revision);
+    return own !== null && own === structure(revision - 1);
+  };
   const inDay = (at) => at !== null && at >= start && at < end;
   const bounds = () => {
     let first = 0, final = 0;
@@ -12867,7 +12878,7 @@ function finishedIn(db, source, slot, order, head, start, end, work) {
   for (let revision = last;revision > before; revision--) {
     const named = report.get(source, id, revision)?.ids;
     const ids = typeof named === "string" ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && ids.every((x) => settled.has(String(x))))
+    if (Array.isArray(ids) && ids.length && ids.every((x) => settled.has(String(x))) || quiet(revision, named))
       continue;
     const earlier = revision - 1 === before ? base : read(revision - 1);
     if (earlier === FULL)
@@ -12900,7 +12911,7 @@ function finishedIn(db, source, slot, order, head, start, end, work) {
       break;
     }
     const named = revision === last ? undefined : later.get(revision), ids = typeof named === "string" ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && !ids.some((x) => watched.has(String(x))))
+    if (Array.isArray(ids) && ids.length && !ids.some((x) => watched.has(String(x))) || quiet(revision, named))
       continue;
     const at = revision === last ? edge : read(revision);
     if (at === FULL)
@@ -13330,8 +13341,9 @@ function snapshot3(text, r, revision, user, marks) {
       else if (i.kind !== "group")
         return null;
     }
+    const own = tasks.find((i) => i.assignmentBinding?.boundRevision === revision)?.assignmentBinding?.observedAt, called = typeof own === "string" ? Date.parse(own) : NaN;
     const links = Array.isArray(p.links) ? p.links.map((l) => l?.sessionId).filter(identifier) : [];
-    return { time, tasks, waits: waitsOf(p.items, marks), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...user ? { user: true } : {} } };
+    return { time, called: Number.isFinite(called) ? called : null, tasks, waits: waitsOf(p.items, marks), links, owner: identifier(p.sessionId) ? p.sessionId : null, report: { revision, reportedAt: p.reportedAt, lifecycle: p.lifecycle, ...user ? { user: true } : {} } };
   } catch {
     return null;
   }
@@ -13392,6 +13404,8 @@ function planTimeline(store, r) {
       if (revision === r.revision)
         head = p;
       const joined = last === revision + 1;
+      if (p.called !== null)
+        p.report.assignedAt = new Date(p.called).toISOString();
       newer = p.time;
       last = revision;
       reports.push(p.report);
@@ -17628,7 +17642,7 @@ function cancelStorageCode(code) {
 }
 
 // shared/release.ts
-var RELEASE = "2.0.0";
+var RELEASE = "2.0.1";
 
 // service/turn-observations.ts
 import { closeSync as closeSync7, constants as constants5, fstatSync as fstatSync4, lstatSync as lstatSync17, openSync as openSync7, readSync as readSync3, realpathSync as realpathSync9 } from "node:fs";
@@ -22150,7 +22164,7 @@ var NUMBER = String.raw`[#"'\x60]*\d+(?:\.\d+)*(?!\w|\.\w)["'\x60]*`;
 var WORD = String.raw`\s*(?:\b(?:and|or|to|through)\b|[&+/])\s*`;
 var PLACES = ["wave", "phase", "group", "stage", "round", "batch"];
 var plural = (word) => word === "batch" ? "batches" : `${word}s`;
-var COUNT = String.raw`(?<![\w.-])\d+\s+others\b|(?<!\d["'\x60]?\s?(?:[,&+/–-]|,?\s?\b(?:and|or|to|through))\s?|\b(?:tasks?|todos?|units?|items?|components?)\s|#)(?<![\w.-])\d+\s+(?:tasks|todos|units|items)\b`;
+var COUNT = String.raw`(?<![\w.-])\d+\s+others\b|(?<!\d["'\x60]?\s?(?:[,&+/–-]|,?\s?\b(?:and|or|to|through))\s?|\b(?:tasks?|todos?|units?|items?|components?)\s|#)(?<![\w.-])\d+\s+(?:tasks|todos|units|items|minutes|hours|days|weeks|months)\b`;
 var placesOf = (own) => {
   const words = PLACES.filter((word) => word !== own);
   return String.raw`\b(?:${words.map(plural).join("|")})\s+${NUMBER}(?:(?:\s*,\s*(?:(?:and|or|&)\s+)?|${WORD}|\s*[-–—]\s*)${NUMBER})*|\b(?:${words.join("|")})\s+${NUMBER}(?:(?:${WORD}|[-–—])${NUMBER}|\s[-–—]\s${NUMBER}(?!\s*[,&–—-]|\s(?:and|or|to|through)\b))*`;
@@ -22160,10 +22174,10 @@ var FOUND = "\\d+";
 var QUOTED = String.raw`["'#[\]\x60]*${FOUND}["'\]\x60]*`;
 var FOUND_ALL = new RegExp(FOUND, "g");
 var FOUND_RANGE = new RegExp(`${FOUND}(?:${TO}${FOUND})?`, "g");
-var DENIED = new RegExp(String.raw`\b(?:not|no longer|except|instead of|rather than)\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${QUOTED}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${QUOTED})*)`, "gi");
-var FOR_OTHERS = new RegExp(String.raw`(?<=[,;]\s?)\bblocking\s+(?=${FOUND})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${FOUND})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\balongside\b`, "i");
+var DENIED = new RegExp(String.raw`\b(?:not|no longer|except|instead of|rather than|independent of|no (?:[a-z-]{1,20} ){0,2}dependenc(?:e|y|ies))\s+(?:(?:on|for)\s+)?(?:(?:tasks?|todos?|units?)\s+)?(?:\[[^[\]]*\]|${QUOTED}(?:\s*(?:\bor\b|\bnor\b|\band\b|\bto\b|\bthrough\b|[/–—-])\s*${QUOTED})*)`, "gi");
+var FOR_OTHERS = new RegExp(String.raw`(?<=[,;]\s?)\bblocking\s+(?=${FOUND})|\b(?:(?:un)?blocks?|unlocks|enables|precedes|(?:needed|required)\s+(?:by|for|before))\b[\s:*]*(?:(?:both|all|the|of|tasks?|todos?|units?)\s+){0,3}["'#[\x60]*(?=${FOUND})|\bin parallel (?:with|to)\b|\bparallel (?:with|to)\b|\b(?:alongside|beside|while)\b`, "i");
 function prerequisitesBy(id, own = null) {
-  const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, "gi"), exact = id.flags.includes("i") ? null : new RegExp(`^(?:${id.source})$`);
+  const pattern = new RegExp(String.raw`(?:${COUNT})()|(?<![\w.§-])(${id.source})(?:(${TO})(${id.source}))?(?![\w-]|\.\w)|(?:${placesOf(own)})`, "gi"), exact = id.flags.includes("i") ? null : new RegExp(`^(?:${id.source})$`);
   return (source) => {
     const whole = tidy(source), named = [];
     if (NOTHING.test(whole))
@@ -22182,6 +22196,8 @@ function prerequisitesBy(id, own = null) {
       const a = /^(\D*)(\d+)$/.exec(from), b = /^(\D*)(\d+)$/.exec(last), first = Number(a?.[2]), count2 = Number(b?.[2]) - first + 1;
       if (a && b && mine(from) && mine(last) && a[1].toLowerCase() === b[1].toLowerCase() && count2 > 1 && count2 <= RANGE + 1 && written <= RANGES)
         return keep(Array.from({ length: count2 }, (_, n) => a[1] + String(first + n).padStart(a[2].length, "0")));
+      if (/^[A-Z]$/.test(from) && /^[A-Z]$/.test(last) && from < last && mine(from) && mine(last))
+        return keep(Array.from({ length: last.charCodeAt(0) - from.charCodeAt(0) + 1 }, (_, n) => String.fromCharCode(from.charCodeAt(0) + n)));
       return (to.startsWith("-") ? from : keep(mine(from) ? [from] : [])) + to + (to.endsWith("-") ? last : keep(mine(last) ? [last] : []));
     });
     const all = placed.replace(DENIED, " other ").replace(/\(wave\)\s*(?:(?:tasks?|todos?|units?|items?):?\s*)?\(([^()]*)\)/g, (_, inner) => inner.trim() !== "" && inner.replace(FOUND_RANGE, " ").replace(":", " ").replace(FILLER, " ").trim() === "" ? ` wave ${inner} ` : " wave ").replaceAll("(wave)", " wave ").replace(/\([^()]*\)/g, " ");
@@ -22578,7 +22594,7 @@ function readOmoPlan(text) {
 function readOmoWorks(text) {
   const file = objectOf(text);
   if (!file)
-    return [];
+    return null;
   const works = record5(file.works), entries = works ? Object.entries(works) : [["", file]];
   const found = [];
   for (const [id, value] of entries.slice(0, 500)) {
@@ -22647,42 +22663,272 @@ function tablesOf(lines) {
 var literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var SLIM_FIRST = /^(?:#(?!\w)|(?:ids?|units?|components?|tasks?|work units?)\b)/i;
 var SLIM_NEEDS = /^(?:(?:output\s+)?prereq(?:uisite)?s?|needs|depends|dependencies|blocked by)\b/i;
+var SLIM_REQUIRES = /^(?:(?:concrete|hard)\s+)?requires?(?:\s+(?:first|tasks?|units?|ids?))?\s*(?:$|[(→⇒:]|[-=]>|[/;,&+·](?!.*\b(?:(?:un)?blocks?|unlocks|enables|releases|precedes)\b))/i;
+var namesNeeds = (name) => SLIM_NEEDS.test(name) || SLIM_REQUIRES.test(name);
+var needsColumn = (head) => {
+  const plain = head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name));
+  return plain > 0 ? plain : head.findIndex((name, n) => n > 0 && SLIM_REQUIRES.test(name));
+};
 var SLIM_DONE = /^(?:done|completed?|finished|passed|merged|yes|x|\[x\]|✅|✓|✔)(?![\p{L}\p{N}])/u;
 var SLIM_PROOF = /\b(?:pr|pull request)s? ?#?\d+\b(?! ?(?:\/|of) ?\d)|\b(?:completed?|yes|in|via|pr|commit)\b|#\d+\b|\b(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b100 ?%|\b(\d{1,4}) ?(?:\/|of) ?\1\b/g;
-function readSlimPlan(text) {
-  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, "Goal"), openspec: openspecOf(text) };
-  const table = tablesOf(lines).find((at) => SLIM_FIRST.test(at.head[0] ?? "") && at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
-  if (!table)
-    return finish([], about);
-  const needs = table.head.findIndex((name, n) => n > 0 && SLIM_NEEDS.test(name)), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
-  const titled = table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && /^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i.test(name));
-  const own = titled < 0 ? PLACES.find((word) => table.head.some((name) => new RegExp(`^${word}s?$`, "i").test(name))) ?? null : null;
-  const rows = table.rows.flatMap((row) => {
-    const first = tidy((row[0] ?? "").replaceAll("`", "")), split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first);
-    const numbered = split && (/\d/.test(split[1]) || split[2] === "");
-    return first === "" ? [] : [{ row, label: numbered ? split[1] : first, rest: numbered ? split[2] : "" }];
+function slimState(cell) {
+  const word = tidy(cell).toLowerCase();
+  return word === "" ? "unknown" : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, "").replace(SLIM_PROOF, "")) ? "done" : "unknown" : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? "stopped" : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? "open" : "unknown";
+}
+var SLIM_ARROW = /→|⇒|[-=]>/;
+function beforeArrow(cell) {
+  if (!SLIM_ARROW.test(cell))
+    return cell;
+  const kept = [];
+  let told = false;
+  for (const part of cell.split(";")) {
+    const at = part.search(SLIM_ARROW);
+    if (at >= 0) {
+      kept.push(part.slice(0, at).trim());
+      told = true;
+    } else if (!told)
+      kept.push(part.trim());
+  }
+  const named = kept.filter((part) => !NOTHING.test(part));
+  return (named.length ? named : kept).join("; ");
+}
+var BEFORE_NUMBER = new RegExp(`^(?:${[
+  "to-dos?|aufgaben?|schritte?|tareas?|pasos?|t[âa]ches?|[ée]tapes?|tarefas?|etapas?|pass[oi]s?|attivit[àa]|taak|taken|stap(?:pen)?",
+  "nach|erst|dann|voraussetzung(?:en)?|puis|luego|depois|poi|compit[oi]|ben[öo]tigt|braucht|erfordert|h[äa]ngt|apr[èe]s|n[ée]cessite|requiert|d[ée]pend|despu[ée]s|tras|requiere|necesita|depende|ap[óo]s|requer|precisa|dopo|richiede|dipende|na|vereist",
+  "verif(?:y|ies|ied)|integrat(?:es?|ed|ing)|reviews?",
+  "(?:sub-?)?tasks?|todos?|units?|items?|components?|lanes?|slices?|stor(?:y|ies)|rows?|ids?|nos?|nr|numbers?|steps?|parts?|modules?|areas?|milestones?|tickets?|issues?|chunks?|deliverables?|features?|work(?:streams?| ?packages?)|packages?|wps?|prs?",
+  ...PLACES.flatMap((word) => [word, plural(word)]),
+  "and|or|to|through|all|any|each|both|either|everything|between|on|upon|after|before|until|once|when|while|since|if|from|of|with|without|within|for|by|via|in|into|at|against|behind|alongside|during|because|as|than|that|plus|also|then|so|but|not|except|only|just|hard|soft|ideally|mostly|is|are|was|were|be|see",
+  "(?:un)?block(?:s|ed|ers?|ing)?|gat(?:es?|ed|ing)|depend(?:s|ed|ing|ent|enc(?:y|ies))?|deps?|pre-?req(?:uisite)?s?|requir(?:es?|ed|ing|ements?)|need(?:s|ed|ing)?|(?:a)?wait(?:s|ed|ing)?|pending|follow(?:s|ed|ing)?|us(?:es?|ed|ing)|extend(?:s|ed|ing)?|reus(?:es?|ed|ing)|consum(?:es?|ed|ing)",
+  "start(?:s|ed|ing)?|finish(?:es|ed|ing)?|complet(?:es?|ed|ing|ion)|merg(?:es?|ed|ing)|land(?:s|ed|ing)?|ship(?:s|ped|ping)?|clos(?:es?|ed|ing)|accept(?:s|ed|ing)?|approv(?:es?|ed|ing)|deliver(?:s|ed|ing)?|implement(?:s|ed|ing)?|do|done|ready|green|parallel|results?|outputs?"
+].join("|")})$`, "i");
+var OWNS_NUMBER = /^(?:the|an?|these|those|least|most|first|last|next|previous|other|another|every|v|ver|versions?|releases?|sections?|chapters?|pages?|lines?|figures?|tables?|levels?|tiers?|options?|nodejs|node|openssl|curl|git|docker|kubernetes|k8s|helm|terraform|ansible|nginx|kafka|rabbitmq|mongo(?:db)?|mariadb|elasticsearch|graphql|grpc|prisma|drizzle|jest|vitest|playwright|cypress|babel|rollup|esbuild|gradle|maven|spring|junit|pytest|numpy|pandas|cmake|clang|gcc|glibc|libc|lua|perl|scala|elixir|erlang|otp|haskell|express|fastify|flask|fastapi|next|expo|gtk|qt|bun|deno|npm|pnpm|yarn|python|java|php|ruby|rails|go|rust|swift|kotlin|dotnet|react|vue|angular|svelte|nuxt|django|laravel|typescript|tailwind|vite|webpack|eslint|zod|electron|postgres(?:ql)?|mysql|sqlite|redis|ios|android|macos|windows|ubuntu|debian|chrome|firefox|safari|http|tls|oauth|es)$/;
+var PEOPLE = /(?<![\w.-])(?<!\b(?:tasks?|todos?|units?|items?|components?|steps?)\s(?:\d{1,6}\s?[–-]\s?)?|#)\d+ (people|persons?|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers?|approvers?|approvals?|reviews?)\b/gi;
+var AFTER_TASKS = /\btasks (?:\d{1,6}(?:\s?[,&+/–-]\s?(?:and )?|\s(?:and|or|to|through)\s)){1,20}$/i;
+var AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or|to|from|must|have|approve|agree|sign)\b)/iy;
+var withoutCounts = (text, titles) => {
+  const named = (all, id, from) => {
+    const name = titles.get(id);
+    return !!name && all.slice(from, from + name.length).toLowerCase() === name && !/[\p{L}\p{N}_]/u.test(all[from + name.length] ?? "");
+  };
+  return text.replace(/(?<![\w.-])(\d+) (?=(?:tasks|todos|units|items|minutes|hours|days|weeks|months)\b)/gi, (whole, id, at) => named(text, id, at + whole.length) ? `${id}: ` : whole).replace(PEOPLE, (whole, word, at, all) => {
+    const id = /^\d+/.exec(whole)[0];
+    if (named(all, id, at + whole.length - word.length) || /^(?:review|approval)$/i.test(word) && id !== "1" || /^(?:review|approval)s?$/i.test(word) && AFTER_TASKS.test(all.slice(Math.max(0, at - 200), at)))
+      return whole;
+    AFTER_PEOPLE.lastIndex = at + whole.length;
+    return /^(?:people|[a-z]+s)$/.test(word) || AFTER_PEOPLE.test(all) ? `_ ${word}` : whole;
   });
-  const labels = [...new Set(rows.slice(0, PROJECT_PLAN_LIMITS.itemsPerPlan).map((at) => at.label))].filter((at) => at.length <= PROJECT_PLAN_TEXT.title).sort((a, b) => b.length - a.length), known = new Set(rows.map((at) => at.label.toLowerCase()));
+};
+var withoutNumbers = (text, own, titles, greatest) => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’<-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)(\d+(?:\.\d+)*)((?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*)/gu, (whole, word, between, number, more, at, all) => {
+  const name = word.replace(/\.$/, ""), end = at + word.length, title = titles.get(number), titled = !!title && all.slice(Math.max(0, end - title.length), end).toLowerCase() === title && !/[\p{L}\p{N}_]/u.test(all[end - title.length - 1] ?? "");
+  return between === " " && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || titled || /^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name)) ? whole : `${word}${between}_${/^ (?:and|\/) /.test(more) && !number.includes(".") && Number(number) > greatest && /^\s*(?:$|[,;.)]|(?:and|or)\b)/i.test(all.slice(at + whole.length, at + whole.length + 8)) ? more : ""}`;
+});
+var SHORT_WORD = /^(?:[a-z]|am|an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|ok|on|or|so|to|up|us|vs|we)$/i;
+var shortName = (title) => /^\S{1,80}(?: \S{1,80})?/.exec(tidy(title))?.[0].toLowerCase() ?? "";
+function slimNeeds(ids, own = null, called = new Set, titles = new Map) {
+  const labels = [...new Set(ids.slice(0, PROJECT_PLAN_LIMITS.itemsPerPlan))].filter((at) => at.length <= PROJECT_PLAN_TEXT.title).sort((a, b) => b.length - a.length), written = new Set(ids), known = new Set(ids.map((at) => at.toLowerCase()));
   const FORM = /^((?:[A-Za-z]+[-.]?)?)\d+(?:\.\d+)*[a-z]?$/;
   const escaped = labels.filter((at) => !FORM.test(at)).map(literal);
-  const forms = [...new Set(labels.flatMap((at) => FORM.exec(at)?.[1] ?? []))].sort((a, b) => b.length - a.length).map((at) => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
-  const id = new RegExp([...escaped, ...forms].join("|") || "(?!)", "i");
-  const needed = prerequisitesBy(id, own);
-  return finish(rows.map(({ row, label, rest }, at) => {
-    const word = status < 0 ? "" : tidy(row[status] ?? "").toLowerCase(), state = word === "" ? "unknown" : SLIM_DONE.test(word) ? saysNoMore(word.replace(SLIM_DONE, "").replace(SLIM_PROOF, "")) ? "done" : "unknown" : /^(?:blocked|halted|failed|stopped|\[~\])/.test(word) ? "stopped" : /^(?:open|to ?do|pending|planned|not (?:started|done)|queued|ready|waiting|in[ -]progress|active|running|started|no|\[ ?\])/.test(word) ? "open" : "unknown";
-    const item = raw2(label, rest || (titled < 0 ? "" : row[titled] ?? "") || label, state, state === "unknown" ? "none" : "status");
+  const starts = new Set(labels.flatMap((at) => FORM.exec(at)?.[1] ?? [])), forms = [...starts].sort((a, b) => b.length - a.length).map((at) => `${literal(at)}\\d+(?:\\.\\d+)*[a-z]?`);
+  const named = labels.filter((at) => !FORM.test(at) && /\p{L}.*\d/su.test(at)).map(literal), numbered = new RegExp(`((?<![\\p{L}\\p{N}_])(?:${named.join("|") || "(?!)"})(?![\\p{L}\\p{N}_]))`, "giu");
+  const needed = prerequisitesBy(new RegExp([...escaped, ...forms].join("|") || "(?!)", "i"), own);
+  const greatest = ids.reduce((most, id) => /^\d+$/.test(id) ? Math.max(most, Number(id)) : most, 0);
+  return (text) => {
+    const { refs: all, text: waitText } = needed(text);
+    if (waitText === null)
+      return { refs: all, waitText };
+    if (/^(?:none|nothing)\b/i.test(waitText))
+      return { refs: [], waitText };
+    const refs = starts.has("") ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part, called, titles, greatest)).join("")).refs : all;
+    return { refs: refs.filter((ref) => SHORT_WORD.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || !/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? "")), waitText };
+  };
+}
+var SLIM_OUTCOME = /^(?:(?:[\w-]+ ){0,3}outcomes?|(?:independently [\w-]+ )?results?|titles?|tasks?|deliverables?|work(?: items?)?)$/i;
+var SLIM_OTHER_TABLE = /\b(?:risks?|decisions?|options?|alternatives?|questions?|assumptions?|findings?|issues?|defects?|bugs?|severity|likelihood|impact|mitigations?|rationale|files?|paths?|history|changelog)\b/i;
+var SLIM_CHECKED = /^(?:checks?|tests?|test cases?|scenarios?|commands?|gaps?|metrics?|versions?|requirements?|(?:acceptance )?criteri(?:on|a))$/i;
+var SLIM_OTHER_SECTION = /\b(?:evidence|proof|checks?|checklist|verification|validation|tests?|testing|qa|acceptance|criteria|requirements?|references?|blockers?|gaps?|adrs?|health)\b/i;
+var SLIM_WORK_SECTION = /\b(?:tasks?|work|units?|components?|implementation|plan|lanes?)\b/i;
+var isStatus = (name) => /^(?:status|state|done)$/i.test(name);
+function statusTables(all) {
+  const told = (table) => table.head.some((name, n) => n > 0 && SLIM_OUTCOME.test(name)), columns = (table) => table.head.join(`
+`).toLowerCase();
+  const listed = all.filter((table) => {
+    const { head, rows, group } = table, [first = ""] = head, status = head.findIndex(isStatus);
+    if (!rows.length || !/^(?:ids?|units?|components?|tasks?|work units?)\b/i.test(first) || status < 1 || head.filter(isStatus).length > 1 || [...head, group ?? ""].some((name) => SLIM_OTHER_TABLE.test(name)))
+      return false;
+    if (SLIM_CHECKED.test(head[1]) || group !== null && SLIM_OTHER_SECTION.test(group) && !SLIM_WORK_SECTION.test(group))
+      return false;
+    return told(table) || /^(?:tasks?|units?|work units?)$/i.test(first);
+  });
+  const found = listed.filter((table) => told(table) || table.rows.every((row) => slimState(row[table.head.findIndex(isStatus)] ?? "") !== "unknown")), tables = found.filter((table) => columns(table) === columns(found[0]));
+  return { tables, listed };
+}
+var SLIM_BOX = /^\*\*(?:task\s+(\d{1,6}(?:\.\d{1,6}){0,8}[a-z]?)\b|(\d{1,6}(?:\.\d{1,6}){0,8}[a-z]?)(?=[.:)]|\s[–—-]\s))(.*)$/i;
+var SLIM_TASK_FIELD = /^(?:[-*+]\s+)?(?:\*\*([^*:]{1,80})(?::\*\*|\*\*\s*:)|(dependencies|depends on|prerequisites|requires|blocked by)\s*:)\s*(.*)$/i;
+function readSlimBoxes(lines) {
+  const found = [];
+  let task = null, field = null, group = null, open = false, gap = false, title = false;
+  for (const line of lines) {
+    if (line.level) {
+      group = line.level > 1 ? line.heading : null;
+      task = null;
+      continue;
+    }
+    if (line.text.trim() === "") {
+      gap = true;
+      title = false;
+      continue;
+    }
+    const box = checkbox(line.text), indent = /^[ \t]*/.exec(line.text)[0].replaceAll("\t", "    ").length, apart = gap, list = /^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line.text);
+    gap = false;
+    if (box && task && box.indent > task.indent) {
+      task.item.steps.push(step2(box));
+      field = null;
+      title = false;
+      continue;
+    }
+    if (box) {
+      const at = SLIM_BOX.exec(box.text), name = at?.[3].replace(/^(?:\*\*|[\s.:)–—-])+/, "");
+      field = null;
+      task = null;
+      title = false;
+      if (!at || !name) {
+        open ||= box.mark !== "done";
+        continue;
+      }
+      const item = raw2(at[1] ?? at[2], name, box.mark, "checkbox");
+      item.group = group;
+      found.push(task = { item, indent: box.indent, fields: [] });
+      title = box.text.split("**").length % 2 === 0;
+      continue;
+    }
+    if (ANY_BOX.test(line.text) && !(task && indent > task.indent))
+      open ||= /\[[ ~]\]/.test(line.text.slice(0, line.text.indexOf("]") + 1));
+    if (!task)
+      continue;
+    if (title && !list && task.item.title.length < PROJECT_PLAN_TEXT.title) {
+      task.item.title += ` ${line.text.trim()}`;
+      title = !line.text.includes("**");
+      continue;
+    }
+    title = false;
+    if (indent <= task.indent && (apart || list)) {
+      task = null;
+      field = null;
+      continue;
+    }
+    const body = line.text.trim(), named = SLIM_TASK_FIELD.exec(body);
+    if (named && !(field && indent > field.indent)) {
+      const name = (named[1] ?? named[2]).trim();
+      task.fields.push(field = { name, text: named[3], needs: namesNeeds(name), indent });
+    } else if (field && (indent > field.indent || field.text === "" || !list && !apart && /(?:[,&+]|\band)$/.test(field.text))) {
+      if (field.text.length < SLIM_LINE)
+        field.text += `${field.text !== "" && list ? ";" : ""} ${body.replace(/^[-*+]\s+/, "")}`;
+    } else
+      field = null;
+  }
+  const needed = slimNeeds(found.map((at) => at.item.label), null, undefined, new Map(found.map((at) => [at.item.label, shortName(at.item.title)])));
+  for (const { item, fields } of found) {
+    const needs = fields.find((at) => at.needs);
+    if (needs)
+      Object.assign(item, needed(needs.text));
+    item.details = fields.filter((at) => at !== needs && tidy(at.text) !== "").map((at) => ({ name: clean(at.name, PROJECT_PLAN_TEXT.detailName), text: clean(at.text, PROJECT_PLAN_TEXT.detail) }));
+  }
+  return { items: found.map((at) => at.item), open };
+}
+var statusNamed = (words) => String.raw`(?:(?:current|overall|project|plan|implementation|delivery)\s+)?(?:${words})`;
+var STATUS_WORDS = "status|статус|状态|狀態";
+var STATUS_NAME = statusNamed(`${STATUS_WORDS}|state|состояние`);
+var MARKS = String.raw`\s*_~\x60\p{Extended_Pictographic}\ufe0f`;
+var STATES_STATUS = new RegExp(String.raw`^\s*(?:>\s*)?(?:[-*+]\s+)?(?:[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*[:：]([${MARKS}]*[^${MARKS}]?)|\|\s*[*_]{0,3}${STATUS_NAME}[*_]{0,3}\s*\|\s*([^\s|][^|]*)(\|\s*[^\s|])?)`, "iu");
+var STATED = /^(?:draft|proposed|proposal|agreed|approved|accepted|rejected|final|paused|on hold|deferred|postponed|superseded|obsolete|abandoned|cancell?ed|withdrawn|(?:in|under) (?:review|discussion)|черновик|в работе|готово|завершено|草稿|进行中|已完成|完成)(?![\p{L}\p{N}])/iu;
+var STATUS_SECTION = new RegExp(String.raw`^(?:\d+(?:\.\d+)*[.):]? +)?${statusNamed(STATUS_WORDS)}(?: ?[:：–—(-].*)?$`, "i");
+var ANY_BOX = /^\s*(?:>\s*)?(?:[-*+]|\d{1,9}[.)])\s+\[[ xX~-]\](?:\s|$)/;
+var STAGE = /^(?:phase|stage|wave|milestone|step|task)\s+(?:\d|[A-Z]\b)/i;
+function isPlainText(text) {
+  const lines = linesOf(text);
+  let begun = false, stages = 0;
+  for (const line of lines) {
+    if (line.level) {
+      if (STATUS_SECTION.test(line.heading) || STAGE.test(line.heading) && ++stages > 1)
+        return false;
+      begun ||= line.level > 1;
+      continue;
+    }
+    const states = STATES_STATUS.exec(line.text);
+    if (ANY_BOX.test(line.text))
+      return false;
+    if (!states)
+      continue;
+    const cell = tidy(states[2] ?? ""), word = cell.replace(/^[\s\p{Extended_Pictographic}\ufe0f]+/u, "");
+    if ((begun ? /[\p{L}\p{Extended_Pictographic}]/u : /[^\s*_~\x60]/).test(states[1] ?? "") || !begun && cell !== "" || cell !== "" && states[3] === undefined && (STATED.test(word) || slimState(cell) !== "unknown" || slimState(word) !== "unknown"))
+      return false;
+  }
+  return !tablesOf(lines).some(({ head, rows, group }) => rows.length > 0 && (SLIM_FIRST.test(head[0] ?? "") || /^(?:phases?|stages?|waves?|milestones?|steps?)\b/i.test(head[0] ?? "")) && head.some((name, n) => n > 0 && isStatus(name)) && ![...head, group ?? ""].some((name) => SLIM_OTHER_TABLE.test(name)));
+}
+function readSlimPlan(text) {
+  const lines = linesOf(text), about = { title: firstTitle(lines), goal: named(lines, "Goal"), openspec: openspecOf(text) }, all = tablesOf(lines);
+  const naming = all.filter((at) => SLIM_FIRST.test(at.head[0] ?? "") && needsColumn(at.head) > 0), plain = naming.find((at) => at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
+  const boxes = readSlimBoxes(lines), { tables, listed } = statusTables(all), names = (at) => /^(?:tasks?|units?|work units?)$/i.test(at.head[0]) || at.head.some((name, n) => n > 0 && (/^(?:title|name|goal|task)\b/i.test(name) || SLIM_OUTCOME.test(name))), says = (at) => names(at) || at.head.some((name, n) => n > 0 && isStatus(name));
+  const required = plain ?? naming.find((at) => slimRows(at).some((row) => row.refs.length)) ?? (boxes.items.length || tables.length ? undefined : naming.find(says));
+  const read = required ? [required] : boxes.items.length ? [] : tables, tasks = read.length ? read.flatMap(slimRows) : boxes.items, plan = finish(tasks, about);
+  const idOf = (at) => /\p{L}/u.test(at.label ?? "") ? tidy(at.label).toLowerCase() : null, titleOf = (at) => tidy(at.title).toLowerCase().replace(/^(?:tasks?|units?) \d+(?:\.\d+)*(?: ?[:.]| [–—-]) /, "");
+  const ids = new Set(tasks.map(idOf)), titles = new Set(tasks.map(titleOf)), unnamed = new Set(tasks.filter((at) => idOf(at) === null).map(titleOf));
+  const numbers = new Set(tasks.map((at) => (at.label ?? "").toLowerCase())), only = (name) => name.replace(/^(?:(?:tasks?|units?) ?)?#?(?=\d)/, "");
+  const fresh = (row) => {
+    const id = idOf(row), title = titleOf(row);
+    if (numbers.has(only(title)))
+      return false;
+    return id === null ? !titles.has(title) && !ids.has(title) : !ids.has(id) && !unnamed.has(title) && !titles.has(id);
+  };
+  const others = all.filter((at) => !read.includes(at) && (listed.includes(at) || naming.includes(at) && names(at))), left = (row) => fresh(row) && row.state !== "done";
+  const unread = plan.counts.total > 0 && (!plain || plan.counts.done === plan.counts.total) && (boxes.open || read.length > 0 && boxes.items.some(left) || others.some((at) => slimRows(at).some(left)));
+  return unread ? { ...plan, complete: false, unread } : plan;
+}
+function slimRows(table) {
+  const needs = needsColumn(table.head), status = table.head.findIndex((name, n) => n > 0 && /^(?:status|state|done)$/i.test(name));
+  const column = (pattern) => table.head.findIndex((name, n) => n > 0 && n !== needs && n !== status && pattern.test(name)), known = column(/^(?:outcome|title|name|description|goal|unit|component|task|deliverable)\b/i);
+  const titled = known < 0 ? column(SLIM_OUTCOME) : known, arrow = needs > 0 && SLIM_ARROW.test(table.head[needs]);
+  const own = known < 0 ? PLACES.find((word) => {
+    const at = table.head.findIndex((name) => new RegExp(`^${word}s?$`, "i").test(name)), cells = table.rows.map((row) => tidy(row[at] ?? "").toLowerCase());
+    return at >= 0 && (titled < 0 || /^results?$/i.test(table.head[titled]) || new Set(cells).size === cells.length && cells.every((cell) => /\p{L}/u.test(cell) && !/\d/.test(cell)));
+  }) ?? null : null;
+  const firsts = table.rows.flatMap((row) => {
+    const first = tidy((row[0] ?? "").replaceAll("`", ""));
+    return first === "" ? [] : [{ row, first }];
+  });
+  const codes = new Map, codeOf = (first) => /^([A-Z]{1,2}(?:\+|-[A-Za-z0-9]{1,12})?) [·/:–—-]{1,2} (?=\S)/.exec(first)?.[1];
+  for (const { first } of firsts) {
+    const code = codeOf(first);
+    if (code)
+      codes.set(code, (codes.get(code) ?? 0) + 1);
+  }
+  const rows = firsts.map(({ row, first }) => {
+    const split = /^([A-Za-z]{0,8}[-.]?\d+(?:[.-]\d+)*[a-z]?|[A-Za-z][A-Za-z0-9_-]*)(?:\s*[:.—–-]\s+|\s+|$)(.*)$/.exec(first), code = codeOf(first);
+    const numbered = split && (/\d/.test(split[1]) || split[2] === ""), label = code !== undefined && codes.get(code) === 1 ? code : numbered ? split[1] : first;
+    return { row, label, rest: label === first ? "" : first.slice(label.length).replace(/^(?:\s*[·/:.–—-]{1,2}(?=\s))?\s+/, "") };
+  });
+  const called = new Set(table.head.flatMap((name, n) => n !== needs && n !== status && n <= Math.max(titled, 1) ? (name.toLowerCase().replace(/\([^)]*\)/g, "").match(/\p{L}+(?:-\p{L}+)*/gu) ?? []).slice(-1).flatMap((word) => [word, plural(word)]) : []));
+  const titles = new Map(rows.map(({ row, label, rest }) => [label, shortName(rest || tidy(titled < 0 ? "" : row[titled] ?? ""))]));
+  const needed = slimNeeds(rows.map((at) => at.label), own, called, titles), bare = rows.every(({ label, rest }) => rest === "" && /^(?:\S*\d\S*|[A-Z])$/.test(label));
+  return rows.map(({ row, label, rest }, at) => {
+    const state = status < 0 ? "unknown" : slimState(row[status] ?? ""), cell = titled < 0 ? "" : row[titled] ?? "";
+    const names = cell !== "" && (titled === known || needs < 0 && /outcome/i.test(table.head[titled]) || bare && (needs < 0 || !/^results?$/i.test(table.head[titled])) && /\p{L}/u.test(cell) && !/^(?:tb[dc]|n\/?a|none|pending)$/i.test(tidy(cell))), name = names && !/\p{L}/u.test(rest) ? cell : rest || label;
+    const item = raw2(label, name, state, state === "unknown" ? "none" : "status");
     if (at >= PROJECT_PLAN_LIMITS.itemsPerPlan)
       return item;
-    const named = needed(row[needs] ?? "");
-    item.refs = named.text === null ? named.refs : named.refs.filter((ref) => !/^\d/.test(ref) || known.has(ref.toLowerCase()));
-    item.waitText = named.text;
+    const wanted = needs < 0 ? "" : row[needs] ?? "";
+    if (wanted !== "")
+      Object.assign(item, needed(arrow ? beforeArrow(wanted) : wanted));
     item.group = table.group;
+    if (rest !== "" && name !== rest)
+      item.details.push({ name: clean(table.head[0], PROJECT_PLAN_TEXT.detailName), text: clean(row[0], PROJECT_PLAN_TEXT.detail) });
     for (let n = 1;n < Math.min(row.length, table.head.length) && item.details.length <= PROJECT_PLAN_LIMITS.detailsPerItem; n++) {
-      if (n !== needs && !(n === titled && !rest) && tidy(row[n]) !== "")
+      if ((n !== needs || arrow && SLIM_ARROW.test(row[n])) && !(n === titled && name === cell) && tidy(row[n]) !== "")
         item.details.push({ name: clean(table.head[n], PROJECT_PLAN_TEXT.detailName), text: clean(row[n], PROJECT_PLAN_TEXT.detail) });
     }
     return item;
-  }), about);
+  });
 }
 var saysNoMore = (rest) => rest.length <= 200 && /^[^\p{L}\p{N}]*$/u.test(rest.replace(/\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z| ?UTC| ?GMT|[+-]\d{2}:?\d{2})?/gi, "").replace(/\b(?:all(?: (?:lanes|passes|gates|tests|work))?|and|on|at|is|are|was|were|has|have|been|done|finished|accepted|approved|committed|merged|passed|shipped|verified)\b/gi, ""));
 function readSlimRouter(text) {
@@ -22778,6 +23024,14 @@ var more = (said, words, point) => {
   if (said.text.length < SLIM_LINE)
     said.text += `${point || /^[\p{L}\p{N} ]{1,40}: /u.test(words) ? "; " : " "}${words}`;
 };
+var SLIM_JOIN = String.raw`(?:a|an|the|and|or|but|nor|so|then|with|without|to|for|from|of|in|on|at|by|as|into|onto|over|under|via|per|before|after|until|unless|while|when|where|which|that|whether|because|if|than|using|once)`;
+var SLIM_LEADS_ON = new RegExp(String.raw`(?:[,&+/–—-]|\([^()]*|\b${SLIM_JOIN})$`, "i");
+var SLIM_GOES_ON = new RegExp(String.raw`^(?:[([]|${SLIM_JOIN}\b)`);
+var SLIM_WIDTH = 50;
+function slimWraps(above, line) {
+  const text = line.trim(), before = above.trim();
+  return !/[.:!?…。！？][)\]"'’”*_`]*$/.test(before) && /^[\p{Ll}([]/u.test(text) && !/^\[[ xX~]\]/.test(text) && !/^(?:lane|pass)\b/.test(text) && !/^[\p{L}\p{N} _'’/-]{1,40}:(?: |$)/u.test(text) && !/^(?:[\p{L}\p{N}'’]+ ){1,2}[-–—]{1,2} /u.test(text) && (before.length >= SLIM_WIDTH || SLIM_LEADS_ON.test(before) || SLIM_GOES_ON.test(text));
+}
 function slimLabel(line, title) {
   const words = line.includes("_") ? line.replace(/^[a-z]+(?:_[a-z]+)+(?= ?:)/i, (name) => name.replaceAll("_", " ")) : line;
   const marked = title || /[:–—-]/.test(words), found = marked ? SLIM_FIELD.exec(words) : null;
@@ -22850,7 +23104,7 @@ function slimFacts(lines) {
     at.open = whole.endsWith(";");
     at.blanks = blanks;
   };
-  for (const line of lines) {
+  for (const [row, line] of lines.entries()) {
     const whole = slimWords(line.level ? line.heading : line.text), words = whole.slice(0, SLIM_LINE);
     if (/^[-*_=]{3,}$/.test(words) || /^\s*([-*_])(?:[ \t]*\1){2,}\s*$/.test(line.text)) {
       blanks++;
@@ -22863,6 +23117,14 @@ function slimFacts(lines) {
       continue;
     }
     const list = !line.level && /^\s*(?:[-*+]|\d{1,3}[.)])[ \t]/.test(line.text), pass = SLIM_PASS.exec(words), number = pass && Number(pass[1]), isLane = SLIM_LANE.test(words);
+    const wrapped = held.at(-1), told = wrapped && /^(?:next|goal|pass goal|current|pass)$/.test(wrapped.kind) ? wrapped.said : null;
+    if (told && told.last === row - 1 && !line.level && !list && !words.startsWith("|") && !isLane && !pass && /^[ \t]*/.exec(line.text)[0].replaceAll("\t", "    ").length <= wrapped.indent && slimWraps(lines[row - 1].text, line.text) && !slimLabel(words, false)) {
+      more(told, words, false);
+      told.last = row;
+      if (told.line.length < SLIM_LINE)
+        told.line += ` ${words}`;
+      continue;
+    }
     const after = pass && words.slice(pass[0].length), next = after && /^ (\p{L}+)/u.exec(after)?.[1], namesPass = pass !== null && (!next || next === "of" || /^\p{Lu}/u.test(next) || SLIM_STATES.has(next.toLowerCase()));
     const bold = !line.level && !list && !(held.at(-1)?.put && !slimLabel(words, true)) && /^\s*(\*\*|__)[^*_]+\1\s*$/.test(line.text) && (pass !== null || isLane || !words.includes(":")), level = bold ? 7 : line.level;
     const at = { level, indent: line.level ? 0 : /^[ \t]*/.exec(line.text)[0].replaceAll("\t", "    ").length, list };
@@ -22909,6 +23171,7 @@ function slimFacts(lines) {
         if (!goesOn || label || isLane)
           break;
         more(top.said, words, false);
+        top.said.last = row;
         taken = true;
       } else if (top.kind === "lanes") {
         if (label && !(label.other && (list || label.value !== ""))) {
@@ -23087,6 +23350,8 @@ function slimFacts(lines) {
         if (words.startsWith("|") || !list && words.endsWith(":"))
           break;
         top.said = put(words);
+        if (top.said)
+          top.said.last = row;
         top.flush = top.kind === "next" && list;
         taken = true;
       } else if (top.kind === "next") {
@@ -23103,13 +23368,16 @@ function slimFacts(lines) {
         }
         if (list || level)
           hold("other", at);
-        else if (goesOn)
+        else if (goesOn) {
           more(top.said, words, false);
+          top.said.last = row;
+        }
         taken = true;
       } else {
         if (!goesOn || label || pass || isLane)
           break;
         more(top.said, words, false);
+        top.said.last = row;
         taken = true;
       }
     }
@@ -23145,7 +23413,7 @@ function slimFacts(lines) {
       const put = (value) => {
         if (label.mute || ticked)
           return null;
-        const said = { ...saying(value), number: label.number ?? null }, group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
+        const said = { ...saying(value), number: label.number ?? null, last: row }, group = `${kind} ${mine}`, key = `${group} ${beside?.under}`, place = places.get(group);
         if (!place)
           places.set(group, { first: beside, led: beside === null, several: false, apart: beside === null });
         else if (beside === null)
@@ -23175,7 +23443,7 @@ function slimFacts(lines) {
     }
     if (number !== null) {
       if (level || at.indent < 2 && namesPass) {
-        const said = saying(words), known = passes.get(number);
+        const said = { ...saying(words), last: row }, known = passes.get(number);
         if (!known || known.line.length === SLIM_PASS.exec(known.line)[0].length && after !== "")
           passes.set(number, said);
         hold("pass", at, { under: number, said: level ? null : said });
@@ -23520,6 +23788,45 @@ function objectOf(text) {
   }
 }
 
+// service/project-plans-text.ts
+var WINDOWS_1252 = "€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ";
+var STRAY_SHARE = 8;
+var decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function characterAt(bytes, at) {
+  const lead = bytes[at], size = lead < 128 ? 1 : lead < 194 ? 0 : lead < 224 ? 2 : lead < 240 ? 3 : lead < 245 ? 4 : 0;
+  for (let n = 1;n < size; n++) {
+    const byte = bytes[at + n];
+    if (byte === undefined)
+      return -1;
+    if (byte < (n > 1 ? 128 : lead === 224 ? 160 : lead === 240 ? 144 : 128) || byte > (n > 1 ? 191 : lead === 237 ? 159 : lead === 244 ? 143 : 191))
+      return 0;
+  }
+  return size;
+}
+function decodePlanText(bytes, cut = false) {
+  if (bytes.includes(0))
+    return null;
+  const parts = [];
+  let from = 0, at = 0, stray = 0, control = 0;
+  while (at < bytes.length) {
+    const size = characterAt(bytes, at);
+    if (size > 0) {
+      if (bytes[at] < 32 && !(bytes[at] >= 9 && bytes[at] <= 13))
+        control++;
+      at += size;
+      continue;
+    }
+    if (size < 0 && cut)
+      break;
+    parts.push(decoder.decode(bytes.subarray(from, at)), bytes[at] < 160 ? WINDOWS_1252[bytes[at] - 128] : String.fromCharCode(bytes[at]));
+    stray++;
+    from = ++at;
+  }
+  if (stray > 0 && stray + control > 1 && (stray + control) * STRAY_SHARE > bytes.length)
+    return null;
+  return (parts.join("") + decoder.decode(bytes.subarray(from, at))).replace(/^\ufeff/, "");
+}
+
 // service/superpowers-places.ts
 var HEAD_BYTES = 4096;
 var isPlanOf = (place, text) => (SUPERPOWERS_ELSEWHERE.includes(place) ? isSuperpowersPlan : namesSuperpowers)(text);
@@ -23528,13 +23835,8 @@ async function planAt(d, base, path, place) {
   const got = await readConfined(d, base, path.split("/"), HEAD_BYTES, "head", (stat) => {
     at = Math.max(0, Math.floor(stat.modifiedMs));
   });
-  if (got.state !== "read" || got.bytes.includes(0))
-    return null;
-  try {
-    return isPlanOf(place, new TextDecoder("utf-8", { fatal: true }).decode(got.bytes, { stream: got.truncated })) ? at : null;
-  } catch {
-    return null;
-  }
+  const text = got.state === "read" ? decodePlanText(got.bytes, got.truncated) : null;
+  return text !== null && isPlanOf(place, text) ? at : null;
 }
 var beginsAsPlan = async (d, base, path, place) => await planAt(d, base, path, place) !== null;
 var waiting = new WeakMap;
@@ -23754,7 +24056,10 @@ class Reading {
     if (got.state === "refused")
       return this.refused(got.reason, file);
     this.bytes += got.bytes.length;
-    return decodeText(got.bytes) ?? this.refused("file-not-text", file);
+    return decodePlanText(got.bytes) ?? this.refused("file-not-text", file);
+  }
+  missed(paths) {
+    return this.gaps.length >= PROJECT_PLAN_LIMITS.gaps || this.gaps.some(({ file }) => file === null || paths.some((path) => file === path || file.startsWith(`${path}/`)));
   }
   async folder(path) {
     const found = await locate(this.d, this.base, path.split("/"), "directory");
@@ -23872,11 +24177,16 @@ class Around {
     return found;
   }));
   omoWorks = () => this.once("omo", () => this.aside(async () => {
-    const works = [...readOmoWorks(await this.r.text(".sisyphus/boulder.json") ?? ""), ...readOmoWorks(await this.r.text(".omo/boulder.json") ?? "")];
-    return works.flatMap((work) => {
+    const read = [];
+    for (const file of [".sisyphus/boulder.json", ".omo/boulder.json"]) {
+      const text = await this.r.text(file);
+      read.push(text === null ? [] : readOmoWorks(text));
+    }
+    const works = read.flatMap((found) => found ?? []).flatMap((work) => {
       const file = work.worktree !== null && !this.r.isBase(work.worktree) ? null : this.r.below(work.plan);
       return file === null ? [] : [{ ...work, file }];
     });
+    return { works, whole: !read.includes(null) };
   }));
   slimRouters = () => this.once("slim", () => this.aside(async () => {
     const home = ".slim/deepwork", heads = [], entries = await this.r.folder(home);
@@ -23893,7 +24203,7 @@ class Around {
       if (head)
         heads.push({ ...head, session: /^ses_[A-Za-z0-9]{1,100}$/.test(session) ? session : null });
     }
-    return { heads, whole };
+    return { heads, whole, names: new Set((entries ?? []).flatMap((entry) => entry.kind === "file" ? [] : [entry.name])) };
   }));
   gsdRoadmap = () => this.once("roadmap", () => this.aside(async () => {
     const text = await this.r.text(".planning/ROADMAP.md");
@@ -23904,6 +24214,7 @@ class Around {
     return text === null ? null : readGsdCurrent(text);
   }));
 }
+var RECORDS = { superpowers: [".superpowers/sdd"], omo: [".omo/boulder.json", ".sisyphus/boulder.json"], slim: [".slim/deepwork"] };
 async function readPlan(r, around, id, place, full) {
   const { path } = id;
   if (place.kind === "file") {
@@ -23912,15 +24223,20 @@ async function readPlan(r, around, id, place, full) {
     const before = r.gaps.length, text = await r.text(path);
     if (text === null)
       return r.gaps.length > before && (full || !place.shared) ? { content: { ...EMPTY, complete: false }, beside: {}, documents: [path] } : null;
+    const isNote = (content, recorded) => content.counts.total === 0 && content.complete && !recorded && isPlainText(text) && !r.missed(RECORDS[place.tool] ?? []);
     if (place.tool === "superpowers") {
       if (place.shared && !isPlanOf(place, text))
         return null;
       const spec = /^[ \t]*\*\*Spec:?\*\*:?[ \t]*`?([^`\s]+\.md)`?[ \t]*$/m.exec(text)?.[1], design = spec === undefined ? null : r.below(spec);
-      return { content: readSuperpowersPlan(text, (await around.superpowersLedgers()).get(path)), beside: {}, documents: design?.startsWith("docs/") && design !== path ? [path, design] : [path] };
+      const ledger = (await around.superpowersLedgers()).get(path), content = readSuperpowersPlan(text, ledger);
+      return { content, note: isNote(content, ledger !== undefined), beside: {}, documents: design?.startsWith("docs/") && design !== path ? [path, design] : [path] };
     }
-    if (place.tool === "slim")
-      return { content: readSlimPlan(text), beside: {}, documents: [path] };
-    const works = (await around.omoWorks()).filter((work) => work.file === path), last = works.find((work) => work.current) ?? works[works.length - 1], notes = [];
+    if (place.tool === "slim") {
+      const content = readSlimPlan(text), slug = nameOf(path).replace(/\.md$/i, "");
+      const runs = content.counts.total === 0 ? await around.slimRouters() : null;
+      return { content, note: runs !== null && isNote(content, runs.names.has(slug) || runs.heads.some((head) => head.slug === slug)), beside: {}, documents: [path] };
+    }
+    const record = await around.omoWorks(), works = record.works.filter((work) => work.file === path), last = works.find((work) => work.current) ?? works[works.length - 1], notes = [];
     if (full) {
       const root = path.slice(0, path.indexOf("/")), slug = nameOf(path).replace(/\.md$/i, "");
       if ((await r.folder(`${root}/drafts`))?.some((entry) => isMarkdown(entry) && entry.name === `${slug}.md`))
@@ -23928,8 +24244,10 @@ async function readPlan(r, around, id, place, full) {
       for (const entry of (await r.folder(`${root}/notepads/${slug}`) ?? []).filter(isMarkdown))
         notes.push(`${root}/notepads/${slug}/${entry.name}`);
     }
+    const content = readOmoPlan(text);
     return {
-      content: readOmoPlan(text),
+      content,
+      note: record.whole && isNote(content, last !== undefined),
       documents: [path, ...notes],
       beside: last ? { work: last.state, current: last.current && last.state !== "completed" && last.state !== "abandoned", sessions: [...new Set(works.flatMap((work) => work.sessions))].slice(-PROJECT_PLAN_LIMITS.sessionsPerPlan) } : {}
     };
@@ -24009,7 +24327,9 @@ function summaryOf3(id, found, changedAt) {
     sessions: beside.sessions ?? [],
     verification: beside.verification ?? null,
     changedAt,
-    complete: content.complete && !found.cut
+    complete: content.complete && !found.cut,
+    note: found.note === true,
+    ...content.unread ? { unread: true } : {}
   };
 }
 var documentsOf = (found) => [...new Set(found.documents)].filter((path) => isRelativePath(path)).slice(0, PROJECT_PLAN_LIMITS.documentsPerPlan).map((path) => ({ id: documentId2(path), path }));

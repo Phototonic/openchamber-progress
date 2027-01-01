@@ -61,13 +61,16 @@ try {
     const after = await facts(); await shot('second');
     results.push({ name, before, after });
     writeFileSync(join(artifacts, 'results.json'), JSON.stringify(results, null, 1));
-    // On the rail the same report also brings the line of what changed since the last look, over the map. Where the plan is then a little
-    // too high for the canvas, it moves up as far as it must; in a narrow rail it gets a little smaller. The arrangement is the same.
+    // On the rail the same report also brings the line of what changed since the last look, over the map, and the strip takes its height from
+    // the canvas. A plan that was shown whole and still can be is then shown whole again, a little smaller where it must. One that is
+    // opened on its current work keeps its size and moves up by no more than that line. The arrangement is the same either way.
     const ids = Object.keys(before.cards), [x, y, size] = before.cards[ids[0]], [toX, toY, toSize] = after.cards[ids[0]], scale = toSize / size, line = after.top - before.top;
     if (surface === 'page') assert.deepEqual(after.cards, before.cards, `${name}: the cards stay where they are`);
-    else assert.ok(width > 760 ? scale === 1 && toX === x && y - toY >= 0 && y - toY <= line : scale > .9, `${name}: ${before.cards[ids[0]]} / ${after.cards[ids[0]]}, a line of ${line}`);
+    else if (!before.cut.length && !after.cut.length) assert.ok(scale > .88 && scale <= 1, `${name}: whole again at ${scale} of its size`);
+    else assert.ok(scale === 1 && toX === x && y - toY >= 0 && y - toY <= line, `${name}: ${before.cards[ids[0]]} / ${after.cards[ids[0]]}, a line of ${line}`);
     for (const id of ids) assert.ok(Math.abs(toX + (before.cards[id][0] - x) * scale - after.cards[id][0]) <= 3 && Math.abs(toY + (before.cards[id][1] - y) * scale - after.cards[id][1]) <= 3, `${name}: ${id} keeps its place in the plan`);
-    assert.deepEqual([before.cut, after.cut], [[], []], `${name}: the plan is whole before and after`);
+    if (name === 'rail-1040') assert.deepEqual([before.cut, after.cut], [[], []], `${name}: the plan is whole before and after`);
+    for (const id of ['banner', 'save']) assert.ok(!after.cut.includes(id), `${name}: ${id}, which is in progress now, is whole`);
     assert.ok(after.canvas < before.canvas, `${name}: the timeline took its height from the canvas`);
   }
   assert.deepEqual(c.errors, []);

@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [2.0.1] - 2027-01-01
+
+OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2, and stored data is unchanged. The manifest declares the same permissions and programs as 2.0.0.
+
+### Added
+
+- Explain in the setup guide how to save plans from a damaged database with SQLite's `.recover`, and when to start again (#494).
+
+### Changed
+
+- Draw map cards at 236 × 104 px with titles of up to three lines, and at 150 × 82 px on narrow canvases. A plan that does not fit opens on its current work at a readable size instead of being shrunk, and Fit shows the whole plan (#495).
+- Leave out a map arrow that other arrows already say: when B needs A and C needs both, the map draws A → B → C. The direct arrow is drawn when B was finished or skipped first, or a filter hides it. Details, counts and accessible names keep every prerequisite (#500, #501).
+- Give a selected task's details 64% of the row they share with the timeline (#495).
+- Read three more forms of OmO-Slim plans: other names of the prerequisites column, numbered checkboxes with a `Dependencies:` line, and a task table with one status column (#492).
+- Put plan files without tasks behind one closed fold, **Notes without tasks**, through the additive field `note` of the plan reply (#492).
+- Read a stray byte of an older encoding in a plan file as its character instead of refusing the file (#492).
+- Update `markdown-it` to 15.1.0 and `linkify-it` to 6.1.2 (#494).
+
+### Fixed
+
+- Date an automatic assignment by its call in History, through the optional `reports[].assignedAt`, so that a session used again for another task no longer shows its earlier run there (#493).
+- Stop marking Today and Yesterday incomplete for large plans with many sub-agent assignments (#493).
+- Put "Not recorded" and "Linked to …" in the task details on lines of their own, and keep the Open button of a run at least 44 px wide by touch (#493).
+- Read a Deepwork next step, goal or pass on where its line was broken (#492).
+- Include arrows that run outside the cards when the map is fitted, and start cards without arrows past them (#495).
+- Read prerequisites, titles and states of OmO-Slim plans at least as well as 2.0.0 did, and never call a plan finished while open or blocked work that was not read stands beside its tasks (#499).
+- Keep a plan out of **Notes without tasks** when its tool's work record is broken or half written (#498).
+- Keep the title clear of the status line on a selected or related card of a zoomed-out map (#495).
+
 ## [2.0.0] - 2026-12-30
 
 OpenChamber 2.10.2 and OpenCode 2.2.4 remain the minimum supported versions. Protocol and schema stay at version 2, and stored data is unchanged. The manifest declares the same permissions and programs as 1.14.0.

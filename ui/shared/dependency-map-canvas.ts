@@ -1,7 +1,7 @@
 // The map's canvas, the same for a plan's map and one with supplied states: its size and margins, the viewport (pan, zoom, edge
 // fade, arrow motion), pointer, touch, wheel and key wiring, focus, the toolbar and Map help. It owns everything that
 // outlives one paint; what is drawn on it comes from dependency-map-plan.ts and dependency-map-supplied.ts.
-import type { ArrangeFor } from './dependency-map-arrange.ts';
+import { COMPACT_CARD, FULL_CARD, type ArrangeFor } from './dependency-map-arrange.ts';
 import type { ViewContext } from './view-context.ts';
 import { el, testid } from './components.ts';
 import { COPY, zoomText } from './dependency-map-copy.ts';
@@ -82,7 +82,7 @@ export function mapCoarsePointer(device: ViewContext<unknown>['device'], media: 
 /** The most the whole-plan view enlarges a map. A plan of one or two cards stays near its own size, and a single touch row keeps its background to pan by. */
 export function mapFitLimit(layout: MapLayout, coarse = false) {
   if (coarse && layout.height === layout.metrics.height) return MAP_ZOOM.fit;
-  return layout.order.length < 3 ? 1.15 : layout.compact ? 1.25 : 1.4;
+  return layout.order.length < 3 ? 1.15 : (layout.compact ? COMPACT_CARD : FULL_CARD).max;
 }
 
 /** Margin Fit and the whole-plan opening leave around the cards. */
@@ -90,17 +90,17 @@ export function mapFrameInset(width: number, coarse = false) {
   return !coarse && width >= 640 ? 32 : 16;
 }
 
-/** The smallest zoom at which a map with supplied states opens whole, in full and in compact cards. */
-const SUPPLIED_LEAST = { full: .7, compact: .75 };
+/** The smallest zoom at which a map opens whole, in full and in compact cards. With supplied states a little less, before a card is cut at an edge. */
+const wholeFrom = (coarse: boolean, supplied: boolean) => coarse ? { full: 1, compact: .85 } : { full: .8, compact: supplied ? .75 : .8 };
 /**
- * What a laid-out map is framed with: how far Fit enlarges, and from which zoom its text is readable. A map with `supplied` states
- * may open whole a little smaller than a plan's, and otherwise opens on whole cards.
+ * What a laid-out map is framed with: how far Fit enlarges, and from which zoom it opens whole. A larger plan opens on its current
+ * work at full size; one with `supplied` states opens there on whole cards.
  */
 export function mapFraming(layout: MapLayout, width: number, coarse: boolean, supplied = false) {
   return {
     ...(supplied ? { wholeCards: true } : {}),
     framingMax: mapFitLimit(layout, coarse), framingInset: mapFrameInset(width, coarse),
-    readable: coarse || layout.compact ? 1 : .85, overview: coarse ? layout.compact ? .85 : 1 : supplied ? SUPPLIED_LEAST[layout.compact ? 'compact' : 'full'] : .8,
+    readable: 1, overview: wholeFrom(coarse, supplied)[layout.compact ? 'compact' : 'full'],
   };
 }
 /** With more cards than this, a map that has no size yet paints its canvas first and its cards once it is measured. */
@@ -108,9 +108,9 @@ export const OUTLINE_FIRST = 200;
 /** The free canvas a map is arranged for. Null until it is measured. */
 export function mapRoom(measured: MapMeasure, coarse: boolean, supplied = false): ArrangeFor {
   const inset = 2 * mapFrameInset(measured.width, coarse);
-  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : measured.width < (supplied ? 624 : 560) ? .95 : .85,
+  return { room: measured.width > inset && measured.room > inset ? { width: measured.width - inset, height: measured.room - inset } : null, full: coarse ? 1 : .95, whole: wholeFrom(coarse, supplied),
     // A canvas under 624 px (592 by touch) is narrow, whichever margin it has.
-    narrow: coarse ? 560 : 624 - inset, ...(supplied && !coarse ? { compact: 0, across: 1.3, beside: measured.width < 624 } : {}) };
+    narrow: coarse ? 560 : 624 - inset, ...(supplied && !coarse ? { across: 1.3, beside: measured.width < 624 } : {}) };
 }
 
 /**

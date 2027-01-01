@@ -55,7 +55,17 @@ test('--only takes known ids and explains a driver that needs a real host', () =
 test('the artifact folder reaches a driver through its options and its environment', () => {
   const { args, env } = command({ id: 'x', file: 'x-qa.ts', args: ['--source'], env: { SHOT: '{artifacts}/a.png' }, seconds: 1, timeout: 2 }, '/chrome', '/out/x');
   assert.deepEqual(args.slice(-5), ['--chromium', '/chrome', '--artifacts', '/out/x', '--source']);
-  assert.deepEqual(env, { CHROMIUM_PATH: '/chrome', CHROMIUM: '/chrome', SHOT: '/out/x/a.png' });
+  const { FONTCONFIG_FILE: fonts, ...rest } = env;
+  assert.deepEqual(rest, { CHROMIUM_PATH: '/chrome', CHROMIUM: '/chrome', SHOT: '/out/x/a.png' });
+  assert.equal(fonts, fileURLToPath(new URL('fonts.conf', import.meta.url)));
+});
+
+test('the scheduled workflow installs the fonts that the drivers prefer', () => {
+  const families = [...readFileSync(new URL('fonts.conf', import.meta.url), 'utf8').matchAll(/<edit name="family"[^>]*>(.*?)<\/edit>/g)].map(edit => [...edit[1].matchAll(/<string>([^<]+)<\/string>/g)].map(name => name[1]));
+  assert.deepEqual(families, [['Noto Sans', 'Noto Sans CJK SC'], ['Noto Sans', 'Noto Sans CJK SC']]);
+  const workflow = readFileSync(new URL('../../.github/workflows/browser-drivers.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /apt-get install .*fonts-noto-core fonts-noto-cjk/);
+  for (const family of families[0]) assert.ok(workflow.includes(`'${family}'`), `${family} is checked after the install`);
 });
 
 test('the scheduled workflow runs every shard', () => {

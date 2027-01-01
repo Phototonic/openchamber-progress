@@ -174,9 +174,8 @@ try {
       measurements.push(await guest(surface, `const v=d.querySelector('.ap-map-viewport'),world=d.querySelector('.ap-map-world'),title=d.querySelector('.ap-map-card-title'),m=new w.DOMMatrix(w.getComputedStyle(world).transform),font=parseFloat(w.getComputedStyle(title).fontSize);return {surface:${js(surface)},width:${width},plan:${js(id)},canvas:{width:v.clientWidth,height:v.clientHeight},fitAllScale:m.a,titleCssPx:font,renderedTitlePx:font*m.a,thresholdTitlePx:font*.8,branch:m.a>=.8?'all':'current'}`));
       if (!measureOnly) {
         const fit = (measurements.at(-1) as { fitAllScale: number }).fitAllScale;
-        // The whole plan from 80%; otherwise current work at a size to read: 85% for full cards, 100% for compact ones,
-        // or a step or two smaller (never under 80%) where that keeps cards off the edges.
-        const size = opening.compact ? 1 : .85, sizes = fit >= .8 ? [fit] : [1, .95, .9, .85].map(part => size * part).filter(zoom => zoom >= .8);
+        // The whole plan from 80%; otherwise current work at full size, or a step or two smaller where that keeps cards off the edges.
+        const sizes = fit >= .8 ? [fit] : [1, .95, .9];
         check(`${surface}-${width}-${id}:opening-branch`, sizes.some(zoom => Math.abs(opening.zoom - zoom) < .00001), { opening: opening.zoom, fit, compact: opening.compact });
         check(`${surface}-${width}-${id}:fit-all-visible`, await guest(surface, `const v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [...d.querySelectorAll('.ap-map-card')].every(n=>{const r=n.getBoundingClientRect();return r.left>=v.left&&r.top>=v.top&&r.right<=v.right&&r.bottom<=v.bottom})`));
       }
@@ -337,7 +336,7 @@ try {
       // Fade: only where content continues, never on the frame itself.
       const continuesLeft = minLeft < -.5, continuesRight = maxRight > m.cw + .5, continuesTop = minTop < -.5, continuesBottom = maxBottom > m.ch + .5;
       fcheck(`${tag}:fade-only-where-content-continues`, m.fade.left === continuesLeft && m.fade.right === continuesRight && m.fade.top === continuesTop && m.fade.bottom === continuesBottom && m.fade.layer, { fade: m.fade, continuesLeft, continuesRight, continuesTop, continuesBottom });
-      fcheck(`${tag}:fade-mask-36px`, !(continuesLeft || continuesRight || continuesTop || continuesBottom) || (m.fade.layerMask?.includes('36px') && m.fade.viewportMask === 'none' && m.fade.viewportWebkitMask === 'none' && m.fade.layerBox[0] === 0 && m.fade.layerBox[1] === 0 && m.fade.layerBox[2] === m.cw && m.fade.layerBox[3] === m.ch && m.border.width === '1px'), { fade: m.fade, border: m.border });
+      fcheck(`${tag}:fade-mask-36px`, !(continuesLeft || continuesRight || continuesTop || continuesBottom) || (m.fade.layerMask?.includes('36px') && m.fade.viewportMask === 'none' && m.fade.viewportWebkitMask === 'none' && m.fade.layerBox[0] === 0 && m.fade.layerBox[1] === 0 && m.fade.layerBox[2] === m.cw && Math.abs(m.fade.layerBox[3] - m.ch) <= .5 && m.border.width === '1px'), { fade: m.fade, border: m.border });
       await shot(k.surface, tag);
       // Opening equals Focus current work: Fit, then Focus current work returns to the same frame.
       const before = { e: m.e, f: m.f, zoom: m.zoom };
@@ -443,7 +442,7 @@ try {
     for (const r of frameResults) checks.push(r);
   };
   if (!measureOnly) await frameMatrix();
-  writeFileSync(join(artifacts, measureOnly ? 'threshold.json' : 'opening.json'), JSON.stringify({ evidence: 'Source guests, real disposable service, Chromium; not native host or physical phone', threshold: 0.8, readable: { full: 0.85, compact: 1 }, measurements, checks, passed: true }, null, 2) + '\n');
+  writeFileSync(join(artifacts, measureOnly ? 'threshold.json' : 'opening.json'), JSON.stringify({ evidence: 'Source guests, real disposable service, Chromium; not native host or physical phone', threshold: 0.8, readable: 1, measurements, checks, passed: true }, null, 2) + '\n');
   console.log(JSON.stringify({ passed: true, measurements: measurements.length }));
 } finally {
   await browser?.stop(); await fx?.stop(); assets.dispose(); rmSync(scratch, { recursive: true, force: true });

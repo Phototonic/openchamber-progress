@@ -23,6 +23,8 @@ interface Part {
   boardOnly?: boolean;
   /** Said by the part itself, not by the hand-off. */
   ownNotice?: boolean;
+  /** True once the part is read and drawn, when its retry goes before that. */
+  drawn?: string;
   /** Refresh digest is offered again beside the digest, so focus returns to it. */
   stays?: boolean;
 }
@@ -51,7 +53,9 @@ await checkReadingSurfaces(fx => {
       loaded: () => wait(node(hook('document-text'))), open: () => click(`${hook('capture-toggle')} button`) },
     { id: 'summary', path: '/v1/plan', view: 'list', retry: hook('summary-retry'), waiting: 'summary-status', landing: 'summary-heading', ownNotice: true, clears: 'refresh',
       open: async () => { await click(hook('more-trigger')); await click(hook('more-summary-progress')); } },
-    { id: 'map', path: '/v1/plan-graph', view: 'map', retry: `${hook('map-retry')} button`, waiting: 'map-state', landing: 'plan-title', clears: 'refresh' },
+    { id: 'map', path: '/v1/plan-graph', view: 'map', retry: `${hook('map-retry')} button`, waiting: 'map-state', landing: 'plan-title', clears: 'refresh',
+      // The retry goes when the map starts reading; it is drawn as current only by the next refresh, three seconds later.
+      drawn: node(`${hook('map-region')}[data-current="true"]`) },
     { id: 'insights', path: '/v1/history', view: 'list', retry: `${hook('insights-retry')} button`, waiting: 'state-loading', landing: 'insights-heading', boardOnly: true,
       loaded: async () => {}, open: async () => { await click(hook('plans-trigger')); await click(hook('board-insights')); } },
     { id: 'search', path: '/v1/search', view: 'list', retry: `${hook('search-retry')} button`, waiting: 'search-results-heading', landing: 'search-results-heading', boardOnly: true,
@@ -78,7 +82,6 @@ await checkReadingSurfaces(fx => {
     };
     const focusRetry = () => guest(`${node(part.retry)}.focus()`);
     const onRetry = () => guest(`d.activeElement===${node(part.retry)}`);
-    // The retry goes when its part starts reading; a map is drawn as current only by the next refresh, three seconds later.
     const expect = async (at: string, when: string) => {
       let is = '';
       for (let n = 0; n < 24 && is !== at; n++) { await new Promise(r => setTimeout(r, 250)); is = await focused(); }
@@ -108,6 +111,7 @@ await checkReadingSurfaces(fx => {
     await expect(part.waiting, 'while it is read');
     await run(`qa.release('retry')`);
     await wait(part.stays ? node(hook('digest-counts')) : `!${node(part.retry)}`);
+    if (part.drawn) await wait(part.drawn);
     await expect(part.landing, 'pressed and read');
     await said('pressed and read');
 
@@ -129,6 +133,7 @@ await checkReadingSurfaces(fx => {
       await refuse(part, false);
       if (part.clears === 'report') report();
       await wait(`!${node(part.retry)}`);
+      if (part.drawn) await wait(part.drawn);
       await expect(elsewhere ? 'plan-view-list' : part.landing, elsewhere ? 'cleared with focus elsewhere' : 'cleared by itself');
       if (!elsewhere) await said('cleared by itself');
     }

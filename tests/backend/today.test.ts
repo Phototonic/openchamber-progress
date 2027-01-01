@@ -185,6 +185,37 @@ test('a walk that is cut keeps what the day finished, with unknown times, and sa
   } finally { f.cleanup(); }
 });
 
+test('assignments to sub-agents use up none of the snapshots a day may read', () => {
+  const f = todayFixture(), many = TODAY_LIMITS.snapshots + 5;
+  const assign = (time: string) => { for (let n = 0; n < many; n++) f.report(time, 'P', { op: 'link', child: f.child.sessionId, assign: [`T${n % 3 + 1}`] }, f.actor, f.child); };
+  try {
+    f.start(at('10:00', 10), 'P', 'Plan', tasks(4));
+    f.change(at('05:00'), 'P', { T1: 'done' });
+    assign(at('06:00'));
+    f.change(at('07:00'), 'P', { T2: 'done', T3: 'done' });
+    f.change(at('05:00', 13), 'P', { T4: 'working' });
+    assign(at('06:00', 13));
+    const w = f.read(...DAY);
+    assert.deepEqual(rows(w), [['P', ['T2@12T07:00', 'T3@12T07:00', 'T1@12T05:00'], null]]);
+    assert.deepEqual([w.plans[0]!.partial, w.coverage.complete, w.coverage.reasons], [false, true, []]);
+    assert.ok(w.work.snapshots < 10, `${w.work.snapshots} snapshots`);
+    // A restructuring names no task either, but it may set states: between assignments it still counts.
+    f.report(at('07:00', 13), 'P', { op: 'revise', items: [...tasks(1, 'pending'), ...tasks(4).slice(1)] });
+    assign(at('08:00', 13));
+    f.report(at('09:00', 13), 'P', { op: 'revise', items: [...tasks(1, 'done'), ...tasks(4).slice(1)] });
+    assign(at('10:00', 13));
+    assert.deepEqual(rows(f.read(...DAY)), [['P', ['T2@12T07:00', 'T3@12T07:00'], null]]);
+    const after = f.read(at('04:00', 13), at('04:00', 14));
+    assert.deepEqual([rows(after), after.coverage.complete], [[['P', ['T1@13T09:00'], null]], true]);
+    // Where the record does not show that the structure was kept, the report is looked at, and a gap stays a gap.
+    f.change(at('11:00', 13), 'P', { T4: 'done' });
+    const broken = f.report(at('11:30', 13), 'P', { op: 'link', child: f.child.sessionId, assign: ['T4'] }, f.actor, f.child);
+    f.change(at('12:00', 13), 'P', { T4: 'working' });
+    f.store.db.prepare("UPDATE revisions SET snapshot='{}' WHERE plan='P' AND revision=?").run(broken);
+    assert.deepEqual(f.read(at('04:00', 13), at('04:00', 14)).coverage.reasons, ['invalid-snapshot']);
+  } finally { f.cleanup(); }
+});
+
 test('a clock that was set back hides no finished task, claims none for another day and does not break the reply', () => {
   const f = todayFixture();
   try {

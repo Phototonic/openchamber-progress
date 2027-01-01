@@ -290,9 +290,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       if (layout && snapshot.picture && measured.width > 0 && measured.height > 0) {
         painting = true;
         try {
-          const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
+          const { detail: { items, relations }, plan: { revision } } = snapshot.picture.detail, preview = vc.reading?.preview, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
+          interaction.showing(input.moment ?? null);
           interaction.reconcile({
             identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, seen: arrangement.seen, guidance,
+            assumed: guidance && preview && preview.revision === revision && preview.token === relations?.token ? preview.selected : [],
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
@@ -353,7 +355,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       });
       return { snapshot, selected: state.selected };
     },
-    showMoment: moment => shown && view.showMoment(moment),
+    showMoment: moment => {
+      if (!shown || !view.showMoment(moment)) return false;
+      interaction.showing(moment);
+      return true;
+    },
     say: text => { if (shown) view.command({ type: 'announce', text }); },
     camera,
     afterPaint(root, vc, plan, listFocus) {

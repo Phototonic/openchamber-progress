@@ -190,7 +190,7 @@ summary:focus-visible,.ap-link:focus-visible,pre:focus-visible,.ap-tasks-h:focus
 .ap-ready-link{overflow-wrap:anywhere;text-align:left;font-size:inherit}
 .ap-ready-who b{font-weight:500;color:var(--oc-fg)}
 /* A session link is softer than a recorded assignment: muted name, never the assignee styling */
-.ap-ready-links{display:inline-flex;flex-direction:column;gap:2px}
+.ap-ready-links{display:flex;flex-direction:column;gap:2px}
 .ap-ready-links .ap-ready-who b{color:inherit}
 .ap-ready-none{font-size:11.5px;color:var(--oc-muted)}
 .ap-ready-deps{display:flex;flex-direction:column;gap:2px;font-size:11.5px}
@@ -361,8 +361,9 @@ button.ap-state-chip:focus-visible{outline:2px solid var(--oc-focus);outline-off
 /* Too narrow for title and chip side by side: the chip moves under the title, still on one line, and
    may use the chevron's column too (a 200% zoom of a narrow rail leaves about 120 px). */
 @container (max-width:240px){.ap-sub-card-line,.ap-footer-sheet .ap-sub-card-line{grid-template-columns:14px minmax(0,1fr);column-gap:6px;padding-left:6px;padding-right:6px}.ap-sub-chip{grid-column:1/-1;grid-row:2;justify-self:start;margin:2px 0;padding:0 6px 0 5px}.ap-sub-card-meta{grid-column:1/-1;grid-row:3}.ap-sub-card-line>.ap-latest-line{grid-column:1/-1;grid-row:4}.ap-sub-card-body,.ap-footer-sheet .ap-sub-card-body{margin-left:6px;margin-right:6px}.ap-sub-facts{grid-template-columns:minmax(0,1fr);row-gap:0}.ap-sub-facts>div+div>dt{margin-top:4px}}
-@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}html:not([data-device-pointer="fine"]) .ap-sub-card-line{align-content:center}}
+@media(pointer:coarse){html:not([data-device-pointer="fine"]) :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}html:not([data-device-pointer="fine"]) .ap-sub-card-line{align-content:center}html:not([data-device-pointer="fine"]) .ap-sub-open{min-width:44px}}
 html[data-device-pointer="coarse"] :is(.ap-sub-card-line,.ap-sub-group-line,.ap-sub-open){min-height:44px}
+html[data-device-pointer="coarse"] .ap-sub-open{min-width:44px}
 html[data-device-pointer="coarse"] .ap-sub-card-line{align-content:center}
 @media(forced-colors:active){.ap-sub-card,.ap-sub-quiet,.ap-sub-chip,.ap-sub-open{border-color:CanvasText}.ap-sub-card:is([data-chip="waiting"],[data-chip="failed"]){border-left-width:4px}}
 .ap-claim q{quotes:"“" "”";overflow-wrap:anywhere}

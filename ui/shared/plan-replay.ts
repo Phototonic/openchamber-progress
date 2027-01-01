@@ -587,7 +587,12 @@ button.ap-strip-lane:hover,.ap-strip-lane[aria-pressed="true"]{background:var(--
   .ap-strip:not([data-moment]) .ap-strip-title,.ap-strip-head>.ap-strip-title:not(:has(+.ap-strip-count:not(:empty))){grid-row:1/span 2}
   .ap-strip-now{grid-column:3}
 }
+/* Beside a task's details, or on a small phone: the way back wraps and stands beside the moment only, so neither breaks a word of the other. */
+@container ap-strip (max-width:340px){
+  .ap-strip-now{grid-row:1;max-width:106px;line-height:1.25;white-space:normal}.ap-strip-count{grid-column:2/-1}
+}
 @container ap-strip (max-width:300px){.ap-strip-mid{display:none}}
+@container ap-strip (min-width:290px) and (max-width:519px){.ap-strip-body{--ap-lab:118px}.ap-strip-name{display:block}.ap-strip-mid{display:none}}
 @container ap-strip (min-width:520px){.ap-strip-body{--ap-lab:clamp(130px,26%,210px);--ap-lane:22px}.ap-strip-name{display:block}}
 /* A lane is a second way to its card, so on touch it is lower than the other targets. The host's hint comes first, then the media query. */
 ${coarse('html[data-device-pointer="coarse"]')}

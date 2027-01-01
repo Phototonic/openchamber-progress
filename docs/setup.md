@@ -1,5 +1,8 @@
 # Extension-managed capture setup
 
+Does a view say **Progress data is damaged**? See
+[If the progress data is damaged](#if-the-progress-data-is-damaged).
+
 ## Install, review, confirm
 
 Use **OpenChamber 2.10.2 or later**. Older hosts refuse this distribution; use an
@@ -451,7 +454,7 @@ An update that asks for more needs one new approval, described next.
 
 ### Approve new permissions after an update
 
-Version 2.0.0 asks for nothing new when you come from 1.14.0, so that update needs no approval.
+Versions 2.0.0 and 2.0.1 ask for nothing new when you come from 1.14.0, so that update needs no approval.
 
 Version 1.14.0 adds one program to **Run a local service**: `bd`, the Beads command. The line under it now says
 **Runs: openspec, bd, node, taskkill**. Everyone who updates is asked, also without Beads: `bd` starts only when
@@ -748,6 +751,106 @@ the new descriptor. Migration does not reinstall global capture on rollback.
 Prefer forward recovery with a compatible managed build. Deliberate legacy recovery
 requires separately authorized verified retained targets, not store downgrade or
 automatic global restoration.
+
+### If the progress data is damaged
+
+**Progress data is damaged** means that SQLite cannot read a part of
+`progress.sqlite`, the file that holds every reported plan. A disk fault or a copy
+made while it was being written can cause it. Agent Progress never resets or repairs such
+a file by itself. If only the history is damaged, the plans still show
+and **History** alone gives this message. Your own plan files are not affected.
+
+SQLite's own tool can usually save most of the plans. What stood on the damaged part
+is lost.
+
+1. **Stop** OpenChamber and every OpenCode that runs on this computer. The file must
+   not be open anywhere.
+2. **Get the `sqlite3` command**, version 3.40 or later (`sqlite3 --version`): from
+   your system's packages, or from the official
+   [SQLite download page](https://sqlite.org/download.html) ("command-line tools").
+   If `.recover` is unknown to the one your system has, use the official one.
+3. **Find the folder.** It is `openchamber-progress` in the OpenCode data folder,
+   `~/.local/share/opencode` (on Windows `%USERPROFILE%\.local\share\opencode`), or
+   `opencode` in `XDG_DATA_HOME` if you set that. If you chose another folder, the
+   `database` line of `agent-progress-managed/progress-binding.json` in the OpenCode
+   data folder names the file. For a manual installation from an earlier version, read
+   that line in `plugins/agent-progress/progress-binding.json` in the OpenCode
+   configuration folder, usually `~/.config/opencode`.
+4. **Keep a copy, then recover.** On Linux and macOS, in the folder that contains
+   `openchamber-progress` (use your folder's name instead if you chose another):
+
+   ```sh
+   cp -a openchamber-progress openchamber-progress-damaged
+   cd openchamber-progress
+   sqlite3 progress.sqlite ".output recovered.sql" ".recover --ignore-freelist"
+   sqlite3 recovered.sqlite ".read recovered.sql"
+   sqlite3 recovered.sqlite "DELETE FROM revisions WHERE (source,plan) NOT IN (SELECT source,id FROM plans)"
+   sqlite3 recovered.sqlite "DELETE FROM contributions WHERE (source,plan,revision) NOT IN (SELECT source,plan,revision FROM revisions)"
+   sqlite3 recovered.sqlite "DELETE FROM receipts WHERE (source,plan) NOT IN (SELECT source,id FROM plans)"
+   ```
+
+   In PowerShell on Windows the first line is
+   `Copy-Item -Recurse openchamber-progress openchamber-progress-damaged`; the others
+   are the same. The three `DELETE` lines remove what is left of plans that could not be
+   saved. Without them an agent's new report of such a plan under its old ID is refused,
+   or accepted without being recorded, and **Compact** in Setup refuses.
+   `--ignore-freelist` keeps plans that you deleted from coming back.
+5. **Check the result.** The first command must answer `ok`, the second says how many
+   plans were saved:
+
+   ```sh
+   sqlite3 recovered.sqlite "PRAGMA integrity_check"
+   sqlite3 recovered.sqlite "SELECT count(*) FROM plans"
+   ```
+
+   `file is not a database`, `no such table` or a count of 0 means that this way does
+   not help: [start again](#start-again-with-empty-progress-data).
+6. **Put it back** under the same name. Copy it over the damaged file; do not delete or
+   rename that file first, because Setup recognizes the file it created and refuses
+   another one (`managed-migration-conflict`). On Linux and macOS:
+
+   ```sh
+   rm -f progress.sqlite-journal progress.sqlite-wal progress.sqlite-shm
+   cp recovered.sqlite progress.sqlite
+   chmod 600 progress.sqlite
+   rm recovered.sqlite recovered.sql
+   ```
+
+   The file must belong to you and be readable by you alone (`600`), and its folder
+   must stay `700`; otherwise it is refused. In PowerShell on Windows, where there are
+   no such permissions to set:
+
+   ```powershell
+   Remove-Item progress.sqlite-journal, progress.sqlite-wal, progress.sqlite-shm -ErrorAction SilentlyContinue
+   Copy-Item recovered.sqlite progress.sqlite
+   Remove-Item recovered.sqlite, recovered.sql
+   ```
+
+7. **Start OpenChamber** and look at your plans and at **Setup**. Recording is on or
+   off as it was before. If a message is still there instead of your plans, the damage
+   took one of the few records that Agent Progress cannot work without, and a good answer
+   in step 5 does not show that: [start again](#start-again-with-empty-progress-data).
+   Otherwise, delete `openchamber-progress-damaged` once you no longer need it: it
+   contains your plans, like the original.
+
+These steps were tried on Linux with SQLite 3.50 and 3.53, on data damaged on purpose;
+they have not been tried on macOS or Windows.
+
+#### Start again with empty progress data
+
+This gives up the recorded plans and history, not your plan files. Stop OpenChamber and
+OpenCode, then move these folders somewhere else instead of deleting them:
+
+- **Set up through the extension:** the progress folder (`openchamber-progress`, or the
+  one you chose) **and** `agent-progress-managed`, both described above. With only the
+  first one moved, Setup refuses.
+- **Manual installation from an earlier version:** the progress folder and
+  `plugins/agent-progress` in the OpenCode configuration folder. If
+  `agent-progress-managed` exists as well, move it too.
+
+Start OpenChamber, open **Agent progress** and choose **Set up**. Agents report into the
+new, empty data from then on; a plan that is still being worked on appears again when
+its agent reports it again.
 
 ## Proactive guidance after loading
 

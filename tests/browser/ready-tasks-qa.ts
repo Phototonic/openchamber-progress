@@ -131,9 +131,11 @@ try {
   const counts = (s: string) => guest<string[]>(s, `const n=d.querySelector('[data-testid="counts"]');return [n.dataset.done,n.dataset.total,n.dataset.remaining,n.dataset.skipped]`);
   const requests = (filter = 'true') => evaluate<any[]>(`qa.requests.filter(q=>${filter})`);
   /** Session chips under the linked (W) and assigned (K) tasks in the canonical task list. */
+  /** How many lines the text of an element takes. Only text is measured, as the box of an element around it spans all its lines: a box whose middle is below the boxes before it starts a new one, whatever the font. */
+  const LINES = `const lines=n=>{const boxes=[],texts=d.createTreeWalker(n,4);while(texts.nextNode()){const t=d.createRange();t.selectNodeContents(texts.currentNode);boxes.push(...t.getClientRects())}let count=0,bottom=-Infinity;for(const r of boxes.filter(r=>r.width>0&&r.height>0).sort((a,b)=>a.top-b.top)){if((r.top+r.bottom)/2>bottom){count++;bottom=r.bottom}else bottom=Math.max(bottom,r.bottom)}return count};`;
   const taskChips = async (s: string) => {
     for (const id of ['W','K']) await progressUi.expand(s,id);
-    return guest<{ name: string; state: string; nameClipped: boolean; stateClipped: boolean; inside: boolean; oneLine: boolean }[]>(s, `return ['W','K'].map(id=>{const c=d.querySelector('[data-testid="readiness-link-'+id+'"], [data-testid="readiness-assignee-'+id+'"]'),b=c.querySelector('b'),r=c.getBoundingClientRect(),tail=c.textContent.slice(c.textContent.indexOf(b.textContent)+b.textContent.length).trim(),state=(tail.startsWith('·')?tail.slice(1).trim():tail).split(' (no recorded assignment)')[0];return {name:b.textContent,state,nameClipped:b.scrollWidth>b.clientWidth+1,stateClipped:c.scrollWidth>c.clientWidth+1,inside:r.right<=d.documentElement.clientWidth+0.5,oneLine:Math.abs(b.getBoundingClientRect().height-r.height)<2}})`);
+    return guest<{ name: string; state: string; nameClipped: boolean; stateClipped: boolean; inside: boolean; oneLine: boolean }[]>(s, `${LINES}return ['W','K'].map(id=>{const c=d.querySelector('[data-testid="readiness-link-'+id+'"], [data-testid="readiness-assignee-'+id+'"]'),b=c.querySelector('b'),r=c.getBoundingClientRect(),tail=c.textContent.slice(c.textContent.indexOf(b.textContent)+b.textContent.length).trim(),state=(tail.startsWith('·')?tail.slice(1).trim():tail).split(' (no recorded assignment)')[0];return {name:b.textContent,state,nameClipped:b.scrollWidth>b.clientWidth+1,stateClipped:c.scrollWidth>c.clientWidth+1,inside:r.right<=d.documentElement.clientWidth+0.5,oneLine:lines(c)===1}})`);
   };
   const FIXTURE_GROUPS = { ready: ['R', 'I'], waiting: ['W', 'K'], skipped: ['S'], blocked: ['B'] };
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -233,6 +235,9 @@ try {
   check('Q4:board-counts-unchanged', same(await counts('page'), ['1', '7', '6', '1']));
   check('Q5:board-no-filter-neutral-assignee', await guest('page', `const r=d.querySelector('[data-testid="task-assignee-R"]');return r.dataset.assignment==='other'&&!d.querySelector('${rd}').textContent.includes('selected session')`));
   await shot('page', 'board-dark');
+  // A missing assignee and a link are two facts on lines of their own. Measured as drawn: the text of the page reads the same either way.
+  const facts = await guest('page', `const e=d.querySelector('[data-testid="task-assignee-W"]'),r=d.createRange();r.selectNodeContents(e.firstChild);return {words:[e.firstChild.textContent,e.lastChild.textContent],bottom:r.getBoundingClientRect().bottom,top:e.lastChild.getBoundingClientRect().top}`);
+  check('Q5:board-link-on-its-own-line', same(facts.words, ['Not recorded', 'Linked to Review session · Idle (no recorded assignment)']) && facts.top >= facts.bottom - 0.5, facts);
   // Wide layout: each task-list chip keeps name and state on one line.
   await shot('page', 'task-chips-wide', '[data-testid="item-W"]');
   const wideChips = await taskChips('page');

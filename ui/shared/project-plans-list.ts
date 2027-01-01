@@ -37,6 +37,8 @@ export interface PlanRow {
   /** The tool itself says that a person is needed. */
   person?: boolean;
   rank: number;
+  /** Only a text, in which its tool has no task, no state and no record: it stands behind a fold of its own. Every tool has the same rule. */
+  note?: boolean;
   /** Its tool keeps it as the current plan and recorded the rail's session for it. That says nothing about what the session does now. */
   mine?: boolean;
   /** Its details can bring a small map: the first cards keep a place for it. */
@@ -92,8 +94,9 @@ export interface PlanListModel {
   beside: boolean;
   scope: { problem: ScopeProblem; label: string; kind: ScopeChoice['kind']; value: string | null; /** Null on the rail, where the folder is the session's. */ options: readonly ScopeChoice[] | null };
   sections: readonly ToolSection[];
-  /** The unfinished plans, in their order. */
+  /** The unfinished plans, in their order, and apart from them what is only a text. */
   cards: readonly PlanCard[];
+  texts: readonly PlanCard[];
   /** Tools that are still being read and may turn out not to be used here. */
   pending: boolean;
   busy: boolean;
@@ -105,6 +108,7 @@ export interface PlanListModel {
   /** The plan open beside the list. */
   open: { tool: PlanningTool; key: string } | null;
   foldOpen: boolean;
+  textsOpen: boolean;
   /** So many of the first cards keep the place of their drawing, however narrow the list is. */
   drawn: number;
 }
@@ -112,6 +116,7 @@ export interface PlanListCalls {
   refresh(): void; scope(id: string): void;
   pick(tool: PlanningTool, key: string): void;
   fold(open: boolean): void;
+  foldTexts(open: boolean): void;
 }
 
 export const rowKey = (tool: PlanningTool, key: string): string => `${tool}:${key}`;
@@ -180,24 +185,40 @@ function newCard(tool: PlanningTool, actions: HTMLElement, named: boolean, local
   return item;
 }
 
+/** Plans that are only a text, of every tool together. They are listed already, so nothing is read and their number is known. */
+function textsBlock(texts: readonly PlanCard[], named: boolean, model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement | null {
+  if (!texts.length) return null;
+  const { box } = foldOf('tool-plans-texts', `${psay('notes', locale)} · ${texts.length}`, model.textsOpen, calls.foldTexts);
+  box.append(smallCards(psay('notes', locale), texts, named, model, calls, locale));
+  return box;
+}
+/** A quiet fold at the end of the list. */
+function foldOf(id: string, label: string, open: boolean, toggled: (open: boolean) => void): { box: HTMLDetailsElement; summary: HTMLElement } {
+  const box = testid(el('details', 'ap-fold ap-tp-fold'), id), summary = testid(el('summary', 'ap-pgroup-h'), `${id}-toggle`);
+  box.open = open;
+  summary.append(icon('chevron-down'), el('span', '', label));
+  box.append(summary);
+  box.addEventListener('toggle', () => { if (box.open !== open) toggled(box.open); });
+  return { box, summary };
+}
+function smallCards(label: string, cards: readonly PlanCard[], named: boolean, model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement {
+  const grid = el('ul', 'ap-tp-grid');
+  grid.setAttribute('aria-label', label);
+  grid.append(...cards.map(card => planCard(card, { small: true, place: false, named }, model, calls, locale)));
+  return grid;
+}
+
 function foldBlock(sections: readonly ToolSection[], named: boolean, model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage): HTMLElement | null {
   const folds = sections.flatMap(section => section.fold ? [{ tool: section.tool, fold: section.fold }] : []);
   if (!folds.length) return null;
   const cards = folds.flatMap(({ tool, fold }) => fold.rows.map(row => ({ tool, row }))), read = folds.every(({ fold }) => fold.read), busy = folds.some(({ fold }) => fold.busy);
-  const box = testid(el('details', 'ap-fold ap-tp-fold'), 'tool-plans-fold'), summary = testid(el('summary', 'ap-pgroup-h'), 'tool-plans-fold-toggle'), label = psay('finished', locale);
-  box.open = model.foldOpen;
-  summary.append(icon('chevron-down'), el('span', '', read ? `${label} · ${cards.length}${folds.some(({ fold }) => fold.openEnded) ? '+' : ''}` : label), ...foldNews(cards.map(({ row }) => row.fresh), locale));
-  box.append(summary, ...folds.flatMap(({ fold }) => fold.notes));
-  if (cards.length) {
-    const grid = el('ul', 'ap-tp-grid');
-    grid.setAttribute('aria-label', label);
-    grid.append(...cards.map(card => planCard(card, { small: true, place: false, named }, model, calls, locale)));
-    box.append(grid);
-  }
+  const label = psay('finished', locale), { box, summary } = foldOf('tool-plans-fold', read ? `${label} · ${cards.length}${folds.some(({ fold }) => fold.openEnded) ? '+' : ''}` : label, model.foldOpen, calls.fold);
+  summary.append(...foldNews(cards.map(({ row }) => row.fresh), locale));
+  box.append(...folds.flatMap(({ fold }) => fold.notes));
+  if (cards.length) box.append(smallCards(label, cards, named, model, calls, locale));
   if (busy) box.append(loadingBlock(locale));
   else if (!cards.length && read) { const empty = folds.find(({ fold }) => fold.empty !== null)?.fold.empty; if (empty) box.append(el('p', 'ap-note', empty)); }
   for (const { fold } of folds) if (fold.more) box.append(fold.more);
-  box.addEventListener('toggle', () => { if (box.open !== model.foldOpen) calls.fold(box.open); });
   return box;
 }
 
@@ -216,7 +237,7 @@ function scopeChoice(scope: PlanListModel['scope'], calls: PlanListCalls, locale
  * list for its ⓘ and Refresh, since the switch stands on the frame's line there.
  */
 export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale: InterfaceLanguage, slots: { lead?: HTMLElement | null; corner?: HTMLElement | null } = {}): HTMLElement {
-  const { scope, placement, sections, cards } = model, box = testid(el('section', 'ap-tp-list'), 'tool-plans-list'), rail = placement === 'rail';
+  const { scope, placement, sections, cards, texts } = model, box = testid(el('section', 'ap-tp-list'), 'tool-plans-list'), rail = placement === 'rail';
   if (model.beside) box.dataset.beside = '';
   // One line: the switch, whose pressed half is what a heading would say again, the folder and the corner.
   const head = el('div', 'ap-tp-list-head');
@@ -250,7 +271,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   if (!cards.length && !model.pending) {
     // Without a card there is nothing for the ⓘ to speak about: what was not read is said here.
     const failed = sections.some(section => section.state === 'failed' || section.notes.length > 0) || model.notes.length > 0;
-    const lines = [...new Set(unread.length ? unread : finished.length ? [psay('noOpen', locale)] : sections.flatMap(section => section.empty ?? []))];
+    const lines = [...new Set(unread.length ? unread : finished.length || texts.length ? [psay('noOpen', locale)] : sections.flatMap(section => section.empty ?? []))];
     if (lines.length) box.append(...lines.map(line => testid(el('p', 'ap-note', line), 'tool-plans-empty')));
     else if (!failed && !sections.some(section => section.state === 'reading' || section.more)) box.append(note('tool-plans-none', psay('none', locale)));
   }
@@ -263,8 +284,7 @@ export function toolPlanList(model: PlanListModel, calls: PlanListCalls, locale:
   }
   for (const section of sections) if (section.more) box.append(section.more);
   if (model.pending || sections.some(section => section.state === 'reading')) box.append(loadingBlock(locale));
-  const fold = foldBlock(sections, several, model, calls, locale);
-  if (fold) box.append(fold);
+  for (const fold of [textsBlock(texts, several, model, calls, locale), foldBlock(sections, several, model, calls, locale)]) if (fold) box.append(fold);
   return box;
 }
 
