@@ -10,7 +10,7 @@
 Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) extension that turns your agents' plans into a calm, live progress view. One glance tells you what's done, what's running, what's blocked and what needs you. When you want more, the detail is one click away.
 
 <p align="center">
-  <img src="docs/images/readme/replay-map.gif" alt="A plan playing back on its map: cards turn from waiting to in progress to done, light runs along the arrows to the tasks that open up, and the bars below fill in as time passes" width="860">
+  <img src="docs/images/readme/replay.gif" alt="A plan playing back on its map: cards turn from waiting to in progress to done, light runs along the arrows to the tasks that open up, and the bars below fill in as time passes" width="860">
 </p>
 
 ## Why you'll like it
