@@ -19,7 +19,15 @@ export interface TimelineRequest {
   after: number;
 }
 /** One readable revision. `user`: the reader cancelled the plan, which is not an agent's report. */
-export interface TimelineReport { revision: number; reportedAt: string; lifecycle: Lifecycle; user?: true }
+export interface TimelineReport {
+  revision: number; reportedAt: string; lifecycle: Lifecycle; user?: true;
+  /**
+   * When the sub-agent was called, where this revision is its automatic assignment. That is recorded only once the call returns,
+   * which can be after the run, and is no report of the coordinator: `reportedAt` is still the time of the report before it. A
+   * clock that was set back can date the call before that or after the report that followed: then it has no place on a time axis.
+   */
+  assignedAt?: string;
+}
 /**
  * `[oldest, newest, status, assignee, reason?, needsYou?]`: consecutive readable revisions with the same facts. `needsYou` is true
  * where these reports blocked the task on a decision or review of the person (`isNeedsYou`); `reason` is then null if none was given.
