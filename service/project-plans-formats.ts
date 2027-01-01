@@ -578,15 +578,22 @@ const BEFORE_NUMBER = new RegExp(`^(?:${[
 ].join('|')})$`, 'i');
 /** Small words whose number is their own, or that count: `version 2`, `node 22`, `the 3 exporters`. */
 const OWNS_NUMBER = /^(?:the|an?|these|those|least|most|first|last|next|previous|other|another|every|v|ver|versions?|releases?|sections?|chapters?|pages?|lines?|figures?|tables?|levels?|tiers?|options?|nodejs|node|openssl|curl|git|docker|kubernetes|k8s|helm|terraform|ansible|nginx|kafka|rabbitmq|mongo(?:db)?|mariadb|elasticsearch|graphql|grpc|prisma|drizzle|jest|vitest|playwright|cypress|babel|rollup|esbuild|gradle|maven|spring|junit|pytest|numpy|pandas|cmake|clang|gcc|glibc|libc|lua|perl|scala|elixir|erlang|otp|haskell|express|fastify|flask|fastapi|next|expo|gtk|qt|bun|deno|npm|pnpm|yarn|python|java|php|ruby|rails|go|rust|swift|kotlin|dotnet|react|vue|angular|svelte|nuxt|django|laravel|typescript|tailwind|vite|webpack|eslint|zod|electron|postgres(?:ql)?|mysql|sqlite|redis|ios|android|macos|windows|ubuntu|debian|chrome|firefox|safari|http|tls|oauth|es)$/;
+const PEOPLE = /(?<![\w.-])\d+ (people|persons?|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers?|approvers?|approvals?|reviews?)\b/gi;
+/** What follows such a count, and not the title of a row. */
+const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or|to|from|must|have|approve|agree|sign)\b)/iy;
+/** `2 reviewers` is a count. `2 Review UI` and `4 Members list` are rows with their titles, so a word with a capital, or for one, counts only where nothing of a title follows. */
+const withoutCounts = (text: string): string => text.replace(PEOPLE, (whole, word: string, at: number) => {
+  AFTER_PEOPLE.lastIndex = at + whole.length;
+  return /^(?:people|[a-z]+s)$/.test(word) || AFTER_PEOPLE.test(text) ? `_ ${word}` : whole;
+});
 /**
  * `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. That is a name in Latin letters with a
  * capital, or one of the small words above. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
  */
-const withoutNumbers = (text: string, own: ReadonlySet<string>): string => text.replace(/(?<![\p{L}\p{N}_.'’-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string, at: number) => {
+const withoutNumbers = (text: string, own: ReadonlySet<string>): string => withoutCounts(text).replace(/(?<![\p{L}\p{N}_.'’-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string, at: number, all: string) => {
   const name = word.replace(/\.$/, '');
-  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && / of\b/y.test(text.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_`;
-})
-  .replace(/(?<![\w.-])\d+ (?=(?:people|persons|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers|approvers|approvals|reviews|(?:person|reviewer|approver|approval|review)(?=\s*(?:[,;.)]|$)))\b)/g, '_ ');
+  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_`;
+});
 /** Words of one or two letters that a sentence has: only in the case of the table are they an id. */
 const SHORT_WORD = /^(?:[a-z]|am|an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|ok|on|or|so|to|up|us|vs|we)$/i;
 /** Reads the prerequisites that tasks with these ids name. */
@@ -622,8 +629,8 @@ const SLIM_CHECKED = /^(?:checks?|tests?|test cases?|scenarios?|commands?|gaps?|
 /** Sections whose tables list proof, demands or references, unless they also say that they list work. */
 const SLIM_OTHER_SECTION = /\b(?:evidence|proof|checks?|checklist|verification|validation|tests?|testing|qa|acceptance|criteria|requirements?|references?|blockers?|gaps?|adrs?|health)\b/i, SLIM_WORK_SECTION = /\b(?:tasks?|work|units?|components?|implementation|plan|lanes?)\b/i;
 const isStatus = (name: string): boolean => /^(?:status|state|done)$/i.test(name);
-/** Every table that lists tasks with a status, but names no prerequisites. Of several, those with the columns of the first; `whole` is false when others list tasks too. */
-function statusTables(all: readonly Table[]): { tables: Table[]; whole: boolean } {
+/** Every table that lists tasks with a status, but names no prerequisites. Of several, those with the columns of the first; `listed` are all that list tasks. */
+function statusTables(all: readonly Table[]): { tables: Table[]; listed: Table[] } {
   const told = (table: Table) => table.head.some((name, n) => n > 0 && SLIM_OUTCOME.test(name)), columns = (table: Table) => table.head.join('\n').toLowerCase();
   const listed = all.filter(table => {
     const { head, rows, group } = table, [first = ''] = head, status = head.findIndex(isStatus);
@@ -633,7 +640,7 @@ function statusTables(all: readonly Table[]): { tables: Table[]; whole: boolean 
   });
   // A list of tasks may do without an outcome: then every row must say in known words how far it is.
   const found = listed.filter(table => told(table) || table.rows.every(row => slimState(row[table.head.findIndex(isStatus)] ?? '') !== 'unknown')), tables = found.filter(table => columns(table) === columns(found[0]!));
-  return { tables, whole: tables.length === listed.length };
+  return { tables, listed };
 }
 
 /** `**1. Title**`, `**Task 1: Title**` or `**1.** Title`: a box whose bold text begins with a number of its own. */
@@ -728,11 +735,11 @@ export function readSlimPlan(text: string): PlanContent {
   const naming = all.filter(at => SLIM_FIRST.test(at.head[0] ?? '') && needsColumn(at.head) > 0), plain = naming.find(at => at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
   if (plain) return finish(slimRows(plain), about);
   // `Requires` may be what a part runs on. Such a table is one of tasks when it names a row, or when nothing else is and it says what the rows are or how far.
-  const boxes = readSlimBoxes(lines), { tables, whole } = statusTables(all), others = boxes.items.length > 0 || tables.length > 0;
-  const required = naming.map(slimRows).find(rows => rows.some(row => row.refs.length)) ?? (others ? undefined : naming.filter(at => at.head.some((name, n) => n > 0 && (isStatus(name) || /^(?:title|name|goal|task)\b/i.test(name) || SLIM_OUTCOME.test(name)))).map(slimRows)[0]);
-  const plan = finish(required ?? (boxes.items.length ? boxes.items : tables.flatMap(slimRows)), about);
+  const boxes = readSlimBoxes(lines), { tables, listed } = statusTables(all), says = (at: Table) => /^(?:tasks?|units?|work units?)$/i.test(at.head[0]!) || at.head.some((name, n) => n > 0 && (isStatus(name) || /^(?:title|name|goal|task)\b/i.test(name) || SLIM_OUTCOME.test(name)));
+  const required = naming.find(at => slimRows(at).some(row => row.refs.length)) ?? (boxes.items.length || tables.length ? undefined : naming.find(says));
+  const read = required ? [required] : boxes.items.length ? [] : tables, plan = finish(read.length ? read.flatMap(slimRows) : boxes.items, about);
   // A box or a table of tasks beside the tasks may be more of them: what it stands for is not known, so not all was read.
-  const unread = plan.counts.total > 0 && (boxes.loose || (required ? others : boxes.items.length ? tables.length > 0 : !whole));
+  const unread = plan.counts.total > 0 && (boxes.loose || (read.length > 0 && boxes.items.length > 0) || listed.some(at => !read.includes(at)));
   return unread ? { ...plan, complete: false, unread } : plan;
 }
 /** The tasks of one table. */
