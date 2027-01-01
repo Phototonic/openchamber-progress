@@ -100,11 +100,11 @@ test('a clock set back gives a run the same tasks wherever a page ends', () => {
   const f = timelineFixture(), worker = f.session('ses-worker'), ids = ['one', 'two', 'three'];
   try {
     f.report(60, { op: 'start', title: 'Export', items: ids.map(id => ({ id, title: id, kind: 'task', status: 'working' })) });
-    f.run(worker, 55, 45, 'Before');
+    f.run(worker, 55, 45, 'Before'); f.run(worker, 40, 35, 'Later');
     for (const id of ids) f.bind(20, 19, worker, id);
     f.report(30, { op: 'change', changes: [{ id: 'one', status: 'done' }] });
     const runs = (d: TimelineData) => Object.fromEntries(timelineView(d)!.rows.map(r => [r.id, r.runs.map(b => b.run.description)])), whole = runs(pageData(read(f)));
-    assert.deepEqual(whole, { one: ['Before'], two: ['Before'], three: ['Before'] }, 'calls after the next report are not used');
+    assert.deepEqual(whole, Object.fromEntries(ids.map(id => [id, ['Before', 'Later']])), 'calls after the next report are not used');
     for (const at of [2, 3, 4]) assert.deepEqual(runs(joinTimeline(pageData(read(f, { after: at })), pageData(read(f, { from: at })))!), whole, `page ends at ${at}`);
   } finally { f.cleanup(); }
 });
