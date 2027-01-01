@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { identifier, requireProgress as need, type Contribution, type Item, type Lifecycle, type PlanState } from '../shared/progress.ts';
 import { validateDigestSnapshot } from '../shared/change-digest.ts';
 import { cleanupInstalled } from '../shared/cleanup.ts';
+import { recordedStructure } from '../shared/open-plan-scan.ts';
 import type { Store } from '../shared/store.ts';
 import { PLAN_TODAY, TODAY_GAPS, TODAY_LIMITS as L, todayInstant, todayStamp, validTodayRange, type TodayFinished, type TodayGap, type TodayPlan, type TodayRequest, type TodayUnchanged, type TodayWindow, type TodayWorking } from '../shared/today.ts';
 
@@ -165,6 +166,17 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
     }
     return low;
   };
+  /**
+   * A report that names no task and left the structure alone, as an assignment, a document link or a closing does, changed no
+   * task's state: a state is set by a report that names the task or by one that raises the structural revision. So the snapshots
+   * before and after it need not be read. A revision without a report of its own is not trusted for this.
+   */
+  const structure = recordedStructure(db, source, id);
+  const quiet = (revision: number, named: unknown) => {
+    if (named !== '[]') return false;
+    const own = structure(revision);
+    return own !== null && own === structure(revision - 1);
+  };
   const inDay = (at: string | null) => at !== null && at >= start && at < end;
   /** The revisions before the first and up to the last one of the day, for times in any order. */
   const bounds = (): [number | null, number | null] => {
@@ -214,7 +226,7 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
     // A report that names tasks changed no other task. Nothing to learn from it once their last finish is known.
     const named = report.get(source, id, revision)?.ids;
     const ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && ids.every(x => settled.has(String(x)))) continue;
+    if (Array.isArray(ids) && ids.length && ids.every(x => settled.has(String(x))) || quiet(revision, named)) continue;
     const earlier = revision - 1 === before ? base : read(revision - 1);
     if (earlier === FULL) return FULL;
     if (typeof earlier === 'string') { gap = earlier; break; }
@@ -239,7 +251,7 @@ function finishedIn(db: DatabaseSync, source: string, slot: Slot, order: Order, 
   for (let revision = slot.revision - 1; revision >= last && watched.size; revision--) {
     if (revision > last && slot.revision - revision > L.later) { gap ??= 'revision-bound'; break; }
     const named = revision === last ? undefined : later.get(revision), ids: unknown = typeof named === 'string' ? JSON.parse(named) : [];
-    if (Array.isArray(ids) && ids.length && !ids.some(x => watched.has(String(x)))) continue;
+    if (Array.isArray(ids) && ids.length && !ids.some(x => watched.has(String(x))) || quiet(revision, named)) continue;
     const at = revision === last ? edge : read(revision);
     if (at === FULL) return FULL;
     if (typeof at === 'string') { gap ??= at; break; }

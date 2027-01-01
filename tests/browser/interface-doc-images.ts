@@ -3,7 +3,7 @@
 // (needs-you-dark), board-search (README board and board-search-results), no-session (no-session-draft), map-NN (frames of the moving arrows on the map).
 // OpenSpec phase (the same plan on a service that advertises OpenSpec reading, the fixture corpus read through the stand-in
 // command): rail-more (rail-more-menu-project-plans), board-plans-menu (board-plans-menu-project-plans), rail-openspec-list
-// (openspec-change-list-rail), board-openspec-map (openspec-change-map-board).
+// (openspec-change-list-rail), board-openspec-map (openspec-change-map-board). board-selected is cropped to the plan for map-task-details.
 // Build first; no live profile, host or model. Outputs are reviewed before copying into docs/images.
 // Usage: node --experimental-strip-types tests/browser/interface-doc-images.ts --chromium <binary> --artifacts <directory>
 // Run it with node: the stand-in command is a Node script found through this runtime's folder. Linux and macOS only.

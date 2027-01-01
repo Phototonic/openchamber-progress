@@ -272,7 +272,7 @@ try {
       await push(ready(every, { runsTotal: 9, complete: false })); await push(ready(every)); await wait(`by('workflow-entry').textContent===${js(entry)}`);
       await openSheet(); await guest(`by('workflow-earlier').open=true`); await settled(); await fits(`${language} ${size}`);
       assert.deepEqual(internalCopy(await guest(`return by('workflow-sheet').innerText`), every.map(r => r.name)), []);
-      if (phone) assert.deepEqual(await guest(`return [...d.querySelectorAll('.ap-wf-run button,[data-testid="workflow-entry"]')].filter(n=>n.getBoundingClientRect().height<43.5).map(n=>n.dataset.testid)`), [], 'touch targets');
+      if (phone) assert.deepEqual(await guest(`return [...d.querySelectorAll('.ap-wf-run button,[data-testid="workflow-entry"]')].filter(n=>{const r=n.getBoundingClientRect();return Math.min(r.width,r.height)<43.5}).map(n=>n.dataset.testid)`), [], 'touch targets');
       await guest(`by('workflow-earlier').open=false`);
       await shot(`rail-${language}-${size}`);
     }
@@ -318,7 +318,7 @@ try {
       await show('panel', size); await wait(`d.documentElement.lang===${js(language)}&&by('needs-you-count')?.textContent==='3'`);
       if (!await guest(`return !!by('needs-you-sheet')`)) await click(id('needs-you-toggle')); await wait(`by('needs-you-observed')`); await settled();
       assert.deepEqual(await guest(`const cw=d.documentElement.clientWidth;return [d.documentElement.scrollWidth<=cw,[...by('needs-you-sheet').querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>cw+.5).map(n=>n.className)]`), [true, []], `${language} ${size}: nothing is cut off`);
-      if (phone) assert.deepEqual(await guest(`return [...by('needs-you-sheet').querySelectorAll('button')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().height<43.5).map(n=>n.dataset.testid)`), [], 'touch targets');
+      if (phone) assert.deepEqual(await guest(`return [...by('needs-you-sheet').querySelectorAll('button')].filter(n=>{const r=n.getBoundingClientRect();return n.getClientRects().length&&Math.min(r.width,r.height)<43.5}).map(n=>n.dataset.testid)`), [], 'touch targets');
       await shot(`rail-needs-you-${language}-${size}`);
     }
     await evaluate(`qa.ready(undefined,{locale:'en',device:undefined});true`); await wait(`d.documentElement.lang==='en'`); await press('Escape'); await wait(`!by('needs-you-sheet')`);

@@ -1239,11 +1239,11 @@ var LIFECYCLE_BYTES = 8 * 1024 * 1024;
 var HEAD_CHARACTERS = 2048;
 var TAIL_BYTES = 2048;
 var TEXT = String.raw`"(?:[^"\\]|\\.)*"`;
-var HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+var HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":(\d+),"lifecycle":"(active|finished|cancelled|failed)",`);
 var LAST_FIELD = ',"document":{"';
-function headLifecycle(head, source, id, revision) {
+function readHead(head, source, id, revision) {
   const m = HEAD.exec(head);
-  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? { structure: Number(m[4]), lifecycle: m[5] } : null;
 }
 function endsWhole(tail) {
   const at = tail.indexOf(LAST_FIELD);
@@ -1277,7 +1277,7 @@ function openPlanScan(db, source, cleanupInstalled) {
       return plan(true);
     if (typeof r.head !== "string" || typeof r.tail !== "string")
       return plan(false);
-    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    const lifecycle = readHead(r.head, source, r.id, r.revision)?.lifecycle;
     if (lifecycle === "active")
       return plan(false);
     if (lifecycle && endsWhole(r.tail))
@@ -5709,7 +5709,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "2.0.0";
+var RELEASE = "2.0.1";
 
 // setup/cli.ts
 try {

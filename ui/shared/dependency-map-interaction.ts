@@ -1,4 +1,5 @@
 // Frame-owned reading/interaction state. No DOM, timers, storage or animation.
+import { laneOf } from './dependency-map-arrange.ts';
 import { anchorSelection, neighbour, relations, type MapLayout, type Transform } from './dependency-map-layout.ts';
 import { statusMatch, type ItemView, type StatusFilter } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
@@ -176,12 +177,21 @@ export function zoomAt(t: Readonly<Transform>, factor: number, point: MapPoint):
   return { x: point.x - (point.x - t.x) * ratio, y: point.y - (point.y - t.y) * ratio, zoom };
 }
 
-export function fitProjection(layout: MapLayout, ids: readonly string[], viewport: MapViewport, inset = 16, max: number = MAP_ZOOM.max): Transform {
+/** Where arrows between these cards run outside them: across the way of the plan. */
+function outerLanes(layout: MapLayout, ids: readonly string[]): number[] {
+  const shown = new Set(ids);
+  return layout.edges.flatMap(([from, to]) => shown.has(from) && shown.has(to) ? laneOf(layout, from, to) : []);
+}
+/** These cards as large as they fit. `arrows`: with the lanes that arrows between them take outside the cards, for a view of the whole plan. */
+export function fitProjection(layout: MapLayout, ids: readonly string[], viewport: MapViewport, inset = 16, max: number = MAP_ZOOM.max, arrows = false): Transform {
   const slots = ids.flatMap(id => { const p = layout.positions.get(id); return p ? [p] : []; });
   if (!slots.length) return { x: inset, y: inset, zoom: 1 };
-  const left = Math.min(...slots.map(p => p.x)), top = Math.min(...slots.map(p => p.y));
-  const width = Math.max(...slots.map(p => p.x)) + layout.metrics.width - left;
-  const height = Math.max(...slots.map(p => p.y)) + layout.metrics.height - top;
+  const lanes = arrows ? outerLanes(layout, ids) : [];
+  const beyond = (at: 'x' | 'y') => lanes.length && (layout.direction === 'down') === (at === 'x') ? [lanes.reduce((a, b) => Math.min(a, b)), lanes.reduce((a, b) => Math.max(a, b))] : [Infinity, -Infinity];
+  const [farLeft, farRight] = beyond('x'), [farTop, farBottom] = beyond('y');
+  const left = Math.min(farLeft!, ...slots.map(p => p.x)), top = Math.min(farTop!, ...slots.map(p => p.y));
+  const width = Math.max(farRight!, Math.max(...slots.map(p => p.x)) + layout.metrics.width) - left;
+  const height = Math.max(farBottom!, Math.max(...slots.map(p => p.y)) + layout.metrics.height) - top;
   const zoom = Math.max(MAP_ZOOM.min, Math.min(max, MAP_ZOOM.max, (viewport.width - 2 * inset) / width, (viewport.height - 2 * inset) / height));
   return { x: (viewport.width - width * zoom) / 2 - left * zoom, y: (viewport.height - height * zoom) / 2 - top * zoom, zoom };
 }
@@ -215,7 +225,7 @@ export function clampedFrame(layout: MapLayout, shown: readonly string[], target
 }
 /**
  * The current-work frame with room round the cards: where a card would end just inside an edge or lose only a sliver to it, the
- * view moves by the little that frees it, or else is drawn up to 15% smaller (never under `least`). The target stays whole.
+ * view moves by the little that frees it, or else is drawn up to 10% smaller (never under `least`). The target stays whole.
  */
 export function openingFrame(layout: MapLayout, shown: readonly string[], target: readonly string[], room: MapViewport, zoom: number, least = zoom, inset = 16): Transform {
   const slots = shown.flatMap(id => layout.positions.get(id) ?? []), aim = target.flatMap(id => layout.positions.get(id) ?? []);
@@ -239,7 +249,7 @@ export function openingFrame(layout: MapLayout, shown: readonly string[], target
     return left;
   };
   let chosen: Transform | null = null, fewest = Infinity;
-  for (const part of [1, .95, .9, .85]) {
+  for (const part of [1, .95, .9]) {
     if (part < 1 && zoom * part < least - .001) break;
     const t = { ...clampedFrame(layout, shown, target, room, zoom * part, inset) }, left = settle(t, axes[0]) + settle(t, axes[1]);
     if (left < fewest) { chosen = t; fewest = left; }
@@ -582,10 +592,11 @@ export class DependencyMapInteraction {
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
   }
-  /** The whole plan in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
+  /** The whole plan, with its arrows, in a canvas that lost some height, at the size it has and moved no further than it must; null when it is too high for that. */
   private lifted(height: number): Transform | null {
     const { layout } = this.input!, t = this.state.transform, tops = this.visible.map(id => t.y + layout.positions.get(id)!.y * t.zoom);
-    const top = Math.min(...tops), bottom = Math.max(...tops) + layout.metrics.height * t.zoom, up = Math.max(0, bottom + LIFT_INSET - height);
+    const lanes = layout.direction === 'down' ? [] : outerLanes(layout, this.visible).map(y => t.y + y * t.zoom);
+    const top = [...tops, ...lanes].reduce((a, b) => Math.min(a, b), Infinity), bottom = [...tops.map(y => y + layout.metrics.height * t.zoom), ...lanes].reduce((a, b) => Math.max(a, b), -Infinity), up = Math.max(0, bottom + LIFT_INSET - height);
     return tops.length && top - up >= LIFT_INSET ? { ...t, y: t.y - up } : null;
   }
   private viewport(transform: Transform) {
@@ -655,7 +666,7 @@ export class DependencyMapInteraction {
   }
   private fit() {
     const i = this.input; if (!i) return;
-    this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax));
+    this.viewport(fitProjection(i.layout, this.visible, aboveFoot(i.viewport), i.framingInset ?? 16, i.framingMax, true));
     this.framed = { by: 'fit', whole: true };
   }
   /** Frames the plan again for another canvas. A picture that is being checked names no current work: the view keeps to what was last known. */
@@ -674,9 +685,9 @@ export class DependencyMapInteraction {
     const work = [...new Set([...working, ...needsYou])], workSet = new Set(work);
     const first = work[0] ?? ready[0];
     const readable = i.readable ?? MAP_ZOOM.readable;
-    let all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax);
+    let all = fitProjection(i.layout, this.visible, room, i.framingInset ?? 16, i.framingMax, true);
     // Whole is worth a narrower margin.
-    if (i.wholeCards && all.zoom < i.overview!) all = fitProjection(i.layout, this.visible, room, 8, i.framingMax);
+    if (i.wholeCards && all.zoom < i.overview!) all = fitProjection(i.layout, this.visible, room, 8, i.framingMax, true);
     // Coarse pointers retain full-size text. No current work (including closed plans) is an overview.
     if (!first || all.zoom >= (i.overview ?? (readable >= 1 ? 1 : MAP_ZOOM.threshold))) { this.viewport(all); this.framed = { by: 'current', whole: true }; return !!first; }
     if (i.wholeCards) {

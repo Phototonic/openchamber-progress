@@ -6,7 +6,7 @@ const LIFECYCLE_BYTES = 8 * 1024 * 1024;
 const HEAD_CHARACTERS = 2048, TAIL_BYTES = 2048;
 
 const TEXT = String.raw`"(?:[^"\\]|\\.)*"`;
-const HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":\d+,"lifecycle":"(active|finished|cancelled|failed)",`);
+const HEAD = new RegExp(String.raw`^\{"id":(${TEXT}),"sourceId":(${TEXT}),"title":${TEXT},"sessionId":${TEXT},"revision":(\d+),"structuralRevision":(\d+),"lifecycle":"(active|finished|cancelled|failed)",`);
 const LAST_FIELD = ',"document":{"';
 
 export interface ScannedPlan {
@@ -15,10 +15,18 @@ export interface ScannedPlan {
   closed: boolean;
 }
 
-/** The lifecycle the Store wrote for exactly this row, or null when its first characters do not show it. */
-function headLifecycle(head: string, source: string, id: string, revision: SQLOutputValue): string | null {
+/** What the Store wrote first for exactly this row, or null when its first characters do not show it. */
+function readHead(head: string, source: string, id: string, revision: SQLOutputValue): { structure: number; lifecycle: string } | null {
   const m = HEAD.exec(head);
-  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? m[4] : null;
+  return m && m[1] === JSON.stringify(id) && m[2] === JSON.stringify(source) && m[3] === String(revision) ? { structure: Number(m[4]), lifecycle: m[5]! } : null;
+}
+/**
+ * Reads the structural revision the Store wrote for one recorded revision, from its first characters alone; null when they do not
+ * show it. Every start, revision and commit of a plan raises it by one; nothing else changes it.
+ */
+export function recordedStructure(db: DatabaseSync, source: string, id: string): (revision: number) => number | null {
+  const first = db.prepare(`SELECT substr(snapshot,1,${HEAD_CHARACTERS}) AS head FROM revisions WHERE source=? AND plan=? AND revision=?`);
+  return revision => readHead(String(first.get(source, id, revision)?.head ?? ''), source, id, revision)?.structure ?? null;
 }
 
 /**
@@ -57,7 +65,7 @@ export function openPlanScan(db: DatabaseSync, source: string, cleanupInstalled:
     if (typeof r.id !== 'string') return plan(false);
     if (r.hidden === 1) return plan(true);
     if (typeof r.head !== 'string' || typeof r.tail !== 'string') return plan(false);
-    const lifecycle = headLifecycle(r.head, source, r.id, r.revision);
+    const lifecycle = readHead(r.head, source, r.id, r.revision)?.lifecycle;
     if (lifecycle === 'active') return plan(false);
     if (lifecycle && endsWhole(r.tail)) return plan(true);
     return plan(whole.get(source, r.id)?.closed === 1);

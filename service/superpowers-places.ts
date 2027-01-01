@@ -5,6 +5,7 @@
 import { PROJECT_PLAN_LIMITS, SUPERPOWERS_ELSEWHERE, planPlaceOf, type PlanPlace } from '../shared/project-plans.ts';
 import { isRelativeFor, listFolder, locate, readConfined, type FsDialect } from './openspec-root.ts';
 import { isSuperpowersPlan, namesSuperpowers } from './project-plans-formats.ts';
+import { decodePlanText } from './project-plans-text.ts';
 
 /** The header of a plan stands within so many bytes. */
 const HEAD_BYTES = 4096;
@@ -27,9 +28,8 @@ export const isPlanOf = (place: PlanPlace, text: string): boolean => (SUPERPOWER
 async function planAt(d: FsDialect, base: string, path: string, place: PlanPlace): Promise<number | null> {
   let at = 0;
   const got = await readConfined(d, base, path.split('/'), HEAD_BYTES, 'head', stat => { at = Math.max(0, Math.floor(stat.modifiedMs)); });
-  if (got.state !== 'read' || got.bytes.includes(0)) return null;
-  // A character that the cut went through is left out; anything else that is not UTF-8 is no text.
-  try { return isPlanOf(place, new TextDecoder('utf-8', { fatal: true }).decode(got.bytes, { stream: got.truncated })) ? at : null; } catch { return null; }
+  const text = got.state === 'read' ? decodePlanText(got.bytes, got.truncated) : null;
+  return text !== null && isPlanOf(place, text) ? at : null;
 }
 export const beginsAsPlan = async (d: FsDialect, base: string, path: string, place: PlanPlace): Promise<boolean> => await planAt(d, base, path, place) !== null;
 

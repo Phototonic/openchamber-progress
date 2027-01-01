@@ -29,6 +29,12 @@ markdown.block.State = class extends markdown.block.State {
   }
 };
 markdown.inline.State = class extends markdown.inline.State {
+  constructor(...args: ConstructorParameters<typeof StateInline>) {
+    super(...args);
+    // markdown-it stops linking reused references after some length of addresses, to bound the HTML it writes. None is
+    // written here and the tokens share one address, so the token budget alone is the limit.
+    this.env.referenceBudget = undefined;
+  }
   override push(...args: Parameters<StateInline['push']>) {
     spendToken(this.env);
     return super.push(...args);

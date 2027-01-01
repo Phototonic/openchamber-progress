@@ -51,6 +51,14 @@ jobs:
           "$chromium" --version
           printf 'CHROMIUM_PATH=%s\nARTIFACTS=%s\n' \
             "$chromium" "$RUNNER_TEMP/browser-driver-artifacts" >> "$GITHUB_ENV"
+      - name: Install the fonts the drivers measure with
+        # tests/browser/fonts.conf prefers these two over the runner's own.
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet --no-install-recommends fonts-noto-core fonts-noto-cjk
+          for family in 'Noto Sans' 'Noto Sans CJK SC'; do
+            test -n "$(fc-list "$family" family)"
+          done
       - name: Install project dependencies
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Build runtime entries

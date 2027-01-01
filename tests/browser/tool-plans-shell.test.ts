@@ -144,6 +144,58 @@ test('finished plans are one fold; only what is a listing of its own is read whe
   assert.ok(over.every(card => card.dataset.small === '' && !card.querySelector('.ap-tp-thumb')), 'small, and never read for a drawing');
 });
 
+/** Plans beside texts of two tools. */
+const withTexts = () => filePlansWorld([filePlanOf('slim', '.slim/plans/store.md', 'Store', [item('U1', 'Schema', { state: 'done' }), item('U2', 'Queue')]), filePlanOf('slim', '.slim/plans/empty.md', 'Not begun', []),
+  filePlanOf('slim', '.slim/plans/brief.md', 'Brief', [], { note: true }), filePlanOf('omo', '.omo/plans/handover.md', 'Handover', [], { note: true }), filePlanOf('slim', '.slim/plans/old.md', 'Old', [item('U1', 'Gone', { state: 'done' })])]);
+test('texts without tasks, of whichever tool, are one closed fold with their number, and each opens as its document', async () => {
+  for (const surface of ['panel', 'page'] as const) {
+    const f = fixture({ surface, health: ONLY_FILES });
+    f.state.files = withTexts();
+    await f.open();
+    assert.deepEqual(f.titles(), ['Store', 'Not begun'], 'a plan that may still get tasks, or was not read whole, stays among the others');
+    const fold = () => f.root.hook('tool-plans-texts')!, inside = () => fold().hooks('tool-plans-row').map(card => text(card.querySelector('.ap-tp-card-title')));
+    assert.deepEqual([text(f.root.hook('tool-plans-texts-toggle')), fold().open, inside()], ['Notes without tasks · 2', false, ['Handover', 'Brief']]);
+    assert.equal(text(f.root.hook('tool-plans-fold-toggle')), 'Finished · 1', 'the other fold has its own number');
+    const before = f.state.asked.length;
+    fold().open = true; fold().fire('toggle'); await f.drawn();
+    assert.deepEqual([fold().open, f.root.hook('tool-plans-fold')!.open, f.state.asked.length], [true, false, before], 'it opens alone, and nothing is read for it');
+    assert.equal(f.row('Brief')!.getAttribute('aria-label'), 'Brief. OmO-Slim.');
+    assert.ok(fold().hooks('tool-plans-row').every(card => card.dataset.small === '' && !card.querySelector('.ap-tp-thumb,.ap-tp-card-line')));
+    await f.refresh();
+    assert.equal(fold().open, true, 'and stays open');
+    await f.pick('Brief');
+    assert.ok(f.root.hook('tool-plans-plan'));
+    assert.match(f.root.textContent, /brief\.md/, 'its document is shown');
+    f.plans.showList(); f.paint();
+    assert.equal(fold().open, true);
+    assert.equal(f.page.document.activeElement, f.row('Brief'), 'the way back leads to its card');
+  }
+});
+
+test('texts are no other plans to choose from: the only plan opens by itself, and a text alone does', async () => {
+  const f = fixture({ health: ONLY_FILES }), text1 = filePlanOf('slim', '.slim/plans/brief.md', 'Brief', [], { note: true }), text2 = filePlanOf('slim', '.slim/plans/ideas.md', 'Ideas', [], { note: true });
+  f.state.files = filePlansWorld([filePlanOf('slim', '.slim/plans/store.md', 'Store', [item('U1', 'Schema')]), text1, text2]);
+  await f.open();
+  assert.match(text(f.root.hook('tool-plans-plan')), /Store/);
+  const alone = fixture({ health: ONLY_FILES });
+  alone.state.files = filePlansWorld([text1]);
+  await alone.open();
+  assert.match(text(alone.root.hook('tool-plans-plan')), /Brief/);
+  alone.plans.showList(); await alone.drawn();
+  assert.equal(alone.root.hook('tool-plans-texts')!.open, true, 'its card is there when the reader comes back');
+  // Left and entered again: the place is as it was.
+  await alone.pick('Brief'); alone.plans.close(); await alone.open();
+  assert.match(text(alone.root.hook('tool-plans-plan')), /Brief/);
+  const several = fixture({ health: ONLY_FILES });
+  several.state.files = filePlansWorld([text1, text2]);
+  await several.open();
+  assert.deepEqual([text(several.root.hook('tool-plans-empty')), several.root.hook('tool-plans-none'), several.root.hook('tool-plans-texts')!.open], ['No unfinished plans.', null, false]);
+  // Once it has a task it is a plan like any other, and its card leaves the fold.
+  several.state.files = filePlansWorld([filePlanOf('slim', '.slim/plans/brief.md', 'Brief', [item('U1', 'Begin')]), text2]);
+  await several.refresh();
+  assert.deepEqual([several.titles(), text(several.root.hook('tool-plans-texts-toggle'))], [['Brief'], 'Notes without tasks · 1']);
+});
+
 test('one tool alone is not named anywhere, and nothing is asked of a tool that is hidden or not used here', async () => {
   const f = fixture({ choices: { openspec: 'hide' }, uses: { beads: true, gsd: false, omo: false, slim: false, speckit: false, superpowers: false } });
   await f.open();

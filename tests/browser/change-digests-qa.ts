@@ -717,11 +717,16 @@ try {
     await evaluate(`qa.release('hidden')`); await flightDone(); await new Promise((r) => setTimeout(r, 3500));
     const hidden1 = await counts();
     race('S4:hidden-no-reads-no-ack', sumOf(hidden1.digest) === sumOf(hidden0.digest) && (hidden1.plans.page ?? 0) === (hidden0.plans.page ?? 0) && same(await deviceKeys(), hidKeys), ['Hidden frame: no polls, no digest reads, no checkpoint write'], { hidden0, hidden1 });
+    const detailReads = `qa.requests.filter(r=>r.frame==='page'&&r.path==='/v1/plan'&&r.query?.plan==='P-digest').length`, readBefore = await evaluate<number>(detailReads);
     await setHidden('page', false);
     await wait('page', `d.querySelector('${D('P-digest')}')?.dataset.state==='comparison'`, 'restarted on return');
     await wait('page', `d.querySelector('${D('P-digest')}')?.dataset.to==='8'||!!d.querySelector('${H('P-digest', 'digest-newer')}')`, 'revision 8 pinned or offered', 8000);
     race('S4:visible-return-revalidates', same(await deviceKeys(), hidKeys), ['On return the retired sequence restarts for the listed revision; the newer revision is pinned or offered via Refresh; no acknowledgement']);
     // A review whose preflight is held across hide → show is retired; releasing it writes nothing.
+    // The plan itself is read again for revision 8. That read must be over first: it would take the hold meant for the
+    // preflight, and its repaint can move the button that is about to be pressed.
+    await wait('page', `${detailReads}>${readBefore}`, 'revision 8 read'); await flightDone(); await frames2();
+    await wait('page', `d.querySelector('${H('P-digest', 'digest-mark-reviewed')}')?.getAttribute('aria-disabled')!=='true'`, 'review offered');
     await evaluate(`qa.holds.push({tag:'hidden-review',frame:'page',path:'/v1/plan',plan:'P-digest'});true`);
     await click('page', H('P-digest', 'digest-mark-reviewed'));
     await wait('page', `qa.held.some(h=>h.tag==='hidden-review')&&d.querySelector('${D('P-digest')}')?.dataset.review==='pending'`, 'review preflight held');

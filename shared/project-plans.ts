@@ -155,6 +155,8 @@ export interface ProjectPlanSummary {
   changedAt: number | null;
   /** False when something of it could not be read or was left out. */
   complete: boolean;
+  /** Only a text: one file, read to its end, in which no task was found, that states no status and that its tool has no record of work on. False from a service that does not send it. */
+  note: boolean;
 }
 export const PROJECT_PLAN_GAPS = ['file-unreadable', 'file-oversized', 'file-not-text', 'file-linked', 'path-refused', 'bound-reached', 'budget-reached', 'request-timed-out'] as const;
 export type ProjectPlanGapReason = typeof PROJECT_PLAN_GAPS[number];
@@ -239,7 +241,7 @@ function summaryOf(value: unknown): ProjectPlanSummary {
   return {
     id: { tool: id.tool, path: id.path }, title: text(r.title, PROJECT_PLAN_TEXT.title), counts, work: orNull(r.work, v => word(v, PROJECT_WORK_STATES)), current: flag(r.current),
     sessions: rows(r.sessions, PROJECT_PLAN_LIMITS.sessionsPerPlan, v => text(v, PROJECT_PLAN_TEXT.session)), verification: orNull(r.verification, v => word(v, PROJECT_VERIFICATIONS)),
-    changedAt: orNull(r.changedAt, v => count(v)), complete: flag(r.complete),
+    changedAt: orNull(r.changedAt, v => count(v)), complete: flag(r.complete), note: r.note !== undefined && flag(r.note),
   };
 }
 const relative = (value: unknown): string => { need(isRelativePath(value)); return value as string; };

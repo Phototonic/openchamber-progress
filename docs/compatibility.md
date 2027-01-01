@@ -55,14 +55,16 @@ OpenChamber 2.10.2 itself is built with OpenCode 2.5.1 and also starts 2.2.4.
 ### Host release rehearsal
 
 [`bun run verify:host`](../CONTRIBUTING.md#rehearse-a-release-on-real-hosts) ran on Linux x64 on
-2026-12-30 against 2.0.0, updating from 1.14.0, with official release builds and without a network,
+2027-01-01 against 2.0.1, updating from 2.0.0, with official release builds and without a network,
 browser or model. **OpenChamber 2.10.2 with OpenCode 2.2.4** (the oldest pair) and
 **OpenChamber 2.11.1 with OpenCode 2.6.6** each passed all 17 checks: folder, ZIP and Git installers,
 first install, update and uninstall on a running host, the native-only backend tests, and refusal of
 three damaged packages. On the same day
 [`bun run verify:newest`](../CONTRIBUTING.md#check-against-the-newest-openchamber) passed the same 17 checks on
 **OpenChamber 2.12.1 with OpenCode 2.6.7**, and there the Work Status section, the side panel and the board were
-also opened in headless Chromium. Desktop builds, Windows and macOS are not covered.
+also opened in headless Chromium. The same checks and pictures passed once on a preview build, OpenChamber
+2.12.2-canary.20261231.77 with **OpenCode 2.7.0**, with the version check of the test script widened to accept
+it. Desktop builds, Windows and macOS are not covered.
 
 ### OpenCode tool changes after 2.2.4
 
@@ -458,8 +460,9 @@ which release wrote them, and those of any other release are read all the same.
   (`GSD-02-05-name`). Without the code, `02-05-name` cannot be told from phase 2 with the name `05-name`, and is taken
   for phase 2. Its plans `02-05-01-PLAN.md` and `02-05-02-PLAN.md` then share the id `02-05`. A summary still finishes
   only the plan it is named after. The report `02-05-VERIFICATION.md` stays a document, as it does not name phase 2.
-- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. The
-  skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
+- **OmO-Slim.** Plans in `.slim/plans` are still read, although the checked release does not describe that folder. They
+  follow no template either: tables and numbered checkboxes are read in the forms of the contract, and other files are
+  shown as documents. The skill has no template for `progress.md`, so lanes are read only in the few forms of the contract. Anything else can
   be read in the document itself.
 
 **The next check**, for one tool at a time:
