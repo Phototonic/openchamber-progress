@@ -60,14 +60,15 @@ const shownArrows = new WeakMap<MapLayout, { key: string; arrows: MapLayout['edg
 /**
  * The arrows to draw between these cards, as the tasks stand now. They are `edges` and, in the lanes the layout keeps for them, the
  * links that are implied no more: a filter hides the tasks that led there, or one of those was finished first. No card moves for it.
+ * `unproven`: links that were not recorded at the moment that is shown. They say nothing for others.
  */
-export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | null, settled: (id: string) => boolean, met = settled): MapLayout['edges'] {
+export function arrowsAmong(layout: MapLayout, visible: ReadonlySet<string> | null, settled: (id: string) => boolean, met = settled, unproven?: (link: MapLayout['links'][number]) => boolean): MapLayout['edges'] {
   const shown = visible ? layout.order.filter(id => visible.has(id)) : layout.order;
   if (shown.length === layout.order.length && layout.links.length === layout.edges.length) return layout.edges;
-  const key = JSON.stringify(shown.map(id => [id, settled(id), met(id)])), kept = shownArrows.get(layout);
+  const unsure = unproven ? layout.links.filter(unproven) : [], key = JSON.stringify([shown.map(id => [id, settled(id), met(id)]), unsure]), kept = shownArrows.get(layout);
   if (kept?.key === key) return kept.arrows;
   const among = new Set(shown), links = layout.links.filter(([from, to]) => among.has(from) && among.has(to));
-  const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, layout.own, met), arrows = links.filter(link => !implied.has(link));
+  const implied = impliedLinks(links, [...shown].sort((a, b) => layout.positions.get(a)!.column - layout.positions.get(b)!.column), settled, unsure.length ? new Set([...layout.own ?? [], ...unsure]) : layout.own, met), arrows = links.filter(link => !implied.has(link));
   shownArrows.set(layout, { key, arrows });
   return arrows;
 }

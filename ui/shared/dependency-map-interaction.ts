@@ -95,6 +95,8 @@ export interface MapInteractionInput {
   items: readonly ItemView[];
   /** Tasks a completion preview takes as done: Fit includes the arrows that are drawn for it. */
   assumed?: readonly string[];
+  /** On a map with supplied states: the cards that free what waits for them, skipped ones too. Without it only what is done does. */
+  settled?: readonly string[];
   /** Current active-picture working and ready tasks, in stored order. Empty for historical pictures. */
   working: readonly string[];
   /** Shared main-session blocker predicate; never category-only or host activity inference. */
@@ -422,6 +424,8 @@ export class DependencyMapInteraction {
   }
   /** The arrows that are drawn now. */
   private arrows(layout: MapLayout): MapLayout['edges'] {
+    const supplied = this.input?.settled && new Set(this.input.settled);
+    if (supplied) return arrowsAmong(layout, new Set(this.visible), id => supplied.has(id));
     const status = new Map(this.input?.items.map(i => [i.id, i.status])), assumed = new Set(this.input?.assumed);
     return arrowsAmong(layout, new Set(this.visible), id => assumed.has(id) || isSettled(status.get(id)), id => status.get(id) === 'done');
   }
@@ -699,7 +703,7 @@ export class DependencyMapInteraction {
       return true;
     }
     const neighbours = new Set(work.length ? work : [first]);
-    for (const [a, b] of i.layout.edges) {
+    for (const [a, b] of this.arrows(i.layout)) {
       if (workSet.has(a) && visible.has(b)) neighbours.add(b);
       if (workSet.has(b) && visible.has(a)) neighbours.add(a);
     }

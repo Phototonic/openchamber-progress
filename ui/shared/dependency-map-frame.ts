@@ -293,7 +293,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           const { detail: { items, relations }, plan: { revision } } = snapshot.picture.detail, preview = vc.reading?.preview, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
           interaction.reconcile({
             identity: mapReadingKey(claimOf(vc, input.plan, input.scope), true), layout, items, current: snapshot.current, seen: arrangement.seen, guidance,
-            assumed: guidance && preview?.revision === revision && preview.token === relations?.token ? preview.selected : [],
+            assumed: guidance && preview && preview.revision === revision && preview.token === relations?.token ? preview.selected : [],
             working: guidance ? items.filter(n => n.kind === 'task' && n.status === 'working').map(n => n.id) : [],
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],

@@ -291,6 +291,10 @@ test('a whole plan is shown with the arrows that run outside its cards', () => {
   // The arrows from A past the others are drawn in a completion preview that takes those as done, and only then make room for themselves.
   const pending = items.map(i => ({ ...i, status: 'pending' as const })), zoom = (assumed: string[]) => { f.c.reconcile({ ...f.input, items: pending, viewport: { ...room, height: 118 }, assumed }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
   assert.ok(zoom(['B', 'C']) < zoom([]), 'Fit includes them');
+  // A skipped A is still waited for in a plan, and frees the others on a map that says so: then no arrow passes them.
+  const skipped = items.map(i => i.id === 'A' ? { ...i, status: 'skipped' as const } : i), fit = (settled?: string[]) => { f.c.reconcile({ ...f.input, items: skipped, viewport: { ...room, height: 118 }, ...(settled ? { settled } : {}) }); f.c.dispatch({ type: 'fit' }); return f.c.value.transform.zoom; };
+  assert.ok(fit() < fit(['A', 'B', 'C']));
+  assert.equal(fit(['A', 'B', 'C']), zoom([]));
   // One that leads to a hidden card is not drawn.
   assert.deepEqual(fitProjection(layout, ['C', 'D'], room, 16, 1, layout.edges.filter(([from]) => from === 'C')), fitProjection(layout, ['C', 'D'], room, 16, 1));
 });

@@ -3,7 +3,7 @@ import { BASE_WIDTH, MapArrangement, type CardSize } from './dependency-map-arra
 import { arrowPaths, PAD as WORLD_PAD } from './dependency-map-drawing.ts';
 import { arrowsAmong, DependencyMapLayout } from './dependency-map-layout.ts';
 
-export interface MiniTask { id: string; dependencies: readonly string[]; mark: 'done' | 'working' | 'blocked' | 'open'; part?: number; /** Dependencies of a kind of their own, as a conditional one. */ own?: readonly string[] }
+export interface MiniTask { id: string; dependencies: readonly string[]; mark: 'done' | 'working' | 'blocked' | 'open'; part?: number; /** Dependencies of a kind of their own, as a conditional one. */ own?: readonly string[]; /** Nothing waits for it: without this, where it is done. */ frees?: boolean }
 
 const SVG = 'http://www.w3.org/2000/svg';
 const CARD: CardSize = { width: 30, height: 14, step: { across: 18, down: 12 }, side: { across: 8, down: 9 }, lane: 5, max: 1.5 }, PAD = 10;
@@ -27,7 +27,7 @@ export function mapMini(tasks: readonly MiniTask[], size: { width: number; heigh
   if (!layout.order.length) return svg;
   const zoom = Math.min(CARD.max, (size.width - 2 * PAD) / layout.width, (size.height - 2 * PAD) / layout.height);
   const world = node('g', { transform: `translate(${(size.width - layout.width * zoom) / 2} ${(size.height - layout.height * zoom) / 2}) scale(${zoom})` });
-  const done = new Set(tasks.filter(t => t.mark === 'done').map(t => t.id)), edges = arrowsAmong(layout, null, id => done.has(id));
+  const done = new Set(tasks.filter(t => t.frees ?? t.mark === 'done').map(t => t.id)), edges = arrowsAmong(layout, null, id => done.has(id));
   const path = arrowPaths(layout, edges), arrows = node('g', { transform: `translate(${-WORLD_PAD} ${-WORLD_PAD})`, fill: 'none', stroke: 'var(--oc-muted)', 'stroke-opacity': .5, 'stroke-width': 1.2 });
   for (const [from, to] of edges) arrows.append(node('path', { d: path(from, to) }));
   world.append(arrows);

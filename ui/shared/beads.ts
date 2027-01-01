@@ -202,6 +202,8 @@ export function idName(id: string): string {
 }
 export const nameOf = (tree: BeadsTree, id: string): string => { const node = tree.byId.get(id); return node ? nodeName(node) : idName(id); };
 
+/** What needs this issue waits for it no more, by bd's own rule. */
+export const freesOthers = (node: BeadsNode): boolean => node.readiness?.state === 'closed' || (!!node.issue && builtInStatus(node.issue) === 'pinned');
 /** How far an epic is, by bd's own status as its list counts it: an incomplete reading leaves states unknown, not that an issue is closed. */
 export function epicCounts(tree: BeadsTree): { done: number; total: number; working: number; person: number; ready: number } {
   const inside = [...tree.byId.values()].filter(node => !node.outside && node !== tree.root), open = inside.filter(node => builtInStatus(node.issue!) !== 'closed'), count = (group: BeadsGroup) => open.filter(node => groupOf(node) === group).length;
@@ -214,7 +216,7 @@ export function miniOfEpic(tree: BeadsTree): MiniTask[] | null {
   const drawn = new Set(nodes.map(node => node.id)), marks = { done: 'done', working: 'working', blocked: 'blocked' } as const;
   return nodes.map(node => {
     const mark = markOfNode(node), into = tree.arrows.filter(arrow => arrow.to === node.id && drawn.has(arrow.from)), keys = (arrows: typeof into) => arrows.map(arrow => tree.byId.get(arrow.from)!.key), own = keys(into.filter(arrow => arrow.role !== 'blocks'));
-    return { id: node.key, dependencies: keys(into), ...(own.length ? { own } : {}), mark: Object.hasOwn(marks, mark) ? marks[mark as keyof typeof marks] : 'open' };
+    return { id: node.key, dependencies: keys(into), ...(own.length ? { own } : {}), frees: freesOthers(node), mark: Object.hasOwn(marks, mark) ? marks[mark as keyof typeof marks] : 'open' };
   });
 }
 /** What stands under the map: something that can be picked up, something only a person can do and something under way; then more of what is ready. */

@@ -483,12 +483,15 @@ export function createPlanPaint(canvas: MapCanvas) {
           node.parentNode!.append(light);
         }
       };
-      /** The arrows that only an earlier moment needs: then a task in between was finished first. */
+      /** An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites. */
+      const unproven = (moment: MapMoment, from: string, to: string) => !moment.statusOf(from) || !moment.statusOf(to) || moment.rewired(to);
+      /** The arrows that only an earlier moment needs: then a task in between was finished first, or had other prerequisites. */
       let early: typeof arrows = [], drawnEarly = '';
       const drawEarly = (moment: MapMoment | null) => {
-        // What is finished with this moment still has its arrow, for the light that runs along it.
         const then = (id: string) => moment!.statusOf(id), just = new Set(moment?.changed?.done), now = new Set(shownEdges);
-        const due = !moment || !layout || v.outline ? [] : arrowsAmong(layout, visible, id => isSettled(then(id)), id => then(id) === 'done' && !just.has(id)).filter(link => !now.has(link) && then(link[0]) && then(link[1]) && !moment.rewired(link[1]));
+        const among = (still?: ReadonlySet<string>) => arrowsAmong(layout!, visible, id => isSettled(then(id)) && !still?.has(id), id => then(id) === 'done' && !still?.has(id), ([from, to]) => unproven(moment!, from, to));
+        // The arrows of the moment, and those that what is finished with it had until then, for the light that runs along them.
+        const due = !moment || !layout || v.outline ? [] : [...new Set([...among(), ...(just.size ? among(just).filter(([from]) => just.has(from)) : [])])].filter(link => !now.has(link) && !unproven(moment, ...link));
         const key = JSON.stringify(due);
         if (key === drawnEarly) return;
         drawnEarly = key;
@@ -527,8 +530,7 @@ export function createPlanPaint(canvas: MapCanvas) {
         }
         for (const { node, tone, arrow, skipped, marker } of [...arrows, ...early]) {
           const from = moment?.statusOf(node.dataset.from!), to = moment?.statusOf(node.dataset.to!), cue = moment ? arrowCue(from, to) : arrow;
-          // An arrow is no older than the two tasks it joins, and not proven where the later one had other prerequisites.
-          node.toggleAttribute('data-absent', !!moment && !(from && to && !moment.rewired(node.dataset.to!)));
+          node.toggleAttribute('data-absent', !!moment && unproven(moment, node.dataset.from!, node.dataset.to!));
           node.dataset.tone = moment ? from === 'done' ? 'quiet' : 'open' : tone;
           if (cue) node.dataset.arrow = cue; else delete node.dataset.arrow;
           if (moment ? from === 'skipped' : skipped) node.dataset.skipped = 'true'; else delete node.dataset.skipped;

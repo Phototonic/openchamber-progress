@@ -9,6 +9,7 @@ import { CARD_METRICS } from './dependency-map-drawing.ts';
 import { DependencyMapInteraction, mapAnnouncementText, type MapInteractionCommand } from './dependency-map-interaction.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
 import { firstSight } from './dependency-map-sight.ts';
+import { frees } from './dependency-map-supplied.ts';
 import type { SuppliedMapCard, SuppliedMapInput, SuppliedMapModel, SuppliedMapRenderer } from './dependency-map-supplied.ts';
 import { createDependencyMapView } from './dependency-map-view.ts';
 import type { ItemView } from './model.ts';
@@ -101,6 +102,7 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
       interaction.reconcile({
         identity: model.key, layout,
         items: model.cards.map((card): ItemView => ({ id: card.id, title: card.name, kind: 'task', status: STATUS[card.mark], dependencies: card.requires })),
+        settled: model.cards.flatMap(card => frees(card) ? card.id : []),
         // Focus current work frames what can be worked on now, with its neighbours.
         working: model.current, ready: model.current, current: true, seen: arrangement.seen, guidance: true, status: 'all',
         viewport: { width: canvas.width, height: canvas.height },

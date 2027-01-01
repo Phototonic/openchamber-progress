@@ -27,6 +27,8 @@ export interface SuppliedMapCard {
   /** Done or skipped: arrows from it are quiet, and a skipped card's are dashed. */
   settled: boolean;
   skipped: boolean;
+  /** Not settled, and still nothing waits for it, as for an issue that is pinned in bd: what it waits for says nothing about others. */
+  frees?: boolean;
   /** Not part of what the map shows: a dashed card. Its words say so as well. */
   outside?: boolean;
   /** Steps ticked inside this card: small squares, or a short bar when there are many, and the count. */
@@ -36,6 +38,7 @@ export interface SuppliedMapCard {
   /** Its place in a file that has an order but no prerequisites. */
   number?: number;
 }
+export const frees = (card: Pick<SuppliedMapCard, 'settled' | 'frees'>): boolean => card.settled || card.frees === true;
 export interface SuppliedMapCopy {
   /** The canvas's name. */
   map: string;
@@ -163,7 +166,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
   const world = mapWorld(width, height);
   const svg = arrowLayer(width, height, uid);
-  const drawnEdges = v.outline ? [] : arrowsAmong(layout, null, id => byId.get(id)?.settled === true), arrowPath = arrowPaths(layout, drawnEdges);
+  const drawnEdges = v.outline ? [] : arrowsAmong(layout, null, id => frees(byId.get(id)!)), arrowPath = arrowPaths(layout, drawnEdges);
   const paths: SVGPathElement[] = [], nodes = new Map<string, HTMLButtonElement>();
   for (const [from, to] of drawnEdges) {
     const prerequisite = byId.get(from)!;

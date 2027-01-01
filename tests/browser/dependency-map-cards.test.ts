@@ -159,6 +159,18 @@ test('a task that waits behind a finished one still shows what for: also for a s
   assert.deepEqual(arrowsOn(region), ['ab open', 'bc quiet'], 'not proven for that moment');
   m.view.showMoment(at('working')); m.view.showMoment(null);
   assert.deepEqual(drawn(region), before, 'now again, exactly');
+  // What is not proven for that moment is faint, and is no reason to leave out an arrow that is.
+  const faint = (moment: MapMoment) => { m.view.showMoment(moment); return [...region.querySelectorAll('.ap-map-edge')].map(n => n.getAttribute('data-from')! + n.getAttribute('data-to')! + (n.hasAttribute('data-absent') ? ' faint' : '')).sort(); };
+  const open = (rewired: string[], statuses: Record<string, ItemView['status']> = { a: 'pending', b: 'pending', c: 'pending' }): MapMoment => ({ statusOf: id => statuses[id], label: 'Earlier', rewired: id => rewired.includes(id) });
+  assert.deepEqual(faint(open([])), ['ab', 'bc']);
+  // Finished together, A and B leave nothing to say between A and C, also while the lights run.
+  assert.deepEqual(faint(at('done', { ids: ['a', 'b'], done: ['a', 'b'] })), ['ab', 'bc']);
+  assert.deepEqual(faint(at('working', { ids: ['b'], done: ['b'] })), ['ab', 'ac', 'bc'], 'B was finished first: C still waits for A');
+  assert.deepEqual(faint(open(['b'])), ['ab faint', 'ac', 'bc']);
+  assert.deepEqual(faint(open(['c'])), ['ab', 'bc faint']);
+  assert.deepEqual(faint(open([], { a: 'pending', c: 'pending' })), ['ab faint', 'ac', 'bc faint'], 'B was not in the plan yet');
+  m.view.showMoment(null);
+  assert.deepEqual(drawn(region), before);
   await settled();
 });
 
