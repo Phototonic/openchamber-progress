@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { startSearchShell } from './plan-task-search-shell.ts';
 import { javascriptLiteral as literal } from '../../shared/javascript-literal.ts';
 import { mapItems } from '../fixtures/dependency-map.ts';
+import { LARGE_PLAN_ARROWS } from '../fixtures/large-plan.ts';
 import { boardInput } from './board-qa.ts';
 
 type Fixture = Awaited<ReturnType<typeof startSearchShell>>;
@@ -265,7 +266,7 @@ export async function productionMapQa(d: Driver) {
       await action('zoom',()=>activate(s,'map-fit-all'),()=>activate(s,'map-zoom-in'));
       await select(s,'T-10-24');
       const dom=await guest(s,`return {cards:d.querySelectorAll('.ap-map-card[data-task]').length,edges:d.querySelectorAll('path[data-from]').length,nodes:d.querySelectorAll('*').length}`);
-      check(`${name}:full-plan`,dom.cards===980&&dom.edges===2000,undefined,dom);
+      check(`${name}:full-plan`,dom.cards===980&&dom.edges===LARGE_PLAN_ARROWS,undefined,dom);
       if(!index){
         // Arrow motion fallback (docs/ui/map.md, Arrows): 2,000 arrows exceed the shipped ceiling, so with
         // motion allowed every bead stays still, opened, fitted or filtered.
@@ -325,8 +326,8 @@ export async function productionMapQa(d: Driver) {
   await open('page');check('entry:board-does-not-activate-rail',await d.count('/v1/plan-graph','panel')===railBeforeBoardEntry&&await guest('panel',`return !d.querySelector('${region}')&&d.querySelector('${hook('plan-view-list')} button').getAttribute('aria-pressed')==='true'`));
   await open('panel');
   for(const s of ['page','panel']){
-    check(`${s}:full-small-graph`,await guest(s,`const n=d.querySelector('${region}');return n.dataset.tasks==='9'&&n.dataset.edges==='8'`));
-    check(`${s}:only-recorded-directed-task-arrows`,await guest(s,`return JSON.stringify([...d.querySelectorAll('path[data-from][data-to]')].map(n=>n.dataset.from+'>'+n.dataset.to).sort())===${literal(JSON.stringify(['A>B','A>C','B>D','C>D','A>E','B>E','A>F','S>W'].sort()))}&&[...d.querySelectorAll('path[data-from]')].every(n=>n.getAttribute('marker-end'))`));
+    check(`${s}:full-small-graph`,await guest(s,`const n=d.querySelector('${region}');return n.dataset.tasks==='9'&&n.dataset.edges==='7'`));
+    check(`${s}:only-recorded-directed-task-arrows-and-none-implied`,await guest(s,`return JSON.stringify([...d.querySelectorAll('path[data-from][data-to]')].map(n=>n.dataset.from+'>'+n.dataset.to).sort())===${literal(JSON.stringify(['A>B','A>C','B>D','C>D','B>E','A>F','S>W'].sort()))}&&[...d.querySelectorAll('path[data-from]')].every(n=>n.getAttribute('marker-end'))`));
     check(`${s}:blocked-and-skipped-stay-explicit`,await guest(s,`return d.querySelector('${hook('map-card-F')}').dataset.mark==='blocked'&&d.querySelector('${hook('map-card-W')}').textContent.includes('skipped')`));
     check(`${s}:literal-title`,await guest(s,`return d.querySelector('${hook('map-card-A')}').textContent.includes('<img')&&!d.querySelector('${region} img')`));
     check(`${s}:persistent-announcer-outside-root`,await guest(s,`return d.querySelectorAll('${hook('map-announcer')}').length===1&&!d.querySelector('#root').contains(d.querySelector('${hook('map-announcer')}'))`));

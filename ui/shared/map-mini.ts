@@ -1,7 +1,7 @@
 // A small picture of a plan's map for a card or a list row: the same layout rules, no words, no interaction.
 import { BASE_WIDTH, MapArrangement, type CardSize } from './dependency-map-arrange.ts';
 import { arrowPaths, PAD as WORLD_PAD } from './dependency-map-drawing.ts';
-import { DependencyMapLayout } from './dependency-map-layout.ts';
+import { arrowsAmong, DependencyMapLayout } from './dependency-map-layout.ts';
 
 export interface MiniTask { id: string; dependencies: readonly string[]; mark: 'done' | 'working' | 'blocked' | 'open'; part?: number }
 
@@ -27,8 +27,9 @@ export function mapMini(tasks: readonly MiniTask[], size: { width: number; heigh
   if (!layout.order.length) return svg;
   const zoom = Math.min(CARD.max, (size.width - 2 * PAD) / layout.width, (size.height - 2 * PAD) / layout.height);
   const world = node('g', { transform: `translate(${(size.width - layout.width * zoom) / 2} ${(size.height - layout.height * zoom) / 2}) scale(${zoom})` });
-  const path = arrowPaths(layout, layout.edges), arrows = node('g', { transform: `translate(${-WORLD_PAD} ${-WORLD_PAD})`, fill: 'none', stroke: 'var(--oc-muted)', 'stroke-opacity': .5, 'stroke-width': 1.2 });
-  for (const [from, to] of layout.edges) arrows.append(node('path', { d: path(from, to) }));
+  const done = new Set(tasks.filter(t => t.mark === 'done').map(t => t.id)), edges = arrowsAmong(layout, null, id => done.has(id));
+  const path = arrowPaths(layout, edges), arrows = node('g', { transform: `translate(${-WORLD_PAD} ${-WORLD_PAD})`, fill: 'none', stroke: 'var(--oc-muted)', 'stroke-opacity': .5, 'stroke-width': 1.2 });
+  for (const [from, to] of edges) arrows.append(node('path', { d: path(from, to) }));
   world.append(arrows);
   for (const t of tasks) {
     const { x, y } = layout.positions.get(t.id)!, box = { x, y, height: CARD.height, rx: 4 };

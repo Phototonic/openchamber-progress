@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { PROJECTS, startSearchShell } from './plan-task-search-shell.ts';
-import { LARGE_PLAN_ID, LARGE_PLAN_SEED, LARGE_PLAN_VERSION } from '../fixtures/large-plan.ts';
+import { LARGE_PLAN_ARROWS, LARGE_PLAN_ID, LARGE_PLAN_SEED, LARGE_PLAN_VERSION } from '../fixtures/large-plan.ts';
 import { mapItems } from '../fixtures/dependency-map.ts';
 import { productionMapQa } from './dependency-map-final-qa.ts';
 import { designRefactorQa } from './design-refactor-qa.ts';
@@ -940,7 +940,7 @@ try {
       await realAction('real-toolbar-fit-all', async () => { await command(surface, { type: 'current' }); await guest(surface, `w.__fit=JSON.stringify(w.mapPreview.state.transform);d.querySelector('[data-testid="map-fit-all"]').focus();return true`); }, () => key('Enter'), `JSON.stringify(w.mapPreview.state.transform)!==w.__fit&&d.querySelector('[data-testid="map-world"]').style.getPropertyValue('--ap-map-zoom')===String(w.mapPreview.state.transform.zoom)`);
       await command(surface, { type: 'current' }); await command(surface, { type: 'select', id: 'T-10-24' }); await frames2();
       const dom = await guest(surface, `return {cards:d.querySelectorAll('[data-task]').length,svg:d.querySelectorAll('svg').length,edges:d.querySelectorAll('path[data-from]').length,nodes:d.querySelectorAll('*').length,viewport:{width:w.innerWidth,height:w.innerHeight}}`);
-      check(`map-large:${name}:full-plan`, dom.cards === 980 && dom.edges === 2000, undefined, dom);
+      check(`map-large:${name}:full-plan`, dom.cards === 980 && dom.edges === LARGE_PLAN_ARROWS, undefined, dom);
       await mapShot(`${name}/map-ready`, surface);
       for (const step of fx.largePlan!.steps.slice(1)) {
         const before = await coordinates(surface); const commit = performance.now(); fx.largePlan!.advance(step.id);
@@ -1000,7 +1000,8 @@ try {
     const snapshot = (f: string) => guest<any>(f, `const n=d.querySelector('${region}');return {tasks:n.dataset.tasks,edges:n.dataset.edges,cards:[...n.querySelectorAll('[data-task]')].map(n=>({id:n.dataset.task,x:n.dataset.x,y:n.dataset.y,status:n.dataset.status,readiness:n.dataset.readiness,unlocks:n.dataset.unlocks})),pairs:[...n.querySelectorAll('path[data-from]')].map(n=>[n.dataset.from,n.dataset.to]),arrows:[...n.querySelectorAll('path[data-from]')].every(n=>!!n.getAttribute('marker-end'))}`);
     await show(['page'], 1100); await ready();
     const initial = await snapshot('page');
-    const expected = mapItems.filter(i => i.kind === 'task').flatMap(i => (i.dependencies ?? []).map(d => [d, i.id]));
+    // A → B → E already says that E comes after A.
+    const expected = mapItems.filter(i => i.kind === 'task').flatMap(i => (i.dependencies ?? []).map(d => [d, i.id])).filter(([from, to]) => from !== 'A' || to !== 'E');
     const pairs = (v: unknown[]) => JSON.stringify(v.map(x => JSON.stringify(x)).sort());
     check('render:explicit-directed-pairs', pairs(initial.pairs) === pairs(expected) && initial.arrows);
     check('render:arrow-geometry-direction', await guest('page', `return [...d.querySelectorAll('path[data-from]')].every(p=>{const a=p.getPointAtLength(0),b=p.getPointAtLength(p.getTotalLength());return a.x<b.x})`));

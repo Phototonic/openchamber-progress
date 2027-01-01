@@ -18,7 +18,7 @@ const STATUS: Record<SuppliedMapCard['mark'], ItemView['status']> = { done: 'don
 
 /**
  * The supplied graph for the layout. A plan's per-task prerequisite limit is for agent-written plans and does not apply: an
- * artifact or an issue may have any number of prerequisites, and every one stays an arrow. The size is bounded by the reply
+ * artifact or an issue may have any number of prerequisites. The size is bounded by the reply
  * budget the service assembles within, so nothing here can refuse a graph for its size. Unknown prerequisites are refused
  * (the cards only name cards of the same map); cycles are refused by the layout.
  */
@@ -140,10 +140,10 @@ export function createSuppliedMapFrame(hostId: string): SuppliedMapRenderer {
   };
   /** The layout of a model's cards in this canvas. Null when it cannot be laid out. */
   const layoutFor = (next: SuppliedMapModel) => {
-    const key = JSON.stringify(next.cards.map(card => [card.id, card.requires]));
+    const key = JSON.stringify(next.cards.map(card => [card.id, card.requires, card.requires.map(from => next.arrow?.(from, card.id) ?? null)]));
     if (key !== layoutKey || !base) {
       const items = next.cards.map(card => ({ id: card.id, kind: 'task' as const, status: STATUS[card.mark], parentId: null, dependencies: card.requires }));
-      try { base = geometry.compute(items, CARD_METRICS, BASE_WIDTH, suppliedGraphItems); layoutKey = key; } catch { base = null; layoutKey = ''; }
+      try { base = geometry.compute(items, CARD_METRICS, BASE_WIDTH, suppliedGraphItems, (from, to) => !!next.arrow?.(from, to)); layoutKey = key; } catch { base = null; layoutKey = ''; }
     }
     return layout = base && arrangement.arrange(base, mapRoom(canvas, coarse(), true));
   };

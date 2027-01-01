@@ -4,7 +4,7 @@ import { el, testid } from './components.ts';
 import { underCanvas, type MapCanvas, type MapInteractionBinding } from './dependency-map-canvas.ts';
 import { COPY, type Mark } from './dependency-map-copy.ts';
 import { arrowLayer, arrowPaths, freshDot, icon, KEY_ORDER, mapKey, mark, PAD, SVG } from './dependency-map-drawing.ts';
-import type { MapLayout } from './dependency-map-layout.ts';
+import { arrowsAmong, type MapLayout } from './dependency-map-layout.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 
 /** An arrow that means something else than "comes first": drawn with its own line style, named in the legend. */
@@ -22,7 +22,7 @@ export interface SuppliedMapCard {
   keyWord: string;
   /** The accessible name: full name, state in full and everything the card leaves out. */
   name: string;
-  /** Map-local ids of every prerequisite: one arrow each, settled or not. */
+  /** Map-local ids of every prerequisite, settled or not. */
   requires: string[];
   /** Done or skipped: arrows from it are quiet, and a skipped card's are dashed. */
   settled: boolean;
@@ -113,7 +113,7 @@ export interface SuppliedMapInput {
 
 /**
  * The same canvas, toolbar, keys, gestures, help and live region as a plan's map. Cards carry the owner's words as they
- * are; arrows run from every prerequisite, quiet once it is settled and dashed when it was skipped.
+ * are; arrows run from prerequisites, quiet once they are settled and dashed when skipped. What other arrows already say has none.
  * Returns what shows another selection on this paint: the cards and arrows stay, and only their emphasis and the details change.
  */
 export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: SuppliedMapInput): () => void {
@@ -122,10 +122,8 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const language = v.language, c = COPY[language];
   const st = b.state();
   const byId = new Map(model.cards.map(card => [card.id, card]));
-  const edges = model.cards.flatMap(card => layout.positions.has(card.id)
-    ? card.requires.filter(from => layout.positions.has(from)).map(from => [from, card.id] as const) : []);
   const into = new Map<string, string[]>(), outOf = new Map<string, string[]>();
-  for (const [from, to] of edges) for (const [map, key, id] of [[into, to, from], [outOf, from, to]] as const) { const list = map.get(key); if (list) list.push(id); else map.set(key, [id]); }
+  for (const [from, to] of layout.links) for (const [map, key, id] of [[into, to, from], [outOf, from, to]] as const) { const list = map.get(key); if (list) list.push(id); else map.set(key, [id]); }
   const reach = (start: string, next: (id: string) => readonly string[]) => {
     const seen = new Set<string>(), queue = [...next(start)];
     for (const id of queue) if (!seen.has(id)) { seen.add(id); queue.push(...next(id)); }
@@ -137,7 +135,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   region.setAttribute('role', 'region');
   region.setAttribute('aria-label', copy.region);
   if (st.identity) region.dataset.mapIdentity = st.identity;
-  Object.assign(region.dataset, { frame: v.frame, kind: model.kind, tasks: String(layout.order.length), edges: String(edges.length), interactive: '' });
+  Object.assign(region.dataset, { frame: v.frame, kind: model.kind, tasks: String(layout.order.length), edges: String(layout.edges.length), interactive: '' });
   if (v.coarse) region.dataset.pointer = 'coarse';
   if (layout.compact) region.dataset.compact = '';
 
@@ -165,7 +163,7 @@ export function paintSupplied(canvas: MapCanvas, host: HTMLElement, input: Suppl
   const width = layout.width + PAD * 2, height = layout.height + PAD * 2;
   const world = mapWorld(width, height);
   const svg = arrowLayer(width, height, uid);
-  const drawnEdges = v.outline ? [] : edges, arrowPath = arrowPaths(layout, drawnEdges);
+  const drawnEdges = v.outline ? [] : arrowsAmong(layout, null, id => byId.get(id)?.settled === true), arrowPath = arrowPaths(layout, drawnEdges);
   const paths: SVGPathElement[] = [], nodes = new Map<string, HTMLButtonElement>();
   for (const [from, to] of drawnEdges) {
     const prerequisite = byId.get(from)!;

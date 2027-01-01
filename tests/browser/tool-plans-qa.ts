@@ -236,7 +236,7 @@ async function flow() {
     await page.exists('.ap-map-card');
     assert.equal(await page.guest(`return d.querySelectorAll('.ap-map-card').length`), 6, page.phase);
     const edges = await page.guest<string[]>(`const names=Object.fromEntries([...d.querySelectorAll('.ap-map-card')].map(n=>[n.dataset.task,n.getAttribute('aria-label').split(' ')[0]]));return [...new Set([...d.querySelectorAll('.ap-map-edge')].map(e=>names[e.dataset.from]+'>'+names[e.dataset.to]))].sort()`);
-    assert.deepEqual(edges, ['T002>T010', 'T010>T011', 'T010>T012', 'T011>T012', 'T011>T020'], `${page.phase}: an arrow only from a prerequisite the plan names`);
+    assert.deepEqual(edges, ['T002>T010', 'T010>T011', 'T011>T012', 'T011>T020'], `${page.phase}: an arrow only from a prerequisite the plan names, and none that others already say`);
     // The row under the map is as high as what it holds, and selecting a card changes neither it nor the map.
     const sizes = () => page.guest<number[]>(`const u=d.querySelector('.ap-map-under'),v=d.querySelector('.ap-map-viewport');return [u.getBoundingClientRect().height,v.getBoundingClientRect().height,v.clientWidth].map(Math.round)`);
     const still = await sizes();

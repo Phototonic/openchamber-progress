@@ -201,7 +201,7 @@ export function createPlanPaint(canvas: MapCanvas) {
     if (tasks.length) {
       hidden.textContent = hiddenTasks
         ? c.filtered(mapNumber(visible.size, language), count(tasks.length, 'task'), count(hiddenTasks, 'task'), hiddenEdges ? count(hiddenEdges, 'arrow') : '')
-        : c.allShown(count(tasks.length, 'task'), edges.length ? count(edges.length, 'arrow') : '');
+        : c.allShown(count(tasks.length, 'task'), shownEdges.length ? count(shownEdges.length, 'arrow') : '');
     }
     controls.append(hidden);
     const filtered = v.status !== 'all' || v.group !== null;
@@ -302,7 +302,7 @@ export function createPlanPaint(canvas: MapCanvas) {
       // Motion needs this paint's affirmative permission and an interactive viewport (zoom bound).
       // The turning rings count like the arrows; off a selected chain they stand still.
       const working = [...visible].filter(id => byId.get(id)?.status === 'working' && (!highlight || id === selected?.id || related(id))).length;
-      motion = v.motion === true && cues && b ? { arrows: edges.length, flows: Math.max(flows, working) } : null;
+      motion = v.motion === true && cues && b ? { arrows: layout.edges.length, flows: Math.max(flows, working) } : null;
       setMotion(motion);
 
       for (const id of v.outline ? [] : layout.order) {
