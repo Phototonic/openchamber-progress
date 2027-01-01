@@ -507,6 +507,10 @@ test('OmO-Slim: what a table or a sentence adds never hides the tasks that were 
   for (const cell of ['Task 2 review', 'after Task 2 approval', 'Task 2 review must pass', '#2 review', '2 Weeks view', 'Verify 2 first', 'Integrate 2', 'Review 2 first', 'Aufgabe 2', 'Schritt 2', 'Tarea 2', 'Étape 2']) assert.deepEqual(calendar(cell), ['2'], cell);
   for (const cell of ['Store 1, 2 Weeks view', 'Task 1, Task 2 review', 'Tasks 1–2 review']) assert.deepEqual(calendar(cell), ['1', '2'], cell);
   for (const cell of ['within 2 weeks', '2 weeks', 'Python 2', 'Task 1, 2 reviewers', 'approval by 2 reviewers']) assert.deepEqual(calendar(cell), cell.startsWith('Task 1') ? ['1'] : [], cell);
+  // A whole title before the number, a list before a review, a version before a row, and other languages.
+  const named = (cell: string) => ((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Auth API | - |', '| 2 | Login page | - |', '| 3 | Logs | - |', `| 4 | Ship | ${cell} |`))) as Record<string, string[]>)[4] ?? []).filter(at => !at.startsWith('"'));
+  for (const cell of ['Auth API 1, Login page 2', 'Tasks 1 and 2 review', 'Tasks 1, 2 review', 'Tasks 1 & 2 reviews', 'Task 1 and 2 review', '1–2 review', 'React 19 and 1, 2', 'To-dos 1, 2', 'Nach 1, 2', 'Benötigt 1, 2', 'Après 1, 2', 'Tarefas 1, 2', 'Attività 1, 2', 'Taken 1, 2']) assert.deepEqual(named(cell), ['1', '2'], cell);
+  for (const [cell, found] of [['after 2 review', ['2']], ['Node 22 and 1', ['1']], ['Node 22 / 1', ['1']], ['Task 2, 1 approval', ['2']], ['Task 1, 2 approvals', ['1']], ['React 2 or 3', []], ['Node 22 and 2 workers', []], ['Vue 2 and 3', []], ['Erst 2', ['2']], ['Python 2.7 and 3', []], ['Public API 1', []], ['1 review', []]] as const) assert.deepEqual(named(cell), found, cell);
   // A column after the names tells something else of the rows, and is no name of them.
   assert.deepEqual(waits(readSlimPlan(table('| # | Title | Python version | Depends on |', '| 1 | Store | 3.12 | - |', '| 2 | Pages | 3.13 | Python 1 |', '| 3 | Links | 3.13 | Title 1 |'))), { 2: ['"Python 1"'], 3: ['1', '"Title 1"'] });
   // A result or a size is no name of a part that has one. Without another name, what is said is taken.
@@ -529,6 +533,14 @@ test('OmO-Slim: a plan with work that was not read is not complete', () => {
   for (const rest of ['- [x] Tests pass', '1. [x] Tests pass', '| Task | Owner | Status |\n|--|--|--|\n| Queue | us | Done |']) assert.deepEqual(whole(`# A\n## Done so far\n${done}\n## Acceptance\n${rest}\n`), [2, 2, true], rest);
   assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [x] Tests pass\n\n| ID | Task | Status |\n|--|--|--|\n| 1 | Store | Done |\n'), [2, 2, true]);
   assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [ ] Tests pass\n'), [2, 2, false]);
+  // A table that names the known tasks by their numbers only is about them.
+  for (const rest of ['| Task | Depends on | Reason |\n|--|--|--|\n| 1 | - | |\n| 2 | 1 | token |', '| Task | Reviewer | Status |\n|--|--|--|\n| Task 1 | us | Approved |\n| #2 | us | Open |', '| Task | Reviewer | Status |\n|--|--|--|\n| Task 1: Schema | us | Open |', '- [-] Dropped']) assert.deepEqual(whole(`# A\n${linked('Done')}\n## Also\n${rest}\n`), [2, 2, true], rest);
+  // Blocked is not finished.
+  for (const rest of ['- [~] Export', '1. [~] Export', '| ID | Task | Status |\n|--|--|--|\n| 3 | Export | Blocked |']) for (const tasks of [done, linked('Done')]) assert.deepEqual(whole(`# A\n## Done so far\n${tasks}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+  assert.deepEqual(whole(`# A\n## Done so far\n${linked('Done')}\n## Remaining\n- [~] **3. Export**\n`), [2, 2, false]);
+  // Two ids are two tasks, whatever their titles; one id, or a title where only one of the two has an id, is the same.
+  const units = (...rows: string[]) => `# A\n## Units\n| Unit | Outcome | Status |\n|--|--|--|\n| U1 | Tests | Done |\n\n## More\n| Unit | Outcome | Owner | Status |\n|--|--|--|--|\n${rows.join('\n')}\n`;
+  assert.deepEqual([whole(units('| U2 | Tests | us | Open |')), whole(units('| U1 | Tests again | us | Open |')), whole(units('| U2 | Tests | us | Done |'))].map(([, , complete]) => complete), [false, true, true]);
   // A table of something else, or of what the known tasks run on, takes nothing away.
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Task | Requires |\n|--|--|\n| Schema | Node 22 |\n| Storage | none |\n`), [2, 2, true]);
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Risks\n| ID | Risk | Status |\n|--|--|--|\n| 1 | a | open |\n`), [2, 2, true]);

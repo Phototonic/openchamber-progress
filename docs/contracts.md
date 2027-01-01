@@ -1937,14 +1937,14 @@ reads the document once more from its start.
     with "none" and goes on names nothing. The whole wording stays in `waitText` or in the details. A first cell
     such as `K · types` begins with its id when no other row has the same one.
   - **Checkboxes with a number in bold**, `- [ ] **1. Title**`, under any headings. The tick is the state, boxes below
-    one are its steps, and a line `Dependencies: 1, 3` below it names prerequisites. When other boxes stand beside
-    them without belonging to one, `complete` is false.
+    one are its steps, and a line `Dependencies: 1, 3` below it names prerequisites. When an open or stopped box
+    stands beside them without belonging to one, `complete` is false.
   - **A table of tasks with exactly one status column**, without arrows. The first column must be a unit, task,
     component or id, and either a column says what comes of a row, or the first is a unit or task and every status is
     a known word. Tables and sections about risks, questions, decisions, options, files, findings or history are never
     tasks, nor are tables whose second column is a check, test, requirement or the like, and sections of evidence, checks,
     acceptance, requirements, references or blockers that do not also name work. A column of evidence beside an outcome
-    is allowed. A table that cannot be told from these is left out. When an unticked box, or an unfinished
+    is allowed. A table that cannot be told from these is left out. When an open or stopped box, or an unfinished
     task of another table or list, stands beside what was read, `complete` is false and the plan has `unread: true`:
     that all its tasks are done does not say that the plan is. Beside a table that names prerequisites this holds only
     once all tasks of that table are done. The field is left out otherwise.

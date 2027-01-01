@@ -571,7 +571,9 @@ function beforeArrow(cell: string): string {
  * called, words that join or relate, and what one does with a task.
  */
 const BEFORE_NUMBER = new RegExp(`^(?:${[
-  'aufgaben?|schritte?|tareas?|pasos?|t[âa]ches?|[ée]tapes?|verif(?:y|ies|ied)|integrat(?:es?|ed|ing)|reviews?', '(?:sub-?)?tasks?|todos?|units?|items?|components?|lanes?|slices?|stor(?:y|ies)|rows?|ids?|nos?|nr|numbers?|steps?|parts?|modules?|areas?|milestones?|tickets?|issues?|chunks?|deliverables?|features?|work(?:streams?| ?packages?)|packages?|wps?|prs?', ...PLACES.flatMap(word => [word, plural(word)]),
+  'to-dos?|aufgaben?|schritte?|tareas?|pasos?|t[âa]ches?|[ée]tapes?|tarefas?|etapas?|pass[oi]s?|attivit[àa]|taak|taken|stap(?:pen)?',
+  'nach|erst|dann|voraussetzung(?:en)?|puis|luego|depois|poi|compit[oi]|ben[öo]tigt|braucht|erfordert|h[äa]ngt|apr[èe]s|n[ée]cessite|requiert|d[ée]pend|despu[ée]s|tras|requiere|necesita|depende|ap[óo]s|requer|precisa|dopo|richiede|dipende|na|vereist',
+  'verif(?:y|ies|ied)|integrat(?:es?|ed|ing)|reviews?', '(?:sub-?)?tasks?|todos?|units?|items?|components?|lanes?|slices?|stor(?:y|ies)|rows?|ids?|nos?|nr|numbers?|steps?|parts?|modules?|areas?|milestones?|tickets?|issues?|chunks?|deliverables?|features?|work(?:streams?| ?packages?)|packages?|wps?|prs?', ...PLACES.flatMap(word => [word, plural(word)]),
   'and|or|to|through|all|any|each|both|either|everything|between|on|upon|after|before|until|once|when|while|since|if|from|of|with|without|within|for|by|via|in|into|at|against|behind|alongside|during|because|as|than|that|plus|also|then|so|but|not|except|only|just|hard|soft|ideally|mostly|is|are|was|were|be|see',
   '(?:un)?block(?:s|ed|ers?|ing)?|gat(?:es?|ed|ing)|depend(?:s|ed|ing|ent|enc(?:y|ies))?|deps?|pre-?req(?:uisite)?s?|requir(?:es?|ed|ing|ements?)|need(?:s|ed|ing)?|(?:a)?wait(?:s|ed|ing)?|pending|follow(?:s|ed|ing)?|us(?:es?|ed|ing)|extend(?:s|ed|ing)?|reus(?:es?|ed|ing)|consum(?:es?|ed|ing)',
   'start(?:s|ed|ing)?|finish(?:es|ed|ing)?|complet(?:es?|ed|ing|ion)|merg(?:es?|ed|ing)|land(?:s|ed|ing)?|ship(?:s|ped|ping)?|clos(?:es?|ed|ing)|accept(?:s|ed|ing)?|approv(?:es?|ed|ing)|deliver(?:s|ed|ing)?|implement(?:s|ed|ing)?|do|done|ready|green|parallel|results?|outputs?',
@@ -580,6 +582,8 @@ const BEFORE_NUMBER = new RegExp(`^(?:${[
 const OWNS_NUMBER = /^(?:the|an?|these|those|least|most|first|last|next|previous|other|another|every|v|ver|versions?|releases?|sections?|chapters?|pages?|lines?|figures?|tables?|levels?|tiers?|options?|nodejs|node|openssl|curl|git|docker|kubernetes|k8s|helm|terraform|ansible|nginx|kafka|rabbitmq|mongo(?:db)?|mariadb|elasticsearch|graphql|grpc|prisma|drizzle|jest|vitest|playwright|cypress|babel|rollup|esbuild|gradle|maven|spring|junit|pytest|numpy|pandas|cmake|clang|gcc|glibc|libc|lua|perl|scala|elixir|erlang|otp|haskell|express|fastify|flask|fastapi|next|expo|gtk|qt|bun|deno|npm|pnpm|yarn|python|java|php|ruby|rails|go|rust|swift|kotlin|dotnet|react|vue|angular|svelte|nuxt|django|laravel|typescript|tailwind|vite|webpack|eslint|zod|electron|postgres(?:ql)?|mysql|sqlite|redis|ios|android|macos|windows|ubuntu|debian|chrome|firefox|safari|http|tls|oauth|es)$/;
 /** Not after the word for a task: `Task 2 review` is task 2. */
 const PEOPLE = /(?<![\w.-])(?<!\b(?:tasks?|todos?|units?|items?|components?|steps?)\s(?:\d{1,6}\s?[–-]\s?)?|#)\d+ (people|persons?|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers?|approvers?|approvals?|reviews?)\b/gi;
+/** `Tasks 1 and 2 reviews`: all of them are tasks. */
+const AFTER_TASKS = /\btasks (?:\d{1,6}(?:\s?[,&+/–-]\s?(?:and )?|\s(?:and|or|to|through)\s)){1,20}$/i;
 /** What follows such a count, where no title is known. */
 const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or|to|from|must|have|approve|agree|sign)\b)/iy;
 /** `2 reviewers` is a count. `2 Review UI` and `4 Members list` are rows with their titles, so a word with a capital, or for one, counts only where nothing of a title follows. */
@@ -588,18 +592,20 @@ const withoutCounts = (text: string, titles: ReadonlyMap<string, string>): strin
   const named = (all: string, id: string, from: number) => { const name = titles.get(id); return !!name && all.slice(from, from + name.length).toLowerCase() === name && !/[\p{L}\p{N}_]/u.test(all[from + name.length] ?? ''); };
   // `2 Weeks view` too, where weeks would be counted below.
   return text.replace(/(?<![\w.-])(\d+) (?=(?:tasks|todos|units|items|minutes|hours|days|weeks|months)\b)/gi, (whole, id: string, at: number) => named(text, id, at + whole.length) ? `${id}: ` : whole).replace(PEOPLE, (whole, word: string, at: number, all: string) => {
-    if (named(all, /^\d+/.exec(whole)![0], at + whole.length - word.length)) return whole;
+    const id = /^\d+/.exec(whole)![0];
+    // `2 review` is no count, and one that ends a list of tasks is none either.
+    if (named(all, id, at + whole.length - word.length) || (/^(?:review|approval)$/i.test(word) && id !== '1') || (/^(?:review|approval)s?$/i.test(word) && AFTER_TASKS.test(all.slice(Math.max(0, at - 200), at)))) return whole;
     AFTER_PEOPLE.lastIndex = at + whole.length;
     return /^(?:people|[a-z]+s)$/.test(word) || AFTER_PEOPLE.test(all) ? `_ ${word}` : whole;
   });
 };
 /**
  * `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. That is a name in Latin letters with a
- * capital, or one of the small words above, and no tag such as `<br>`. A word that is the title of that row names it. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
+ * capital, or one of the small words above, and no tag such as `<br>`. What ends with the title of that row names it. In `Node 22 and 1`, where no row is 22, 1 is a row. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
  */
-const withoutNumbers = (text: string, own: ReadonlySet<string>, titles: ReadonlyMap<string, string>): string => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’<-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string, at: number, all: string) => {
-  const name = word.replace(/\.$/, '');
-  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || titles.get(/\d+(?:\.\d+)*/.exec(whole.slice(word.length))![0]) === name.toLowerCase() || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_`;
+const withoutNumbers = (text: string, own: ReadonlySet<string>, titles: ReadonlyMap<string, string>): string => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’<-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)(\d+(?:\.\d+)*)((?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*)/gu, (whole, word: string, between: string, number: string, more: string, at: number, all: string) => {
+  const name = word.replace(/\.$/, ''), end = at + word.length, title = titles.get(number), titled = !!title && all.slice(Math.max(0, end - title.length), end).toLowerCase() === title && !/[\p{L}\p{N}_]/u.test(all[end - title.length - 1] ?? '');
+  return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || titled || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_${/^ (?:and |or |\/ )/.test(more) && !number.includes('.') && !titles.has(number) && /^\s*(?:$|[,;.)]|(?:and|or)\b)/i.test(all.slice(at + whole.length, at + whole.length + 8)) ? more : ''}`;
 });
 /** Words of one or two letters that a sentence has: only in the case of the table are they an id. */
 const SHORT_WORD = /^(?:[a-z]|am|an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|ok|on|or|so|to|up|us|vs|we)$/i;
@@ -673,7 +679,7 @@ function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; open: boolea
     if (box) {
       const at = SLIM_BOX.exec(box.text), name = at?.[3]!.replace(/^(?:\*\*|[\s.:)–—-])+/, '');
       field = null; task = null; title = false;
-      if (!at || !name) { open ||= box.mark === 'open'; continue; }
+      if (!at || !name) { open ||= box.mark !== 'done'; continue; }
       const item = raw(at[1] ?? at[2]!, name, box.mark, 'checkbox');
       item.group = group;
       found.push(task = { item, indent: box.indent, fields: [] });
@@ -682,7 +688,7 @@ function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; open: boolea
       continue;
     }
     // A box in a numbered list is no task here, but it may be one.
-    if (ANY_BOX.test(line.text) && !(task && indent > task.indent)) open ||= line.text[line.text.indexOf('[') + 1] === ' ';
+    if (ANY_BOX.test(line.text) && !(task && indent > task.indent)) open ||= /\[[ ~]\]/.test(line.text.slice(0, line.text.indexOf(']') + 1));
     if (!task) continue;
     if (title && !list && task.item.title.length < T.title) { task.item.title += ` ${line.text.trim()}`; title = !line.text.includes('**'); continue; }
     title = false;
@@ -747,9 +753,14 @@ export function readSlimPlan(text: string): PlanContent {
   const required = plain ?? naming.find(at => slimRows(at).some(row => row.refs.length)) ?? (boxes.items.length || tables.length ? undefined : naming.find(says));
   const read = required ? [required] : boxes.items.length ? [] : tables, tasks = read.length ? read.flatMap(slimRows) : boxes.items, plan = finish(tasks, about);
   // A box or a table of tasks beside the tasks may be more of them: what it stands for is not known, so not all was read. One that
-  // says more of the known tasks, such as what they require, is none. Two lists may both number theirs, so a number alone is no name.
-  const told = new Set(tasks.flatMap(at => [at.title, /\p{L}/u.test(at.label ?? '') ? at.label! : '']).map(name => tidy(name).toLowerCase())), fresh = (row: RawItem) => !told.has(tidy(row.title).toLowerCase()) && !(/\p{L}/u.test(row.label ?? '') && told.has(row.label!.toLowerCase()));
-  const others = all.filter(at => !read.includes(at) && (listed.includes(at) || (naming.includes(at) && names(at)))), left = (row: RawItem) => fresh(row) && row.state !== 'done' && row.state !== 'stopped';
+  // says more of the known tasks, such as what they require, is none. Two lists may both number theirs, so a number alone is no name,
+  // and with ids such as U1 and U2 two tasks are not the same for their title.
+  const idOf = (at: RawItem) => /\p{L}/u.test(at.label ?? '') ? tidy(at.label!).toLowerCase() : null, titleOf = (at: RawItem) => tidy(at.title).toLowerCase().replace(/^(?:tasks?|units?) \d+(?:\.\d+)*(?: ?[:.]| [–—-]) /, '');
+  const ids = new Set(tasks.map(idOf)), titles = new Set(tasks.map(titleOf)), unnamed = new Set(tasks.filter(at => idOf(at) === null).map(titleOf));
+  // A row that says only the number of a task is that one.
+  const numbers = new Set(tasks.map(at => (at.label ?? '').toLowerCase())), only = (name: string) => name.replace(/^(?:(?:tasks?|units?) ?)?#?(?=\d)/, '');
+  const fresh = (row: RawItem) => { const id = idOf(row), title = titleOf(row); if (numbers.has(only(title))) return false; return id === null ? !titles.has(title) && !ids.has(title) : !ids.has(id) && !unnamed.has(title) && !titles.has(id); };
+  const others = all.filter(at => !read.includes(at) && (listed.includes(at) || (naming.includes(at) && names(at)))), left = (row: RawItem) => fresh(row) && row.state !== 'done';
   // What is finished too leaves nothing open. And a table that names prerequisites is the list of tasks: what stands beside it matters once all of those are done.
   const unread = plan.counts.total > 0 && (!plain || plan.counts.done === plan.counts.total) && (boxes.open || (read.length > 0 && boxes.items.some(left)) || others.some(at => slimRows(at).some(left)));
   return unread ? { ...plan, complete: false, unread } : plan;
