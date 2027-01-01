@@ -580,7 +580,7 @@ const BEFORE_NUMBER = new RegExp(`^(?:${[
 const OWNS_NUMBER = /^(?:the|an?|these|those|least|most|first|last|next|previous|other|another|every|v|ver|versions?|releases?|sections?|chapters?|pages?|lines?|figures?|tables?|levels?|tiers?|options?|nodejs|node|openssl|curl|git|docker|kubernetes|k8s|helm|terraform|ansible|nginx|kafka|rabbitmq|mongo(?:db)?|mariadb|elasticsearch|graphql|grpc|prisma|drizzle|jest|vitest|playwright|cypress|babel|rollup|esbuild|gradle|maven|spring|junit|pytest|numpy|pandas|cmake|clang|gcc|glibc|libc|lua|perl|scala|elixir|erlang|otp|haskell|express|fastify|flask|fastapi|next|expo|gtk|qt|bun|deno|npm|pnpm|yarn|python|java|php|ruby|rails|go|rust|swift|kotlin|dotnet|react|vue|angular|svelte|nuxt|django|laravel|typescript|tailwind|vite|webpack|eslint|zod|electron|postgres(?:ql)?|mysql|sqlite|redis|ios|android|macos|windows|ubuntu|debian|chrome|firefox|safari|http|tls|oauth|es)$/;
 const PEOPLE = /(?<![\w.-])\d+ (people|persons?|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers?|approvers?|approvals?|reviews?)\b/gi;
 /** What follows such a count, and not the title of a row. */
-const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or|to|from|must|have|approve|agree|sign)\b)/iy;
+const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or)\s+(?:_|\d)|(?:from|must|have|approve|agree|sign)\b)/iy;
 /** `2 reviewers` is a count. `2 Review UI` and `4 Members list` are rows with their titles, so a word with a capital, or for one, counts only where nothing of a title follows. */
 const withoutCounts = (text: string): string => text.replace(PEOPLE, (whole, word: string, at: number) => {
   AFTER_PEOPLE.lastIndex = at + whole.length;
