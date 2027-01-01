@@ -22,7 +22,7 @@ export function mapMini(tasks: readonly MiniTask[], size: { width: number; heigh
   try {
     const items = tasks.map(t => ({ id: t.id, kind: 'task' as const, status: 'pending' as const, parentId: null, dependencies: t.dependencies.filter(d => ids.has(d)) }));
     const base = new DependencyMapLayout().compute(items, { width: CARD.width, height: CARD.height, columnGap: 18, rowGap: 9 }, BASE_WIDTH, input => [...input]);
-    layout = new MapArrangement().arrange(base, { room: { width: size.width - 2 * PAD, height: size.height - 2 * PAD }, full: 0, narrow: 0, cards: { full: CARD, compact: CARD } });
+    layout = new MapArrangement().arrange(base, { room: { width: size.width - 2 * PAD, height: size.height - 2 * PAD }, full: 0, narrow: 0, whole: { full: 0, compact: 0 }, cards: { full: CARD, compact: CARD } });
   } catch { return svg; }
   if (!layout.order.length) return svg;
   const zoom = Math.min(CARD.max, (size.width - 2 * PAD) / layout.width, (size.height - 2 * PAD) / layout.height);

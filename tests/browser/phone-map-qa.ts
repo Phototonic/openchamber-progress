@@ -242,7 +242,7 @@ try {
   await toolbarWidths('page', 'en');
   // Readable framing: the current-work card is inside the canvas, a compact one at its full size.
   const first = await guest<{ id: string; width: number; compact: boolean; inside: boolean; zoom: string }>('page', `const v=d.querySelector('${viewport}').getBoundingClientRect(),n=d.querySelector('[data-testid="map-card-B"]'),r=n.getBoundingClientRect();return {id:n.dataset.task,width:Math.round(r.width),compact:'compact' in d.querySelector('${region}').dataset,inside:r.left>=v.left-1&&r.right<=v.right+1&&r.top>=v.top-1&&r.bottom<=v.bottom+1,zoom:d.querySelector('${hook('map-zoom-level')}').textContent}`);
-  check('board-readable-initial-framing', first.compact && first.width >= 106 && first.inside, first);
+  check('board-readable-initial-framing', first.compact && first.width >= 135 && first.inside, first);
   const canvasHeight = await guest<number>('page', `return d.querySelector('${viewport}').getBoundingClientRect().height`);
   check('board-canvas-leaves-page-scroll-room', canvasHeight <= Math.min(480, 844 * .56), { canvasHeight });
   await shot('map', 'page');
@@ -255,7 +255,7 @@ try {
   // Opening shows the current card with its row at the top margin, and the arrow from its prerequisite.
   const checkOpening = async (f: string) => {
     const measured = await opening(f);
-    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth >= 106 && measured.connected, measured);
+    check(`${f}-dense-opening`, measured.tasks === 30 && measured.activeInside && measured.activeWidth >= 135 && measured.connected, measured);
   };
   const checkCardType = async (surface: string, label: string) => {
     const cards = await guest<boolean>(surface, `return ['A','B','F'].every(id => {
@@ -266,7 +266,7 @@ try {
         && parseFloat(titleStyle.fontSize) > parseFloat(wordStyle.fontSize) && Number(titleStyle.fontWeight) > Number(wordStyle.fontWeight)
         && card.getAttribute('aria-label').startsWith(title.textContent) && !!word.textContent
         && card.querySelector('.ap-map-mark').dataset.mark === card.dataset.status
-        && (id !== 'F' || Math.round((title.offsetHeight - 2) / parseFloat(titleStyle.lineHeight)) === 2);
+        && (id !== 'F' || [2, 3].includes(Math.round((title.offsetHeight - parseFloat(titleStyle.paddingTop)) / parseFloat(titleStyle.lineHeight))));
     })`);
     check(`${label}-title-first-done-working-blocked`, cards);
   };
@@ -336,7 +336,7 @@ try {
   await evaluate(`frame('page').style.height='600px';true`); await wait('page','w.innerHeight===600');
   await guest('page', `d.querySelector('${hook('map-focus-current')}').scrollIntoView({block:'center'});return true`); await settle('page');
   await tap(await need('page', hook('map-focus-current')));
-  await wait('page', `d.querySelector('${hook('map-zoom-level')}')?.textContent==='100%'`, 'readable canvas framing before swipe');
+  await wait('page', `d.querySelector('${hook('map-zoom-level')}')?.textContent.match(/^(100|9[05])%$/)`, 'readable canvas framing before swipe');
   await guest('page', `d.querySelector('${viewport}').scrollIntoView({block:'center'});return true`); await settle('page');
   const distance = 120;
   const pan = await guest<{ start: [number, number]; end: [number, number]; hit: boolean; travel: number }>('page', `

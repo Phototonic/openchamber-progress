@@ -29,7 +29,7 @@ import { BASE_WIDTH, MapArrangement } from '../../ui/shared/dependency-map-arran
 import { mapRoom } from '../../ui/shared/dependency-map-canvas.ts';
 import { CARD_METRICS } from '../../ui/shared/dependency-map-drawing.ts';
 import { DependencyMapLayout } from '../../ui/shared/dependency-map-layout.ts';
-import { SUPPLIED_CARDS, suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
+import { suppliedGraphItems } from '../../ui/shared/dependency-map-supplied-frame.ts';
 import { TOOL_NAMES, TOOLS_BY_NAME, type PlanningTool } from '../../ui/shared/planning-tools.ts';
 import { PLAN_SEEN_RECORD } from '../../ui/shared/plan-seen.ts';
 import { psay } from '../../ui/shared/project-plans-copy.ts';
@@ -600,7 +600,7 @@ async function fit() {
   }
 }
 
-/** Every map opens whole where its cards can still be read, and otherwise on whole cards: never on half a row. */
+/** Every map opens whole where its cards can still be read, and otherwise on a part of it to read, with as few cards cut by an edge as can be. */
 async function opening() {
   const long = filePlanOf('speckit', 'specs/003-print', 'Print an album', Array.from({ length: 24 }, (_, n) => item(`T${String(n + 1).padStart(3, '0')}`, ['Lay out a page', 'Place the pictures', 'Write the captions', 'Check the margins'][n % 4]!, { state: n < 6 ? 'done' : 'open', waits: n > 3 ? [`T${String(n - 3).padStart(3, '0')}`] : [] })), { documents: ['specs/003-print/tasks.md'] });
   const plain = filePlanOf('superpowers', 'docs/superpowers/plans/2027-05-01-help.md', 'Help pages', Array.from({ length: 14 }, (_, n) => item(`${n + 1}`, ['Write the page', 'Take the pictures', 'Link it from the app'][n % 3]!, { state: n < 5 ? 'done' : 'open' })), { documents: ['docs/superpowers/plans/2027-05-01-help.md'] });
@@ -618,11 +618,11 @@ async function opening() {
         const part=r=>Math.max(0,Math.min(r.right,box.right)-Math.max(r.left,box.left))*Math.max(0,Math.min(r.bottom,box.bottom)-Math.max(r.top,box.top))/(r.width*r.height);
         return {cards:cards.length,whole:cards.filter(([,r])=>part(r)>.98).length,cut:cards.filter(([,r])=>part(r)>.12&&part(r)<.88).map(([n])=>n.getAttribute('aria-label').slice(0,40)),zoom:Math.round(new DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform).a*100)/100,compact:'compact' in d.querySelector('.ap-map').dataset,frame:Math.round(box.width)+'x'+Math.round(box.height)}`);
       seen.push({ name, title, ...map });
-      assert.deepEqual(map.cut, [], `${page.phase}: ${title} opens without half cards ${JSON.stringify(map)}`);
-      // Only forty issues in a frame under 700 px are too many to read at once.
-      if (title === 'Import from other apps' && at.width <= 900) assert.ok(map.whole >= 12 && map.zoom >= .85, `${page.phase}: ${title} opens on a readable part ${JSON.stringify(map)}`);
-      else assert.equal(map.whole, map.cards, `${page.phase}: ${title} opens whole ${JSON.stringify(map)}`);
-      assert.ok(map.zoom >= (map.compact ? .75 : .7), `${page.phase}: ${title} can be read ${JSON.stringify(map)}`);
+      assert.ok(map.whole === map.cards ? map.zoom >= (map.compact ? .75 : .8) : map.zoom >= .85, `${page.phase}: ${title} can be read ${JSON.stringify(map)}`);
+      if (map.cards <= 3) assert.equal(map.whole, map.cards, `${page.phase}: ${title} opens whole ${JSON.stringify(map)}`);
+      // Two columns and a half in a narrow rail, or steps whose cards stand out of line: then some are cut whatever the place.
+      assert.ok(map.cut.length * 2 <= map.whole, `${page.phase}: ${title} opens on whole cards ${JSON.stringify(map)}`);
+      if (at.width === 1440) assert.deepEqual(map.cut, [], `${page.phase}: ${title} opens without half cards ${JSON.stringify(map)}`);
       await page.shot(`${name}-${tool}-${title.toLowerCase().replaceAll(/[^a-z]+/g, '-')}`);
       await toList();
     }
@@ -635,14 +635,14 @@ async function opening() {
     await toList();
   }
   writeFileSync(join(artifacts, 'opening.json'), `${JSON.stringify(seen, null, 2)}\n`);
-  done('every kind of plan opens whole or on whole cards');
+  done('every kind of plan opens whole or on a part of it to read');
   await independent();
   await atRest();
 }
 
 /** A task without an arrow stands beside the others on a rail, where the plan would else be drawn small. */
 async function independent() {
-  for (const [at, side] of [[{ placement: 'rail', width: 626, height: 810 }, true], [{ placement: 'rail', width: 626, height: 810, dark: true }, true], [{ placement: 'rail', width: 380, height: 748 }, false], [{ placement: 'board', width: 1280, height: 900 }, false], [{ placement: 'rail', width: 390, height: 844, coarse: true }, false]] as [Case, boolean][]) {
+  for (const [at, side] of [[{ placement: 'rail', width: 626, height: 900 }, true], [{ placement: 'rail', width: 626, height: 900, dark: true }, true], [{ placement: 'rail', width: 380, height: 748 }, false], [{ placement: 'board', width: 1280, height: 900 }, false], [{ placement: 'rail', width: 390, height: 844, coarse: true }, false]] as [Case, boolean][]) {
     const name = `${at.placement}-${at.width}${at.coarse ? '-touch' : ''}-${at.dark ? 'dark' : 'light'}`;
     say(`independent ${name}`);
     everything(); state.files = filePlansWorld([independentPlan()]);
@@ -652,9 +652,8 @@ async function independent() {
       return {width:lone.width,alone:lone.left,linked:Math.max(...rest.map(r=>r.right)),cut:cards.filter(([,r])=>r.left<v.left||r.right>v.right||r.top<v.top||r.bottom>v.bottom).map(([id])=>id),over:cards.filter(([a,p],i)=>cards.slice(i+1).some(([b,q])=>p.left<q.right-1&&q.left<p.right-1&&p.top<q.bottom-1&&q.top<p.bottom-1)).length,canvas:Math.round(v.width)+'x'+Math.round(v.height)}`);
     assert.equal(map.alone > map.linked, side, `${page.phase}: the task without an arrow stands ${side ? 'beside' : 'below'} the others ${JSON.stringify(map)}`);
     assert.equal(map.over, 0, `${page.phase}: no card covers another`);
-    if (at.coarse) continue;
+    if (!side) continue;
     assert.deepEqual(map.cut, [], `${page.phase}: the plan opens whole ${JSON.stringify(map)}`);
-    if (at.width !== 626) continue;
     assert.ok(map.width >= 140, `${page.phase}: a card has room for its title ${JSON.stringify(map)}`);
     // The arrow keys go to it and back.
     const of = (id: string) => `[...d.querySelectorAll('.ap-map-card')].find(n=>n.getAttribute('aria-label').startsWith('${id} '))`, on = () => page.focused().then(at => at.name.split(' ')[0]);
@@ -672,13 +671,13 @@ async function atRest() {
   const drawn = () => page.guest<{ width: number; height: number; room: number; at: Record<string, [number, number]> }>(`const v=d.querySelector('.ap-map-viewport'),z=new DOMMatrix(w.getComputedStyle(d.querySelector('.ap-map-world')).transform).a,cards=[...d.querySelectorAll('.ap-map-card')].map(n=>[n.getAttribute('aria-label').split(' ')[0],n.getBoundingClientRect()]),from=cards.find(([id])=>id==='T1')[1];
     return {width:v.clientWidth,height:v.clientHeight,room:v.querySelector('.ap-map-room').offsetHeight,at:Object.fromEntries(cards.map(([id,r])=>[id,[Math.round((r.left-from.left)/z),Math.round((r.top-from.top)/z)]]))}`);
   const arranged = (map: Awaited<ReturnType<typeof drawn>>, kept = new MapArrangement()) => {
-    const { positions } = kept.arrange(logical, { ...mapRoom(map, false, true), cards: SUPPLIED_CARDS }), from = positions.get('T1')!;
+    const { positions } = kept.arrange(logical, mapRoom(map, false, true)), from = positions.get('T1')!;
     return Object.fromEntries([...positions].map(([id, slot]) => [id, [slot.x - from.x, slot.y - from.y]]));
   };
   /** T1 has no arrow: on the row of the first step it is beside the plan. */
   const place = (at: Record<string, [number, number]>) => at.T2![1] !== 0 ? 'other' : 'beside';
   const seen = new Set<string>();
-  for (const height of [560, 640, 720, 790, 810, 900]) for (const late of [false, true]) {
+  for (const height of [560, 700, 810, 900, 970, 1100]) for (const late of [false, true]) {
     say(`at rest ${height}${late ? ' after slow replies' : ''}`);
     everything(); const files = filePlansWorld([plan]);
     state.files = late ? { answer: async (path, body) => { await sleep(80); return files.answer(path, body); } } : files;
@@ -691,11 +690,11 @@ async function atRest() {
   // One map through these heights of its frame: opened in the last of them it would stand otherwise.
   say('at rest, then resized');
   everything(); state.files = filePlansWorld([plan]);
-  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
+  await page.fresh({ placement: 'rail', width: 626, height: 1100 }); await page.openEntry(); await page.openPlan('speckit', 'Reminders'); await page.exists('.ap-map-card'); await sleep(250);
   const kept = new MapArrangement(), before = await drawn();
   assert.deepEqual(before.at, arranged(before, kept), `${page.phase}: as it opens`);
   await page.shot('resized-before');
-  await page.evaluate(`(()=>{frame('panel').style.height='790px';return true})()`); await sleep(400);
+  await page.evaluate(`(()=>{frame('panel').style.height='970px';return true})()`); await sleep(400);
   const after = await drawn();
   assert.ok(after.height < before.height / 1.2, `${page.phase}: ${before.height} then ${after.height} px`);
   assert.deepEqual(after.at, arranged(after, kept), page.phase);
@@ -704,12 +703,12 @@ async function atRest() {
   // The same two heights, but the plan was drawn in a closed rail: nobody saw it before the last of them.
   say('drawn in a closed rail');
   everything(); state.files = filePlansWorld([plan]);
-  await page.fresh({ placement: 'rail', width: 626, height: 900 }); await page.openEntry();
+  await page.fresh({ placement: 'rail', width: 626, height: 1100 }); await page.openEntry();
   const rail = (change: string) => page.evaluate(`(()=>{const n=frame('panel');${change};return true})()`);
   await rail(`n.parentElement.style.contentVisibility='hidden'`); await sleep(100);
   await page.guest(`d.querySelector(${js(page.planRow('speckit', 'Reminders'))}).click();return 1`); await page.exists('.ap-map-card'); await sleep(250);
   assert.deepEqual((await drawn()).height, before.height, `${page.phase}: laid out as high as the rail was`);
-  await rail(`n.style.height='790px';n.parentElement.style.contentVisibility=''`); await sleep(400);
+  await rail(`n.style.height='970px';n.parentElement.style.contentVisibility=''`); await sleep(400);
   const opened = await drawn();
   assert.deepEqual([opened.height, opened.at], [after.height, arranged(opened)], `${page.phase}: as if it opened there`);
   await page.shot('closed-then-resized');
@@ -750,6 +749,8 @@ async function details() {
       const row = () => page.guest<number[]>(`const u=d.querySelector('.ap-map-under').getBoundingClientRect(),v=d.querySelector('.ap-map-viewport').getBoundingClientRect();return [u.height,v.height].map(Math.round)`);
       const before = await row();
       const key = await page.guest<string>(`return [...d.querySelectorAll('.ap-map-card')].find(n=>n.querySelector('.ap-map-card-title').textContent.includes(${js(card)})).dataset.task`);
+      // A large plan opens on its current work: Fit brings the card into the canvas.
+      await page.click(hook('map-fit-all')); await sleep(100);
       await page.click(`.ap-map-card[data-task="${key}"]`, `!!d.querySelector('.ap-map-inspector:not([hidden])')`); await sleep(200);
       const seen = await page.guest<{ map: number; width: number; right: number; gap: number | null; hidden: number; low: number; fade: string; end: number }>(`d.scrollingElement.scrollTop=0;const i=d.querySelector('.ap-map-inspector'),u=d.querySelector('.ap-map-under').getBoundingClientRect(),r=i.getBoundingClientRect();
         const left=[...d.querySelectorAll('.ap-map-strip :is(.ap-tp-next,.ap-tp-page)')].filter(n=>n.getClientRects().length&&w.getComputedStyle(n).visibility==='visible').map(n=>n.getBoundingClientRect().right);

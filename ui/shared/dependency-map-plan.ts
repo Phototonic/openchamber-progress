@@ -352,7 +352,7 @@ export function createPlanPaint(canvas: MapCanvas) {
           foot.append(line);
         }
         const title = el('span', 'ap-map-card-title', i.title);
-        title.title = i.title; // two lines at most: the whole title on hover, and always in the card's name
+        title.title = i.title; // three lines at most: the whole title on hover, and always in the card's name
         card.append(mark(kind), title, foot);
         // Native focus speaks the card name and description without a live-region message.
         // Unlock guidance disappears while the picture is Updating; keep it out of the name
