@@ -388,10 +388,10 @@ try {
 
   if (enforce) {
     // 2b. A synthetic long title in the real chooser (also design-refactor-qa's widths): one line,
-    //     shortened, and the chooser takes the room Settings and More leave.
+    //     shortened, and the chooser takes the room Settings and More leave. The chips beside it refit before the next paint.
     for (const size of [280, 360, 480]) {
       await viewport(size, 844, false); await show('panel'); await pickRail('Refresh the studio website'); await railView('list');
-      const geometry = await guest<any>('panel', `const p=d.querySelector('[data-testid="plan-selector"]'),v=p.querySelector('.oc-sdk-trigger-value'),bar=p.parentElement,original=v.textContent;v.textContent='A deliberately long synthetic plan title that should use the available rail width before it is shortened';const a=v.getBoundingClientRect(),b=p.getBoundingClientRect(),others=[...bar.children].filter(n=>n!==p&&!n.classList.contains('ap-sr')&&n.checkVisibility()).map(n=>n.getBoundingClientRect()),result={oneLine:a.height<=parseFloat(w.getComputedStyle(v).lineHeight)*1.5,shortened:v.scrollWidth>v.clientWidth+1,gap:others.length?Math.min(...others.map(r=>r.left))-b.right:0,sameLine:others.every(r=>r.top<b.bottom&&r.bottom>b.top),overflow:d.documentElement.scrollWidth>w.innerWidth};v.textContent=original;return result`);
+      const geometry = await guest<any>('panel', `return (async()=>{const p=d.querySelector('[data-testid="plan-selector"]'),v=p.querySelector('.oc-sdk-trigger-value'),bar=p.parentElement,original=v.textContent;v.textContent='A deliberately long synthetic plan title that should use the available rail width before it is shortened';await new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)));const a=v.getBoundingClientRect(),b=p.getBoundingClientRect(),others=[...bar.children].filter(n=>n!==p&&!n.classList.contains('ap-sr')&&n.checkVisibility()).map(n=>n.getBoundingClientRect()),result={oneLine:a.height<=parseFloat(w.getComputedStyle(v).lineHeight)*1.5,shortened:v.scrollWidth>v.clientWidth+1,gap:others.length?Math.min(...others.map(r=>r.left))-b.right:0,sameLine:others.every(r=>r.top<b.bottom&&r.bottom>b.top),overflow:d.documentElement.scrollWidth>w.innerWidth};v.textContent=original;return result})()`);
       check(`rail:${size}:long-title-uses-chooser-width`, geometry.oneLine && geometry.shortened && geometry.gap < 24 && geometry.sameLine && !geometry.overflow, geometry);
     }
 
