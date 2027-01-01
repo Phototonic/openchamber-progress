@@ -1,6 +1,7 @@
 // Frame-owned reading/interaction state. No DOM, timers, storage or animation.
 import { laneOf } from './dependency-map-arrange.ts';
-import { arrowsAmong, isSettled, anchorSelection, neighbour, relations, type MapLayout, type Transform } from './dependency-map-layout.ts';
+import { arrowsAmong, arrowsThen, isSettled, anchorSelection, neighbour, relations, type MapLayout, type Transform } from './dependency-map-layout.ts';
+import type { MapMoment } from './dependency-map-reading.ts';
 import { statusMatch, type ItemView, type StatusFilter } from './model.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
@@ -399,6 +400,7 @@ export class DependencyMapInteraction {
   private focusedTask: string | null = null;
   private followed: string | null = null;
   /** The view is still as Fit or the opening left it, and whether that was the whole plan. Panning, zooming or following ends it. */
+  private moment: MapMoment | null = null;
   private framed: { by: 'fit' | 'current'; whole: boolean } | null = null;
   /** The work the last current picture named. */
   private work: Pick<MapInteractionInput, 'working' | 'needsYou' | 'ready' | 'guidance'> | null = null;
@@ -427,8 +429,11 @@ export class DependencyMapInteraction {
     const supplied = this.input?.settled && new Set(this.input.settled);
     if (supplied) return arrowsAmong(layout, new Set(this.visible), id => supplied.has(id));
     const status = new Map(this.input?.items.map(i => [i.id, i.status])), assumed = new Set(this.input?.assumed);
-    return arrowsAmong(layout, new Set(this.visible), id => assumed.has(id) || isSettled(status.get(id)), id => status.get(id) === 'done');
+    const visible = new Set(this.visible), now = arrowsAmong(layout, visible, id => assumed.has(id) || isSettled(status.get(id)), id => status.get(id) === 'done');
+    return this.moment ? [...new Set([...now, ...arrowsThen(layout, visible, this.moment)])] : now;
   }
+  /** The earlier moment that the map shows: its arrows are drawn too. */
+  showing(moment: MapMoment | null) { this.moment = moment; }
   hiddenRelations(id: string, direction: 'upstream' | 'downstream'): readonly string[] {
     const visible = new Set(this.visible); return this.input ? relations(this.input.layout, id, direction).filter(n => !visible.has(n)) : [];
   }
@@ -439,7 +444,7 @@ export class DependencyMapInteraction {
   }
   reset() {
     this.tour = null; this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
-    this.followed = this.framed = this.work = null;
+    this.followed = this.framed = this.work = this.moment = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
