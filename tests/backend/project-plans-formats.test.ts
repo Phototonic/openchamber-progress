@@ -431,6 +431,10 @@ Share them.
   for (const text of ['Python 3, Postgres 2', 'React 2 or 3', '`zod@3`', 'node >= 2', 'HTTP/2', 'step 2 of the release', 'version 2 of the API', 'the 3 exporters', 'approval by 2 people', '3 reviewers', 'Phases 1 and 2']) assert.deepEqual(named(text), [`"${text}"`], text);
   for (const [text, found] of [['React 3 and Task 1', ['1']], ['after 1', ['1']], ['Tasks 1, 2 and #3', ['1', '2', '3']], ['not started until 2', ['2']], ['1 for the table, 3 for Node 2', ['1', '3']]] as const) assert.deepEqual(named(text).filter(at => !at.startsWith('"')), [...found], text);
   assert.deepEqual(waits(readSlimPlan('| # | Outcome | Requires |\n|--|--|--|\n| 1 | a | none |\n| 2 | b | Node 1 |\n| 3 | c | the types of 1 |\n')), { 2: ['"Node 1"'], 3: ['1', '"the types of 1"'] });
+  // Words that say what the number is for, and not whose it is, leave it a task.
+  for (const text of ['blocked by 1, 2', 'Blocked by tasks 1 and 2', 'gated by 1 and 2', 'Behind 1 and 2', 'Finish 1 and 2 first', 'Following 1, then 2', 'pending 1, 2', 'awaiting 1 and 2', 'once 1 and 2 are merged', 'if 1 and 2 land', 'completed 1, 2', 'either 1 or 2', 'builds upon 1 and 2', 'Hard 1; soft 2', 'All 1-2 complete', 'just 1, ideally 2', 'Milestone 1, part 2', 'Step 1, step 2', 'nach 1 und 2', 'No. 1, no. 2', 'prerequisites 1, 2', 'output of 1, results from 2', 'после 1 и 2', 'зависит от 1, 2', '依赖 1、2', '等待 1, 2 and Python 3'])
+    assert.deepEqual(named(text).filter(at => !at.startsWith('"')), ['1', '2'], text);
+  for (const text of ['approved by 2 people', 'approved by 2 teams', 'openssl 2', '2 Reviewers', 'approval by 2 reviewer to proceed', 'approval by 2 reviewer and sign-off', 'approval by 2 People', '2 Teams and 2 owners', '2 Users must agree', '2 reviewers of the team', 'steps 1 and 2 of the release', 'at least 2 users', 'node 2', 'by version 2', 'blocked by Node 2', 'using React 2', 'within 2 days', 'after Python 2 to 3']) assert.deepEqual(named(text), [`"${text}"`], text);
   // A name of the plan with a number of its own is no such word, with or without a reason after it.
   for (const text of ['Schema 1', 'Schema 1 for types', 'the types of schema 1, Node 2']) assert.deepEqual((waits(readSlimPlan(`| Task | Needs |\n|--|--|\n| Schema 1 | none |\n| 2 | - |\n| 3 | ${text} |\n`)) as Record<string, string[]>)[3]?.filter(at => !at.startsWith('"')), ['Schema 1'], text);
   // Where a table names prerequisites, it says which tasks there are.
@@ -467,8 +471,83 @@ test('OmO-Slim: a table of tasks with a status needs no prerequisites, and no ot
 });
 
 test('a text without tasks is no more than that only while it has no box and states nothing of how far it is', () => {
-  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '# A\n## State\nA store.\n', '# A\n- [1] a source\n- [x](a.md)\n', '# A\n## Phase 1: only\n', '# A\n\n| ID | Decision | Status |\n|--|--|--|\n| 1 | a | kept |\n', '# A\n## Fields\n| Field | Meaning |\n|--|--|\n| Status | the answer |\n', '# A\n## B\n| Status | Draft | Ready |\n|--|--|--|\n| seen by | us | all |\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
-  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c', '# A\n## B\n1. [ ] c', '# A\n- [-] c', '# A\n## Overview\n**Status:** In progress', '# A\n## Overview\n| Status | Draft |\n|--|--|\n', '# A\n## Overview\n| Owner | us |\n|--|--|\n| **Status** | **Active** |\n', '**State:** open', '# A\n**Статус:** черновик', '# A\n状态：草稿', '# A\n## Phase 1: a\n## Phase 2: b', '# A\n\n| Component | Status |\n|--|--|\n| API | half |\n']) assert.equal(isPlainText(text), false, text);
+  for (const text of ['# Notes\n\nProse.\n', '# API\n\n## Answers\nStatus: 404\n\n| Status | Meaning |\n|--|--|\n| 404 | gone |\n', '# A\nThe status is unknown.\n', '# A\n## Status codes\n', '# A\n## State\nA store.\n', '# A\n- [1] a source\n- [x](a.md)\n', '# A\n## Phase 1: only\n', '# A\n## Task 1: only\n', '# A\n## 404. Status codes\n', '# A\n## B\n**Status:** `404`\n', '# A\n\n| ID | Decision | Status |\n|--|--|--|\n| 1 | a | kept |\n', '# A\n## Fields\n| Field | Meaning |\n|--|--|\n| Status | the answer |\n', '# A\n## B\n| Status | Draft | Ready |\n|--|--|--|\n| seen by | us | all |\n', '```\nstatus: draft\n- [ ] a\n```\n', '']) assert.equal(isPlainText(text), true, text);
+  for (const text of ['**Status:** Draft', '> **Status**: ready', '- Status: done', '---\nstatus: draft\n---\n# A', '# A\n\n| Status | Draft |\n|--|--|\n', '# A\nImplementation status: open', '# A\n## Status\nDraft', '# A\n## Notes\n### Current status: open', '# A\n## B\n- [ ] c', '# A\n## B\n1. [ ] c', '# A\n- [-] c', '# A\n## Overview\n**Status:** In progress', '# A\n## Overview\n| Status | Draft |\n|--|--|\n', '# A\n## Overview\n| Owner | us |\n|--|--|\n| **Status** | **Active** |\n', '**State:** open', '# A\n**Статус:** черновик', '# A\n状态：草稿', '# A\n## Phase 1: a\n## Phase 2: b', '# A\n\n| Component | Status |\n|--|--|\n| API | half |\n',
+    '# A\n## B\n**Status:** **In progress**', '# A\n## B\n**Status**: _in progress_', '# A\n## B\n- Status: `in progress`', '# A\n## B\nStatus: ✅ Complete', '# A\n## B\n| Owner | me |\n|--|--|\n| Status | 🟢 Active |\n', '# A\n## 2. Status\nMerged.', '# A\n## Status (2026-12-30)\nMerged.', '# A\nStatus: ✅', '# A\n## B\nStatus: ✅', '# A\n### Task 1: a\n### Task 2: b', '# A\n## Step 1\n## Step 2', '# A\n\n| Phase | Status |\n|--|--|\n| 1 Store | done |\n']) assert.equal(isPlainText(text), false, text);
+});
+
+test('OmO-Slim: what a table or a sentence adds never hides the tasks that were named plainly', () => {
+  const table = (...rows: string[]) => `# P\n\n${[rows[0]!, rows[0]!.replace(/[^|]+/g, '--'), ...rows.slice(1)].join('\n')}\n`, tasks = (text: string) => { const plan = readSlimPlan(text); return [plan.items.map(at => at.title), waits(plan), plan.counts.done, plan.complete]; };
+  // `Requires` may be what a part runs on: a plainer column, or a table that has one, goes first.
+  assert.deepEqual(tasks(table('| ID | Task | Requires | Blocked by | Status |', '| T1 | Store | Postgres 16 | - | done |', '| T2 | Auth | SMTP key | T1 | open |')), [['Store', 'Auth'], { T2: ['T1'] }, 1, true]);
+  assert.deepEqual(tasks(`## Environment\n| Component | Requires |\n|--|--|\n| Service | Node 22 |\n\n## Units\n${table('| Unit | Outcome | Depends on | Status |', '| U1 | Store | none | done |', '| U2 | Queue | U1 | open |')}`), [['Store', 'Queue'], { U2: ['U1'] }, 1, true]);
+  // A table of steps calls its rows so.
+  assert.deepEqual(waits(readSlimPlan(table('| # | Step | Depends on | Status |', '| 1 | Store | - | done |', '| 2 | Auth | Step 1 | open |', '| 3 | UI | Steps 1-2, Node 2 | open |'))), { 2: ['1', '"Step 1"'], 3: ['1', '2', '"Steps 1-2, Node 2"'] });
+  for (const head of ['Step (what)', 'Outcome', 'Build step']) assert.deepEqual(waits(readSlimPlan(table(`| # | ${head} | Depends on |`, '| 1 | Store | - |', '| 2 | Auth | Step 1 |', '| 3 | UI | Steps 1 & 2 |'))), { 2: ['1', '"Step 1"'], 3: ['1', '2', '"Steps 1 & 2"'] }, head);
+  // A row named by its id and its title, and a phase that only groups.
+  assert.deepEqual(waits(readSlimPlan(table('| ID | Title | Depends on |', '| 1 | User model | none |', '| 2 | Review UI | 1 User model |', '| 3 | Login | 1 User model, 2 Review UI |', '| 4 | Members list | 2 Review UI |', '| 5 | Chat | 4 Members list |', '| 6 | Review and merge | - |', '| 7 | Ship | 6 Review and merge |'))), { 2: ['1', '"1 User model"'], 3: ['1', '2', '"1 User model, 2 Review UI"'], 4: ['2', '"2 Review UI"'], 5: ['4', '"4 Members list"'], 7: ['6', '"6 Review and merge"'] });
+  assert.deepEqual(waits(readSlimPlan(table('| # | Phase | Work | Depends on |', '| 1 | 1 | Store | - |', '| 2 | 2 | Auth | Phase 1 |'))), { 2: ['"Phase 1"'] });
+  // What the parts run on is no table of tasks beside boxes, or alone.
+  const runs = '## Environment\n| Component | Requires |\n|--|--|\n| Service | Node 22 |\n\n';
+  // What names the tasks themselves is one, whatever it requires.
+  assert.deepEqual(tasks(table('| Task | Requires |', '| Store | none |', '| Auth | none |')), [['Store', 'Auth'], {}, 0, true]);
+  // The one table there is stands beside nothing.
+  for (const rows of [['| 1 | none | done |', '| 2 | 1 | done |'], ['| 1 | none | done |', '| 2 | none | done |']]) assert.deepEqual(tasks(table('| Task | Requires | Status |', ...rows)).slice(2), [2, true]);
+  assert.deepEqual(tasks(`${table('| Task | Requires | Status |', '| 1 | none | done |', '| 2 | 1 | done |')}\n- [ ] **3. More**\n`).slice(2), [2, false]);
+  assert.deepEqual([tasks(`${runs}## Tasks\n- [x] **1. Store**\n- [ ] **2. Queue**\n`), tasks(runs)], [[['Store', 'Queue'], {}, 1, true], [[], {}, 0, true]]);
+  // A count that only begins like the title of a row is a count, and a long cell full of them is read at once.
+  assert.deepEqual(waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Review | 1 |', '| 3 | Ship | approved by 2 reviewers |', '| 4 | Tell | 2 Review |'))), { 2: ['1'], 3: ['"approved by 2 reviewers"'], 4: ['2', '"2 Review"'] });
+  const started = performance.now(); readSlimPlan(table('| # | Title | Depends on |', `| 1 | Users${' and more'.repeat(50)} | - |`, `| 2 | Ship | ${'1 Users '.repeat(30_000)} |`)); assert.ok(performance.now() - started < 1500);
+  // A line break in a cell parts two references.
+  for (const cell of ['1,<br>2', '1<br>2', '1 (types)<br>2 (routes)', '1<br/>2', 'React 2<br>1, 2']) assert.deepEqual((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Routes | - |', `| 3 | UI | ${cell} |`))) as Record<string, string[]>)[3]!.filter(at => !at.startsWith('"')), ['1', '2'], cell);
+  // `Phase 1` is row 1 where each row is a phase with a name.
+  for (const head of ['Work', 'Work items', 'Deliverables', 'Outcomes', 'Result']) assert.deepEqual(Object.entries(waits(readSlimPlan(table(`| # | Phase | ${head} | Depends on |`, '| 1 | Foundation | Create the store | none |', '| 2 | Auth | Login | Phase 1 |', '| 3 | UI | Pages | Phases 1-2 |')))).map(([at, list]) => [at, (list as string[]).filter(text => !text.startsWith('"'))]), [['2', ['1']], ['3', ['1', '2']]], head);
+  // After the word for a task, or with its title, a number names it, whatever is counted in other places.
+  const calendar = (cell: string) => ((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 2 | Weeks view | - |', `| 3 | Ship | ${cell} |`))) as Record<string, string[]>)[3] ?? []).filter(at => !at.startsWith('"'));
+  for (const cell of ['Task 2 review', 'after Task 2 approval', 'Task 2 review must pass', '#2 review', '2 Weeks view', 'Verify 2 first', 'Integrate 2', 'Review 2 first', 'Aufgabe 2', 'Schritt 2', 'Tarea 2', 'Étape 2']) assert.deepEqual(calendar(cell), ['2'], cell);
+  for (const cell of ['Store 1, 2 Weeks view', 'Task 1, Task 2 review', 'Tasks 1–2 review']) assert.deepEqual(calendar(cell), ['1', '2'], cell);
+  for (const cell of ['within 2 weeks', '2 weeks', 'Python 2', 'Task 1, 2 reviewers', 'approval by 2 reviewers']) assert.deepEqual(calendar(cell), cell.startsWith('Task 1') ? ['1'] : [], cell);
+  // A whole title before the number, a list before a review, a version before a row, and other languages.
+  const named = (cell: string) => ((waits(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Auth API | - |', '| 2 | Login page | - |', '| 3 | Logs | - |', `| 4 | Ship | ${cell} |`))) as Record<string, string[]>)[4] ?? []).filter(at => !at.startsWith('"'));
+  for (const cell of ['Auth API 1, Login page 2', 'Tasks 1 and 2 review', 'Tasks 1, 2 review', 'Tasks 1 & 2 reviews', 'Task 1 and 2 review', '1–2 review', 'React 19 and 1, 2', 'To-dos 1, 2', 'Nach 1, 2', 'Benötigt 1, 2', 'Après 1, 2', 'Tarefas 1, 2', 'Attività 1, 2', 'Taken 1, 2']) assert.deepEqual(named(cell), ['1', '2'], cell);
+  // A gap in the numbers makes no row of a version.
+  for (const cell of ['Python 2 or 3', 'Python 2 and 3', 'Python 2 / 3', 'Python 9 or 3']) assert.deepEqual(readSlimPlan(table('| # | Title | Depends on |', '| 1 | Store | - |', '| 3 | Logs | - |', `| 4 | Ship | ${cell} |`)).items[2]!.waits, [], cell);
+  for (const [cell, found] of [['after 2 review', ['2']], ['Node 22 and 1', ['1']], ['Node 22 / 1', ['1']], ['Task 2, 1 approval', ['2']], ['Task 1, 2 approvals', ['1']], ['React 2 or 3', []], ['Node 22 and 2 workers', []], ['Vue 2 and 3', []], ['Erst 2', ['2']], ['Python 2.7 and 3', []], ['Public API 1', []], ['1 review', []]] as const) assert.deepEqual(named(cell), found, cell);
+  // A column after the names tells something else of the rows, and is no name of them.
+  assert.deepEqual(waits(readSlimPlan(table('| # | Title | Python version | Depends on |', '| 1 | Store | 3.12 | - |', '| 2 | Pages | 3.13 | Python 1 |', '| 3 | Links | 3.13 | Title 1 |'))), { 2: ['"Python 1"'], 3: ['1', '"Title 1"'] });
+  // A result or a size is no name of a part that has one. Without another name, what is said is taken.
+  assert.deepEqual(readSlimPlan(table('| Component | Depends on | Status | Result |', '| Auth service | none | done | 14/14 tests pass |', '| Settings page | Auth service | pending | — |', '| U3 | - | pending | TBD |', '| U4 | - | pending | Links end |')).items.map(at => at.title), ['Auth service', 'Settings page', 'U3', 'U4']);
+  assert.deepEqual(waits(readSlimPlan(table('| Component | Work | Depends on |', '| db | tables | none |', '| ui | pages | DB (tables) |', '| qa | suite | UI pages, DB tables |'))), { ui: ['db'], qa: ['ui', 'db', '"UI pages, DB tables"'] });
+});
+
+test('OmO-Slim: a plan with work that was not read is not complete', () => {
+  const done = '| Task | Status |\n|--|--|\n| Schema | Done |\n| Storage | Done |\n', whole = (text: string) => { const plan = readSlimPlan(text); assert.equal(plan.unread ?? false, !plan.complete); return [plan.counts.done, plan.counts.total, plan.complete]; };
+  assert.deepEqual(whole(`# A\n## Done so far\n${done}`), [2, 2, true]);
+  for (const rest of ['- [ ] Add the queue', '1. [ ] Queue', '| Task | Owner | Status |\n|--|--|--|\n| Queue | us | Not started |', '| Task | Status |\n|--|--|\n| Queue | under way |', '| Task | Requires |\n|--|--|\n| Queue | none |']) assert.deepEqual(whole(`# A\n## Done so far\n${done}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+  // So is one whose table names prerequisites, once its own tasks are done and something else is open.
+  const linked = (state: string) => `| # | Task | Depends on | Status |\n|--|--|--|--|\n| 1 | Schema | - | Done |\n| 2 | Storage | 1 | ${state} |\n`;
+  for (const rest of ['- [ ] Add the queue', '1. [ ] Queue', '- [ ] **1. Queue**', '| ID | Task | Status |\n|--|--|--|\n| 1 | Queue | Not started |', '| Task | Status |\n|--|--|\n| Queue | under way |']) {
+    assert.deepEqual(whole(`# A\n${linked('Done')}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+    assert.deepEqual(whole(`# A\n${linked('In progress')}\n## Remaining\n${rest}\n`), [1, 2, true], rest);
+  }
+  for (const rest of ['- [x] Checked by us', '- [x] **3. Read**', '- [ ] **2. Storage**', '| Task | Status |\n|--|--|\n| Queue | Done |\n| Storage | open |']) assert.deepEqual(whole(`# A\n${linked('Done')}\n## Also\n${rest}\n`), [2, 2, true], rest);
+  // What is finished as well leaves nothing open.
+  for (const rest of ['- [x] Tests pass', '1. [x] Tests pass', '| Task | Owner | Status |\n|--|--|--|\n| Queue | us | Done |']) assert.deepEqual(whole(`# A\n## Done so far\n${done}\n## Acceptance\n${rest}\n`), [2, 2, true], rest);
+  assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [x] Tests pass\n\n| ID | Task | Status |\n|--|--|--|\n| 1 | Store | Done |\n'), [2, 2, true]);
+  assert.deepEqual(whole('# A\n- [x] **1. Store**\n- [x] **2. Queue**\n\n## Acceptance criteria\n- [ ] Tests pass\n'), [2, 2, false]);
+  // A table that names the known tasks by their numbers only is about them.
+  for (const rest of ['| Task | Depends on | Reason |\n|--|--|--|\n| 1 | - | |\n| 2 | 1 | token |', '| Task | Reviewer | Status |\n|--|--|--|\n| Task 1 | us | Approved |\n| #2 | us | Open |', '| Task | Reviewer | Status |\n|--|--|--|\n| Task 1: Schema | us | Open |', '- [-] Dropped']) assert.deepEqual(whole(`# A\n${linked('Done')}\n## Also\n${rest}\n`), [2, 2, true], rest);
+  // Blocked is not finished.
+  for (const rest of ['- [~] Export', '1. [~] Export', '| ID | Task | Status |\n|--|--|--|\n| 3 | Export | Blocked |']) for (const tasks of [done, linked('Done')]) assert.deepEqual(whole(`# A\n## Done so far\n${tasks}\n## Remaining\n${rest}\n`), [2, 2, false], rest);
+  assert.deepEqual(whole(`# A\n## Done so far\n${linked('Done')}\n## Remaining\n- [~] **3. Export**\n`), [2, 2, false]);
+  // Two ids are two tasks, whatever their titles; one id, or a title where only one of the two has an id, is the same.
+  const units = (...rows: string[]) => `# A\n## Units\n| Unit | Outcome | Status |\n|--|--|--|\n| U1 | Tests | Done |\n\n## More\n| Unit | Outcome | Owner | Status |\n|--|--|--|--|\n${rows.join('\n')}\n`;
+  assert.deepEqual([whole(units('| U2 | Tests | us | Open |')), whole(units('| U1 | Tests again | us | Open |')), whole(units('| U2 | Tests | us | Done |'))].map(([, , complete]) => complete), [false, true, true]);
+  // A table of something else, or of what the known tasks run on, takes nothing away.
+  assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Task | Requires |\n|--|--|\n| Schema | Node 22 |\n| Storage | none |\n`), [2, 2, true]);
+  assert.deepEqual(whole(`# A\n## Work\n${done}\n## Risks\n| ID | Risk | Status |\n|--|--|--|\n| 1 | a | open |\n`), [2, 2, true]);
+  assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Component | Requires | Status |\n|--|--|--|\n| Service | Node 22 | ready |\n`), [2, 2, true]);
+  assert.deepEqual(whole('# A\n- [x] **1. Read**\n\n## Units\n| Unit | Outcome | Status |\n|--|--|--|\n| U1 | Store | open |\n'), [1, 1, false]);
 });
 
 /** A Deepwork file as its pass and the titles of its items. Whatever it says, no item of it is ever done. */
