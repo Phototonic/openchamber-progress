@@ -579,10 +579,13 @@ const BEFORE_NUMBER = new RegExp(`^(?:${[
 /** Small words whose number is their own, or that count: `version 2`, `node 22`, `the 3 exporters`. */
 const OWNS_NUMBER = /^(?:the|an?|these|those|least|most|first|last|next|previous|other|another|every|v|ver|versions?|releases?|sections?|chapters?|pages?|lines?|figures?|tables?|levels?|tiers?|options?|nodejs|node|openssl|curl|git|docker|kubernetes|k8s|helm|terraform|ansible|nginx|kafka|rabbitmq|mongo(?:db)?|mariadb|elasticsearch|graphql|grpc|prisma|drizzle|jest|vitest|playwright|cypress|babel|rollup|esbuild|gradle|maven|spring|junit|pytest|numpy|pandas|cmake|clang|gcc|glibc|libc|lua|perl|scala|elixir|erlang|otp|haskell|express|fastify|flask|fastapi|next|expo|gtk|qt|bun|deno|npm|pnpm|yarn|python|java|php|ruby|rails|go|rust|swift|kotlin|dotnet|react|vue|angular|svelte|nuxt|django|laravel|typescript|tailwind|vite|webpack|eslint|zod|electron|postgres(?:ql)?|mysql|sqlite|redis|ios|android|macos|windows|ubuntu|debian|chrome|firefox|safari|http|tls|oauth|es)$/;
 const PEOPLE = /(?<![\w.-])\d+ (people|persons?|teams|users|members|owners|maintainers|engineers|developers|devs|leads|testers|reviewers?|approvers?|approvals?|reviews?)\b/gi;
-/** What follows such a count, and not the title of a row. */
-const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or)\s+(?:_|\d)|(?:from|must|have|approve|agree|sign)\b)/iy;
+/** What follows such a count, where no title is known. */
+const AFTER_PEOPLE = /\s*(?:[,;.)]|$|(?:and|or|to|from|must|have|approve|agree|sign)\b)/iy;
 /** `2 reviewers` is a count. `2 Review UI` and `4 Members list` are rows with their titles, so a word with a capital, or for one, counts only where nothing of a title follows. */
-const withoutCounts = (text: string): string => text.replace(PEOPLE, (whole, word: string, at: number) => {
+const withoutCounts = (text: string, titles: ReadonlyMap<string, string>): string => text.replace(PEOPLE, (whole, word: string, at: number) => {
+  // `6 Review and merge` has the title of row 6, or its first two words.
+  const title = titles.get(/^\d+/.exec(whole)![0])?.toLowerCase().split(/\s+/).slice(0, 2).join(' ');
+  if (title && text.slice(at + whole.length - word.length).toLowerCase().startsWith(title)) return whole;
   AFTER_PEOPLE.lastIndex = at + whole.length;
   return /^(?:people|[a-z]+s)$/.test(word) || AFTER_PEOPLE.test(text) ? `_ ${word}` : whole;
 });
@@ -590,14 +593,14 @@ const withoutCounts = (text: string): string => text.replace(PEOPLE, (whole, wor
  * `Python 3`, `zod@3` and `HTTP/2` name something else, whatever the numbers of the tasks are. That is a name in Latin letters with a
  * capital, or one of the small words above. `own` has what the table calls its rows. `Step 2 of the release` is a part of something else.
  */
-const withoutNumbers = (text: string, own: ReadonlySet<string>): string => withoutCounts(text).replace(/(?<![\p{L}\p{N}_.'’-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string, at: number, all: string) => {
+const withoutNumbers = (text: string, own: ReadonlySet<string>, titles: ReadonlyMap<string, string>): string => withoutCounts(text, titles).replace(/(?<![\p{L}\p{N}_.'’-])(\p{Script=Latin}[\p{L}\p{N}_.'’-]*)((?: |\/| ?[@<>=~^]+ ?)v?)\d+(?:\.\d+)*(?: ?(?:[-–/]|\b(?:to|and|or)\b) ?\d+(?:\.\d+)*)*/gu, (whole, word: string, between: string, at: number, all: string) => {
   const name = word.replace(/\.$/, '');
   return between === ' ' && !(/^(?:step|part)s?$/i.test(name) && /^ of\b/.test(all.slice(at + whole.length, at + whole.length + 4))) && (BEFORE_NUMBER.test(name) || own.has(name.toLowerCase()) || (/^\p{Ll}/u.test(name) && !OWNS_NUMBER.test(name))) ? whole : `${word}${between}_`;
 });
 /** Words of one or two letters that a sentence has: only in the case of the table are they an id. */
 const SHORT_WORD = /^(?:[a-z]|am|an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|ok|on|or|so|to|up|us|vs|we)$/i;
 /** Reads the prerequisites that tasks with these ids name. */
-function slimNeeds(ids: readonly string[], own: string | null = null, called: ReadonlySet<string> = new Set()): (text: string) => Pick<RawItem, 'refs' | 'waitText'> {
+function slimNeeds(ids: readonly string[], own: string | null = null, called: ReadonlySet<string> = new Set(), titles: ReadonlyMap<string, string> = new Map()): (text: string) => Pick<RawItem, 'refs' | 'waitText'> {
   // The names become alternatives of one pattern, so there are only as many as the plan has items. A pattern has a greatest
   // length too: what is longer than a title is a text, which no other row names.
   const labels = [...new Set(ids.slice(0, L.itemsPerPlan))].filter(at => at.length <= T.title).sort((a, b) => b.length - a.length), written = new Set(ids), known = new Set(ids.map(at => at.toLowerCase()));
@@ -614,7 +617,7 @@ function slimNeeds(ids: readonly string[], own: string | null = null, called: Re
     // `None for the draft; U2 for acceptance`: nothing is needed before it, and what the ids are for is in the wording.
     if (/^(?:none|nothing)\b/i.test(waitText)) return { refs: [], waitText };
     // A name of this plan that has a number of its own, such as `Schema 1`, stays whole.
-    const refs = starts.has('') ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part, called)).join('')).refs : all;
+    const refs = starts.has('') ? needed(tidy(text).split(numbered).map((part, n) => n % 2 ? part : withoutNumbers(part, called, titles)).join('')).refs : all;
     // In a sentence, a bare number that is no id of the table is only a number, `a` and `or` are not the tasks A and OR, and `v3` is not an id beside V4.
     return { refs: refs.filter(ref => SHORT_WORD.test(ref) ? written.has(ref) : known.has(ref.toLowerCase()) || (!/^\d/.test(ref) && starts.has(FORM.exec(ref)?.[1] ?? ''))), waitText };
   };
@@ -686,7 +689,7 @@ function readSlimBoxes(lines: readonly Line[]): { items: RawItem[]; loose: boole
     } else if (field && (indent > field.indent || field.text === '' || (!list && !apart && /(?:[,&+]|\band)$/.test(field.text)))) { if (field.text.length < SLIM_LINE) field.text += `${field.text !== '' && list ? ';' : ''} ${body.replace(/^[-*+]\s+/, '')}`; }
     else field = null;
   }
-  const needed = slimNeeds(found.map(at => at.item.label!));
+  const needed = slimNeeds(found.map(at => at.item.label!), null, undefined, new Map(found.map(at => [at.item.label!, at.item.title])));
   for (const { item, fields } of found) {
     const needs = fields.find(at => at.needs);
     if (needs) Object.assign(item, needed(needs.text));
@@ -735,13 +738,13 @@ export function readSlimPlan(text: string): PlanContent {
   const naming = all.filter(at => SLIM_FIRST.test(at.head[0] ?? '') && needsColumn(at.head) > 0), plain = naming.find(at => at.head.some((name, n) => n > 0 && SLIM_NEEDS.test(name)));
   if (plain) return finish(slimRows(plain), about);
   // `Requires` may be what a part runs on. Such a table is one of tasks when it names a row, or when nothing else is and it says what the rows are or how far.
-  const boxes = readSlimBoxes(lines), { tables, listed } = statusTables(all), says = (at: Table) => /^(?:tasks?|units?|work units?)$/i.test(at.head[0]!) || at.head.some((name, n) => n > 0 && (isStatus(name) || /^(?:title|name|goal|task)\b/i.test(name) || SLIM_OUTCOME.test(name)));
+  const boxes = readSlimBoxes(lines), { tables, listed } = statusTables(all), names = (at: Table) => /^(?:tasks?|units?|work units?)$/i.test(at.head[0]!) || at.head.some((name, n) => n > 0 && (/^(?:title|name|goal|task)\b/i.test(name) || SLIM_OUTCOME.test(name))), says = (at: Table) => names(at) || at.head.some((name, n) => n > 0 && isStatus(name));
   const required = naming.find(at => slimRows(at).some(row => row.refs.length)) ?? (boxes.items.length || tables.length ? undefined : naming.find(says));
   const read = required ? [required] : boxes.items.length ? [] : tables, plan = finish(read.length ? read.flatMap(slimRows) : boxes.items, about);
   // A box or a table of tasks beside the tasks may be more of them: what it stands for is not known, so not all was read.
   // One that says what the known tasks require is none.
   const told = new Set((read.length ? read.flatMap(slimRows) : boxes.items).flatMap(at => [at.title, at.label ?? '']).map(name => name.toLowerCase()));
-  const unread = plan.counts.total > 0 && (boxes.loose || (read.length > 0 && boxes.items.length > 0) || listed.some(at => !read.includes(at)) || naming.some(at => !read.includes(at) && says(at) && slimRows(at).some(row => !told.has(row.title.toLowerCase()) && !told.has((row.label ?? '').toLowerCase()))));
+  const unread = plan.counts.total > 0 && (boxes.loose || (read.length > 0 && boxes.items.length > 0) || listed.some(at => !read.includes(at)) || naming.some(at => !read.includes(at) && names(at) && slimRows(at).some(row => !told.has(row.title.toLowerCase()) && !told.has((row.label ?? '').toLowerCase()))));
   return unread ? { ...plan, complete: false, unread } : plan;
 }
 /** The tasks of one table. */
@@ -764,7 +767,8 @@ function slimRows(table: Table): RawItem[] {
   });
   // In a table with a column `Slice (what)`, `Slice 2` is a row. A column after the names, such as `Python version`, tells something else of them.
   const called = new Set(table.head.flatMap((name, n) => n !== needs && n !== status && n <= Math.max(titled, 1) ? (name.toLowerCase().replace(/\([^)]*\)/g, '').match(/\p{L}+(?:-\p{L}+)*/gu) ?? []).slice(-1).flatMap(word => [word, plural(word)]) : []));
-  const needed = slimNeeds(rows.map(at => at.label), own, called), bare = rows.every(({ label, rest }) => rest === '' && /^(?:\S*\d\S*|[A-Z])$/.test(label));
+  const titles = new Map(rows.map(({ row, label, rest }) => [label, rest || tidy(titled < 0 ? '' : row[titled] ?? '')]));
+  const needed = slimNeeds(rows.map(at => at.label), own, called, titles), bare = rows.every(({ label, rest }) => rest === '' && /^(?:\S*\d\S*|[A-Z])$/.test(label));
   return rows.map(({ row, label, rest }, at) => {
     const state = status < 0 ? 'unknown' : slimState(row[status] ?? ''), cell = titled < 0 ? '' : row[titled] ?? '';
     // An outcome names a row. Its work does only where no row has another name, and a result only where the table names no prerequisites.

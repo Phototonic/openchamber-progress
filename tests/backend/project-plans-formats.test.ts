@@ -434,7 +434,7 @@ Share them.
   // Words that say what the number is for, and not whose it is, leave it a task.
   for (const text of ['blocked by 1, 2', 'Blocked by tasks 1 and 2', 'gated by 1 and 2', 'Behind 1 and 2', 'Finish 1 and 2 first', 'Following 1, then 2', 'pending 1, 2', 'awaiting 1 and 2', 'once 1 and 2 are merged', 'if 1 and 2 land', 'completed 1, 2', 'either 1 or 2', 'builds upon 1 and 2', 'Hard 1; soft 2', 'All 1-2 complete', 'just 1, ideally 2', 'Milestone 1, part 2', 'Step 1, step 2', 'nach 1 und 2', 'No. 1, no. 2', 'prerequisites 1, 2', 'output of 1, results from 2', 'после 1 и 2', 'зависит от 1, 2', '依赖 1、2', '等待 1, 2 and Python 3'])
     assert.deepEqual(named(text).filter(at => !at.startsWith('"')), ['1', '2'], text);
-  for (const text of ['approved by 2 people', 'approved by 2 teams', 'openssl 2', '2 Reviewers', 'approval by 2 People', '2 Teams and 2 owners', '2 Users must agree', '2 reviewers of the team', 'steps 1 and 2 of the release', 'at least 2 users', 'node 2', 'by version 2', 'blocked by Node 2', 'using React 2', 'within 2 days', 'after Python 2 to 3']) assert.deepEqual(named(text), [`"${text}"`], text);
+  for (const text of ['approved by 2 people', 'approved by 2 teams', 'openssl 2', '2 Reviewers', 'approval by 2 reviewer to proceed', 'approval by 2 reviewer and sign-off', 'approval by 2 People', '2 Teams and 2 owners', '2 Users must agree', '2 reviewers of the team', 'steps 1 and 2 of the release', 'at least 2 users', 'node 2', 'by version 2', 'blocked by Node 2', 'using React 2', 'within 2 days', 'after Python 2 to 3']) assert.deepEqual(named(text), [`"${text}"`], text);
   // A name of the plan with a number of its own is no such word, with or without a reason after it.
   for (const text of ['Schema 1', 'Schema 1 for types', 'the types of schema 1, Node 2']) assert.deepEqual((waits(readSlimPlan(`| Task | Needs |\n|--|--|\n| Schema 1 | none |\n| 2 | - |\n| 3 | ${text} |\n`)) as Record<string, string[]>)[3]?.filter(at => !at.startsWith('"')), ['Schema 1'], text);
   // Where a table names prerequisites, it says which tasks there are.
@@ -509,6 +509,7 @@ test('OmO-Slim: a plan with work that was not read is not complete', () => {
   // A table of something else, or of what the known tasks run on, takes nothing away.
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Task | Requires |\n|--|--|\n| Schema | Node 22 |\n| Storage | none |\n`), [2, 2, true]);
   assert.deepEqual(whole(`# A\n## Work\n${done}\n## Risks\n| ID | Risk | Status |\n|--|--|--|\n| 1 | a | open |\n`), [2, 2, true]);
+  assert.deepEqual(whole(`# A\n## Work\n${done}\n## Setup\n| Component | Requires | Status |\n|--|--|--|\n| Service | Node 22 | ready |\n`), [2, 2, true]);
   assert.deepEqual(whole('# A\n- [x] **1. Read**\n\n## Units\n| Unit | Outcome | Status |\n|--|--|--|\n| U1 | Store | open |\n'), [1, 1, false]);
 });
 
